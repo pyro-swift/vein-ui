@@ -680,3 +680,24 @@ the diagnostic service, then a separately approved owned hidden WARP
 fixture. Full packet/image allocation, font/atlas parity, durable general
 STA close ownership, backing changes, native display and input authority
 remain blockers before a default Windows activation.
+
+The first actual linked hidden Blood fixture on `4cb66bd` is NO-GO:
+SDK and Blood link succeeded, but the owned process exited 101 in 163 ms
+with `BLOOD_STRICT_SESSION_CLOSE_UNRESOLVED`. See the exact negative
+evidence. Child reaping is not proof of native retirement or close.
+
+The narrow corrective diagnostic changes only the Blood-private poll:
+if the exact mailbox is Pending, it calls the existing same-fence
+`strict_wait` (maximum 250 ms) and then re-observes actual retirement.
+Unfenced/Reserved/Armed/terminal cases never wait for an invented fence.
+The C fixture's old nonblocking poll remains unchanged. The Blood
+fixture now uses four bounded polls, reports numeric phase errors (1–9
+pre/close/timeout, 10+progress submit, 20+progress poll, 30 final ledger,
+31 late admission), and its failure path seals close then tries up to
+four exact poll/ACK iterations and retries typed close; even if cleanup
+succeeds the test remains NO-GO. A failed assertion/owned-process watchdog
+on unresolved custody is a failure, not successful retirement.
+The original hypothesis of a too-short busy poll loop is not confirmed.
+Pinned host/fixture source check passed, both patch manifests verified,
+and portable exact frame admission guard passed. No corrective native
+run occurred in this revision.

@@ -57,7 +57,7 @@ index 07b902e..9b562e4 100644
  
  /// Queries the linked platform host's capability bitmask without opening a window.
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
-index 638b0e0..52a2c30 100644
+index 638b0e0..5633245 100644
 --- a/pkg/ui/win/shell_win.c
 +++ b/pkg/ui/win/shell_win.c
 @@ -41,6 +41,9 @@
@@ -1231,7 +1231,7 @@ index 638b0e0..52a2c30 100644
      if (!s || !s->gpu) return 0uLL;
      if (mode == 1uLL) {
          ui_gpu_mark_device_lost(s->gpu);
-@@ -3749,3 +4261,123 @@ uint64_t blood_ui_win_trigger_device_removed(uint64_t host, uint64_t mode) {
+@@ -3749,3 +4261,125 @@ uint64_t blood_ui_win_trigger_device_removed(uint64_t host, uint64_t mode) {
      }
      return ok ? 1uLL : 0uLL;
  }
@@ -1312,8 +1312,10 @@ index 638b0e0..52a2c30 100644
 +}
 +uint64_t blood_ui_win_strict_poll(uint64_t ticket,const uint64_t *words,uint64_t n,uint64_t *out,uint64_t cap) {
 +    UiWinFrameKey key;UiWinFrameReceipt receipt;
-+    if (!strict_blood_live(ticket) || !strict_blood_decode(words,n,&key) || !out || cap!=9uLL ||
-+        !ui_win_test_frame_poll(tl_strict_blood_host,key,&receipt)) return 0uLL;
++    if (!strict_blood_live(ticket) || !strict_blood_decode(words,n,&key) || !out || cap!=9uLL) return 0uLL;
++    BORROW_SHELL(s,tl_strict_blood_host);
++    if (!s || !s->retirement_shell || !strict_shell_thread_current(s) ||
++        !ui_gpu_test_frame_poll_wait(s->gpu,key,&receipt)) return 0uLL;
 +    strict_blood_encode(receipt.key,out);out[7]=(uint64_t)receipt.state;out[8]=receipt.fence;
 +    return 1uLL;
 +}

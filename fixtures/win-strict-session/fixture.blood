@@ -3,15 +3,16 @@ namespace vein_win_strict_session
 /// Bounded live fixture entry for the later native launcher. A failure
 /// returns the same still-owned session; only actual close permits success.
 pub fn run(move s: vein_host_win.WinStrictSession)
-    -> (bool, Result<vein_host_win.ClosedWinStrictSession,vein_host_win.WinStrictSession>)
+    -> (u64, Result<vein_host_win.ClosedWinStrictSession,vein_host_win.WinStrictSession>)
     needs { ui.WinRetirementHost } {
     // Image packets must be refused before any logical or native flight.
     let image: Vec<vein_ui_engine.Node>=[
         vein_ui_engine.Node {key:"unsupported",kind:.Raster {slot:1u32},layout:ui.Box.fixed(20.0,20.0)}
     ]
-    if !s.commit_nodes(move image) || s.submit()!=.Unsupported || s.stats().in_flight_count!=0u64 {
-        return (false,.Err(move s))
-    }
+    if !s.commit_nodes(move image) {return (1u64,.Err(move s))}
+    if s.submit()!=.Unsupported {return (2u64,.Err(move s))}
+    if s.stats().in_flight_count!=0u64 {return (3u64,.Err(move s))}
+
     let nodes: Vec<vein_ui_engine.Node>=[
         vein_ui_engine.Node {key:"panel",kind:.Column,layout:ui.Box.fill(),children:[
             vein_ui_engine.Node {key:"rect",kind:.Rect,layout:ui.Box.fixed(48.0,12.0),
@@ -19,29 +20,44 @@ pub fn run(move s: vein_host_win.WinStrictSession)
             vein_ui_engine.Node {key:"title",kind:.Text {label:"VEIN"},layout:ui.Box.fixed(56.0,24.0)}
         ]}
     ]
-    if !s.commit_nodes(move nodes) || s.submit()!=.Submitted || s.stats().in_flight_count!=1u64 {
-        return (false,.Err(move s))
-    }
-    if s.submit()!=.Blocked {return (false,.Err(move s))}
+    if !s.commit_nodes(move nodes) {return (4u64,.Err(move s))}
+    let submitted=s.submit()
+    if submitted!=.Submitted {return (10u64+progress_code(submitted),.Err(move s))}
+    if s.stats().in_flight_count!=1u64 {return (5u64,.Err(move s))}
+    if s.submit()!=.Blocked {return (6u64,.Err(move s))}
     let closing=vein_host_win.WinStrictSession.try_close(move s)
     let s=match move closing {
-        .Ok(closed) => return (false,.Ok(move closed))
+        .Ok(closed) => return (7u64,.Ok(move closed))
         .Err(still) => move still
     }
-    if s.stats().in_flight_count!=1u64 {return (false,.Err(move s))}
+    if s.stats().in_flight_count!=1u64 {return (8u64,.Err(move s))}
     let retired=false
-    for _ in 0u64..1024u64 {
+    for _ in 0u64..4u64 {
         let result=s.poll()
         if result==.Retired {retired=true;break}
-        if result!=.Pending {return (false,.Err(move s))}
+        if result!=.Pending {return (20u64+progress_code(result),.Err(move s))}
     }
-    if !retired || s.stats().in_flight_count!=0u64 || s.stats().completed_flights!=1u64 {
-        return (false,.Err(move s))
+    if !retired {return (9u64,.Err(move s))}
+    if s.stats().in_flight_count!=0u64 || s.stats().completed_flights!=1u64 {
+        return (30u64,.Err(move s))
     }
     // A close refusal must seal new work even after exact retirement/ACK.
     let late: Vec<vein_ui_engine.Node>=[
         vein_ui_engine.Node {key:"late",kind:.Rect,layout:ui.Box.fixed(12.0,12.0)}
     ]
-    if s.commit_nodes(move late) || s.submit()!=.Blocked {return (false,.Err(move s))}
-    (true,vein_host_win.WinStrictSession.try_close(move s))
+    if s.commit_nodes(move late) || s.submit()!=.Blocked {return (31u64,.Err(move s))}
+    (0u64,vein_host_win.WinStrictSession.try_close(move s))
+}
+
+fn progress_code(p: vein_host_win.WinStrictProgress) -> u64 {
+    match p {
+        .Idle=>0u64
+        .Submitted=>1u64
+        .Pending=>2u64
+        .NotExecuted=>3u64
+        .Retired=>4u64
+        .Removed=>5u64
+        .Blocked=>6u64
+        .Unsupported=>7u64
+    }
 }

@@ -7,6 +7,23 @@ fn marker(s: str) needs { std.sys.Stdio } {
 // retain the linear owner until the owned-process watchdog/failed assertion
 // terminates the failing fixture. No such abandonment exists in the bridge.
 fn failed_session(move session: vein_host_win.WinStrictSession) -> u8 needs { ui.WinRetirementHost, std.sys.Stdio } {
+    // Seal new work first and retain exact ownership if close is refused.
+    let first=vein_host_win.WinStrictSession.try_close(move session)
+    let session=match move first {
+        .Ok(closed) => {
+            vein_host_win.ClosedWinStrictSession.dispose(move closed)
+            marker("BLOOD_STRICT_SESSION_NO_GO\n")
+            return 2u8
+        }
+        .Err(still) => move still
+    }
+    // Bounded exact drain/ACK. Never convert a timeout or an unknown state
+    // into success and never repeat rendering.
+    for _ in 0u64..4u64 {
+        let progress=session.poll()
+        marker("BLOOD_STRICT_CLEANUP_PROGRESS=${progress_code(progress)}\n")
+        if progress==.Idle || progress==.Retired || progress==.NotExecuted || progress==.Removed {break}
+    }
     let result=vein_host_win.WinStrictSession.try_close(move session)
     match move result {
         .Ok(closed) => {vein_host_win.ClosedWinStrictSession.dispose(move closed);marker("BLOOD_STRICT_SESSION_NO_GO\n");2u8}
@@ -26,11 +43,12 @@ pub fn main() -> u8 {
         match move opened {
             .Err(lane) => failed_lane(move lane)
             .Ok(session) => {
-                let (passed,result)=run(move session)
+                let (phase,result)=run(move session)
+                marker("BLOOD_STRICT_PHASE=${phase}\n")
                 match move result {
                     .Ok(closed) => {
                         vein_host_win.ClosedWinStrictSession.dispose(move closed)
-                        if passed {
+                        if phase==0u64 {
                             marker("BLOOD_STRICT_TREE_NATIVE_RETIREMENT_ACK_OK\n")
                             0u8
                         } else {
