@@ -1,0 +1,41 @@
+namespace vein_win_strict_session
+
+fn marker(s: str) needs { std.sys.Stdio } {
+    try {let _=std.sys.Stdio.write_out(s)?} catch {_=>{}}
+}
+// Fixture-only failure path: no pretend cleanup. If native refuses close,
+// retain the linear owner until the owned-process watchdog/failed assertion
+// terminates the failing fixture. No such abandonment exists in the bridge.
+fn failed_session(move session: vein_host_win.WinStrictSession) -> u8 needs { ui.WinRetirementHost, std.sys.Stdio } {
+    let result=vein_host_win.WinStrictSession.try_close(move session)
+    match move result {
+        .Ok(closed) => {vein_host_win.ClosedWinStrictSession.dispose(move closed);marker("BLOOD_STRICT_SESSION_NO_GO\n");2u8}
+        .Err(still) => {marker("BLOOD_STRICT_SESSION_CLOSE_UNRESOLVED\n");assert false;failed_session(move still)}
+    }
+}
+fn failed_lane(move lane: vein_host_win.WinStrictLane) -> u8 needs { ui.WinRetirementHost, std.sys.Stdio } {
+    let result=vein_host_win.WinStrictLane.try_close(move lane)
+    match move result {
+        .Ok(closed) => {vein_host_win.ClosedWinStrictLane.dispose(move closed);marker("BLOOD_STRICT_SESSION_OPEN_NO_GO\n");3u8}
+        .Err(still) => {marker("BLOOD_STRICT_SESSION_OPEN_CUSTODY_UNRESOLVED\n");assert false;failed_lane(move still)}
+    }
+}
+pub fn main() -> u8 {
+    provide { ui.WinRetirementHost, std.sys.SystemStdio } {
+        let opened=vein_host_win.WinStrictSession.open(ui.tokens.Theme.Dark)
+        match move opened {
+            .Err(lane) => failed_lane(move lane)
+            .Ok(session) => {
+                let result=run(move session)
+                match move result {
+                    .Ok(closed) => {
+                        vein_host_win.ClosedWinStrictSession.dispose(move closed)
+                        marker("BLOOD_STRICT_TREE_NATIVE_RETIREMENT_ACK_OK\n")
+                        0u8
+                    }
+                    .Err(still) => failed_session(move still)
+                }
+            }
+        }
+    }
+}

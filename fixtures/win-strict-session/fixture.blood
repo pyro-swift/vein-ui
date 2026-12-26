@@ -1,0 +1,36 @@
+namespace vein_win_strict_session
+
+/// Bounded live fixture entry for the later native launcher. A failure
+/// returns the same still-owned session; only actual close permits success.
+pub fn run(move s: vein_host_win.WinStrictSession)
+    -> Result<vein_host_win.ClosedWinStrictSession,vein_host_win.WinStrictSession>
+    needs { ui.WinRetirementHost } {
+    // Image packets must be refused before any logical or native flight.
+    let image: Vec<vein_ui_engine.Node>=[
+        vein_ui_engine.Node {key:"unsupported",kind:.Raster {slot:1u32},layout:ui.Box.fixed(20.0,20.0)}
+    ]
+    if !s.commit_nodes(move image) || s.submit()!=.Unsupported || s.stats().in_flight_count!=0u64 {
+        return .Err(move s)
+    }
+    let nodes: Vec<vein_ui_engine.Node>=[
+        vein_ui_engine.Node {key:"panel",kind:.Column,layout:ui.Box.fill(),children:[
+            vein_ui_engine.Node {key:"rect",kind:.Rect,layout:ui.Box.fixed(48.0,12.0),
+                paint:vein_ui_engine.NodePaint {bg:.Some(ui.Color.from_rgb(0x2266ccu32,1.0)),radius:2.0}},
+            vein_ui_engine.Node {key:"title",kind:.Text {label:"VEIN"},layout:ui.Box.fixed(56.0,24.0)}
+        ]}
+    ]
+    if !s.commit_nodes(move nodes) || s.submit()!=.Submitted || s.stats().in_flight_count!=1u64 {
+        return .Err(move s)
+    }
+    if s.submit()!=.Blocked {return .Err(move s)}
+    let retired=false
+    for _ in 0u64..1024u64 {
+        let result=s.poll()
+        if result==.Retired {retired=true;break}
+        if result!=.Pending {return .Err(move s)}
+    }
+    if !retired || s.stats().in_flight_count!=0u64 || s.stats().completed_flights!=1u64 {
+        return .Err(move s)
+    }
+    vein_host_win.WinStrictSession.try_close(move s)
+}
