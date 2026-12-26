@@ -97,6 +97,11 @@ def main():
     pure = sp.check_output([str(out / "receipt_test")], text=True, timeout=5)
     (out / "pure.stdout").write_text(pure)
     print(pure.rstrip())
+    sp.run(common + ["-pedantic", str(SOURCE/"content_admission_test.c"), "-o", str(out/"content_admission_test")], check=True)
+    admission = sp.check_output([str(out/"content_admission_test")], text=True, timeout=5)
+    if admission.strip() != "WAYLAND_CONTENT_ADMISSION_OK slot_cases=64 identity_and_state=1":
+        raise RuntimeError("content owner admission receipt mismatch")
+    (out/"content_admission.stdout").write_text(admission)
     xmls = [protocol / "xdg-shell/xdg-shell.xml", protocol / "presentation-time/presentation-time.xml"]
     generated = []
     for xml in xmls:
@@ -108,10 +113,12 @@ def main():
         generated.append(str(code))
     flags = sp.check_output(["pkg-config", "--cflags", "--libs", "wayland-client"], text=True).split()
     binary = out / "presentation_fixture"
-    sp.run(common + cpu_flags + ["-O2", "-I", str(out), str(SOURCE / "presentation_fixture.c")] +
+    sp.run(common + cpu_flags + ["-pthread", "-O2", "-I", str(out), str(SOURCE / "presentation_fixture.c")] +
            generated + flags + cpu_libs + ["-o", str(binary)], check=True)
     metadata = {"binary_sha256": sha(binary), "protocol_sha256": {p.name: sha(p) for p in xmls},
-                "source_sha256": {p.name: sha(p) for p in (SOURCE/"receipt125.h",SOURCE/"receipt_test.c",SOURCE/"presentation_fixture.c")}}
+                "source_sha256": {p.name: sha(p) for p in (SOURCE/"receipt125.h",SOURCE/"receipt_test.c",SOURCE/"presentation_fixture.c",SOURCE/"content_admission_test.c", SOURCE/"run_fixture.py")}}
+    native = SOURCE.parents[1]/"host_linux/native"
+    metadata["content_owner_sha256"] = {name: sha(native/name) for name in ("wayland_content_commit.h","wayland_content_admission.h","wayland_content_receipt.h")}
     if cpu_packet:
         metadata["cpu_core_headers_sha256"] = cpu_headers
         metadata["source_sha256"].update({name: sha(SOURCE/name) for name in ("cpu_packet.h","cpu_packet_test.c")})
