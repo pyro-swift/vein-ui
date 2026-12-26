@@ -26,3 +26,40 @@ No default Linux shell, WGPU, Tree or host ABI changed, and no
 product scene/physical claim is made. Independent review and a new
 native compile+private Weston trace are needed before calling this
 extraction native GO.
+
+## Fresh WSL native fixture GO
+
+Converged exact source `6b446bb092ea3792bc0456515b7f6bf04ab7f4ee`
+tree `9cb9b80734a971d9204ff0b166df92aec9fe5730` on main
+`1d253d76f118fe04c833c35c286a3c4219f8b8ac`; all reviewed owner,
+fixture, runner and CPU source patch bytes unchanged. Exact Git
+archive SHA-256
+`da44f8260e36144f8e0dced9d286a9a9fa496b79f27d280d136ae5eac0a64901`
+(43,192 bytes) verified before extraction on Windows and WSL,
+pinned Blood UI tree verified. Sibling staging outside extracted
+repo, Ubuntu clang 18.1.3, private Weston headless Pixman 640x480.
+
+New native executable
+`5f939653aaccccbc20adf28ae40891438a0e0cc65752d637fdbb75be0e831406`
+passed all four modes in one bounded trace, exit 0:
+- Two solid and two actual CPU packet commits: distinct feedback
+  IDs 13/14 within each run, clock 4 (MONOTONIC_RAW), DISPLAYED
+  receipt after commit, actual buffer releases; each CPU mapping
+  checked before attach. Wrong-key admission, second prepare/
+  submit and active-slot reclamation refused by the actual owner,
+  and a minimum-size state-only commit interposed without
+  assigning new content feedback (checks are fixture exit gates).
+- No-feedback control remained UNKNOWN despite frame callback
+  and release. Destroy control obtained genuine DROPPED and
+  invalidated receipt, raw discarded 1 and release, no displayed.
+- Pure receipt reducer, 64-case admission and 1890-pixel CPU oracle
+  passed; Weston exited 0, private socket removed, owned process
+  group gone. No host display accessed.
+
+Exact numeric evidence files reproduced from the test output and
+verified against original WSL hashes in SHA256SUMS. New build
+metadata binds all ten owner/fixture sources, staged CPU headers
+and protocol XML hashes. Historical previous fixture evidence
+remains unchanged. Scope GO for reusable native module in the
+private compositor fixture, not product Linux shell, terminal
+hide/unmap, physical monitor, GPU or user input authority.
