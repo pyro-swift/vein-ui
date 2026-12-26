@@ -194,6 +194,9 @@ pub fn WinStrictSession.poll(mut s: WinStrictSession) -> WinStrictProgress needs
 }
 
 pub fn WinStrictSession.try_close(move s: WinStrictSession) -> Result<ClosedWinStrictSession,WinStrictSession> needs { ui.WinRetirementHost } {
+    // Closing intent seals new admission even when we must return the live
+    // owner to finish polling and ACKing an already admitted frame.
+    s.lane.closing=true
     let stats=s.pool.stats()
     if s.pending is .Some(_) || stats.in_flight_count!=0u64 || stats.active_count!=0u64 || stats.retired_pending_count!=0u64 {
         return .Err(move s)

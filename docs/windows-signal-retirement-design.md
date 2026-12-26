@@ -633,8 +633,10 @@ bytes, not the usually empty optional spliced framebuffer text: the exact
 prepared-stamp copy is used only when no spliced text slab exists. The
 native keyed offscreen packet reuses the real D3D12 renderer. Images,
 icons, direct glyphs, glass and sidebar pass-through are not admitted in
-this slice; packet counts/UTF-8 offsets and built-in face slots are bounded
-in the strict service. No pixel-fidelity or arbitrary text/atlas completeness
+this slice, before native reservation. Packet counts/UTF-8 offsets and
+built-in face slots are bounded by the C service before Execute; a refused
+packet there remains a reservation and the bridge requests exact
+NotExecuted cancellation (not visual success). No pixel-fidelity or arbitrary text/atlas completeness
 claim follows from this diagnostic.
 
 Native serial first; exact linear logical flight reservation second; only
@@ -653,8 +655,10 @@ linear lane separately. No premature owner destruction is introduced.
 
 `fixtures/win-strict-session` uses the native-only service and real Tree:
 reject an encoded Raster packet, commit rect and ordinary UTF-8 label,
-observe one flight, reject a competing submit, await exact native retirement
-and logical ACK, and close. Its owned executable entry reports success only
+observe one flight, reject a competing submit, request close while the
+flight remains pending and recover the same owner, await exact native
+retirement/logical ACK, refuse new commit/submit after close intent, and
+retry typed close. Its owned executable entry reports success only
 after typed close; failure retains the owner in the refusal path and emits
 NO-GO (failed assertion/outer owned-process watchdog is not native cleanup).
 To build later, stage the exact pinned Blood native files and enable the

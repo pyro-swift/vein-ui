@@ -26,12 +26,17 @@ pub fn main() -> u8 {
         match move opened {
             .Err(lane) => failed_lane(move lane)
             .Ok(session) => {
-                let result=run(move session)
+                let (passed,result)=run(move session)
                 match move result {
                     .Ok(closed) => {
                         vein_host_win.ClosedWinStrictSession.dispose(move closed)
-                        marker("BLOOD_STRICT_TREE_NATIVE_RETIREMENT_ACK_OK\n")
-                        0u8
+                        if passed {
+                            marker("BLOOD_STRICT_TREE_NATIVE_RETIREMENT_ACK_OK\n")
+                            0u8
+                        } else {
+                            marker("BLOOD_STRICT_SESSION_NO_GO\n")
+                            2u8
+                        }
                     }
                     .Err(still) => failed_session(move still)
                 }
