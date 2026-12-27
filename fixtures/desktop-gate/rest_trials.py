@@ -3,7 +3,7 @@
 Matched >=3-rep Mac #141 Rest & Residency Trial Runner (Metal + CPU).
 
 Compares no-trim baseline (idle_ms=0) vs 2s (idle_ms=2000) vs 10s (idle_ms=10000)
-visible-idle thresholds across identical wall-clock dwell windows, sampling:
+visible-idle thresholds (Metal only, CPU repeats the no-trim control) across identical wall-clock dwell windows, sampling:
   - proc_pid_rusage(RUSAGE_INFO_V4): rss_bytes, phys_footprint_bytes, CPU time
   - footprint: gpu_uma_dirty_bytes, gpu_uma_clean_bytes, gpu_uma_reclaimable_bytes
   - restore-to-#27 / restore-to-paint latency (ns)
@@ -74,22 +74,26 @@ def run_single_trial(
     summary: dict[str, str] = {}
     ri_start: dict[str, int] | None = None
     ri_end: dict[str, int] | None = None
+    start_ns = end_ns = 0
     deadline = time.monotonic() + timeout_s
     timed_out = False
 
     def handle_line(raw: bytes) -> None:
-        nonlocal ri_start, ri_end
+        nonlocal ri_start, ri_end, start_ns, end_ns
         ln = raw.decode("utf-8", errors="replace").rstrip("\r")
         lines.append(ln)
         if ln.startswith("REST_PHASE "):
             kv = parse_kv(ln)
             phase = kv.get("phase", "unknown")
             ri = read_proc_rusage(proc.pid)
+            sample_ns = time.monotonic_ns()
             fp = sample_footprint(proc.pid, timeout_s=1.0)
             if phase == "active" and ri is not None:
                 ri_start = ri
-            if ri is not None:
+                start_ns = sample_ns
+            if phase == "restored" and ri is not None:
                 ri_end = ri
+                end_ns = sample_ns
             phases[phase] = {
                 "line": kv,
                 "rusage": ri,
@@ -136,15 +140,15 @@ def run_single_trial(
     rc = proc.wait(timeout=5)
     wall_ns = time.monotonic_ns() - t0
     cpu_pct = None
-    if ri_start and ri_end and wall_ns > 0:
+    if ri_start and ri_end and end_ns > start_ns:
         du = ri_end["user_ns"] - ri_start["user_ns"]
         ds = ri_end["sys_ns"] - ri_start["sys_ns"]
-        cpu_pct = ((du + ds) / float(wall_ns)) * 100.0
+        cpu_pct = ((du + ds) / float(end_ns - start_ns)) * 100.0
 
     ok = (
         not timed_out
         and rc == 0
-        and "REST_TRIAL_OK" in " ".join(lines)
+        and int(summary.get("restore_ns", "0")) > 0
         and all(p in phases for p in ("active", "visible_idle", "hidden", "restored"))
     )
     return {
@@ -157,7 +161,9 @@ def run_single_trial(
         "exit_code": rc,
         "timed_out": timed_out,
         "wall_ns": wall_ns,
-        "cpu_pct": cpu_pct,
+        "cpu_pct": cpu_pct,  # Total process CPU, active through restored.
+        "cpu_interval_ns": end_ns - start_ns if cpu_pct is not None else None,
+        "driver_cpu_pct": None,
         "restore_ns": int(summary["restore_ns"]) if "restore_ns" in summary else None,
         "phases": phases,
         "tail_lines": lines[-10:],
@@ -179,7 +185,7 @@ def extract_owned_backing_bytes(trial: dict[str, Any], phase: str, lane: str) ->
     p = trial["phases"].get(phase, {})
     line = p.get("line", {})
     if lane == "cpu":
-        return int(line.get("cpu_ctx_bytes", 0)) + int(line.get("cpu_img_bytes", 0))
+        return max(int(line.get("cpu_ctx_bytes", 0)), int(line.get("cpu_img_bytes", 0)))  # Shared backing lower bound
     return int(line.get("transient_active", 0))
 
 
@@ -228,12 +234,14 @@ def summarize_lane(lane: str, trials: list[dict[str, Any]]) -> dict[str, Any]:
     reason = "No visible-idle threshold achieved backed reduction + >=5%/1MiB footprint gain without #20 regression."
     base = by_arm.get("baseline", {})
     base_fps = raw_idle_fps.get("baseline", [])
-    if base.get("ok") and base_fps:
+    if lane == "cpu":
+        reason = "CPU trials repeat the no-trim control. No visible-idle policy was exercised."
+    elif base.get("ok") and len(base_fps) == base["reps"]:
         base_fp = base["phases"]["visible_idle"]["phys_footprint_median"]
         for cand_name in ("idle_2s", "idle_10s"):
             cand = by_arm.get(cand_name, {})
             cand_fps = raw_idle_fps.get(cand_name, [])
-            if not cand.get("ok") or not cand_fps:
+            if not cand.get("ok") or len(cand_fps) != cand["reps"]:
                 continue
             if cand.get("visible_idle_trimmed_reps", 0) < cand["reps"]:
                 continue
@@ -264,6 +272,8 @@ def main() -> int:
     ap.add_argument("--json-out", default=None, help="Optional output JSON report")
     args = ap.parse_args()
 
+    if args.dwell_ms < 10000:
+        ap.error("--dwell-ms must cover the 10s threshold")
     if args.reps < 3:
         ap.error("--reps must be >= 3 for matched trials")
 

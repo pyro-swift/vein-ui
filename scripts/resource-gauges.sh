@@ -115,7 +115,8 @@ native_args=()
 if [[ ${2:-} == --confirm-owned-window ]]; then
     native_args+=(--onscreen)
 fi
-"$out/mac_native_gauge" "${native_args[@]}" | tee "$out/native_gauge.txt"
+# Bash 3.2 treats an empty array as unset under nounset.
+"$out/mac_native_gauge" ${native_args[@]+"${native_args[@]}"} | tee "$out/native_gauge.txt"
 grep -q '^MAC_NATIVE_GAUGE_OK$' "$out/native_gauge.txt"
 python3 - "$out/native_gauge.txt" "$out/native_summary.json" <<'PYNATIVE'
 import json, pathlib, statistics, sys

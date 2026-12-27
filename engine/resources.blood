@@ -1259,6 +1259,7 @@ pub enum NativeBackingDomain {
 /// Monotonic token binding a native backing allocation to its exact owner and domain.
 @derive(Copy, Eq, Show)
 pub struct NativeBackingToken {
+    ledger_id: u64
     token: u64
     owner_id: u64
     device_gen: u64
@@ -1345,6 +1346,7 @@ pub struct NativeBackingLedger {
     priv device_gen: u64
     priv layer_gen: u64
     priv max_tracked: u64
+    priv ledger_id: u64 = 0u64
     priv next_token: u64 = 1u64
     priv accounting_valid: bool = true
     priv observation_count: u64 = 0u64
@@ -1369,7 +1371,10 @@ pub fn NativeBackingLedger.open(
     } else {
         []
     }
+    let ledger_id = if enabled { std.sync.next_unique_id() } else { 0u64 }
+    if enabled && ledger_id == 0u64 { return .Err(.StaleHandle) }
     .Ok(NativeBackingLedger {
+        ledger_id
         enabled
         owner_id
         device_gen
@@ -1537,6 +1542,7 @@ pub fn NativeBackingLedger.begin_alloc(
         return .None
     }
     let tok = NativeBackingToken {
+        ledger_id: l.ledger_id
         token: l.next_token
         owner_id: l.owner_id
         device_gen: l.device_gen
