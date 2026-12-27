@@ -85,10 +85,10 @@ index 0000000..1bfed05
 +#endif
 diff --git a/pkg/ui/win/cpu_win.c b/pkg/ui/win/cpu_win.c
 new file mode 100644
-index 0000000..2f2a162
+index 0000000..60f57c9
 --- /dev/null
 +++ b/pkg/ui/win/cpu_win.c
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,330 @@
 +/* Test-only CPU packet adapter for the existing Windows shell.
 + * No HWND creation, DXGI, DComp, device or queue here.
 + * Bounded subset; strict rejection is atomic and never represents display authority. */
@@ -302,6 +302,7 @@ index 0000000..2f2a162
 +        if(!a->size_milli||!rectok(a->rect)||a->byte_off>tn||a->byte_len>tn-a->byte_off)return UI_CPU_MALFORMED;
 +        /* A positive but sub-threshold box is not proven fully clipped. */
 +        if(a->byte_len&&a->rgba[3]&&a->rect[2]>0&&a->rect[3]>0&&(a->rect[2]<=1||a->rect[3]<=1))return UI_CPU_UNSUPPORTED;
++        if(a->size_milli<6u*16u&&a->rect[3]>a->size_milli/16.f*2.2f)return UI_CPU_UNSUPPORTED;
 +        if((a->align&UI_RUN_BANDED)&&!(a->align&UI_RUN_CLIP_INDEX))return UI_CPU_MALFORMED;
 +        if(a->align&UI_RUN_CLIP_INDEX){
 +            uint32_t ix=runclip(a);
@@ -858,7 +859,7 @@ index d1e0ae4..101f77f 100644
      return ui_win_clipboard_set_utf8(host, text, len) ? 1 : 0;
  }
 diff --git a/pkg/ui/win/text_win.c b/pkg/ui/win/text_win.c
-index aa87c84..06f86be 100644
+index aa87c84..e03c019 100644
 --- a/pkg/ui/win/text_win.c
 +++ b/pkg/ui/win/text_win.c
 @@ -44,6 +44,8 @@ _Static_assert(FACE_ID_CAP >= UI_FACE_SLOTS && FACE_ID_CAP <= 0x3FFFu, "face_cac
@@ -1284,10 +1285,10 @@ index aa87c84..06f86be 100644
          do {
 -            if (base + desc > bottom + 0.5f || lines >= MAX_LINES) return;
 +            if (base + desc > bottom + 0.5f) {
-+                // Existing GPU full-line clipping remains unchanged. A CPU
-+                // packet cannot claim complete visible ink if a partial line
-+                // would be dropped; fully out-of-box lines are clipped.
-+                if(t->cpu_clip&&start<n&&base-asc<bottom)t->strict_failed=true;
++                // Primary-face metrics cannot bound fallback glyph ink.
++                // Refuse omitted nonblank clusters until their ink is proven clipped.
++                if(t->cpu_clip)for(uint32_t j=start;j<n;j++)
++                    if(!(glyphs[j].u16_cluster&UI_CLUSTER_BLANK)){t->strict_failed=true;break;}
 +                return;
 +            }
 +            if(lines>=MAX_LINES){
