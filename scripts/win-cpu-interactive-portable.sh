@@ -145,6 +145,7 @@ PY
 
 # Build fixture and run Blood tests with isolated caches.
 cp -R "$repo_root/fixtures/runner-cpu-interactive" "$ws/pkg/runner_cpu_interactive"
+cp -R "$repo_root/fixtures/runner-cpu-live-resize" "$ws/pkg/runner_cpu_live_resize"
 export BLOOD_STD_STORE="$std_store"
 export BLOOD_NO_VERDICT_CACHE=1
 export BLOOD_OBJ_CACHE="$work/obj-cache"
@@ -158,6 +159,7 @@ CPU_INTERACTIVE_PHASE=stock "$work/runner_cpu_interactive"
 
 (
   cd "$ws"
+  "$blood_bin" test pkg/runner_cpu_live_resize/portable_tests.blood
   "$blood_bin" test pkg/ui/app/runner_tests.blood pkg/ui/app/runner_internal_tests.blood
   "$blood_bin" test 'ui.window_host_tests.ui_host_abi_gen.h matches @derive(abi.C) byte-for-byte and all 59 WindowHost symbols pass C23 ABI and export checks'
 )
