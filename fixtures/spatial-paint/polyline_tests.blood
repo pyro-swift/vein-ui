@@ -1,0 +1,111 @@
+namespace vein_spatial_paint
+
+fn poly_pt(x:f32,y:f32)->ui.canvas.Pt { ui.canvas.Pt.new(x,y) }
+fn ink()->vein_ui_engine.SpatialInk { vein_ui_engine.SpatialInk {color:ui.Color.from_rgb(0x123456u32,1.0),width:1.5} }
+fn path(n:u64)->vein_ui_engine.SpatialPolyline {
+    let points: Vec<Option<ui.canvas.Pt>>=[]
+    for i in 0u64..n {points.push(.Some(poly_pt(i.to_f32(),(i%7u64).to_f32())))}
+    vein_ui_engine.SpatialPolyline {points:move points,ink:ink()}
+}
+fn refused(paths:Vec<vein_ui_engine.SpatialPolyline>,legacy:u64)->bool {
+    try { let _=vein_ui_engine.project_polylines(paths,legacy)?; false } catch {vein_ui_engine.KeyError.Invalid=>true,_=>false}
+}
+
+test "polyline projection preserves adjacent points run breaks and exact legacy line order" {
+    let pts:Vec<Option<ui.canvas.Pt>>=[.None,.Some(poly_pt(-1.0,3.0)),.Some(poly_pt(1.0,2.0)),.None,.Some(poly_pt(4.0,5.0)),.None,.Some(poly_pt(7.0,8.0)),.Some(poly_pt(9.0,1.0)),.Some(poly_pt(10.0,4.0)),.None]
+    let plan=vein_ui_engine.project_polylines([vein_ui_engine.SpatialPolyline {points:pts,ink:ink()},vein_ui_engine.SpatialPolyline {points:[.None,.None],ink:ink()},vein_ui_engine.SpatialPolyline {points:[],ink:ink()}],5u64)?
+    assert plan.point_slots==12u64 && plan.edges==3u64 && plan.total_strokes==8u64 && plan.stroke_bytes==512u64 && plan.within_legacy_cap
+    assert plan.paints.len()==3u64 && plan.paints[0u64].strokes.len()==3u64 && plan.paints[1u64].strokes.len()==0u64 && plan.paints[2u64].strokes.len()==0u64
+    let expected:[(ui.canvas.Pt,ui.canvas.Pt);3]=[(poly_pt(-1.0,3.0),poly_pt(1.0,2.0)),(poly_pt(7.0,8.0),poly_pt(9.0,1.0)),(poly_pt(9.0,1.0),poly_pt(10.0,4.0))]
+    for i in 0u64..3u64 {
+        let .Line {a,b,ink:c}=plan.paints[0u64].strokes[i] else {assert false;return}
+        let (ea,eb)=expected[i]
+        assert a==ea && b==eb && c.width==1.5 && c.color.a==1.0
+    }
+    assert plan.paints[0u64].triangles.len()==0u64
+}
+
+test "logical CPU and sidebar projection remains bounded but does not widen Tree admission" {
+    let paths:Vec<vein_ui_engine.SpatialPolyline>=[]
+    for i in 0u64..21u64 {paths.push(path(60u64))}
+    let plan=vein_ui_engine.project_polylines(paths,64u64)?
+    assert plan.point_slots==1260u64 && plan.edges==1239u64 && plan.total_strokes==1303u64 && plan.stroke_bytes==83392u64 && !plan.within_legacy_cap
+    let nodes:Vec<vein_ui_engine.Node>=[]
+    for i in 0u64..plan.paints.len() {nodes.push(vein_ui_engine.Node {key:"path-${i}",kind:.Canvas {drawing:plan.paints[i].clone()},layout:ui.Box.fixed(64.0,20.0)})}
+    let tree=vein_ui_engine.Tree.open(64u64,220.0,220.0)
+    defer vein_ui_engine.Tree.close(move tree)
+    let sh=ui.FakeShell {}
+    let before=tree.prepared_stamp()
+    let denied=try {tree.commit_nodes(0u64,move nodes,mut sh,ui.OutlineText {})?;false} catch {vein_ui_engine.KeyError.Invalid=>true,_=>false}
+    assert denied && tree.revision()==0u64 && tree.prepared_stamp()==before
+}
+
+test "polyline bounds reject invalid later path wholesale and retain legacy cap" {
+    let paths:Vec<vein_ui_engine.SpatialPolyline>=[]
+    for i in 0u64..24u64 {paths.push(path(64u64))}
+    let boundary=vein_ui_engine.project_polylines(paths,512u64)?
+    assert boundary.point_slots==1536u64 && boundary.edges==1512u64 && boundary.total_strokes==2024u64 && boundary.stroke_bytes==129536u64
+    paths.push(path(1u64))
+    assert refused(paths,0u64) && refused([path(65u64)],0u64) && refused([],513u64) && refused([],std.u64.MAX)
+    let c=ink()
+    assert refused([path(2u64),vein_ui_engine.SpatialPolyline {points:[.Some(poly_pt(1.0,1.0)),.Some(poly_pt(std.f32.NAN,0.0))],ink:c}],0u64)
+    assert refused([vein_ui_engine.SpatialPolyline {points:[.Some(poly_pt(1.0,1.0)),.Some(poly_pt(1.0,1.0))],ink:c}],0u64)
+    assert refused([vein_ui_engine.SpatialPolyline {points:[.Some(poly_pt(1000001.0,0.0))],ink:c}],0u64)
+    assert refused([vein_ui_engine.SpatialPolyline {points:[],ink:vein_ui_engine.SpatialInk {color:ui.Color.from_rgb(0xffffffu32,0.5),width:1.5}}],0u64)
+    assert refused([vein_ui_engine.SpatialPolyline {points:[],ink:vein_ui_engine.SpatialInk {color:c.color,width:0.0}}],0u64)
+}
+
+struct PolylineWitness {
+    strokes: Vec<ui.engine.StrokeInst>=[]
+    dropped:u64=0u64
+}
+impl ui.engine.Backend for PolylineWitness {
+    fn present(mut sh:PolylineWitness,decl:ui.engine.Decl,shown:ui.engine.Shown,out:ui.engine.Projected,kind:ui.engine.FrameKind) {
+        sh.strokes=shown.live.clone()
+        sh.dropped=0u64
+        for rec in decl.canvases {sh.dropped+=rec.dropped.to_u64()}
+    }
+    fn access(mut sh:PolylineWitness,a:ui.engine.Access) {}
+    fn fullscreen(mut sh:PolylineWitness) {}
+    fn projects_paint()->bool {true}
+}
+fn poly_scene(drawing:vein_ui_engine.SpatialPaint)->Vec<vein_ui_engine.Node> {
+    [vein_ui_engine.Node {key:"clip",kind:.Column,layout:ui.Box.fixed(50.0,30.0),paint:vein_ui_engine.NodePaint {clip_children:true},children:[
+        vein_ui_engine.Node {key:"plot",kind:.Canvas {drawing:drawing.clone()},layout:ui.Box.fixed(30.0,20.0)}
+    ]}]
+}
+fn poly_half_eq(a:simd<f16,4>,b:simd<f16,4>)->bool {
+    let x=std.simd.f16x4.to_array(a);let y=std.simd.f16x4.to_array(b)
+    for i in 0u64..4u64 {if x[i].to_f32().to_bits()!=y[i].to_f32().to_bits() {return false}}
+    true
+}
+fn poly_float_eq(a:simd<f32,4>,b:simd<f32,4>)->bool {
+    let x=std.simd.f32x4.to_array(a);let y=std.simd.f32x4.to_array(b)
+    for i in 0u64..4u64 {if x[i].to_bits()!=y[i].to_bits() {return false}}
+    true
+}
+fn same_stroke(a:ui.engine.StrokeInst,b:ui.engine.StrokeInst)->bool {
+    poly_float_eq(a.ctrl,b.ctrl) &&
+    poly_float_eq(a.end_w,b.end_w) &&
+    poly_half_eq(a.arc,b.arc) &&
+    poly_half_eq(a.ink,b.ink) &&
+    std.simd.u32x4.to_array(a.meta)==std.simd.u32x4.to_array(b.meta)
+}
+test "small polyline plan emits byte-equivalent legacy stroke fields across clip and DPI" {
+    let c=ink()
+    let plan=vein_ui_engine.project_polylines([vein_ui_engine.SpatialPolyline {points:[.Some(poly_pt(-2.0,3.0)),.Some(poly_pt(7.0,6.0)),.None,.Some(poly_pt(12.0,4.0)),.Some(poly_pt(29.0,19.0))],ink:c}],0u64)?
+    assert plan.within_legacy_cap
+    let manual=vein_ui_engine.SpatialPaint {strokes:[.Line {a:poly_pt(-2.0,3.0),b:poly_pt(7.0,6.0),ink:c},.Line {a:poly_pt(12.0,4.0),b:poly_pt(29.0,19.0),ink:c}]}
+    for scale in [1.0f32,1.25,2.0] {
+        let t=vein_ui_engine.Tree.open(64u64,80.0,80.0)
+        defer vein_ui_engine.Tree.close(move t)
+        let sh=PolylineWitness {}
+        assert t.set_environment(vein_ui_engine.Environment {backing_scale:scale})
+        t.commit_nodes(0u64,poly_scene(manual),mut sh,ui.OutlineText {})?
+        let first=sh.strokes.clone()
+        assert first.len()==2u64 && sh.dropped==0u64 && ui.canvas.stroke_clip_ix(first[0u64])!=ui.engine.NO_CLIP
+        t.commit_nodes(1u64,poly_scene(plan.paints[0u64]),mut sh,ui.OutlineText {})?
+        assert sh.strokes.len()==first.len() && sh.dropped==0u64
+        for i in 0u64..first.len() {assert same_stroke(first[i],sh.strokes[i])}
+    }
+}
