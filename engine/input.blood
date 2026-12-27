@@ -622,6 +622,14 @@ pub fn Tree.route_input(mut t: Tree, expected_stamp: ui.authority.Stamp, ev: Nor
                 for n in snap.nodes { if n.focus_region { return .Rejected {reason:.Unconfirmed} } }
             }
             if snap.node(before_focus) is .Some(n) && n.focus_region && !(t.validate_focus_target(before_focus) is .Ok(_)) { return .Rejected {reason:.Unconfirmed} }
+            if norm_key==.Tab && !norm_mods.cmd && !norm_mods.ctrl && !norm_mods.opt {
+                if t.scope_tab_step(expected_stamp,norm_mods.shift) is .Some(result) {
+                    match result {
+                        .Focused {id,owner,..} => return .Delivered {outcome:RoutedOutcome {stamp:snap.stamp,target:.Some(id),owner:.Some(owner),key_handled:true}}
+                        _ => return .Rejected {reason:.Unconfirmed}
+                    }
+                }
+            }
             let before_del = t.model.delivered
             t.input(.Key { key: norm_key, mods: norm_mods })
             let handled = t.scene.key_handled
