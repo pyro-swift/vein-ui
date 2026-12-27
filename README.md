@@ -1,5 +1,7 @@
 # Vein UI
 
+[Engine roadmap](ROADMAP.md) · [Application framework and components](https://github.com/pyro-swift/vein-ui-kit)
+
 A thin retained UI engine contract over Blood's `pkg/ui`. The portable core in `engine/` stays host-agnostic and exposes typed keyed identity, layout, routing, overlays, collections, asset adapters, and spatial canvas primitives to platform hosts.
 
 ## Platform status
