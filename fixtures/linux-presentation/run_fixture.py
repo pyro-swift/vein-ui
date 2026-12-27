@@ -15,7 +15,7 @@ SOURCE = Path(__file__).resolve().parent
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def check_report(result, cpu_packet=False):
+def check_report(result, cpu_packet=False, mapping_gauge=False):
     modes = {m["mode"]: m for m in result["modes"]}
     expected = {"presented", "no-feedback", "destroy"}
     if cpu_packet:
@@ -41,6 +41,14 @@ def check_report(result, cpu_packet=False):
     assert destroyed["submitted"] and destroyed["status"] == "DROPPED"
     assert destroyed["raw_discarded"] == 1 and destroyed["raw_presented"] == destroyed["presented_ns"] == 0
     assert destroyed["invalidated"] and destroyed["buffer_released"]
+    if mapping_gauge:
+        for mode in modes.values():
+            rows,gauge=mode["rows"],mode.get("mapping_gauge")
+            expected_bytes=sum(row["width"]*row["height"]*4 for row in rows)
+            assert gauge and gauge["valid"] is True and gauge["closed"] is True and gauge["balanced"] is True
+            assert gauge["owner"] == rows[0]["surface"] and gauge["mapped_bytes"] == 0
+            assert gauge["before_disconnect_bytes"] == gauge["peak_mapped_bytes"] == expected_bytes
+            assert gauge["acquired"] == gauge["released"] == len(rows)
     assert result["weston_exit"] == 0 and result["socket_removed"] and result["owned_process_group_gone"]
 
 def stage_cpu_core(source, out):
@@ -72,6 +80,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, required=True, help="new output directory; never overwrites")
     ap.add_argument("--build-only", action="store_true")
+    ap.add_argument("--mapping-gauge", action="store_true", help="opt in to owned client mapping accounting")
     ap.add_argument("--cpu-core-source", type=Path, help="existing pinned Blood Git source; opt-in actual CPU packet witness")
     ap.add_argument("--protocol-root", type=Path, default=Path("/usr/share/wayland-protocols/stable"))
     args = ap.parse_args()
@@ -102,6 +111,11 @@ def main():
     if admission.strip() != "WAYLAND_CONTENT_ADMISSION_OK slot_cases=64 identity_and_state=1":
         raise RuntimeError("content owner admission receipt mismatch")
     (out/"content_admission.stdout").write_text(admission)
+    sp.run(common + ["-pedantic", str(SOURCE/"mapping_gauge_test.c"), "-o", str(out/"mapping_gauge_test")], check=True)
+    gauge_stdout=sp.check_output([str(out/"mapping_gauge_test")], text=True, timeout=5)
+    if gauge_stdout.strip()!="WAYLAND_MAPPING_GAUGE_OK real_maps=6 owners=2 stale_duplicate_overflow=1 failure_retained=1 disabled=1":
+        raise RuntimeError("mapping gauge receipt mismatch")
+    (out/"mapping_gauge.stdout").write_text(gauge_stdout)
     xmls = [protocol / "xdg-shell/xdg-shell.xml", protocol / "presentation-time/presentation-time.xml"]
     generated = []
     for xml in xmls:
@@ -116,9 +130,9 @@ def main():
     sp.run(common + cpu_flags + ["-pthread", "-O2", "-I", str(out), str(SOURCE / "presentation_fixture.c")] +
            generated + flags + cpu_libs + ["-o", str(binary)], check=True)
     metadata = {"binary_sha256": sha(binary), "protocol_sha256": {p.name: sha(p) for p in xmls},
-                "source_sha256": {p.name: sha(p) for p in (SOURCE/"receipt125.h",SOURCE/"receipt_test.c",SOURCE/"presentation_fixture.c",SOURCE/"content_admission_test.c", SOURCE/"run_fixture.py")}}
+                "source_sha256": {p.name: sha(p) for p in (SOURCE/"receipt125.h",SOURCE/"receipt_test.c",SOURCE/"presentation_fixture.c",SOURCE/"content_admission_test.c", SOURCE/"mapping_gauge_test.c", SOURCE/"run_fixture.py")}}
     native = SOURCE.parents[1]/"host_linux/native"
-    metadata["content_owner_sha256"] = {name: sha(native/name) for name in ("wayland_content_commit.h","wayland_content_admission.h","wayland_content_receipt.h")}
+    metadata["content_owner_sha256"] = {name: sha(native/name) for name in ("wayland_content_commit.h","wayland_content_admission.h","wayland_content_receipt.h","wayland_mapping_gauge.h")}
     if cpu_packet:
         metadata["cpu_core_headers_sha256"] = cpu_headers
         metadata["source_sha256"].update({name: sha(SOURCE/name) for name in ("cpu_packet.h","cpu_packet_test.c")})
@@ -147,11 +161,19 @@ def main():
             else:
                 raise RuntimeError("owned Weston socket timeout")
             for mode in ("presented", "no-feedback", "destroy", "cpu-packet") if cpu_packet else ("presented", "no-feedback", "destroy"):
-                cp = sp.run([str(binary), mode], env=env, capture_output=True, text=True, timeout=12)
+                cp = sp.run([str(binary), mode] + (["--mapping-gauge"] if args.mapping_gauge else []), env=env, capture_output=True, text=True, timeout=12)
                 (out / (mode+".stdout")).write_text(cp.stdout)
                 (out / (mode+".stderr")).write_text(cp.stderr)
-                result["modes"].append({"mode": mode, "exit": cp.returncode,
-                                        "rows": [json.loads(line) for line in cp.stdout.splitlines()]})
+                row = {"mode": mode, "exit": cp.returncode,
+                       "rows": [json.loads(line) for line in cp.stdout.splitlines()]}
+                if args.mapping_gauge:
+                    prefix="MAPPING_GAUGE_JSON "
+                    tags=[line[len(prefix):] for line in cp.stderr.splitlines() if line.startswith(prefix)]
+                    try:
+                        row["mapping_gauge"]=json.loads(tags[0]) if len(tags)==1 else None
+                    except json.JSONDecodeError:
+                        row["mapping_gauge"]=None
+                result["modes"].append(row)
     finally:
         if weston is not None:
             if weston.poll() is None:
@@ -172,7 +194,7 @@ def main():
                 result["owned_process_group_gone"] = False
         (out / "native_report.json").write_text(json.dumps(result, indent=2)+"\n")
         print(json.dumps(result, indent=2))
-    check_report(result,cpu_packet)
+    check_report(result,cpu_packet,args.mapping_gauge)
 
 if __name__ == "__main__":
     main()
