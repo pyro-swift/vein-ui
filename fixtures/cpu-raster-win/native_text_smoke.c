@@ -78,6 +78,55 @@ static void retained_scratch(UiCpu *c) {
     for(unsigned j=0;j<WORDS;j++)assert(px[j]==0xffff0000u);
     printf("CPU_LINEAR_SCRATCH_RELEASED bytes_per_bitmap=%zu\n",(size_t)WORDS*sizeof(Pixel));
 }
+/* The full raster is the oracle: clipping must preserve exactly the original
+ * coverage at selected backing pixel centers, and change no other pixel. */
+static void fractional_clip(UiText *t, unsigned logical_w, unsigned logical_h, float scale) {
+    UiCpu *c=ui_cpu_create(NULL,t,logical_w,logical_h,scale);assert(c);
+    unsigned w=(unsigned)c->w,h=(unsigned)c->h;
+    size_t count=(size_t)w*h, bytes=count*sizeof(uint32_t);
+    uint32_t *full=malloc(bytes),*px=malloc(bytes);assert(full&&px);
+    const char *text="Visible";
+    TextRun a=run(text,0,100);
+    assert(paint(c,text,a)==UI_CPU_PACKET_ACCEPTED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)full,bytes)==bytes);
+    uint32_t bg=full[count-1];unsigned ix=0,iy=0;
+    for(unsigned y=1;y<h&&!ix;y++)for(unsigned x=1;x<w;x++)if(full[(size_t)y*w+x]!=bg){ix=x;iy=y;break;}
+    assert(ix&&iy);
+    const float x=((float)ix+.5f)/scale,y=((float)iy+.5f)/scale;
+    /* ≤0.5pt in both axes, containing exactly one actual ink pixel center. */
+    a.clip=(blood_f32x4){x-.125f,y-.125f,.25f,.25f};
+    assert(paint(c,text,a)==UI_CPU_PACKET_ACCEPTED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)px,bytes)==bytes);
+    for(size_t i=0;i<count;i++)assert(px[i]==(i==(size_t)iy*w+ix?full[i]:bg));
+    /* Indexed parent clip intersects the same original box, retaining the same pixel. */
+    ClipRect parent={.rect=a.clip};
+    uint32_t index=0;a.align|=UI_RUN_CLIP_INDEX;memcpy(&a.clip,&index,sizeof(index));
+    assert(ui_cpu_submit(c,false,NULL,0,&a,1,(const uint8_t*)text,strlen(text),NULL,0,&parent,1,0,0,0)==UI_CPU_PACKET_ACCEPTED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)px,bytes)==bytes);
+    for(size_t i=0;i<count;i++)assert(px[i]==(i==(size_t)iy*w+ix?full[i]:bg));
+    /* At 2x, exactly half a point spans one backing pixel wide. */
+    a=run(text,0,100);
+    a.clip=(blood_f32x4){x-.25f,8,.5f,24};
+    assert(paint(c,text,a)==UI_CPU_PACKET_ACCEPTED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)px,bytes)==bytes);
+    for(size_t i=0;i<count;i++)assert(px[i]==(i%w==ix?full[i]:bg));
+    /* Positive but no center, and explicit zero area, are both valid no-ops. */
+    a.clip=(blood_f32x4){x+.05f,y+.05f,.1f,.1f};
+    assert(paint(c,text,a)==UI_CPU_PACKET_ACCEPTED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)px,bytes)==bytes);
+    for(size_t i=0;i<count;i++)assert(px[i]==bg);
+    a.clip=(blood_f32x4){x,y,0,.25f};
+    assert(paint(c,text,a)==UI_CPU_PACKET_ACCEPTED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)px,bytes)==bytes);
+    for(size_t i=0;i<count;i++)assert(px[i]==bg);
+    /* A malformed clip must still leave the accepted frame unchanged. */
+    a.clip=(blood_f32x4){x,y,NAN,.25f};
+    assert(paint(c,text,a)==UI_CPU_MALFORMED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)px,bytes)==bytes);
+    for(size_t i=0;i<count;i++)assert(px[i]==bg);
+    printf("POSITIVE_SUBPIXEL_CLIP_PIXEL_ORACLE_OK scale=%.2f backing=%ux%u\n",scale,w,h);
+    free(full);free(px);ui_cpu_destroy(c);
+}
 int main(void) {
     assert(ui_text_test_cluster_ownership());
     puts("LTR_CLUSTER_OWNERSHIP_AND_TRUNCATION_OK");
@@ -129,18 +178,8 @@ int main(void) {
     refused(c,"Failed second glyph",1,UI_CPU_UNSUPPORTED,old);
     positive(c,"Fresh recovery",1,260,"fresh-recovery");
     ui_cpu_destroy(c);
-    // Same physical dimensions at 2x: a 0.5pt effective clip can cover 1px.
-    c=ui_cpu_create(NULL,t,W/2,H/2,2.0f);assert(c);
-    positive(c,"Previous",0,100,"retained-2x");
-    read_pixels(c,old);
-    TextRun thin=run("Visible",0,100);
-    thin.clip=(blood_f32x4){8,8,.5f,24};
-    assert(paint(c,"Visible",thin)==UI_CPU_UNSUPPORTED);
-    read_pixels(c,px);assert(!memcmp(px,old,sizeof(px)));
-    thin.clip=(blood_f32x4){130,8,1,24};
-    assert(paint(c,"Visible",thin)==UI_CPU_PACKET_ACCEPTED);
-    read_pixels(c,px);assert(ink_pixels(px)==0);
-    puts("POSITIVE_SUBPIXEL_CLIP_ATOMIC_REFUSAL_2X_OK");
-    ui_cpu_destroy(c);ui_text_destroy(t);
+    fractional_clip(t,W/2,H/2,2.0f);
+    fractional_clip(t,257,77,1.25f); // odd-width physical backing
+    ui_text_destroy(t);
     puts("WIN_CPU_STRICT_TEXT_OK");return 0;
 }
