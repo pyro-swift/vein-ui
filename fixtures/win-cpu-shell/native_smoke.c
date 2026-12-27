@@ -101,6 +101,7 @@ static bool fast_quad_equivalence(unsigned scale){
 eqdone:
     ui_cpu_test_set_fast_quads(true);if(g)ui_gpu_destroy(g);free(reference);free(fast);return ok;
 }
+extern uint64_t blood_ui_win_cpu_paint_witness(uint64_t,uint64_t*,uint64_t);
 int main(int argc,char **argv){
     bool visible=argc==2&&strcmp(argv[1],"--confirm-owned-window")==0;
     if(argc!=1&&!visible)return 2;
@@ -160,14 +161,19 @@ int main(int argc,char **argv){
         uint64_t count=blood_ui_poll(host,20,ev,256);for(uint64_t i=0;i<count;i++)REQUIRE(ev[i].kind==1||ev[i].kind==2||ev[i].kind==10);
         RECT wr;REQUIRE(GetWindowRect(h,&wr));
         const uint64_t paints=ui_win_cpu_host_paints(host);
+        uint64_t witness[5]={0}; REQUIRE(blood_ui_win_cpu_paint_witness(host,witness,5)==5&&witness[0]==2&&witness[1]&&witness[2]&&witness[3]&&witness[4]);
+        uint64_t old_seq=witness[1],old_geo=witness[2];
         REQUIRE(SetWindowPos(h,NULL,0,0,wr.right-wr.left+64,wr.bottom-wr.top+64,SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER));
         REQUIRE(InvalidateRect(h,NULL,FALSE));(void)UpdateWindow(h);
         (void)blood_ui_poll(host,20,ev,256);
         REQUIRE(ui_win_cpu_host_status(host)==UI_CPU_HOST_MISMATCH&&ui_win_cpu_host_paints(host)==paints);
         REQUIRE(!blood_ui_read_pixels(host,after,n));
+        REQUIRE(blood_ui_win_cpu_paint_witness(host,witness,5)==5&&witness[0]==6&&witness[2]>old_geo);
         REQUIRE(submit(host,&q,&r,text,0)>0);
         REQUIRE(InvalidateRect(h,NULL,FALSE));(void)UpdateWindow(h);
         REQUIRE(ui_win_cpu_host_status(host)==UI_CPU_PAINT_ACCEPTED&&ui_win_cpu_host_paints(host)>paints);
+        REQUIRE(blood_ui_win_cpu_paint_witness(host,witness,5)==5&&witness[0]==2&&witness[1]>old_seq&&witness[2]>old_geo);
+        fprintf(stderr,"CPU_WITNESS_CURRENT_GEOMETRY_OK\n");
     }
     fprintf(stderr,"CPU_SHELL_OK partial_glyph_refused=1 atomic=1 fence=0 visible=%d paints=%llu no_display_authority=1 read_only_ingress=1 reserved_face_refused=1\n",visible,(unsigned long long)ui_win_cpu_host_paints(host));rc=0;
 done:

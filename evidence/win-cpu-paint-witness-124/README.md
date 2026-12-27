@@ -1,0 +1,7 @@
+# Windows CPU current-paint witness (#124)
+
+The existing CPU tracer exposes a read-only, owner-thread guarded `blood_ui_win_cpu_paint_witness` native precursor: status, front sequence, monotonic backing/scale geometry epoch, width, height. PaintAccepted is usable only for the exact current front sequence, visible non-iconic owned HWND and matching backing; stale, invalid, refused or superseded paint is not accepted. This is not physical scanout or permission to dispatch. The returned witness is scoped by the caller's live host handle; a caller must retain and revalidate it, not reuse an old array. GPU fence semantics and native input filter are unchanged.
+
+Fresh pinned source staging, manifest verification and strict native compile passed. The existing native visible CPU shell fixture checks accepted initial witness, actual resize retirement and monotonic geometry, then exact fresh accepted witness and increasing frame. The independent text fixture and portable resize fixture also passed. See receipt.json.
+
+Ordinary Runner remains NO-GO: the separately recorded baseline regression shows published route count one after native paint status transitions from 2 to 6 on resize. The witness is not yet imported by the ordinary Runner or tied to `Scene.submit_present/confirm_present`; `DisplayedLatch` still needs explicit fail-closed retirement. Native input remains blocked. This commit is a precursor, not a renderer promotion or application control change.

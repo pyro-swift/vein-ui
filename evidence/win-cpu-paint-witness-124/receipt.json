@@ -1,0 +1,45 @@
+{
+  "base": "bf2c82f516004ca02fb7fd2c985f6baebaebf3aa",
+  "baseline_fixture_commit": "bc660f8c12cfa34fe0b296dcec1c1052fa25533d",
+  "blood_source": "0d07ddcf89721ce27cff19f8a346029fc0f28937",
+  "patch_sha256": "3b70a5d94d96b5f2ac2c76a35a53ce052de872e53c8ba2f23b1166eec116cfd4",
+  "fixture_sha256": "8d361975f1c2a44a8c5f0e09ab037c71c8d0b3332ac5c94a5f7960e5e30c139f",
+  "strict_native_compile": "PASS",
+  "native": [
+    {
+      "fixture": "cpu-text",
+      "sha256": "44f9369fc090229a90f249678cf837ef2a72cc53214669a6969bd0a2cc63f315",
+      "exit": 0,
+      "forced": false,
+      "owned_foreground": false,
+      "reaped": true,
+      "stdout": "LTR_CLUSTER_OWNERSHIP_AND_TRUNCATION_OK\nCPU_LINEAR_SCRATCH_RELEASED bytes_per_bitmap=122880\nregular face=0 ink=260\nmedium face=1 ink=316\nmono face=4 ink=411\nCJK/fallback face=0 ink=435\nmiddle-dot/arrow face=1 ink=410\nellipsis face=1 ink=350\nELLIPSIS_ONLY_EXACT_RASTER_OK\nretained-frame face=0 ink=620\nretained-frame-after-sentinel face=0 ink=620\nfresh-recovery face=1 ink=543\nPOSITIVE_SUBPIXEL_CLIP_PIXEL_ORACLE_OK scale=2.00 backing=320x96\nPOSITIVE_SUBPIXEL_CLIP_PIXEL_ORACLE_OK scale=1.25 backing=321x96\nWRAPPED_PLAIN_TEXT_PIXEL_ORACLE_OK scale=1.00 narrow=0 height=31.922 lines=2 ink=234/234\nWRAPPED_PLAIN_TEXT_PIXEL_ORACLE_OK scale=1.25 narrow=0 height=31.922 lines=2 ink=327/327\nWRAPPED_PLAIN_TEXT_PIXEL_ORACLE_OK scale=2.00 narrow=0 height=31.922 lines=2 ink=700/700\nWRAPPED_PLAIN_TEXT_PIXEL_ORACLE_OK scale=2.00 narrow=1 height=31.922 lines=2 ink=168/168\nWIN_CPU_STRICT_TEXT_OK\n",
+      "stderr": ""
+    },
+    {
+      "fixture": "cpu-shell",
+      "sha256": "9631d21a8a68b10ab67c9f1b62ff7c20fa43293a54b510cb501d52522f6b8b4b",
+      "exit": 0,
+      "forced": false,
+      "owned_foreground": false,
+      "reaped": true,
+      "stdout": "",
+      "stderr": "CPU_ROUNDED_OK scale=1 edge=225 circle=210 squircle=255 indexed_clip=1 corners=1 premul=1 atomic_invalid=1 stroke_zero_clip_refused=1\nCPU_ROUNDED_OK scale=2 edge=189 circle=83 squircle=255 indexed_clip=1 corners=1 premul=1 atomic_invalid=1 stroke_zero_clip_refused=1\nCPU_FAST_QUAD_EQ scale=1 frames=32 bytes=204800\nCPU_FAST_QUAD_EQ scale=2 frames=32 bytes=819200\nCPU_WITNESS_CURRENT_GEOMETRY_OK\nCPU_SHELL_OK partial_glyph_refused=1 atomic=1 fence=0 visible=1 paints=2 no_display_authority=1 read_only_ingress=1 reserved_face_refused=1\n"
+    }
+  ],
+  "portable": "CPU_RESIZE_PORTABLE_OK visual_fallback=1 stale_authority=0 invalid_released=1",
+  "ordinary_runner_red": {
+    "source": "bf2c82f516004ca02fb7fd2c985f6baebaebf3aa",
+    "binary_sha256": "5a5e859b2faedb27942b2da2cc81bcdda91136f2559ff73a2b1de2c3b6b5ad7f",
+    "exit": 6,
+    "forced": false,
+    "foreground_owned": false,
+    "reaped": true,
+    "numeric_lines": [
+      "CPU_ROUTE_RED paint=2 before_routes=1 resize_status=6 after_routes=1 blocked=1"
+    ],
+    "other_stderr_lines": 0,
+    "stdout_bytes": 0
+  },
+  "scope": "Native CPU accepted-paint witness precursor only. No ordinary Runner integration, input, physical display, or production default claim."
+}
