@@ -343,8 +343,7 @@ priv fn run_windowed() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, std.sys.S
         if !(s.poll_receipts() is .RejectedDuplicate) { code = 19u8 }
         if s.presented_stamp() != stamp1 { code = 19u8 }
         if std.sys.Env.var_non_empty("VEIN_WIN_SCREENSHOT") is .Some(shot) {
-            let _ = s.render_offscreen_snapshot()
-            if !s.screenshot(shot) { code = 19u8 }
+            if !s.render_offscreen_snapshot() || !s.screenshot(shot) { code = 19u8 }
         }
         log_line("PRESENTED_1 serial=$ser1 presented_ns=$t1 dgen=$dgen1 lgen=$lgen1 header_w=$gh1_w pixel_w=$px1_w")
     }

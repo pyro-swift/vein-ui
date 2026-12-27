@@ -1,0 +1,111 @@
+namespace vein_host_win
+
+// Session-owned bytes are valid for one exact Tree stamp and Window encode serial.
+// No presentation or input authority is conferred by this binding.
+struct WinFrameText {
+    bytes: Vec<u8> = []
+    stamp: Option<ui.authority.Stamp> = .None
+    encoded: u64 = 0u64
+}
+fn WinFrameText.invalidate(mut t: WinFrameText) {
+    t.bytes.clear()
+    t.stamp = .None
+    t.encoded = 0u64
+}
+fn WinFrameText.resolve(mut t: WinFrameText, tree: vein_ui_engine.Tree, stamp: ui.authority.Stamp,
+    fb: ui.engine.FrameBuffers, encoded: u64) -> bool {
+    if encoded == 0u64 || !tree.resolve_prepared_frame_text(stamp,fb,mut t.bytes) {
+        t.invalidate()
+        return false
+    }
+    t.stamp = .Some(stamp)
+    t.encoded = encoded
+    true
+}
+fn WinFrameText.matches(t: WinFrameText, stamp: ui.authority.Stamp, encoded: u64) -> bool {
+    encoded != 0u64 && t.encoded == encoded && t.stamp == .Some(stamp)
+}
+
+test "compatibility snapshot text is tied to exact retained encode, not a fresh display claim" {
+    let tree=vein_ui_engine.Tree.open(16u64,140.0,80.0)
+    defer vein_ui_engine.Tree.close(move tree)
+    let shell=ui.Window.headless(ui.tokens.Theme.Dark)
+    let text=WinFrameText {}
+    tree.commit_nodes(tree.revision(),[vein_ui_engine.Node {key:"label",kind:.Text {label:"CPU · 内存"},layout:ui.Box.fixed(130.0,24.0)}],mut shell,ui.OutlineText {})?
+    let .Some(stamp)=tree.prepared_stamp() else {assert false;return}
+    let encoded=shell.core.presented
+    assert text.resolve(tree,stamp,shell.core.fb,encoded)
+    assert text.matches(stamp,encoded)
+    assert text.bytes.len()>0u64
+    assert !text.matches(ui.authority.Stamp {window:stamp.window+1u64,rev:stamp.rev},encoded)
+    let sub=ui.authority.Submission {stamp,device_gen:1u64,fence:1u64}
+    assert tree.submit_present(sub)
+    assert tree.confirm_present(sub,.Displayed)
+    assert tree.prepared_stamp().is_none() && text.matches(tree.presented_stamp(),encoded)
+    // A new retained packet may not reuse the old confirmed snapshot's bytes.
+    tree.commit_nodes(tree.revision(),[vein_ui_engine.Node {key:"label",kind:.Text {label:"Next"},layout:ui.Box.fixed(130.0,24.0)}],mut shell,ui.OutlineText {})?
+    assert shell.core.presented!=encoded && !text.matches(stamp,shell.core.presented)
+    let .Some(next)=tree.prepared_stamp() else {assert false;return}
+    assert text.resolve(tree,next,shell.core.fb,shell.core.presented)
+    let bad=shell.core.fb.runs[0u64]
+    bad.byte_off=4294967295u32
+    shell.core.fb.runs.push(bad)
+    assert !text.resolve(tree,next,shell.core.fb,shell.core.presented)
+    assert !text.matches(next,shell.core.presented) && text.bytes.len()==0u64
+}
+
+test "compatibility cache preserves actual CJK field splice" {
+    let tree=vein_ui_engine.Tree.open(16u64,320.0,160.0)
+    defer vein_ui_engine.Tree.close(move tree)
+    let shell=ui.Window.headless(ui.tokens.Theme.Dark)
+    let text=WinFrameText {}
+    let nodes: Vec<vein_ui_engine.Node>=[
+        vein_ui_engine.Node {key:"panel",kind:.Column,children:[
+            vein_ui_engine.Node {key:"title",kind:.Text{label:"CPU · 内存"},layout:ui.Box.fixed(140.0,26.0)}
+            vein_ui_engine.Node {key:"field",kind:.Field{label:"Search",value:"abc"},layout:ui.Box.fixed(140.0,30.0)}
+        ]}
+    ]
+    tree.commit_nodes(tree.revision(),move nodes,mut shell,ui.OutlineText {})?
+    let .Some(initial)=tree.prepared_stamp() else {assert false;return}
+    let first=ui.authority.Submission{stamp:initial,device_gen:1u64,fence:1u64}
+    assert tree.submit_present(first) && tree.confirm_present(first,.Displayed)
+    tree.input(.Focus { id:vein_ui_engine.node_id("panel","field") })
+    let _=tree.step_frame(mut shell,ui.OutlineText {})
+    let .Some(focused)=tree.prepared_stamp() else {assert false;return}
+    let next=ui.authority.Submission{stamp:focused,device_gen:1u64,fence:2u64}
+    assert tree.submit_present(next) && tree.confirm_present(next,.Displayed)
+    assert tree.apply_preedit(focused,"中",3u32,3u32) is .Delivered {..}
+    let _=tree.step_frame(mut shell,ui.OutlineText {})
+    let .Some(stamp)=tree.prepared_stamp() else {assert false;return}
+    assert text.resolve(tree,stamp,shell.core.fb,shell.core.presented)
+    assert text.bytes.len()==shell.core.fb.text.len() && text.bytes.len()>0u64
+    for i in 0u64..text.bytes.len() {assert text.bytes[i]==shell.core.fb.text[i]}
+    let decl: Vec<u8>=[]
+    assert tree.copy_prepared_text(stamp,mut decl)
+    assert text.bytes.len()>decl.len()
+    let spliced=false
+    for run in shell.core.fb.runs {if run.byte_off.to_u64()+run.byte_len.to_u64()>decl.len() {spliced=true}}
+    assert spliced
+}
+
+
+fn snapshot_identity_matches(observed: Option<ui.WinReceiptIdentity>, host: u64, device: u64, layer: u64,
+    layerless_headless: bool) -> bool {
+    if host == 0u64 || device == 0u64 || (layer == 0u64 && !layerless_headless) { return false }
+    let .Some(id) = observed else { return false }
+    id.host_handle == host && id.device_gen == device && id.layer_gen == layer
+}
+
+test "compatibility snapshot live identity rejects unavailable and retired native generations" {
+    let id=ui.WinReceiptIdentity {host_handle:7u64,device_gen:11u64,layer_gen:13u64}
+    assert snapshot_identity_matches(.Some(id),7u64,11u64,13u64,false)
+    assert !snapshot_identity_matches(.None,7u64,11u64,13u64,false)
+    assert !snapshot_identity_matches(.Some(ui.WinReceiptIdentity {host_handle:8u64,..id}),7u64,11u64,13u64,false)
+    assert !snapshot_identity_matches(.Some(ui.WinReceiptIdentity {device_gen:12u64,..id}),7u64,11u64,13u64,false)
+    assert !snapshot_identity_matches(.Some(ui.WinReceiptIdentity {layer_gen:14u64,..id}),7u64,11u64,13u64,false)
+    let layerless=ui.WinReceiptIdentity {layer_gen:0u64,..id}
+    assert !snapshot_identity_matches(.Some(layerless),7u64,11u64,0u64,false)
+    assert snapshot_identity_matches(.Some(layerless),7u64,11u64,0u64,true)
+    assert !snapshot_identity_matches(.Some(ui.WinReceiptIdentity {device_gen:0u64,..layerless}),7u64,0u64,0u64,true)
+    assert !snapshot_identity_matches(.Some(id),7u64,11u64,0u64,true)
+}

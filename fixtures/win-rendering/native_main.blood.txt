@@ -846,8 +846,7 @@ priv fn run_parity_windowed() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, st
     }
     if code == 0u8 {
         if std.sys.Env.var_non_empty("VEIN_WIN_PARITY_SCREENSHOT") is .Some(shot) {
-            let _ = s.render_offscreen_snapshot()
-            if !s.screenshot(shot) { code = 19u8 }
+            if !s.render_offscreen_snapshot() || !s.screenshot(shot) { code = 19u8 }
         }
     }
 
@@ -1412,8 +1411,7 @@ priv fn run_assets_windowed() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, st
         }
         if code == 0u8 {
             if std.sys.Env.var_non_empty("VEIN_WIN_ASSETS_SCREENSHOT") is .Some(shot) {
-                let _ = s.render_offscreen_snapshot()
-                if !s.screenshot(shot) { code = 84u8 }
+                if !s.render_offscreen_snapshot() || !s.screenshot(shot) { code = 84u8 }
             }
         }
     }
