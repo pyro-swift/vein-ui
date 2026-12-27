@@ -132,7 +132,6 @@ priv fn asset_deadline(mut a: WebAsset, now: u64) -> Option<u64> {
     .None
 }
 
-@export("web_asset_request")
 pub fn web_asset_request(handle: u64, epoch: u64, generation: u64, format: u32, w: u64, h: u64, data: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
     defer { std.hot.box_put<WebState>(handle, move s) }
@@ -140,7 +139,6 @@ pub fn web_asset_request(handle: u64, epoch: u64, generation: u64, format: u32, 
     s.asset.replace(epoch, generation, format, w, h, data, s.tree.scene.now_ns)
 }
 
-@export("web_asset_policy")
 pub fn web_asset_policy(handle: u64, epoch: u64, now: u64, visible: bool, reduced: bool) -> bool {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return false }
     defer { std.hot.box_put<WebState>(handle, move s) }
@@ -148,7 +146,6 @@ pub fn web_asset_policy(handle: u64, epoch: u64, now: u64, visible: bool, reduce
     s.asset.policy(now, visible, reduced)
 }
 
-@export("web_asset_info")
 pub fn web_asset_info(handle: u64, epoch: u64, mut out: [u32]) -> u32 {
     if out.len() != 4u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -161,7 +158,6 @@ pub fn web_asset_info(handle: u64, epoch: u64, mut out: [u32]) -> u32 {
     4u32
 }
 
-@export("web_asset_pixels")
 pub fn web_asset_pixels(handle: u64, epoch: u64, gen: u32, mut out: [u8]) -> u32 {
     if out.len() > 262144u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }

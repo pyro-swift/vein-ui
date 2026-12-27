@@ -12,7 +12,7 @@ if [[ "$mode" == --vein-tree-full ]]; then
     export WEB_PREVIEW_ENVIRONMENT=1 WEB_PREVIEW_ASSETS=1 WEB_PREVIEW_EDITOR=1 WEB_PREVIEW_SEMANTICS=1 WEB_PREVIEW_MANAGED=1 WEB_PREVIEW_SPATIAL=1
 fi
 entry=preview
-if [[ "$mode" == --vein-tree ]]; then entry=vein_ui_engine; fi
+if [[ "$mode" == --vein-tree ]]; then entry=vein_web_preview; fi
 pin=$(cd "$1" && pwd)
 source=0d07ddcf89721ce27cff19f8a346029fc0f28937
 archive=blood-0.0.22-macos-arm64.tar.gz
@@ -22,8 +22,8 @@ hash() { shasum -a 256 "$1" | cut -d ' ' -f1; }
 [[ $(hash "$pin/$archive") == "$release" ]] || die "release archive SHA256 mismatch"
 grep -Fxq "$release  $archive" "$pin/SHA256SUMS.txt" || die "release checksum listing mismatch"
 [[ $(git -C "$pin/source" rev-parse HEAD) == "$source" ]] || die "Blood source pin mismatch"
-mkdir -p "$repo/build"
-out=$(mktemp -d "$repo/build/web-preview.XXXXXX")
+out=$(mktemp -d /tmp/vein-web-preview.XXXXXX)
+[[ "$(git -C "$out" rev-parse --is-inside-work-tree 2>/dev/null || true)" != true ]] || die "staging directory is inside a Git working tree"
 echo "Evidence directory: $out (entry=$entry)"
 mkdir "$out/toolchain" "$out/upstream" "$out/preview"
 tar -xzf "$pin/$archive" -C "$out/toolchain"
@@ -86,10 +86,11 @@ if [[ "$mode" == --vein-tree ]]; then
     cp "$repo/fixtures/web-tree/spatial.blood" "$out/upstream/engine/web_spatial.blood"
     cp "$repo/fixtures/framework-exam/dashboard.blood" "$out/upstream/engine/exam_dashboard.blood"
     # Web dependency exists only in this disposable target; native package and API unchanged.
-    sed -i '' 's/Dep { name: "ui", allow_ffi: true }/Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.web" }, Dep { name: "vein_assets" }/; /version:/a\
-    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "web_*"] }
-' engine/package.blood
-    printf '%s\n' 'Workspace { members: ["std", "pkg/verify", "pkg/abi", "pkg/ui", "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/web", "engine", "assets", "pkg/image", "pkg/svg", "pkg/xml", "pkg/color"] }' > workspace.blood
+    sed -i '' 's/Dep { name: "ui", allow_ffi: true }/Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.web" }, Dep { name: "vein_assets" }/' engine/package.blood
+    mkdir "$out/upstream/web-entry"
+    cp "$repo/fixtures/web-tree/entry.blood" "$out/upstream/web-entry/main.blood"
+    printf '%s\n' 'Package { name: "vein_web_preview", deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.web" }, Dep { name: "vein_ui_engine", allow_ffi: true }], ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "web_*"] } }' > web-entry/package.blood
+    printf '%s\n' 'Workspace { members: ["std", "pkg/verify", "pkg/abi", "pkg/ui", "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/web", "engine", "web-entry", "assets", "pkg/image", "pkg/svg", "pkg/xml", "pkg/color"] }' > workspace.blood
     "$blood" --db db load . > "$out/load.txt" 2>&1 || { cat "$out/load.txt"; die "Vein workspace rejected"; }
     "$blood" --db db build "$entry" --cdylib --target wasm32-unknown-unknown --emit-ir -o "$out/ir" 2>&1 | tee "$out/ir-build.txt" || die "Vein IR emission failed"
     (cd "$repo" && shasum -a 256 engine/*.blood assets/*.blood fixtures/web-tree/* fixtures/framework-exam/dashboard.blood fixtures/gif-assets/fixture.blood patches/blood-v0.0.22-web-projector.* patches/blood-v0.0.22-web-render.* patches/blood-v0.0.22-web-routing.* patches/blood-v0.0.22-web-environment.* patches/blood-v0.0.22-web-assets.* patches/blood-v0.0.22-web-editor.* patches/blood-v0.0.22-web-semantics.* patches/blood-v0.0.22-web-collection.* patches/blood-v0.0.22-web-dashboard.* patches/blood-v0.0.22-web-spatial.* patches/blood-v0.0.22-wheel-residual.* patches/blood-v0.0.22-gif-accessors.blood scripts/stage-gif-accessors.sh scripts/stage-environment.sh scripts/web-preview.sh > "$out/vein-source.sha256")

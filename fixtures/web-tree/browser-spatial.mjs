@@ -6,6 +6,7 @@ import { performance } from 'node:perf_hooks'
 export async function checkSpatial({ cdp, evaluate, until, url, lane, oraclePath = null }) {
   const oracle = oraclePath ? JSON.parse(await readFile(oraclePath, 'utf8')) : null
   await cdp('Page.enable')
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'no-preference' }] })
   await cdp('Page.addScriptToEvaluateOnNewDocument', {
     source: `
       const instantiate = WebAssembly.instantiate.bind(WebAssembly)
