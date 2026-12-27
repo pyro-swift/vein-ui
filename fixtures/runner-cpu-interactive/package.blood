@@ -1,0 +1,25 @@
+Package {
+    name: "runner_cpu_interactive"
+    entry: "runner_cpu_interactive.main"
+    caps: [.Env, .Stdio]
+    deps: [
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.app", allow_ffi: true },
+    ]
+    ffi: Ffi {
+        symbols: ["cpu_interactive_*"]
+        macos: Link {
+            c_sources: ["native.c"]
+            c_flags: ["-std=c23"]
+        }
+        linux: Link {
+            c_sources: ["native.c"]
+            c_flags: ["-std=c23"]
+        }
+        windows: Link {
+            c_sources: ["native.c"]
+            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE"]
+            libs: ["user32", "gdi32"]
+        }
+    }
+}
