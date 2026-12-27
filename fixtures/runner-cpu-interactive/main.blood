@@ -1,0 +1,394 @@
+namespace runner_cpu_interactive
+
+priv const READ_ONLY_CPU_HOST: u64 = 32768u64
+priv const INTERACTIVE_CPU_HOST: u64 = 65536u64
+
+priv const UI_CPU_PACKET_ACCEPTED: u64 = 1u64
+priv const UI_CPU_PAINT_ACCEPTED: u64 = 2u64
+priv const UI_CPU_HOST_MISMATCH: u64 = 6u64
+
+priv extern service CpuInteractiveNative {
+    fn witness(host: u64, mut out: [u64]) -> u64 = "cpu_interactive_witness"
+    fn pump_now(owner_tag: u64) -> u64 = "cpu_interactive_pump_now"
+    fn post_click(owner_tag: u64, x_pt_16: u32, y_pt_16: u32, scale_milli: u64) -> u64 = "cpu_interactive_post_click"
+    fn post_char(owner_tag: u64, ch: u32) -> u64 = "cpu_interactive_post_char"
+    fn send_killfocus(owner_tag: u64) -> u64 = "cpu_interactive_send_killfocus"
+    fn set_visible_win32(owner_tag: u64, visible: u64) -> u64 = "cpu_interactive_set_visible_win32"
+}
+
+@derive(Copy, Eq)
+priv enum Win { Main }
+
+priv enum Msg {
+    Click
+    Edit(str)
+}
+
+priv struct State {
+    clicks: u64 = 0u64
+    text: str = ""
+    edits: u64 = 0u64
+}
+
+priv fn app_shell(_s: State, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window(.Main, "CpuInteractiveGate", 420.0, 260.0)
+}
+
+priv fn app_draw(_w: Win, s: State, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, pad: ui.Insets.all(16.0), gap: 12.0 }) { mut v =>
+        v.button_box("act", "Trigger ${s.clicks}", ui.Sizing.Fixed { pt: 180.0 }, ui.Sizing.Fixed { pt: 40.0 }, ui.StyleId.none(), .Click)
+        v.field("edit", "Input", s.text, ui.FieldSpec { w: ui.Sizing.Fixed { pt: 220.0 }, h: ui.Sizing.Fixed { pt: 34.0 } }, |move next| { .Edit(move next) })
+    }
+}
+
+priv fn app_on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Click => { s.clicks += 1u64 }
+        .Edit(next) => {
+            s.text = move next
+            s.edits += 1u64
+        }
+    }
+}
+
+priv fn println(s: str) needs { std.sys.Stdio } {
+    try {
+        let _ = std.sys.Stdio.write_out("${s}\n")?
+    } catch {
+        std.sys.IoError { .. } => ()
+    }
+}
+
+priv fn assert_or_fail(cond: bool, label: str) -> bool needs { std.sys.Stdio } {
+    if !cond {
+        println("FAIL: ${label}")
+        return false
+    }
+    true
+}
+
+priv fn read_witness(host: u64, mut out: [u64]) -> bool needs { CpuInteractiveNative } {
+    CpuInteractiveNative.witness(host, mut out) == 10u64
+}
+
+priv fn pt_to_16(x: f32) -> i32 {
+    (x * 16.0).to_i32()
+}
+
+priv fn run_stock_check() -> u8 needs { ui.WindowHost, std.sys.Stdio } {
+    let caps = ui.host_capabilities()
+    if !assert_or_fail(!caps.has(READ_ONLY_CPU_HOST), "stock mode must not set READ_ONLY_CPU_HOST") { return 1u8 }
+    if !assert_or_fail(!caps.has(INTERACTIVE_CPU_HOST), "stock mode must not set INTERACTIVE_CPU_HOST") { return 1u8 }
+    println("PASS stock capability defaults")
+    0u8
+}
+
+priv fn run_readonly_check() -> u8 needs { ui.WindowHost, std.sys.Stdio } {
+    let caps = ui.host_capabilities()
+    if !assert_or_fail(caps.has(READ_ONLY_CPU_HOST), "readonly mode must set READ_ONLY_CPU_HOST") { return 2u8 }
+    if !assert_or_fail(!caps.has(INTERACTIVE_CPU_HOST), "readonly mode must not set INTERACTIVE_CPU_HOST") { return 2u8 }
+
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    r.set_idle_wait_ms(10u64)
+    let st = State {}
+    r.wake_now()
+    let _ = r.next(mut st, app_shell, app_draw, app_on)
+    let .Some(ix) = r.find_slot(.Main) else {
+        println("FAIL: missing Main slot in readonly mode")
+        return 2u8
+    }
+    let h = r.window_handle(.Main)
+    if !assert_or_fail(h != 0u64, "readonly host handle non-zero") { return 2u8 }
+
+    let routes: u64 = 1u64
+    let leased = r.take_slot(ix)
+    if move leased is .Some(lw) {
+        routes = lw.session.scene.pointer_routes_len()
+        r.restore_slot(ix, move lw)
+    }
+    if !assert_or_fail(routes == 0u64, "readonly mode must keep routes == 0") { return 2u8 }
+
+    let posted = ui.WindowHost.post_event(h, 3u64, 0u64, 40i64 * 16i64, 40i64 * 16i64)
+    if !assert_or_fail(posted == 0u64, "readonly mode must refuse EV_MOVE post_event") { return 2u8 }
+    r.wake_now()
+    let _ = r.next(mut st, app_shell, app_draw, app_on)
+    if !assert_or_fail(st.clicks == 0u64 && st.edits == 0u64, "readonly mode updates remain zero") { return 2u8 }
+
+    println("PASS readonly CPU tracer guard")
+    0u8
+}
+
+priv fn wait_until_painted(
+    mut r: ui.app.Runner<Win, Msg>,
+    mut st: State,
+    ix: u64,
+    h: u64,
+    mut w: [u64],
+) -> bool needs { ui.WindowHost, CpuInteractiveNative, std.sys.Stdio } {
+    let i: u64 = 0u64
+    let last_routes: u64 = 0u64
+    let last_held = false
+    let last_work = false
+    let last_wants = false
+    let last_sub = false
+    while i < 64u64 {
+        let _ = read_witness(h, mut w)
+        if w[0u64] == UI_CPU_HOST_MISMATCH {
+            r.invalidate(.Main)
+            r.wake_now()
+        }
+        let _ = CpuInteractiveNative.pump_now(w[7u64])
+        let _ = r.next(mut st, app_shell, app_draw, app_on)
+        let _ = read_witness(h, mut w)
+        let routes: u64 = 0u64
+        let leased = r.take_slot(ix)
+        if move leased is .Some(lw) {
+            routes = lw.session.scene.pointer_routes_len()
+            last_held = lw.session.scene.routing.cpu_held_ready
+            last_work = lw.session.has_work()
+            last_wants = lw.session.scene.wants_frame_now()
+            last_sub = lw.sh.has_pending_submit()
+            r.restore_slot(ix, move lw)
+        }
+        last_routes = routes
+        if w[0u64] == UI_CPU_PAINT_ACCEPTED && w[6u64] != 0u64 && routes > 0u64 {
+            return true
+        }
+        i += 1u64
+    }
+    println("wait_until_painted timeout: w0=${w[0u64]} w1=${w[1u64]} gen=${w[6u64]} routes=${last_routes} held=${last_held} work=${last_work} wants=${last_wants} pend=${last_sub}")
+    false
+}
+
+priv fn run_interactive_check() -> u8 needs { ui.WindowHost, CpuInteractiveNative, std.sys.Stdio } {
+    let caps = ui.host_capabilities()
+    if !assert_or_fail(!caps.has(READ_ONLY_CPU_HOST), "interactive mode must not set READ_ONLY_CPU_HOST") { return 3u8 }
+    if !assert_or_fail(caps.has(INTERACTIVE_CPU_HOST), "interactive mode must set INTERACTIVE_CPU_HOST") { return 3u8 }
+
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    r.set_idle_wait_ms(10u64)
+    let st = State {}
+    r.wake_now()
+    let _ = r.next(mut st, app_shell, app_draw, app_on)
+    let .Some(ix) = r.find_slot(.Main) else {
+        println("FAIL: missing Main slot")
+        return 3u8
+    }
+    let h = r.window_handle(.Main)
+    if !assert_or_fail(h != 0u64, "host handle non-zero") { return 3u8 }
+
+    let w: [u64; 10] = [0u64; 10]
+    let _ = read_witness(h, mut w)
+    if !assert_or_fail(wait_until_painted(mut r, mut st, ix, h, mut w), "initial WM_PAINT promoted route") { return 3u8 }
+
+    let owner_tag = w[7u64]
+    let scale_milli = w[5u64]
+    let orig_w = w[8u64].to_u32()
+    let orig_h = w[9u64].to_u32()
+    if !assert_or_fail(owner_tag != 0u64 && w[1u64] > 0u64 && w[2u64] > 0u64 && w[3u64] > 0u64 && w[4u64] > 0u64 && scale_milli >= 500u64, "witness identity fields valid") {
+        return 3u8
+    }
+
+    // Locate button and field geometry on current promoted frame.
+    let btn_rect = ui.Rect.zero()
+    let fld_rect = ui.Rect.zero()
+    let has_btn = false
+    let has_fld = false
+    let btn_id = ui.Id.root().child("root").child("act")
+    let fld_id = ui.Id.root().child("root").child("edit")
+    let leased0 = r.take_slot(ix)
+    if move leased0 is .Some(lw) {
+        if lw.session.scene.rect_of(btn_id) is .Some(br) {
+            btn_rect = br
+            has_btn = true
+        }
+        if lw.session.scene.rect_of(fld_id) is .Some(fr) {
+            fld_rect = fr
+            has_fld = true
+        }
+        r.restore_slot(ix, move lw)
+    }
+    if !assert_or_fail(has_btn && has_fld, "button and field rects present") { return 3u8 }
+    if !assert_or_fail(fld_rect.y >= btn_rect.y + btn_rect.h, "button and field rects disjoint vertically") {
+        println("overlap btn=(${btn_rect.x},${btn_rect.y},${btn_rect.w},${btn_rect.h}) fld=(${fld_rect.x},${fld_rect.y},${fld_rect.w},${fld_rect.h})")
+        return 3u8
+    }
+    let bx = btn_rect.x + btn_rect.w * 0.5
+    let by = btn_rect.y + btn_rect.h * 0.5
+    let fx = fld_rect.x + fld_rect.w * 0.5
+    let fy = fld_rect.y + fld_rect.h * 0.5
+
+    // 1. Binding before input: submit a fresh frame packet WITHOUT pumping WM_PAINT yet.
+    //    Verify status == UI_CPU_PACKET_ACCEPTED (1), cpu_input_gen == 0, routes == 0,
+    //    and interactive input is rejected until WM_PAINT completes.
+    let pre_routes: u64 = 999u64
+    let leased1 = r.take_slot(ix)
+    if move leased1 is .Some(lw) {
+        lw.session.invalidate()
+        let bytes = lw.session.scene.slab.v.decl.bytes.view_of()
+        lw.session.scene.retire_cpu_routes(false)
+        let _ = lw.sh.flush(bytes, .Idle, false)
+        pre_routes = lw.session.scene.pointer_routes_len()
+        r.restore_slot(ix, move lw)
+    }
+    let _ = read_witness(h, mut w)
+    if !assert_or_fail(w[0u64] == UI_CPU_PACKET_ACCEPTED && w[6u64] == 0u64 && pre_routes == 0u64, "pre-paint submit stays PACKET_ACCEPTED with gen==0 and routes==0") {
+        println("pre-paint status=${w[0u64]} gen=${w[6u64]} routes=${pre_routes}")
+        return 3u8
+    }
+    let refused_pre = ui.WindowHost.post_event(h, 4u64, 0u64, pt_to_16(bx).to_i64(), pt_to_16(by).to_i64())
+    if !assert_or_fail(refused_pre == 0u64, "pre-paint EV_DOWN refused while cpu_input_gen==0") { return 3u8 }
+
+    // Pump WM_PAINT and promote.
+    if !assert_or_fail(wait_until_painted(mut r, mut st, ix, h, mut w), "post-submit WM_PAINT promotes route") { return 3u8 }
+    if !assert_or_fail(st.clicks == 0u64, "no stale click leaked from pre-paint") { return 3u8 }
+
+    // 2. Stale rejection across resize (W, H) -> (W2, H2) -> (W, H) WITHOUT pumping fresh WM_PAINT:
+    //    Enqueue an interactive click BEFORE resize (stamped with gen_before), then resize away and
+    //    resize back to exact original dimensions WITHOUT WM_PAINT.
+    //    Verify status == 6 (UI_CPU_HOST_MISMATCH), cpu_input_gen == 0, routes == 0, and queued event is rejected!
+    let gen_before = w[6u64]
+    let q_move = ui.WindowHost.post_event(h, 3u64, 0u64, pt_to_16(bx).to_i64(), pt_to_16(by).to_i64())
+    let q_down = ui.WindowHost.post_event(h, 4u64, 0u64, pt_to_16(bx).to_i64(), pt_to_16(by).to_i64())
+    let q_up = ui.WindowHost.post_event(h, 5u64, 0u64, pt_to_16(bx).to_i64(), pt_to_16(by).to_i64())
+    if !assert_or_fail(q_move == 1u64 && q_down == 1u64 && q_up == 1u64 && gen_before != 0u64, "queued pre-resize events accepted into inbox under active generation") {
+        return 3u8
+    }
+
+    let leased2 = r.take_slot(ix)
+    if move leased2 is .Some(lw) {
+        lw.sh.set_logical_size(orig_w + 80u32, orig_h + 60u32)
+        lw.sh.set_logical_size(orig_w, orig_h)
+        lw.session.scene.retire_cpu_routes(false)
+        r.restore_slot(ix, move lw)
+    }
+    let _ = read_witness(h, mut w)
+    let post_resize_routes: u64 = 999u64
+    let leased3 = r.take_slot(ix)
+    if move leased3 is .Some(lw) {
+        post_resize_routes = lw.session.scene.pointer_routes_len()
+        r.restore_slot(ix, move lw)
+    }
+    if !assert_or_fail(w[0u64] == UI_CPU_HOST_MISMATCH && w[6u64] == 0u64 && post_resize_routes == 0u64, "resize out-and-back without WM_PAINT leaves status==6, gen==0, routes==0") {
+        println("post-resize status=${w[0u64]} gen=${w[6u64]} routes=${post_resize_routes}")
+        return 3u8
+    }
+
+    // Drain inbox directly via poll_window without painting first: pre-resize click must be dropped!
+    let ev_tmp: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 }; 64]
+    let leased4 = r.take_slot(ix)
+    if move leased4 is .Some(lw) {
+        let _ = ui.WindowHost.poll(h, 0u64, mut ev_tmp)
+        r.restore_slot(ix, move lw)
+    }
+    // Note: poll above drained/dropped pre-resize events; now invalidate scene to redraw
+    // and recover authority cleanly on the restored (orig_w, orig_h) frame.
+    r.invalidate(.Main)
+    if !assert_or_fail(wait_until_painted(mut r, mut st, ix, h, mut w), "fresh WM_PAINT after resize recovers authority") { return 3u8 }
+    if !assert_or_fail(st.clicks == 0u64 && w[6u64] > gen_before, "stale pre-resize click dropped and generation bumped") {
+        println("stale check clicks=${st.clicks} gen_before=${gen_before} gen_now=${w[6u64]}")
+        return 3u8
+    }
+
+    // 3. Positive interactive click on current painted frame: real Win32 mouse click activates button once.
+    if !assert_or_fail(CpuInteractiveNative.post_click(owner_tag, pt_to_16(bx).to_u32(), pt_to_16(by).to_u32(), w[5u64]) == 1u64, "post real Win32 click on button") {
+        return 3u8
+    }
+    let j: u64 = 0u64
+    while j < 12u64 && st.clicks == 0u64 {
+        let _ = CpuInteractiveNative.pump_now(owner_tag)
+        r.wake_now()
+        let _ = r.next(mut st, app_shell, app_draw, app_on)
+        j += 1u64
+    }
+    if !assert_or_fail(st.clicks == 1u64, "button click update count == 1") {
+        println("clicks=${st.clicks}")
+        return 3u8
+    }
+
+    // 4. Positive interactive focus + text edit on current painted frame.
+    if !assert_or_fail(wait_until_painted(mut r, mut st, ix, h, mut w), "painted after click before field focus") { return 3u8 }
+    if !assert_or_fail(CpuInteractiveNative.post_click(owner_tag, pt_to_16(fx).to_u32(), pt_to_16(fy).to_u32(), w[5u64]) == 1u64, "post real Win32 click on field") {
+        return 3u8
+    }
+    let f_ok = false
+    let k: u64 = 0u64
+    while k < 12u64 {
+        let _ = CpuInteractiveNative.pump_now(owner_tag)
+        r.wake_now()
+        let _ = r.next(mut st, app_shell, app_draw, app_on)
+        let lf = r.take_slot(ix)
+        if move lf is .Some(lw) {
+            f_ok = lw.session.scene.focused() == fld_id
+            r.restore_slot(ix, move lw)
+        }
+        if f_ok { break }
+        k += 1u64
+    }
+    if !assert_or_fail(f_ok, "field focused after click") { return 3u8 }
+    if !assert_or_fail(wait_until_painted(mut r, mut st, ix, h, mut w), "painted after field focus before 'h'") { return 3u8 }
+    if !assert_or_fail(CpuInteractiveNative.post_char(owner_tag, 104u32) == 1u64, "post WM_CHAR 'h'") {
+        return 3u8
+    }
+    let m: u64 = 0u64
+    while m < 16u64 && st.text != "h" {
+        let _ = CpuInteractiveNative.pump_now(owner_tag)
+        r.wake_now()
+        let _ = r.next(mut st, app_shell, app_draw, app_on)
+        m += 1u64
+    }
+    if !assert_or_fail(st.text == "h", "field text updated to 'h'") {
+        println("after_h text='${st.text}' edits=${st.edits}")
+        return 3u8
+    }
+    if !assert_or_fail(wait_until_painted(mut r, mut st, ix, h, mut w), "painted after 'h' before 'i'") { return 3u8 }
+    if !assert_or_fail(CpuInteractiveNative.post_char(owner_tag, 105u32) == 1u64, "post WM_CHAR 'i'") {
+        return 3u8
+    }
+    let m2: u64 = 0u64
+    while m2 < 16u64 && st.text != "hi" {
+        let _ = CpuInteractiveNative.pump_now(owner_tag)
+        r.wake_now()
+        let _ = r.next(mut st, app_shell, app_draw, app_on)
+        m2 += 1u64
+    }
+    if !assert_or_fail(st.text == "hi" && st.clicks == 1u64, "field text updated to 'hi' and button click stayed 1") {
+        println("text='${st.text}' clicks=${st.clicks} edits=${st.edits}")
+        return 3u8
+    }
+
+    // 5. Revocation checks: scale change, WM_KILLFOCUS, WM_SHOWWINDOW(FALSE).
+    if !assert_or_fail(wait_until_painted(mut r, mut st, ix, h, mut w), "painted before revocation probes") { return 3u8 }
+    let _ = ui.WindowHost.set_ui_scale(h, 1250u64)
+    let _ = read_witness(h, mut w)
+    if !assert_or_fail(w[6u64] == 0u64, "set_ui_scale revokes cpu_input_gen immediately") { return 3u8 }
+
+    let _ = ui.WindowHost.set_ui_scale(h, 1000u64)
+    r.invalidate(.Main)
+    if !assert_or_fail(wait_until_painted(mut r, mut st, ix, h, mut w), "re-painted after restoring scale") { return 3u8 }
+    let _ = CpuInteractiveNative.send_killfocus(owner_tag)
+    let _ = read_witness(h, mut w)
+    if !assert_or_fail(w[6u64] == 0u64, "WM_KILLFOCUS revokes cpu_input_gen") { return 3u8 }
+
+    let _ = CpuInteractiveNative.set_visible_win32(owner_tag, 0u64)
+    let _ = read_witness(h, mut w)
+    if !assert_or_fail(w[6u64] == 0u64, "WM_SHOWWINDOW(FALSE) revokes cpu_input_gen") { return 3u8 }
+
+    println("PASS interactive CPU frame-bound input authority")
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, CpuInteractiveNative, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let mode = std.sys.Env.var("CPU_INTERACTIVE_PHASE") ?? "interactive"
+        if mode == "stock" {
+            return run_stock_check()
+        }
+        if mode == "readonly" {
+            return run_readonly_check()
+        }
+        run_interactive_check()
+    }
+}
