@@ -1,5 +1,5 @@
 diff --git a/pkg/ui/package.blood b/pkg/ui/package.blood
-index ce00934..82fe22e 100644
+index ce009341439ea478a4fcab94e0c07c9dad8eacd3..82fe22ef1db9e02411935c4821b214848bf746f5 100644
 --- a/pkg/ui/package.blood
 +++ b/pkg/ui/package.blood
 @@ -47,7 +47,7 @@ Package {
@@ -13,7 +13,7 @@ index ce00934..82fe22e 100644
              libs: ["d3d12", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32"]
 diff --git a/pkg/ui/ui_cpu_raster.h b/pkg/ui/ui_cpu_raster.h
 new file mode 100644
-index 0000000..1bfed05
+index 0000000000000000000000000000000000000000..1bfed054dfd1df9f9511fd8ee2d990d80c035aad
 --- /dev/null
 +++ b/pkg/ui/ui_cpu_raster.h
 @@ -0,0 +1,66 @@
@@ -85,10 +85,10 @@ index 0000000..1bfed05
 +#endif
 diff --git a/pkg/ui/win/cpu_win.c b/pkg/ui/win/cpu_win.c
 new file mode 100644
-index 0000000..60f57c9
+index 0000000000000000000000000000000000000000..cd6697f09b582584817d475f7ca66b02d89a89f2
 --- /dev/null
 +++ b/pkg/ui/win/cpu_win.c
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,340 @@
 +/* Test-only CPU packet adapter for the existing Windows shell.
 + * No HWND creation, DXGI, DComp, device or queue here.
 + * Bounded subset; strict rejection is atomic and never represents display authority. */
@@ -109,7 +109,7 @@ index 0000000..60f57c9
 +    float scale;
 +    Bitmap front,offscreen;
 +    UiCpuResult last;
-+    uint64_t sequence,front_sequence,paint_count;
++    uint64_t sequence,front_sequence,paint_count,geometry;
 +};
 +
 +static float enc(float x){return x<=.0031308f?12.92f*x:1.055f*powf(x,1.f/2.4f)-.055f;}
@@ -266,6 +266,8 @@ index 0000000..60f57c9
 +    int pw=valid?(int)lround(w):0,ph=valid?(int)lround(h):0;
 +    valid=valid&&(uint64_t)pw*(uint64_t)ph<=PIXEL_CAP;
 +    if(!valid||pw!=cpu->w||ph!=cpu->h||scale!=cpu->scale){
++        if(cpu->geometry==UINT64_MAX){cpu->front_sequence=0;cpu->last=UI_CPU_HOST_MISMATCH;return false;}
++        cpu->geometry++;
 +        // A valid resize may keep one old DIB for visual continuity only.
 +        if(!valid||!cpu->hwnd)dispose(&cpu->front);
 +        dispose(&cpu->offscreen);cpu->front_sequence=0;cpu->last=UI_CPU_HOST_MISMATCH;
@@ -419,8 +421,16 @@ index 0000000..60f57c9
 +    if(cap<n)return 0;
 +    memcpy(dst,cpu->offscreen.dib,(size_t)n);return n;
 +}
++
++/* Numeric native witness; accepted paint, not physical scanout. */
++uint64_t ui_cpu_paint_witness(const UiCpu *cpu,uint64_t *out,uint64_t cap){
++    if(!cpu||!out||cap<5)return 0;
++    UiCpuResult status=cpu->last;RECT r={0};
++    if(status==UI_CPU_PAINT_ACCEPTED&&(!cpu->front_sequence||cpu->front_sequence!=cpu->sequence||!cpu->geometry||!cpu->hwnd||!cpu->front.dib||!IsWindowVisible(cpu->hwnd)||IsIconic(cpu->hwnd)||!GetClientRect(cpu->hwnd,&r)||r.right!=cpu->w||r.bottom!=cpu->h||cpu->front.w!=cpu->w||cpu->front.h!=cpu->h))status=UI_CPU_HOST_MISMATCH;
++    out[0]=status;out[1]=cpu->front_sequence;out[2]=cpu->geometry;out[3]=(uint64_t)cpu->w;out[4]=(uint64_t)cpu->h;return 5;
++}
 diff --git a/pkg/ui/win/d3d12_win.c b/pkg/ui/win/d3d12_win.c
-index 805dcce..39bc262 100644
+index 805dccefca438da3e4e65399f1077ac2552de7fc..72bb514d06a1a56476cf1faac5d69da4c89cb2c2 100644
 --- a/pkg/ui/win/d3d12_win.c
 +++ b/pkg/ui/win/d3d12_win.c
 @@ -456,6 +456,7 @@ typedef struct TexSlot {
@@ -555,8 +565,17 @@ index 805dcce..39bc262 100644
  UiText *ui_gpu_text(UiGpu *g) { return g ? g->text : NULL; }
  void   *ui_gpu_swapchain(UiGpu *g) { return g ? (void *)g->swapchain : NULL; }
  uint64_t ui_gpu_swapchain_gen(const UiGpu *g) { return g ? g->swapchain_gen : 0uLL; }
+@@ -2159,4 +2184,6 @@ uint64_t ui_gpu_debug_error_count(const UiGpu *g) {
+     ID3D12InfoQueue_ClearStoredMessages(iq);
+     COM_RELEASE(iq);
+     return bad;
+-}
+\ No newline at end of file
++}
++extern uint64_t ui_cpu_paint_witness(const UiCpu*,uint64_t*,uint64_t);
++uint64_t ui_gpu_cpu_paint_witness(const UiGpu*g,uint64_t*out,uint64_t cap){return g&&g->cpu?ui_cpu_paint_witness(g->cpu,out,cap):0;}
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
-index d1e0ae4..101f77f 100644
+index d1e0ae4661d144b1e99aa79abc11a18cc6bb3071..f9106ad72cd978b72f12c2488343ee0cc95c02ee 100644
 --- a/pkg/ui/win/shell_win.c
 +++ b/pkg/ui/win/shell_win.c
 @@ -308,6 +308,7 @@ typedef struct WinShell {
@@ -847,7 +866,7 @@ index d1e0ae4..101f77f 100644
      size_t cap = out_cap > (uint64_t)UI_IME_BUF_CAP ? (size_t)UI_IME_BUF_CAP : (size_t)out_cap;
      uint64_t n = 0uLL;
      AcquireSRWLockExclusive(&s->mu);
-@@ -3631,8 +3684,10 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
+@@ -3631,8 +3684,16 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
  }
  
  uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
@@ -858,8 +877,14 @@ index d1e0ae4..101f77f 100644
 +    if(cpu_tracer_enabled())return 0;
      return ui_win_clipboard_set_utf8(host, text, len) ? 1 : 0;
  }
++
++extern uint64_t ui_gpu_cpu_paint_witness(const UiGpu*,uint64_t*,uint64_t);
++uint64_t blood_ui_win_cpu_paint_witness(uint64_t host,uint64_t*out,uint64_t cap){
++    BORROW_SHELL(s,host);if(!s||!s->cpu_tracer||s->owner_tid!=GetCurrentThreadId()||ui_shell_core_is_closing(&s->core))return 0;
++    return ui_gpu_cpu_paint_witness(s->gpu,out,cap);
++}
 diff --git a/pkg/ui/win/text_win.c b/pkg/ui/win/text_win.c
-index aa87c84..e03c019 100644
+index aa87c84f68955bcf10d400214dce94faae988ed5..e03c0198464443492c7eb5d6a2e7611f797d6fd5 100644
 --- a/pkg/ui/win/text_win.c
 +++ b/pkg/ui/win/text_win.c
 @@ -44,6 +44,8 @@ _Static_assert(FACE_ID_CAP >= UI_FACE_SLOTS && FACE_ID_CAP <= 0x3FFFu, "face_cac
@@ -1357,7 +1382,7 @@ index aa87c84..e03c019 100644
      if (!t || t->dirty_y1 <= t->dirty_y0) return false;
      *y0 = t->dirty_y0;
 diff --git a/pkg/ui/win/ui_win.h b/pkg/ui/win/ui_win.h
-index 8f3c323..26a6950 100644
+index 8f3c32370e05b06997d51586c3b5d7efc630beb3..26a69501a9c9035de7c1359d9113b8cffd85b64d 100644
 --- a/pkg/ui/win/ui_win.h
 +++ b/pkg/ui/win/ui_win.h
 @@ -92,6 +92,11 @@ UiText        *ui_text_create(float scale);
