@@ -1,0 +1,9 @@
+RUN i=0 x=20.0 y=20.0 w=340.0 h=24.75 size=15.0 face=0 align=0 advance=77.796875 ascent=14.0 bytes=7
+RUN i=1 x=20.0 y=54.75 w=340.0 h=26.8125 size=16.25 face=0 align=0 advance=84.28125 ascent=15.5 bytes=7
+RUN i=2 x=20.0 y=91.5625 w=340.0 h=45.375 size=27.5 face=0 align=0 advance=142.63281 ascent=26.0 bytes=7
+RUN i=3 x=20.0 y=146.9375 w=340.0 h=57.75 size=35.0 face=0 align=0 advance=181.53125 ascent=32.5 bytes=7
+RUN i=4 x=20.0 y=214.6875 w=340.0 h=45.375 size=27.5 face=0 align=1 advance=142.63281 ascent=26.0 bytes=7
+RUN i=5 x=20.0 y=270.0625 w=340.0 h=45.375 size=27.5 face=0 align=2 advance=142.63281 ascent=26.0 bytes=7
+RUN i=6 x=20.0 y=325.4375 w=340.0 h=45.375 size=27.5 face=4 align=0 advance=115.88281 ascent=26.0 bytes=7
+RUN i=7 x=20.0 y=380.8125 w=340.0 h=45.375 size=27.5 face=3 align=0 advance=66.0 ascent=26.0 bytes=12
+NATIVE width=800 height=960 backing=2.0 font_scale=1.25 physical_display=0

@@ -1,0 +1,18 @@
+1-1 row=0 box=21,25,81,34 ink=60x9 pixels=256
+1-1 row=1 box=21,56,86,65 ink=65x9 pixels=263
+1-1 row=2 box=22,91,132,107 ink=110x16 pixels=759
+1-1 row=3 box=23,139,163,160 ink=140x21 pixels=1206
+1-1 row=4 box=135,193,245,209 ink=110x16 pixels=750
+1-1 row=5 box=248,240,358,256 ink=110x16 pixels=735
+1-1 row=6 box=20,286,111,302 ink=91x16 pixels=513
+1-1 row=7 box=21,332,72,352 ink=51x20 pixels=372
+1-1 LATIN_GEOMETRY_PASS CJK_GLYPH_NEGATIVE physical_display=0
+2-1.25 row=0 box=43,53,193,75 ink=150x22 pixels=1346
+2-1.25 row=1 box=43,125,206,148 ink=163x23 pixels=1493
+2-1.25 row=2 box=45,207,321,250 ink=276x43 pixels=4328
+2-1.25 row=3 box=47,324,397,377 ink=350x53 pixels=6656
+2-1.25 row=4 box=242,453,518,496 ink=276x43 pixels=4292
+2-1.25 row=5 box=440,564,716,607 ink=276x43 pixels=4279
+2-1.25 row=6 box=41,674,268,718 ink=227x44 pixels=3000
+2-1.25 row=7 box=43,788,169,837 ink=126x49 pixels=1680
+2-1.25 LATIN_GEOMETRY_PASS CJK_GLYPH_NEGATIVE physical_display=0

@@ -1,0 +1,1 @@
+Package {name:"vein_typography_native_witness",version:"0.1.0",entry:"vein_typography_native_witness.main",caps:[.Stdio,.Env],deps:[Dep {name:"ui",allow_ffi:true},Dep {name:"vein_ui_engine"}]}
