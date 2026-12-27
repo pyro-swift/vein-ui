@@ -88,3 +88,17 @@ the pinned Blood workspace, and executes `fixtures/text-quality/coherence_tests.
 A sandbox without Metal permissions exits as `BLOCKED`, never as a software fallback pass.
 Fractional backing `1.25x` is an explicitly requested offscreen target, not a
 physical Mac monitor or native presenter receipt.
+
+## Measured single-line declarations
+
+For a table header or numeric label using a built-in `NodeTypography` face and
+size, call `MacSession.prepare_nodes`, then `accept_prepared_measured` and
+`step_and_present_measured`. The offscreen alternative
+`step_and_present_measured_offscreen` is for readback, not displayed authority.
+This path uses CoreText advances and metrics before the layout commit, and
+recaptures them on subsequent steps rather than guessing from character count.
+An unqualified declaration returns false without committing. The supported
+subset is bounded ASCII Text/Button labels with a fixed, single-line height;
+fields, paragraphs, licensed face registration, and non-ASCII fallback
+qualification are separate. The older CoreText and OutlineText paths remain
+available unchanged.
