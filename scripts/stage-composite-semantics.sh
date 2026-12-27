@@ -4,6 +4,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 [[ $# == 1 ]] || { echo "usage: $0 <staged Blood workspace>" >&2; exit 2; }
 cd "$1"
+export GIT_CEILING_DIRECTORIES="$(dirname "$PWD")"
 before="$repo/patches/blood-v0.0.22-composite.before.sha256"
 after="$repo/patches/blood-v0.0.22-composite.after.sha256"
 patch="$repo/patches/blood-v0.0.22-composite.patch"
