@@ -175,6 +175,37 @@ fn pump_until_promoted(
     .None
 }
 
+fn drain_win_events(
+    mut s: vein_host_win.WinSession,
+    mut ev: [ui.WinHostEvent; 32],
+    wait_ms: u64,
+) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {
+    let n = s.poll_events(wait_ms, mut ev)
+    for i: u64 in 0u64..n {
+        if !s.route_host_event(ev[i]) { return false }
+        if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
+    }
+    if s.backing_request() is .Some(_) { let _ = s.sync_backing() }
+    true
+}
+
+fn pump_dwrite_a11y_with_retry(
+    mut s: vein_host_win.WinSession,
+    mut ev: [ui.WinHostEvent; 32],
+) -> Option<vein_ui_engine.FrameReceipt> needs { ui.WindowHost, ui.WinReceiptHost } {
+    if pump_until_promoted(mut s, mut ev) is .Some(rec) { return .Some(rec) }
+    for _retry: u64 in 0u64..2u64 {
+        if s.pending_receipt() is .Some(_) { return .None }
+        if !(s.last_outcome() is .Unknown { .. } | .Dropped { .. }) && s.backing_request().is_none() {
+            return .None
+        }
+        if !drain_win_events(mut s, mut ev, 16u64) { return .None }
+        if !s.step_and_present_dwrite_a11y() { return .None }
+        if pump_until_promoted(mut s, mut ev) is .Some(rec) { return .Some(rec) }
+    }
+    .None
+}
+
 fn post_and_route_a11y(
     mut s: vein_host_win.WinSession,
     mut ev: [ui.WinHostEvent; 32],
@@ -213,17 +244,34 @@ priv fn run_nvda_live_window() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, s
     let _ = s.register_font(ui.FACE_USER, "C:\\Windows\\Fonts\\segoeui.ttf", 0u8)
 
     for _map: u64 in 0u64..10u64 {
+        if !drain_win_events(mut s, mut ev, 16u64) { code = 3u8; break }
         let _ = s.sync_backing()
         if !commit_native(mut s, s.revision(), ime_uia_nodes("Vein NVDA UIA Live", "Ada", .Mixed, 4u64, true, false)) { code = 3u8; break }
         if !s.step_and_present_dwrite_a11y() { code = 4u8; break }
-        if pump_until_promoted(mut s, mut ev) is .Some(_) { break }
+        if pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(_) { break }
     }
-    if !s.sync_confirmed_a11y(mut bridge) { code = 5u8 }
+    if code == 0u8 && !s.sync_confirmed_a11y(mut bridge) { code = 5u8 }
     let _ = s.a11y_announce("Vein UIA ready", true)
 
     let shot_path = std.sys.Env.var_non_empty("VEIN_WIN_NVDA_SCREENSHOT") ?? ""
     if code == 0u8 && shot_path.len > 0u64 {
-        if !s.render_offscreen_snapshot() || !s.screenshot(shot_path) { code = 95u8 }
+        let _ = drain_win_events(mut s, mut ev, 0u64)
+        let snap_ok = s.render_offscreen_snapshot()
+        if !snap_ok {
+            let _ = s.sync_backing()
+            if commit_native(mut s, s.revision(), ime_uia_nodes("Vein NVDA UIA Live", "Ada", .Mixed, 4u64, true, false))
+                && s.step_and_present_dwrite_a11y()
+                && pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(_)
+                && s.sync_confirmed_a11y(mut bridge) {
+                snap_ok = s.render_offscreen_snapshot()
+            }
+        }
+        let shot_ok = if snap_ok { s.screenshot(shot_path) } else { false }
+        if !snap_ok || !shot_ok {
+            let st = s.stats()
+            std.sys.Stdio.eprintln("NVDA_LIVE_SNAPSHOT_FAIL snap_ok=$snap_ok shot_ok=$shot_ok dgen=${s.device_gen()} lgen=${s.layer_gen()} has_pres=${s.has_presented()} armed=${st.armed} promoted=${st.promoted} unknown=${st.unknown}")
+            code = 95u8
+        }
     }
 
     log_line("NVDA_LIVE_READY hwnd_syncs=${bridge.sync_count()}")
@@ -260,7 +308,7 @@ priv fn run_nvda_live_window() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, s
             }
             s.input(.Focus { id: focus_target })
             if s.step_and_present_dwrite_a11y() {
-                if pump_until_promoted(mut s, mut ev) is .Some(_) {
+                if pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(_) {
                     let _ = s.sync_confirmed_a11y(mut bridge)
                 }
             }
@@ -270,7 +318,12 @@ priv fn run_nvda_live_window() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, s
             step_ix += 1u64
         }
     }
-    log_line("NVDA_LIVE_DONE syncs=${bridge.sync_count()} steps=$step_ix a11y_actions=$a11y_actions_seen")
+    if code == 0u8 {
+        log_line("NVDA_LIVE_DONE syncs=${bridge.sync_count()} steps=$step_ix a11y_actions=$a11y_actions_seen")
+    } else {
+        let st = s.stats()
+        std.sys.Stdio.eprintln("NVDA_LIVE_FAIL code=$code armed=${st.armed} promoted=${st.promoted} dropped=${st.dropped} unknown=${st.unknown}")
+    }
     vein_host_win.WinSession.close(move s)
     code
 }
@@ -344,11 +397,12 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
     let stamp1 = ui.authority.Stamp { window: 0u64, rev: 0u64 }
     let cand1_x: f32 = 0.0
     if code == 0u8 {
+        let _ = drain_win_events(mut s, mut ev, 16u64)
         let _ = s.sync_backing()
         if !commit_native(mut s, s.revision(), ime_uia_nodes("Settings Ready", "", .Mixed, 4u64, true, false)) { code = 10u8 }
         if code == 0u8 && !s.step_and_present_dwrite_a11y() { code = 11u8 }
         if code == 0u8 {
-            if pump_until_promoted(mut s, mut ev) is .Some(r1) {
+            if pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(r1) {
                 t1 = r1.presented_ns() ?? 0u64
                 if t1 == 0u64 { code = 12u8 }
                 ser1 = r1.submit_serial
@@ -357,7 +411,7 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
                 s.input(.Focus { id: field_id })
                 if !s.step_and_present_dwrite_a11y() { code = 14u8 }
                 if code == 0u8 {
-                    if pump_until_promoted(mut s, mut ev) is .Some(r1b) {
+                    if pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(r1b) {
                         t1 = r1b.presented_ns() ?? 0u64
                         ser1 = r1b.submit_serial
                         stamp1 = s.presented_stamp()
@@ -393,7 +447,7 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
         if code == 0u8 && s.value_of(field_id) != .Some(clip_payload.clone()) { code = 24u8 }
         if code == 0u8 && !s.step_and_present_dwrite_a11y() { code = 25u8 }
         if code == 0u8 {
-            if pump_until_promoted(mut s, mut ev) is .Some(r2a) {
+            if pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(r2a) {
                 let ta = r2a.presented_ns() ?? 0u64
                 if ta <= t1 { code = 26u8 }
                 stamp2 = s.presented_stamp()
@@ -410,7 +464,7 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
                 if code == 0u8 && (!s.is_composing() || s.value_of(field_id) != .Some("Hi 中文 ") || s.revision() != rev_before_pre) { code = 30u8 }
                 if code == 0u8 && !s.step_and_present_dwrite_a11y() { code = 31u8 }
                 if code == 0u8 {
-                    if pump_until_promoted(mut s, mut ev) is .Some(r2b) {
+                    if pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(r2b) {
                         let tb = r2b.presented_ns() ?? 0u64
                         if tb <= ta { code = 32u8 }
                         let stamp2b = s.presented_stamp()
@@ -426,7 +480,7 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
                         if code == 0u8 && (s.is_composing() || s.value_of(field_id) != .Some("Hi 中文 ") || rev_after_cancel != rev_before_pre) { code = 36u8 }
                         if code == 0u8 && !s.step_and_present_dwrite_a11y() { code = 37u8 }
                         if code == 0u8 {
-                            if pump_until_promoted(mut s, mut ev) is .Some(r2c) {
+                            if pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(r2c) {
                                 let tc = r2c.presented_ns() ?? 0u64
                                 if tc <= tb { code = 38u8 }
                                 let stamp2c = s.presented_stamp()
@@ -438,7 +492,7 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
                                 if code == 0u8 && (s.is_composing() || s.value_of(field_id) != .Some("Hi 中文 世界") || rev_after_commit <= rev_after_cancel) { code = 41u8 }
                                 if code == 0u8 && !s.step_and_present_dwrite_a11y() { code = 42u8 }
                                 if code == 0u8 {
-                                    if pump_until_promoted(mut s, mut ev) is .Some(r2d) {
+                                    if pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(r2d) {
                                         t2 = r2d.presented_ns() ?? 0u64
                                         ser2 = r2d.submit_serial
                                         if t2 <= tc { code = 43u8 }
@@ -501,7 +555,7 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
         if code == 0u8 && !commit_native(mut s, s.revision(), ime_uia_nodes("Modal Active", "Hi 中文 世界😀", .On, 6u64, true, true)) { code = 60u8 }
         if code == 0u8 && !s.step_and_present_dwrite_a11y() { code = 61u8 }
         if code == 0u8 {
-            if pump_until_promoted(mut s, mut ev) is .Some(r3) {
+            if pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(r3) {
                 t3 = r3.presented_ns() ?? 0u64
                 ser3 = r3.submit_serial
                 if t3 <= t2 { code = 62u8 }
@@ -526,7 +580,7 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
         if !commit_native(mut s, s.revision(), ime_uia_nodes("Cleaned", "Hi 中文 世界😀", .On, 8u64, false, false)) { code = 70u8 }
         if code == 0u8 && !s.step_and_present_dwrite_a11y() { code = 71u8 }
         if code == 0u8 {
-            if pump_until_promoted(mut s, mut ev) is .Some(r4) {
+            if pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(r4) {
                 t4 = r4.presented_ns() ?? 0u64
                 ser4 = r4.submit_serial
                 if t4 <= t3 { code = 72u8 }
@@ -536,7 +590,17 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
                 if code == 0u8 && s.invoke_semantic_action(stamp1, agree_id, .None, .Press) != .Err(.Stale) { code = 76u8 }
                 let shot_path = std.sys.Env.var_non_empty("VEIN_WIN_IME_UIA_SCREENSHOT") ?? ""
                 if code == 0u8 && shot_path.len > 0u64 {
-                    if !s.render_offscreen_snapshot() || !s.screenshot(shot_path) { code = 95u8 }
+                    let _ = drain_win_events(mut s, mut ev, 0u64)
+                    let snap_ok = s.render_offscreen_snapshot()
+                    if !snap_ok {
+                        let _ = s.sync_backing()
+                        if commit_native(mut s, s.revision(), ime_uia_nodes("Cleaned", "Hi 中文 世界😀", .On, 8u64, false, false))
+                            && s.step_and_present_dwrite_a11y()
+                            && pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(_) {
+                            snap_ok = s.render_offscreen_snapshot()
+                        }
+                    }
+                    if !snap_ok || !s.screenshot(shot_path) { code = 95u8 }
                 }
             } else { code = 77u8 }
         }
