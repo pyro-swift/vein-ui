@@ -1,0 +1,231 @@
+diff --git a/pkg/ui/window/shell.blood b/pkg/ui/window/shell.blood
+index 70194b3..b173c17 100644
+--- a/pkg/ui/window/shell.blood
++++ b/pkg/ui/window/shell.blood
+@@ -340,6 +340,8 @@ priv struct LiveRelayoutBox {
+     has_later: bool
+     wake_timers: bool
+     fullscreen: bool
++    reads_viewport: bool
++    viewport_dirty: bool
+ }
+ 
+ /// Whether a synchronous live-resize frame should keep the host display link active.
+@@ -388,6 +390,42 @@ pub fn live_relayout_dispatch(target_host: u64, modal_ev: ui.engine.HostEvent, b
+     handled
+ }
+ 
++priv fn retire_live_relayout_routes(mut st: LiveRelayoutBox) {
++    let cur = st.latch.routes().stamp
++    let next_rev = if st.routing.revision > cur.rev { st.routing.revision + 1u64 } else { cur.rev + 1u64 }
++    st.routing.revision = next_rev
++    let stamp = ui.authority.Stamp { window: cur.window, rev: next_rev }
++    st.routing.scratch.stamp = stamp
++    st.routing.scratch.rows.clear()
++    st.routing.scratch.fields.clear()
++    st.routing.scratch.stops.clear()
++    if st.latch.prepare(mut st.routing.scratch) {
++        let receipt = ui.authority.Submission { stamp, device_gen: 0u64, fence: next_rev }
++        if st.latch.submit(receipt) {
++            let _ = st.latch.confirm(receipt, .Displayed)
++        }
++    }
++    st.routing.displayed.block = .None
++    st.routing.displayed.focus = .None
++    st.routing.displayed.focused_field = .None
++    st.routing.displayed.focused_input = .None
++    st.routing.displayed.top_modal = .None
++    st.routing.displayed.tabs.clear()
++    st.routing.displayed.scrolls.clear()
++    st.routing.displayed.editors.clear()
++    st.routing.displayed.fields.clear()
++    st.routing.displayed.drags.clear()
++    st.routing.displayed.inputs.clear()
++    st.routing.displayed.keys.clear()
++    st.routing.displayed.occluded.clear()
++    st.routing.pointer_frame.block = .None
++    st.routing.pointer_frozen = false
++    st.routing.pointer_routes.rows.clear()
++    st.routing.pointer_routes.fields.clear()
++    st.routing.pointer_routes.stops.clear()
++    st.routing.prepared = .None
++}
++
+ priv fn live_relayout_apply(mut st: LiveRelayoutBox, target_host: u64, modal_ev: ui.engine.HostEvent) -> u64 needs { ui.WindowHost } {
+     if target_host != st.sh.core.host_handle() || target_host == 0u64 || st.decl.len() == 0u64 {
+         return 0u64
+@@ -396,9 +434,18 @@ priv fn live_relayout_apply(mut st: LiveRelayoutBox, target_host: u64, modal_ev:
+     let kind: ui.engine.FrameKind = if modal_ev.kind == ui.engine.EV_RESIZE {
+         let rw = ui.nonneg_f32(modal_ev.a.to_f32() / 16.0)
+         let rh = ui.nonneg_f32(modal_ev.b.to_f32() / 16.0)
++        if rw <= 0.0 || rh <= 0.0 {
++            retire_live_relayout_routes(mut st)
++            if st.reads_viewport { st.viewport_dirty = true }
++            st.vw = rw
++            st.vh = rh
++            return 1u64
++        }
+         if rw == st.vw && rh == st.vh {
+             ui.engine.FrameKind.Paint
+         } else {
++            retire_live_relayout_routes(mut st)
++            if st.reads_viewport { st.viewport_dirty = true }
+             st.vw = rw
+             st.vh = rh
+             ui.engine.FrameKind.Relayout
+@@ -462,15 +509,18 @@ priv fn live_relayout_apply(mut st: LiveRelayoutBox, target_host: u64, modal_ev:
+     st.frames = st.frames + 1u64
+     let animating = st.motion.busy(st.shown_ns) || st.eph.scroll_busy(st.shown_ns) || st.decl.drifting()
+     let active = live_relayout_active(animating, st.has_later, st.wake_timers)
+-    let _ = flush_with_flags(mut st.sh, st.decl.bytes.view_of(), kind, active, animating, 0u64)
+-    if st.sh.core.gpu.error is .None { st.routing.publish(mut st.latch) }
++    let flush_us = flush_with_flags(mut st.sh, st.decl.bytes.view_of(), kind, active, animating, 0u64)
++    let native_surface = !st.sh.caps.is_empty() && !(st.sh.mode is ui.SurfaceMode.Headless)
++    if !st.reads_viewport && st.sh.core.gpu.error is .None && (!native_surface || flush_us > 0u64) {
++        st.routing.publish(mut st.latch)
++    }
+     st.eph.cancel_ime = false
+     1u64
+ }
+ 
+ priv fn can_live_relayout<Msg>(sh: ui.Window, w: ui.Scene<Msg>) -> bool {
+     w.auto_confirm && !(w.pending is .Rebuild(_)) && !springing(w) && !w.needs_routes_step() && w.slab.v.decl.len() > 0u64
+-        && !w.slab.v.reads_viewport && !w.measure_host_changed(sh.host_text())
++        && !w.measure_host_changed(sh.host_text())
+         && w.slab.v.decl.surfaces.len() == 0u64 && w.slab.shown.surfaces.len() == 0u64
+         && w.input_pending_leave is .None
+ }
+@@ -539,6 +589,8 @@ pub fn Window.poll_window<Msg>(
+         has_later,
+         wake_timers,
+         fullscreen: w.fullscreen,
++        reads_viewport: w.slab.v.reads_viewport,
++        viewport_dirty: false,
+     })
+     std.hot.box_put<Vec<LiveRelayoutBox>>(box_id, move boxes)
+ 
+@@ -559,6 +611,8 @@ pub fn Window.poll_window<Msg>(
+     if !drop_box {
+         std.hot.box_put<Vec<LiveRelayoutBox>>(box_id, move boxes)
+     }
++    let prev_vw = w.slab.v.vw
++    let prev_vh = w.slab.v.vh
+     if move parked is .Some(done) {
+         let LiveRelayoutBox {
+             sh: out_sh,
+@@ -586,6 +640,8 @@ pub fn Window.poll_window<Msg>(
+             has_later: _,
+             wake_timers: _,
+             fullscreen: out_fs,
++            reads_viewport: _,
++            viewport_dirty: out_vp_dirty,
+         } = move done
+         sh = move out_sh
+         if drop_box { sh.live_box = 0u64 }
+@@ -610,6 +666,10 @@ pub fn Window.poll_window<Msg>(
+         w.shown_ns = out_shown_ns
+         w.frames = out_frames
+         w.fullscreen = out_fs
++        if out_vp_dirty || (w.slab.v.reads_viewport && (out_vw != prev_vw || out_vh != prev_vh)) {
++            w.staged = false
++            w.pending = w.pending.join(ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Viewport })
++        }
+     } else {
+         // The slot is always refilled before poll_live returns; this branch only satisfies
+         // the linear place check if a foreign callback consumed it.
+@@ -683,6 +743,8 @@ priv fn make_spare_live_box() -> LiveRelayoutBox {
+         has_later: false,
+         wake_timers: false,
+         fullscreen: false,
++        reads_viewport: false,
++        viewport_dirty: false,
+     }
+ }
+ 
+@@ -757,6 +819,8 @@ pub fn LiveRelayoutPool.park<Msg>(
+         has_later: _,
+         wake_timers: _,
+         fullscreen: _,
++        reads_viewport: _,
++        viewport_dirty: _,
+     } = move spare
+     let entry = LiveRelayoutBox {
+         sh: move sh,
+@@ -784,6 +848,8 @@ pub fn LiveRelayoutPool.park<Msg>(
+         has_later,
+         wake_timers,
+         fullscreen: w.fullscreen,
++        reads_viewport: w.slab.v.reads_viewport,
++        viewport_dirty: false,
+     }
+     sh = move sp_sh
+     w.slab.v.decl = move sp_decl
+@@ -813,6 +879,8 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
+     let boxes: Vec<LiveRelayoutBox> = std.hot.box_take<Vec<LiveRelayoutBox>>(p.box_id)
+     let parked = pop_live_box(mut boxes)
+     std.hot.box_put<Vec<LiveRelayoutBox>>(p.box_id, move boxes)
++    let prev_vw = w.slab.v.vw
++    let prev_vh = w.slab.v.vh
+     if move parked is .Some(done) {
+         p.spares.push(LiveRelayoutBox {
+             sh: move sh,
+@@ -840,6 +908,8 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
+             has_later: false,
+             wake_timers: false,
+             fullscreen: false,
++            reads_viewport: false,
++            viewport_dirty: false,
+         })
+         let LiveRelayoutBox {
+             sh: out_sh,
+@@ -867,6 +937,8 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
+             has_later: _,
+             wake_timers: _,
+             fullscreen: out_fs,
++            reads_viewport: _,
++            viewport_dirty: out_vp_dirty,
+         } = move done
+         sh = move out_sh
+         w.slab.v.decl = move out_decl
+@@ -890,6 +962,10 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
+         w.shown_ns = out_shown_ns
+         w.frames = out_frames
+         w.fullscreen = out_fs
++        if out_vp_dirty || (w.slab.v.reads_viewport && (out_vw != prev_vw || out_vh != prev_vh)) {
++            w.staged = false
++            w.pending = w.pending.join(ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Viewport })
++        }
+     }
+ }
+ 
+diff --git a/pkg/ui/window_host_tests.blood b/pkg/ui/window_host_tests.blood
+index 288eb6b..ba66a32 100644
+--- a/pkg/ui/window_host_tests.blood
++++ b/pkg/ui/window_host_tests.blood
+@@ -657,16 +657,23 @@ test "Window.set_theme and multi-window LiveRelayoutPool dispatch to any parked
+         assert sh_dup.host_handle() == 101u64
+         assert w_dup.slab.v.decl.len() > 0u64
+ 
+-        // 3. Ineligible viewport-reading window is rejected while both parked windows stay parked.
++        // 3. Viewport-reading window also reflows live during modal tracking while keeping routes retired
++        // until Runner rebuilds at the new viewport size.
+         let sh_vp = ui.Window.headless(ui.tokens.Theme.Dark)
+         sh_vp.core.handle = 303u64
+         let w_vp = ui.Scene.open<u64>(32u64, 260.0, 160.0)
+         let _ = w_vp.step_with(app, mut sh_vp, ui.OutlineText {}, pool_test_app_draw)
+         w_vp.slab.v.reads_viewport = true
+-        assert !pool.park(mut sh_vp, mut w_vp, false, 4u64)
++        assert pool.park(mut sh_vp, mut w_vp, false, 4u64)
++        assert ui.live_relayout_dispatch(303u64, pool_resize_ev(280, 180, 900u64), pool_id) == 1u64
++        pool.unpark_last(mut sh_vp, mut w_vp)
+         assert sh_vp.host_handle() == 303u64
+-        // So is one with a `View.spring` moving: only `draw` can move it on.
++        assert w_vp.slab.v.vw == 280.0 && w_vp.slab.v.vh == 180.0
++        assert !w_vp.staged && w_vp.pending is ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Viewport }
++        assert w_vp.latch.routes().rows.len() == 0u64
++        // A window with a `View.spring` moving is rejected: only `draw` can move it on.
+         w_vp.slab.v.reads_viewport = false
++        w_vp.pending = .Idle
+         w_vp.slab.v.springs.moving = true
+         assert !pool.park(mut sh_vp, mut w_vp, false, 4u64)
+         assert pool.box_id() == pool_id

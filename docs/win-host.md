@@ -16,7 +16,7 @@ Milestone E1 adds a **host-owned Windows native D3D12 / DirectComposition adapte
 
 ### 1. Additive Blood v0.0.22 Win Host Patch (`patches/blood-v0.0.22-win-host.patch`)
 
-Staged via `scripts/stage-win-host.sh` (with `.before.sha256` / `.after.sha256` verification) on top of a disposable copy of Blood `v0.0.22` + the 5 portable base patches (`flow`, `anchors`, `planned-grid`, `composite`, `environment`) + `wheel-residual` (never mixed with `stage-mac-*` patches and never mutating the Blood pin in place):
+Staged via `scripts/stage-win-host.sh` (with `.before.sha256` / `.after.sha256` verification) on top of a disposable copy of Blood `v0.0.22` + the 5 portable base patches (`flow`, `anchors`, `planned-grid`, `composite`, `environment`) + `wheel-residual` + `live-resize` (`scripts/stage-live-resize.sh` / `patches/blood-v0.0.22-live-resize.patch`, enabling modal live-resize reflow on `reads_viewport` scenes with fail-closed route retirement until a fresh accepted paint lands; never mixed with `stage-mac-*` patches and never mutating the Blood pin in place):
 
 - **`pkg/ui/host/abi.blood` & `pkg/ui/ui_host_abi.h` & `pkg/ui/win/ui_win.h`**:
   - `UiWinReceipt` / `ui.WinReceiptRecord` (`host_handle, device_gen, layer_gen, window_id, stamp_rev, submit_serial, presented_ns, status, flags`), `UiWinReceiptIdentity` / `ui.WinReceiptIdentity`, `UiWinAdapterInfo` / `ui.WinAdapterInfo` (`vendor_id, device_id, flags, device_gen, layer_gen, swapchain_gen, device_removed_count, is_warp`).

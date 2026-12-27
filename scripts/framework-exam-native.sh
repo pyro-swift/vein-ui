@@ -44,6 +44,7 @@ git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C 
 "$repo/scripts/stage-planned-grid.sh" "$out/ws" | tee "$out/planned-grid-patch.txt"
 "$repo/scripts/stage-composite-semantics.sh" "$out/ws" | tee "$out/composite-semantics-patch.txt"
 "$repo/scripts/stage-environment.sh" "$out/ws" | tee "$out/environment-patch.txt"
+"$repo/scripts/stage-live-resize.sh" "$out/ws" | tee "$out/live-resize-patch.txt"
 "$repo/scripts/stage-mac-receipts.sh" "$out/ws" | tee "$out/mac-receipts-patch.txt"
 "$repo/scripts/stage-mac-input.sh" "$out/ws" | tee "$out/mac-input-patch.txt"
 "$repo/scripts/stage-mac-a11y.sh" "$out/ws" | tee "$out/mac-a11y-patch.txt"
@@ -84,6 +85,7 @@ WORKSPACE
     patches/blood-v0.0.22-composite* \
     patches/blood-v0.0.22-planned-grid* \
     patches/blood-v0.0.22-environment* \
+    patches/blood-v0.0.22-live-resize* \
     patches/blood-v0.0.22-mac-receipts* \
     patches/blood-v0.0.22-mac-input* \
     patches/blood-v0.0.22-mac-a11y* \
@@ -92,6 +94,7 @@ WORKSPACE
     scripts/stage-planned-grid.sh \
     scripts/stage-composite-semantics.sh \
     scripts/stage-environment.sh \
+    scripts/stage-live-resize.sh \
     scripts/stage-mac-receipts.sh \
     scripts/stage-mac-input.sh \
     scripts/stage-mac-a11y.sh \

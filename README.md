@@ -27,7 +27,7 @@ Stage the release archive and clean checkout outside this repository:
 <pin>/source/                          # Blood git checkout at 0d07ddcf89721ce27cff19f8a346029fc0f28937
 ```
 
-Gate scripts extract into disposable `build/` directories and leave `<pin>/source` untouched.
+Gate scripts extract into disposable `build/` directories and leave `<pin>/source` untouched (staging the portable Blood `v0.0.22` patch chain including `scripts/stage-live-resize.sh` / `patches/blood-v0.0.22-live-resize.patch` where live resize is exercised).
 
 ## Running gates
 
