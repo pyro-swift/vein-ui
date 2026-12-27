@@ -181,12 +181,21 @@ def extract_metric(trial: dict[str, Any], phase: str, domain: str, key: str) -> 
     return d.get(key)
 
 
-def extract_owned_backing_bytes(trial: dict[str, Any], phase: str, lane: str) -> int:
-    p = trial["phases"].get(phase, {})
-    line = p.get("line", {})
+def backing_measurement(trial: dict[str, Any], phase: str, lane: str) -> int | None:
+    line = trial["phases"][phase]["line"]
     if lane == "cpu":
-        return max(int(line.get("cpu_ctx_bytes", 0)), int(line.get("cpu_img_bytes", 0)))  # Shared backing lower bound
-    return int(line.get("transient_active", 0))
+        # CGContext and CGImage can share storage.
+        sizes = [int(line[k]) for k in ("cpu_ctx_bytes", "cpu_img_bytes") if k in line]
+        return max(sizes, default=None)
+    return int(line["transient_active"]) if "transient_active" in line else None
+
+
+def observed_idle_trim(trial: dict[str, Any]) -> bool:
+    idle = trial["phases"]["visible_idle"]["line"]
+    active = backing_measurement(trial, "active", "metal")
+    remaining = backing_measurement(trial, "visible_idle", "metal")
+    return (int(idle.get("visible_idle_trims", 0)) > 0
+            and active is not None and remaining is not None and remaining < active)
 
 
 def summarize_lane(lane: str, trials: list[dict[str, Any]]) -> dict[str, Any]:
@@ -209,21 +218,20 @@ def summarize_lane(lane: str, trials: list[dict[str, Any]]) -> dict[str, Any]:
             fps = [v for r in rows if (v := extract_metric(r, phase, "rusage", "phys_footprint_bytes")) is not None]
             rss = [v for r in rows if (v := extract_metric(r, phase, "rusage", "resident_bytes")) is not None]
             uma = [v for r in rows if (v := extract_metric(r, phase, "footprint", "uma_gpu_dirty_bytes")) is not None]
-            backed = [extract_owned_backing_bytes(r, phase, lane) for r in rows]
+            backed = [v for r in rows if (v := backing_measurement(r, phase, lane)) is not None]
+            metric = "cpu_backing_lower_bound_bytes_median" if lane == "cpu" else "transient_lease_count_median"
             if phase == "visible_idle":
                 raw_idle_fps[arm_name] = fps
             arm_sum["phases"][phase] = {
                 "phys_footprint_median": statistics.median(fps) if fps else None,
                 "rss_median": statistics.median(rss) if rss else None,
                 "gpu_uma_dirty_median": statistics.median(uma) if uma else None,
-                "owned_backing_median": statistics.median(backed) if backed else None,
+                metric: statistics.median(backed) if backed else None,
             }
         # Record visible-idle trim activity explicitly so OS VM noise cannot spoof a trim gain.
         arm_sum["visible_idle_trimmed_reps"] = sum(
             1 for r in rows
-            if int(r["phases"]["visible_idle"]["line"].get("visible_idle_trims", 0)) > 0
-            or int(r["phases"]["visible_idle"]["line"].get("transient_reclaimed", 0)) > 0
-            or extract_owned_backing_bytes(r, "visible_idle", lane) < extract_owned_backing_bytes(r, "active", lane)
+            if lane == "metal" and observed_idle_trim(r)
         )
         by_arm[arm_name] = arm_sum
 
