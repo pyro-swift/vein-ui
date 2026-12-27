@@ -1,0 +1,1555 @@
+diff --git a/pkg/ui/app/runner.blood b/pkg/ui/app/runner.blood
+index c14e90a..75e7da8 100644
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -8,6 +8,12 @@
+ namespace ui.app
+ 
+ priv const READ_ONLY_CPU_HOST: u64 = 32768u64
++priv const INTERACTIVE_CPU_HOST: u64 = 65536u64
++priv const UI_CPU_PAINT_ACCEPTED: u64 = 2u64
++
++priv fn ev_is_cpu_lifecycle(kind: u32) -> bool {
++    kind == ui.engine.EV_TICK || kind == ui.engine.EV_RESIZE || kind == ui.engine.EV_QUIT
++}
+ 
+ @derive(Copy, Eq)
+ priv enum HostVisibility {
+@@ -35,6 +41,14 @@ pub struct WindowSlot<WinId, Msg> {
+     priv last_info: Option<ui.WindowInfo> = .None
+     priv hidden_by_user: bool = false
+     priv applied_origin: Option<ui.app.Point> = .None
++    priv cpu_interactive: bool = false
++    priv cpu_paint_gen: u64 = 0u64
++    priv cpu_paint_seq: u64 = 0u64
++    priv cpu_paint_geo: u64 = 0u64
++    priv cpu_paint_px_w: u64 = 0u64
++    priv cpu_paint_px_h: u64 = 0u64
++    priv cpu_paint_scale_milli: u64 = 0u64
++    priv cpu_paint_owner: u64 = 0u64
+ }
+ 
+ priv struct LiveFd {
+@@ -174,9 +188,98 @@ priv fn slot_needs_disarm<WinId, Msg>(lw: ui.app.WindowSlot<WinId, Msg>) -> bool
+     lw.sh.needs_active_disarm(slot_wants_display_link(lw.session))
+ }
+ 
++priv fn decode_le_u64(raw: [u8], word_ix: u64) -> u64 {
++    let base = word_ix * 8u64
++    let v: u64 = 0u64
++    let b: u64 = 0u64
++    while b < 8u64 {
++        v = v | (raw[base + b].to_u64() << (b * 8u64))
++        b += 1u64
++    }
++    v
++}
++
++priv fn sync_cpu_authority_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>) needs { ui.WindowHost } {
++    if !lw.cpu_interactive { return }
++    let h = lw.sh.host_handle()
++    if h == 0u64 {
++        lw.cpu_paint_gen = 0u64
++        lw.cpu_paint_seq = 0u64
++        lw.cpu_paint_geo = 0u64
++        lw.cpu_paint_px_w = 0u64
++        lw.cpu_paint_px_h = 0u64
++        lw.cpu_paint_scale_milli = 0u64
++        lw.cpu_paint_owner = 0u64
++        lw.session.scene.retire_cpu_routes(true)
++        return
++    }
++    let raw: [u8; 80] = [0u8; 80]
++    raw[0u64] = 67u8
++    raw[1u64] = 80u8
++    raw[2u64] = 85u8
++    raw[3u64] = 65u8
++    raw[4u64] = 85u8
++    raw[5u64] = 84u8
++    raw[6u64] = 72u8
++    raw[7u64] = 63u8
++    let n = ui.WindowHost.shader_reload_status(h, mut raw)
++    let w0 = if n == 80u64 { decode_le_u64(raw, 0u64) } else { 0u64 }
++    let w1 = if n == 80u64 { decode_le_u64(raw, 1u64) } else { 0u64 }
++    let w2 = if n == 80u64 { decode_le_u64(raw, 2u64) } else { 0u64 }
++    let w3 = if n == 80u64 { decode_le_u64(raw, 3u64) } else { 0u64 }
++    let w4 = if n == 80u64 { decode_le_u64(raw, 4u64) } else { 0u64 }
++    let w5 = if n == 80u64 { decode_le_u64(raw, 5u64) } else { 0u64 }
++    let w6 = if n == 80u64 { decode_le_u64(raw, 6u64) } else { 0u64 }
++    let w7 = if n == 80u64 { decode_le_u64(raw, 7u64) } else { 0u64 }
++    let ok = n == 80u64
++        && w0 == UI_CPU_PAINT_ACCEPTED
++        && w1 != 0u64
++        && w3 > 0u64
++        && w4 > 0u64
++        && w6 != 0u64
++        && w7 != 0u64
++    if !ok {
++        lw.cpu_paint_gen = 0u64
++        lw.cpu_paint_seq = 0u64
++        lw.cpu_paint_geo = 0u64
++        lw.cpu_paint_px_w = 0u64
++        lw.cpu_paint_px_h = 0u64
++        lw.cpu_paint_scale_milli = 0u64
++        lw.cpu_paint_owner = 0u64
++        lw.session.scene.retire_cpu_routes(false)
++        return
++    }
++    if lw.cpu_paint_gen != 0u64
++        && (lw.cpu_paint_seq != w1
++            || lw.cpu_paint_geo != w2
++            || lw.cpu_paint_px_w != w3
++            || lw.cpu_paint_px_h != w4
++            || lw.cpu_paint_scale_milli != w5
++            || lw.cpu_paint_gen != w6
++            || lw.cpu_paint_owner != w7)
++    {
++        lw.session.scene.cancel_cpu_held_input()
++        lw.session.scene.retire_cpu_routes(false)
++    }
++    lw.cpu_paint_seq = w1
++    lw.cpu_paint_geo = w2
++    lw.cpu_paint_px_w = w3
++    lw.cpu_paint_px_h = w4
++    lw.cpu_paint_scale_milli = w5
++    lw.cpu_paint_gen = w6
++    lw.cpu_paint_owner = w7
++    let _ = lw.session.scene.promote_cpu_routes()
++}
++
+ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui.engine.FrameKind) needs { ui.WindowHost } {
+     let active = slot_wants_display_link(lw.session)
+-    if !(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit() || lw.sh.needs_active_disarm(active) {
++    let did_submit = !(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit() || lw.sh.needs_active_disarm(active)
++    if did_submit {
++        if lw.cpu_interactive {
++            lw.cpu_paint_gen = 0u64
++            lw.session.scene.cancel_cpu_held_input()
++            lw.session.scene.retire_cpu_routes(false)
++        }
+         let bytes = lw.session.scene.slab.v.decl.bytes.view_of()
+         let sync = (!(kind is ui.engine.FrameKind.Idle) && lw.session.scene.surfaces_changed())
+             || (lw.sh.core.pending_onscreen.pending && lw.sh.core.pending_onscreen.sync_surfaces)
+@@ -189,6 +292,9 @@ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui
+         lw.pending_reveal = false
+         lw.host_vis = .Visible
+     }
++    if lw.cpu_interactive {
++        sync_cpu_authority_slot(mut lw)
++    }
+ }
+ 
+ priv fn apply_panel_origin<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, pt: ui.app.Point) needs { ui.WindowHost } {
+@@ -401,6 +507,7 @@ pub struct Runner<WinId, Msg> {
+     priv route: ui.engine.RouteDriver = ui.engine.RouteDriver.idle()
+     priv ev_buf: buf<ui.engine.HostEvent>
+     priv ev_win: Vec<u64>
++    priv ev_cpu_gen: Vec<u64>
+     priv carried_wakes: Vec<CarriedWake>
+     priv ev_i: u64 = 0u64
+     priv ev_n: u64 = 0u64
+@@ -422,6 +529,7 @@ priv fn new_runner<WinId, Msg>(headless: bool, scale: ui.BackingScale) -> ui.app
+         headless_scale: scale
+         ev_buf: std.buf.filled<ui.engine.HostEvent>(PER_WINDOW_EVENT_CAP, z)
+         ev_win: []
++        ev_cpu_gen: []
+         carried_wakes: []
+     }
+ }
+@@ -536,6 +644,7 @@ pub fn Runner.close<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.Win
+     r.post_route = false
+     r.quit_fired = false
+     r.ev_win.clear()
++    r.ev_cpu_gen.clear()
+     r.ev_i = 0u64
+     r.ev_n = 0u64
+     if r.live.is_empty() {
+@@ -904,6 +1013,7 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
+                 clear_closed_by_user(mut r, decl_id)
+                 diff_window_props(mut r.live[ix], shell_title_slice(r.sh, di), decl_spec, on_macos, r.headless)
+                 r.live[ix].has_change = decl_has_change
++                sync_cpu_authority_slot(mut r.live[ix])
+             }
+             .None => {
+                 if is_closed_by_user(r, decl_id) { di += 1u64; continue }
+@@ -947,6 +1057,9 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
+                     // and timer updates live without publishing input on encode.
+                     if ui.host_capabilities().has(READ_ONLY_CPU_HOST) {
+                         lw.session.scene.routing.read_only_cpu = true
++                    } else if ui.host_capabilities().has(INTERACTIVE_CPU_HOST) && !r.headless {
++                        lw.cpu_interactive = true
++                        lw.session.scene.routing.deferred_cpu_paint = true
+                     }
+                     copy_bytes(shell_title_slice(r.sh, di), mut lw.title_bytes)
+                     apply_initial_props(mut lw, r.fonts)
+@@ -1321,17 +1434,20 @@ priv fn carry_fd_wake<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, seq: u64, fd
+ 
+ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+     let limit = if r.ev_n < r.ev_win.len() { r.ev_n } else { r.ev_win.len() }
++    let has_gens = r.ev_cpu_gen.len() >= limit
+     let k = r.ev_i
+     let write: u64 = 0u64
+     while k < limit {
+         let ev = r.ev_buf.get(k)
+         let seq = r.ev_win[k]
++        let gen = if has_gens { r.ev_cpu_gen[k] } else { 0u64 }
+         if ev.kind == ui.app.FD_WAKE_EVENT_KIND {
+             carry_fd_wake(mut r, seq, ev.a)
+         } else {
+             if write != k {
+                 r.ev_buf.set(write, ev)
+                 r.ev_win[write] = seq
++                if has_gens { r.ev_cpu_gen[write] = gen }
+             }
+             write += 1u64
+         }
+@@ -1340,6 +1456,9 @@ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+     while r.ev_win.len() > write {
+         let _ = vec_pop_opt(mut r.ev_win)
+     }
++    while r.ev_cpu_gen.len() > write {
++        let _ = vec_pop_opt(mut r.ev_cpu_gen)
++    }
+     r.ev_i = 0u64
+     r.ev_n = write
+ }
+@@ -1992,6 +2111,7 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+     while r.ev_i < r.ev_n {
+         let ev = r.ev_buf.get(r.ev_i)
+         let seq = r.ev_win[r.ev_i]
++        let ev_gen = if r.ev_i < r.ev_cpu_gen.len() { r.ev_cpu_gen[r.ev_i] } else { 0u64 }
+         r.ev_i += 1u64
+         if ev.t_ns > r.last_now_ns { r.last_now_ns = ev.t_ns }
+         if ev.kind == ui.app.FD_WAKE_EVENT_KIND {
+@@ -2000,6 +2120,12 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+         }
+         // Match polled event by monotonic window sequence id (safe across removals mid-batch).
+         let .Some(ix) = find_live_seq(r, seq) else { continue }
++        if r.live[ix].cpu_interactive {
++            sync_cpu_authority_slot(mut r.live[ix])
++            if !ev_is_cpu_lifecycle(ev.kind) && (ev_gen == 0u64 || ev_gen != r.live[ix].cpu_paint_gen) {
++                continue
++            }
++        }
+         if ev.kind == ui.engine.EV_QUIT {
+             let wid = r.live[ix].id
+             let slot_seq = r.live[ix].seq
+@@ -2035,6 +2161,11 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+                     r.live[ix].sh.set_visible(false)
+                     r.live[ix].pending_reveal = false
+                     r.live[ix].host_vis = .Hidden
++                    if r.live[ix].cpu_interactive {
++                        r.live[ix].cpu_paint_gen = 0u64
++                        r.live[ix].session.scene.cancel_cpu_held_input()
++                        r.live[ix].session.scene.retire_cpu_routes(true)
++                    }
+                 }
+                 .Ask => {
+                     if std.os.target_os() == OS_MACOS && !r.headless {
+@@ -2057,6 +2188,11 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+             queue_window_change_for(mut r, ix)
+         } else if ev.kind == ui.engine.EV_BLUR {
+             r.live[ix].focused = false
++            if r.live[ix].cpu_interactive {
++                r.live[ix].cpu_paint_gen = 0u64
++                r.live[ix].session.scene.cancel_cpu_held_input()
++                r.live[ix].session.scene.retire_cpu_routes(false)
++            }
+             queue_window_change_for(mut r, ix)
+         }
+         let (rd, pump) = ui.engine.RouteDriver.begin_step(mut r.live[ix].sh, ev, mut r.live[ix].session.scene)
+@@ -2151,6 +2287,7 @@ priv fn queue_due_timer_ticks<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, host
+             if !has_tick_covering(r, seq, polled_n, cover_ns) && r.ev_n < r.ev_buf.len() {
+                 r.ev_buf.set(r.ev_n, ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0u32, a: 0i32, b: 0i32, t_ns: eff_now })
+                 r.ev_win.push(seq)
++                r.ev_cpu_gen.push(0u64)
+                 r.ev_n += 1u64
+             }
+         }
+@@ -2192,11 +2329,13 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+             return advance_route(mut r)
+         }
+         r.ev_win.clear()
++        r.ev_cpu_gen.clear()
+         r.ev_i = 0u64
+         r.ev_n = 0u64
+         return finish_routing(mut r)
+     }
+     r.ev_win.clear()
++    r.ev_cpu_gen.clear()
+     r.ev_i = 0u64
+     r.ev_n = 0u64
+     if use_host_clock { let _ = sample_host_clock(mut r) }
+@@ -2213,9 +2352,15 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+                 r.live[0u64].sh.poll_window(wait_ms, mut into, mut r.live[0u64].session.scene, text, false)
+             }
+             if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
++            sync_cpu_authority_slot(mut r.live[0u64])
+             let seq = r.live[0u64].seq
++            let ev_gen = r.live[0u64].cpu_paint_gen
+             let k: u64 = 0u64
+-            while k < ni { r.ev_win.push(seq); k += 1u64 }
++            while k < ni {
++                r.ev_win.push(seq)
++                r.ev_cpu_gen.push(ev_gen)
++                k += 1u64
++            }
+             r.ev_n = start + ni
+         } else {
+             r.live_handles.clear()
+@@ -2247,9 +2392,15 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+                     }
+                 }
+                 if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
++                sync_cpu_authority_slot(mut r.live[wi])
+                 let seq = r.live[wi].seq
++                let ev_gen = r.live[wi].cpu_paint_gen
+                 let k: u64 = 0u64
+-                while k < ni { r.ev_win.push(seq); k += 1u64 }
++                while k < ni {
++                    r.ev_win.push(seq)
++                    r.ev_cpu_gen.push(ev_gen)
++                    k += 1u64
++                }
+                 r.ev_n = start + ni
+                 wi += 1u64
+             }
+diff --git a/pkg/ui/app/runner_internal_tests.blood b/pkg/ui/app/runner_internal_tests.blood
+index 4b07fc5..dda67b0 100644
+--- a/pkg/ui/app/runner_internal_tests.blood
++++ b/pkg/ui/app/runner_internal_tests.blood
+@@ -2929,3 +2929,123 @@ test "Runner clears applied_origin on rejection, height change, or removal so su
+         assert r.live[0u64].applied_origin is .None
+     }
+ }
++
++priv fn push_ev_cpu(
++    mut r: ui.app.Runner<TWin, TMsg>,
++    seq: u64,
++    kind: u32,
++    a: i32,
++    b: i32,
++    t_ns: u64,
++    gen: u64,
++) {
++    let idx = r.ev_n
++    r.ev_buf.set(idx, ui.engine.HostEvent { kind, mods: 0u32, a, b, t_ns })
++    r.ev_win.push(seq)
++    r.ev_cpu_gen.push(gen)
++    r.ev_n = idx + 1u64
++}
++
++test "interactive CPU deferred_cpu_paint holds routes until promote_cpu_routes and retires safely" {
++    provide { ui.WindowHost } {
++        let r = ui.app.Runner.open_headless<TWin, TMsg>()
++        defer r.close()
++        let spec = ui.app.WindowSpec.standard(320.0, 200.0)
++        let _ = add_headless(mut r, .Main, "DeferredCpu", spec, false)
++        r.live[0u64].session.scene.routing.deferred_cpu_paint = true
++
++        // Draw a button through Session without promoting: routes stay 0 while cpu_held_ready is true.
++        r.live[0u64].session.invalidate()
++        let _ = r.live[0u64].session.scene.step_host_with(
++            0i64,
++            mut r.live[0u64].sh,
++            |_s: i64, mut v: ui.View<TMsg>| { v.button("go", "Go", .A) },
++        )
++        assert r.live[0u64].session.scene.pointer_routes_len() == 0u64
++        assert r.live[0u64].session.scene.routing.cpu_held_ready
++
++        // Once promoted (simulating WM_PAINT completion), routes become live and hit-test works.
++        assert r.live[0u64].session.scene.promote_cpu_routes()
++        assert r.live[0u64].session.scene.pointer_routes_len() > 0u64
++        let .Some(rect) = r.live[0u64].session.scene.rect_of(ui.Id.root().child("go")) else {
++            assert false; return
++        }
++        let cx = ((rect.x + rect.w * 0.5) * 16.0).to_i32()
++        let cy = ((rect.y + rect.h * 0.5) * 16.0).to_i32()
++
++        // Press activates held input; cancel_cpu_held_input clears pressed/preedit cleanly.
++        let ev_mv = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0u32, a: cx, b: cy, t_ns: 2_000_000u64 }
++        let (rd0, _) = ui.engine.RouteDriver.begin_step(mut r.live[0u64].sh, ev_mv, mut r.live[0u64].session.scene)
++        let _ = rd0
++        let ev_dn = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0u32, a: cx, b: cy, t_ns: 3_000_000u64 }
++        let (rd1, _) = ui.engine.RouteDriver.begin_step(mut r.live[0u64].sh, ev_dn, mut r.live[0u64].session.scene)
++        let _ = rd1
++        assert r.live[0u64].session.scene.eph.press != ui.Id.none()
++        r.live[0u64].session.scene.cancel_cpu_held_input()
++        assert r.live[0u64].session.scene.eph.press == ui.Id.none()
++
++        // Second render stages new cpu_held_ready without publishing; non-destructive
++        // retirement drops live routes while preserving cpu_held_ready for WM_PAINT promotion.
++        r.live[0u64].session.invalidate()
++        let _ = r.live[0u64].session.scene.step_host_with(
++            0i64,
++            mut r.live[0u64].sh,
++            |_s: i64, mut v: ui.View<TMsg>| { v.button("go", "Go", .A) },
++        )
++        r.live[0u64].session.scene.retire_cpu_routes(false)
++        assert r.live[0u64].session.scene.pointer_routes_len() == 0u64
++        assert r.live[0u64].session.scene.routing.cpu_held_ready
++        assert r.live[0u64].session.scene.promote_cpu_routes()
++        assert r.live[0u64].session.scene.pointer_routes_len() > 0u64
++        r.live[0u64].session.scene.retire_cpu_routes(true)
++        assert r.live[0u64].session.scene.pointer_routes_len() == 0u64
++        assert !r.live[0u64].session.scene.routing.cpu_held_ready
++        assert !r.live[0u64].session.scene.promote_cpu_routes()
++    }
++}
++
++test "Runner interactive CPU generation fencing and lifecycle event classification" {
++    assert ev_is_cpu_lifecycle(ui.engine.EV_TICK)
++    assert ev_is_cpu_lifecycle(ui.engine.EV_RESIZE)
++    assert ev_is_cpu_lifecycle(ui.engine.EV_QUIT)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_MOVE)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_DOWN)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_UP)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_KEY)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_TEXT)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_FOCUS)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_BLUR)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_SCROLL)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_PREEDIT)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_COMMIT)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_HOTKEY)
++    assert !ev_is_cpu_lifecycle(ui.engine.EV_A11Y_ACTION)
++
++    provide { ui.WindowHost } {
++        let r = ui.app.Runner.open_headless<TWin, TMsg>()
++        defer r.close()
++        let spec = ui.app.WindowSpec.standard(320.0, 200.0)
++        let seq = add_headless(mut r, .Main, "GenFence", spec, false)
++        r.live[0u64].cpu_interactive = true
++        r.live[0u64].cpu_paint_gen = 7u64
++        r.live[0u64].session.scene.routing.deferred_cpu_paint = true
++
++        // preserve_ev_tail retains parallel ev_cpu_gen values for unread events.
++        push_ev_cpu(mut r, seq, ui.engine.EV_MOVE, 10i32, 20i32, 100u64, 7u64)
++        push_ev_cpu(mut r, seq, ui.engine.EV_DOWN, 10i32, 20i32, 200u64, 6u64)
++        push_ev_cpu(mut r, seq, ui.engine.EV_QUIT, 0i32, 0i32, 300u64, 0u64)
++        r.ev_i = 1u64
++        preserve_ev_tail(mut r)
++        assert r.ev_n == 2u64
++        assert r.ev_cpu_gen.len() == 2u64
++        assert r.ev_cpu_gen[0u64] == 6u64
++        assert r.ev_cpu_gen[1u64] == 0u64
++
++        // Because headless slot has host_handle == 0, sync_cpu_authority_slot inside
++        // advance_route revokes cpu_paint_gen to 0, rejects the interactive EV_DOWN,
++        // and still allows the lifecycle EV_QUIT to execute close policy.
++        let p = advance_route(mut r)
++        assert p is .Done
++        assert r.open_count() == 0u64
++    }
++}
+diff --git a/pkg/ui/linux/wayland_stubs.c b/pkg/ui/linux/wayland_stubs.c
+index f78a450..103a4e9 100644
+--- a/pkg/ui/linux/wayland_stubs.c
++++ b/pkg/ui/linux/wayland_stubs.c
+@@ -14,3 +14,10 @@ uint64_t blood_linux_layer_active(uint64_t handle) {
+     return 0;
+ }
+ #endif
++
++#ifndef _WIN32
++uint64_t blood_ui_win_cpu_authority_witness(uint64_t host, uint64_t *out, uint64_t cap) {
++    (void)host; (void)out; (void)cap;
++    return 0;
++}
++#endif
+diff --git a/pkg/ui/routing/routes.blood b/pkg/ui/routing/routes.blood
+index b953431..5464344 100644
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -157,6 +157,9 @@ fn FrameData.is_occluded(f: FrameData, id: ui.Id) -> bool {
+ 
+ pub struct Routing {
+     read_only_cpu: bool = false
++    deferred_cpu_paint: bool = false
++    cpu_held_ready: bool = false
++    cpu_held_routes: ui.authority.RouteTable
+     window: u64
+     revision: u64 = 0
+     routes_hash: u64 = 0
+@@ -194,6 +197,12 @@ pub fn Routing.new(window: u64, cap: u64) -> Routing {
+             fields: []
+             stops: []
+         }
++        cpu_held_routes: ui.authority.RouteTable {
++            stamp: ui.authority.Stamp { window, rev: 0 }
++            rows: []
++            fields: []
++            stops: []
++        }
+         pointer_frame: FrameData.new(0)
+         staged: FrameData.new(cap)
+         submitted: FrameData.new(cap)
+@@ -524,6 +533,12 @@ fn Routing.prepare_at(mut r: Routing, mut latch: ui.authority.DisplayedLatch, m:
+     }
+     for overlay in r.overlays { r.scratch.rows.push(overlay) }
+     let hover = if pick_hover { ui.authority.pick(r.scratch, .Control, px, py) } else { .None }
++    if r.deferred_cpu_paint {
++        r.cpu_held_routes.stamp = stamp
++        copy_vec(mut r.cpu_held_routes.rows, r.scratch.rows)
++        copy_vec(mut r.cpu_held_routes.fields, r.scratch.fields)
++        copy_vec(mut r.cpu_held_routes.stops, r.scratch.stops)
++    }
+     if !latch.prepare(mut r.scratch) {
+         r.scratch.rows.clear()
+         r.scratch.fields.clear()
+@@ -534,9 +549,11 @@ fn Routing.prepare_at(mut r: Routing, mut latch: ui.authority.DisplayedLatch, m:
+         r.staged.keys.clear()
+         r.staged.occluded.clear()
+         r.prepared = .None
++        r.cpu_held_ready = false
+         return .None
+     }
+     r.prepared = .Some(stamp)
++    if r.deferred_cpu_paint { r.cpu_held_ready = true }
+     hover
+ }
+ 
+@@ -592,12 +609,92 @@ fn Routing.staged_has_tab(r: Routing, target: ui.authority.Target) -> bool {
+ @budget(max_heap_allocs: 0)
+ pub fn Routing.publish(mut r: Routing, mut latch: ui.authority.DisplayedLatch) {
+     // Shared by ordinary steps and synchronous live relayout.
+-    if r.read_only_cpu { return }
++    if r.read_only_cpu || r.deferred_cpu_paint { return }
+     let .Some(stamp) = r.prepared else { return }
+     let receipt = ui.authority.Submission { stamp, device_gen: 0, fence: stamp.rev }
+     if r.submit(mut latch, receipt) { let _ = r.confirm(mut latch, receipt, .Displayed) }
+ }
+ 
++/// Promotes the staged CPU routes once `WM_PAINT` has accepted the matching frame.
++pub fn Routing.promote_cpu(mut r: Routing, mut latch: ui.authority.DisplayedLatch) -> bool {
++    if r.read_only_cpu || !r.deferred_cpu_paint { return false }
++    if r.prepared is .Some(stamp) {
++        let receipt = ui.authority.Submission { stamp, device_gen: 0, fence: stamp.rev }
++        r.cpu_held_ready = false
++        if r.submit(mut latch, receipt) {
++            return r.confirm(mut latch, receipt, .Displayed)
++        }
++        return false
++    }
++    if !r.cpu_held_ready { return false }
++    let cur_rev = latch.routes().stamp.rev
++    let next_rev = if r.revision > cur_rev { r.revision + 1u64 } else { cur_rev + 1u64 }
++    r.revision = next_rev
++    let stamp = ui.authority.Stamp { window: r.window, rev: next_rev }
++    r.scratch.stamp = stamp
++    copy_vec(mut r.scratch.rows, r.cpu_held_routes.rows)
++    copy_vec(mut r.scratch.fields, r.cpu_held_routes.fields)
++    copy_vec(mut r.scratch.stops, r.cpu_held_routes.stops)
++    if !latch.prepare(mut r.scratch) {
++        r.scratch.rows.clear()
++        r.scratch.fields.clear()
++        r.scratch.stops.clear()
++        return false
++    }
++    r.prepared = .Some(stamp)
++    r.cpu_held_ready = false
++    let receipt = ui.authority.Submission { stamp, device_gen: 0, fence: next_rev }
++    if r.submit(mut latch, receipt) {
++        return r.confirm(mut latch, receipt, .Displayed)
++    }
++    false
++}
++
++/// Retires displayed CPU routes immediately on frame submit, resize, hide, scale, or mismatch.
++pub fn Routing.retire_cpu_routes(mut r: Routing, mut latch: ui.authority.DisplayedLatch, clear_held: bool) {
++    if clear_held {
++        r.cpu_held_ready = false
++        r.prepared = .None
++    }
++    if latch.routes().rows.len() == 0u64 && !r.pointer_frozen && r.pointer_routes.rows.len() == 0u64
++        && r.displayed.inputs.is_empty() && r.displayed.fields.is_empty() && r.displayed.tabs.is_empty() {
++        return
++    }
++    let cur = latch.routes().stamp
++    let next_rev = if r.revision > cur.rev { r.revision + 1u64 } else { cur.rev + 1u64 }
++    r.revision = next_rev
++    let stamp = ui.authority.Stamp { window: cur.window, rev: next_rev }
++    r.scratch.stamp = stamp
++    r.scratch.rows.clear()
++    r.scratch.fields.clear()
++    r.scratch.stops.clear()
++    if latch.prepare(mut r.scratch) {
++        let receipt = ui.authority.Submission { stamp, device_gen: 0u64, fence: next_rev }
++        if latch.submit(receipt) {
++            let _ = latch.confirm(receipt, .Displayed)
++        }
++    }
++    r.displayed.block = .None
++    r.displayed.focus = .None
++    r.displayed.focused_field = .None
++    r.displayed.focused_input = .None
++    r.displayed.top_modal = .None
++    r.displayed.tabs.clear()
++    r.displayed.scrolls.clear()
++    r.displayed.editors.clear()
++    r.displayed.fields.clear()
++    r.displayed.drags.clear()
++    r.displayed.inputs.clear()
++    r.displayed.keys.clear()
++    r.displayed.occluded.clear()
++    r.pointer_frozen = false
++    r.pointer_frame.block = .None
++    r.pointer_routes.rows.clear()
++    r.pointer_routes.fields.clear()
++    r.pointer_routes.stops.clear()
++    r.prepared = .None
++}
++
+ namespace ui
+ 
+ @budget(max_heap_allocs: 0)
+@@ -650,6 +747,22 @@ pub fn Scene.pointer_routes_len<Msg>(w: Scene<Msg>) -> u64 {
+     if w.routing.pointer_frozen { w.routing.pointer_routes.rows.len() } else { w.latch.routes().rows.len() }
+ }
+ 
++pub fn Scene.promote_cpu_routes<Msg>(mut w: Scene<Msg>) -> bool {
++    let ok = w.routing.promote_cpu(mut w.latch)
++    if ok {
++        w.refresh_input_focused_rect(false)
++        if !w.auto_confirm && (w.eph.input_hover is .Some(_) || !w.eph.input_ancestors.is_empty()) && w.eph.pointer is .Hovers
++            && w.eph.pointer_x >= 0.0 && w.eph.pointer_y >= 0.0 {
++            w.refresh_pending_input_leave()
++        }
++    }
++    ok
++}
++
++pub fn Scene.retire_cpu_routes<Msg>(mut w: Scene<Msg>, clear_held: bool) {
++    w.routing.retire_cpu_routes(mut w.latch, clear_held)
++}
++
+ namespace ui.engine
+ 
+ @budget(max_heap_allocs: 0)
+diff --git a/pkg/ui/step.blood b/pkg/ui/step.blood
+index 01980e5..a724996 100644
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -563,6 +563,15 @@ pub fn Scene.a11y_count<Msg>(w: ui.Scene<Msg>) -> u64 {
+     w.a11y.curr.nodes.len()
+ }
+ 
++/// Cancels held pointer presses, drags, input grips, and active IME preedit on CPU input revocation.
++@budget(max_heap_allocs: 0)
++pub fn Scene.cancel_cpu_held_input<Msg>(mut w: ui.Scene<Msg>) {
++    let _ = w.eph.press_to(ui.Id.none())
++    w.eph.clear_input_state()
++    let _ = w.eph.cancel_preedit()
++    w.eph.pointer = .Away
++}
++
+ /// True when logical focus should render visible focus chrome (keyboard or programmatic
+ /// focus, or a pointer-focused enabled editable field).
+ @budget(max_heap_allocs: 0)
+diff --git a/pkg/ui/win/cpu_win.c b/pkg/ui/win/cpu_win.c
+index cd6e218..c6ac7d2 100644
+--- a/pkg/ui/win/cpu_win.c
++++ b/pkg/ui/win/cpu_win.c
+@@ -225,7 +225,7 @@ static UiCpuResult submit_packet(UiCpu *cpu,bool display,const QuadInst*q,uint64
+     if(tris||icons||images||glyphs)return UI_CPU_UNSUPPORTED;
+     for(uint64_t i=0;i<qn;i++){
+         const QuadInst*a=&q[i];
+-        if(a->kind||!halfzero(a->shadow)||(a->flags&~(1u|UI_FLAG_OVERLAY|UI_FLAG_CLIP_INDEX|UI_FLAG_DRAW_BAND_MASK|0xffff0000u)))return UI_CPU_UNSUPPORTED;
++        if(a->kind||!halfzero(a->shadow)||(a->flags&~(1u|UI_FLAG_OVERLAY|UI_FLAG_CLIP_INDEX|64u|UI_FLAG_DRAW_BAND_MASK|0xffff0000u)))return UI_CPU_UNSUPPORTED;
+         if(a->border[1]!=0||a->border[2]!=0||a->border[3]!=0)return UI_CPU_UNSUPPORTED;
+         if(!rectok(a->rect)||!inkok(a->fill)||!inkok(a->second_ink)||!isfinite((float)a->border[0])||a->border[0]<0||a->border[0]>32768)return UI_CPU_MALFORMED;
+         for(int j=0;j<4;j++)if(!isfinite((float)a->radii[j])||a->radii[j]<0||a->radii[j]>32768)return UI_CPU_MALFORMED;
+diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
+index 03da82d..c22e36d 100644
+--- a/pkg/ui/win/shell_win.c
++++ b/pkg/ui/win/shell_win.c
+@@ -309,6 +309,22 @@ typedef struct WinShell {
+     uint64_t          bound_swapchain_gen;
+     UiGpu            *gpu;
+     bool              cpu_tracer;
++    bool              cpu_interactive;
++    uint64_t          cpu_input_gen;
++    uint64_t          next_cpu_input_gen;
++    uint64_t          cpu_last_paint_seq;
++    uint64_t          cpu_last_paint_geo;
++    uint64_t          cpu_last_paint_w;
++    uint64_t          cpu_last_paint_h;
++    uint64_t          cpu_last_paint_scale_milli;
++    uint64_t          cpu_last_paint_hwnd;
++    uint64_t          cpu_last_paint_tid;
++    uint32_t          cpu_boundary_ms;
++    bool              cpu_ime_composition_live;
++    uint64_t          cpu_ime_preedit_gen;
++    uint64_t          cpu_ime_preedit_seq;
++    uint64_t          cpu_ime_commit_seq[UI_IME_COMMIT_MAX];
++    uint64_t          cpu_ev_seq;
+     UiWinA11y        *a11y;
+     bool              com_init;
+ 
+@@ -337,6 +353,8 @@ typedef struct WinShell {
+ 
+     // Event inbox (coalescing ring)
+     HostEvent         inbox[INBOX_CAP];
++    uint64_t          inbox_gen[INBOX_CAP];
++    uint64_t          inbox_seq[INBOX_CAP];
+     uint32_t          head;
+     uint32_t          tail;
+     bool              quit_pending;
+@@ -393,6 +411,8 @@ static void win_live_leave(uint64_t host) {
+ }
+ 
+ static _Thread_local bool          tl_win_in_live_cb = false;
++static _Thread_local bool          tl_win_queued_dispatch = false;
++static _Thread_local uint32_t      tl_win_message_ms = 0u;
+ static _Thread_local UiLiveEventFn tl_win_live_fn = NULL;
+ static _Thread_local uint64_t      tl_win_live_ctx = 0uLL;
+ 
+@@ -422,7 +442,156 @@ static float clamp_min_dim_pt(float v) {
+     return v > 16384.0f ? 16384.0f : v;
+ }
+ 
++extern uint64_t ui_gpu_cpu_paint_witness(UiGpu*,float,uint64_t*,uint64_t);
++
++static inline bool cpu_read_only(const WinShell *s) {
++    return s && s->cpu_tracer && !s->cpu_interactive;
++}
++
++static inline bool cpu_input_after_ms(uint32_t message, uint32_t boundary) {
++    uint32_t delta = message - boundary;
++    return delta != 0u && delta < UINT32_C(0x80000000);
++}
++
++static bool cpu_lifecycle_event(uint64_t kind) {
++    return kind == EV_TICK || kind == EV_RESIZE || kind == EV_QUIT;
++}
++
++static bool cpu_interactive_lifecycle_event(uint64_t kind) {
++    return kind == EV_TICK || kind == EV_RESIZE || kind == EV_QUIT ||
++           kind == UI_EV_FOCUS || kind == UI_EV_BLUR;
++}
++
++static void cpu_input_revoke_locked(WinShell *s) {
++    if (!s || !s->cpu_interactive) return;
++    s->cpu_input_gen = 0uLL;
++    s->cpu_last_paint_seq = 0uLL;
++    s->cpu_last_paint_geo = 0uLL;
++    s->cpu_last_paint_w = 0uLL;
++    s->cpu_last_paint_h = 0uLL;
++    s->cpu_last_paint_scale_milli = 0uLL;
++    s->cpu_last_paint_hwnd = 0uLL;
++    s->cpu_last_paint_tid = 0uLL;
++    s->cpu_ime_composition_live = false;
++    s->cpu_ime_preedit_gen = 0uLL;
++    s->cpu_ime_preedit_seq = 0uLL;
++    s->ime_preedit_len = 0u;
++    s->ime_preedit[0] = '\0';
++    s->pending_high_surrogate = 0u;
++    s->last_mods = 0u;
++    s->ime_commits = (UiImeCommitQueue){0};
++    memset(s->cpu_ime_commit_seq, 0, sizeof(s->cpu_ime_commit_seq));
++}
++
++static void cpu_input_revoke(WinShell *s) {
++    if (!s || !s->cpu_interactive) return;
++    AcquireSRWLockExclusive(&s->mu);
++    cpu_input_revoke_locked(s);
++    ReleaseSRWLockExclusive(&s->mu);
++    if (s->hwnd && s->owner_tid == GetCurrentThreadId()) {
++        if (GetCapture() == s->hwnd) ReleaseCapture();
++        HIMC himc = ImmGetContext(s->hwnd);
++        if (himc) {
++            (void)ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0u);
++            ImmReleaseContext(s->hwnd, himc);
++        }
++    }
++}
++
++static uint64_t cpu_input_generation_locked(WinShell *s) {
++    if (!s || !s->cpu_interactive) return 0uLL;
++    if (tl_win_queued_dispatch && !cpu_input_after_ms(tl_win_message_ms, s->cpu_boundary_ms)) return 0uLL;
++    return s->cpu_input_gen;
++}
++
++static bool cpu_input_try_promote(WinShell *s) {
++    if (!s || !s->cpu_interactive || !s->gpu || s->headless || s->hidden || !s->hwnd ||
++        !IsWindow(s->hwnd) || !IsWindowVisible(s->hwnd) || IsIconic(s->hwnd) ||
++        s->owner_tid != GetCurrentThreadId() ||
++        GetWindowThreadProcessId(s->hwnd, NULL) != s->owner_tid ||
++        ui_shell_core_is_closing(&s->core)) {
++        cpu_input_revoke(s);
++        return false;
++    }
++    float es = effective_scale(s);
++    uint64_t w[5] = {0};
++    if (ui_gpu_cpu_paint_witness(s->gpu, es, w, 5uLL) != 5uLL ||
++        w[0] != UI_CPU_PAINT_ACCEPTED || !w[1] || !w[2] || !w[3] || !w[4]) {
++        cpu_input_revoke(s);
++        return false;
++    }
++    RECT cr = {0};
++    if (!GetClientRect(s->hwnd, &cr) || cr.right != (LONG)w[3] || cr.bottom != (LONG)w[4]) {
++        cpu_input_revoke(s);
++        return false;
++    }
++    uint64_t scale_milli = (uint64_t)llround((double)es * 1000.0);
++    uint64_t hwnd_val = (uint64_t)(uintptr_t)s->hwnd;
++    uint64_t tid_val = (uint64_t)s->owner_tid;
++
++    AcquireSRWLockExclusive(&s->mu);
++    if (ui_shell_core_is_closing(&s->core) || s->hidden || !s->hwnd || s->next_cpu_input_gen == UINT64_MAX) {
++        cpu_input_revoke_locked(s);
++        ReleaseSRWLockExclusive(&s->mu);
++        return false;
++    }
++    bool same_frame = (s->cpu_input_gen != 0uLL) &&
++        s->cpu_last_paint_seq == w[1] &&
++        s->cpu_last_paint_geo == w[2] &&
++        s->cpu_last_paint_w == w[3] &&
++        s->cpu_last_paint_h == w[4] &&
++        s->cpu_last_paint_scale_milli == scale_milli &&
++        s->cpu_last_paint_hwnd == hwnd_val &&
++        s->cpu_last_paint_tid == tid_val;
++    if (!same_frame) {
++        s->cpu_input_gen = ++s->next_cpu_input_gen;
++        s->cpu_last_paint_seq = w[1];
++        s->cpu_last_paint_geo = w[2];
++        s->cpu_last_paint_w = w[3];
++        s->cpu_last_paint_h = w[4];
++        s->cpu_last_paint_scale_milli = scale_milli;
++        s->cpu_last_paint_hwnd = hwnd_val;
++        s->cpu_last_paint_tid = tid_val;
++        s->cpu_boundary_ms = GetTickCount();
++    }
++    ReleaseSRWLockExclusive(&s->mu);
++    return true;
++}
++
++static bool cpu_evict_locked(WinShell *s) {
++    uint32_t victim = INBOX_CAP, best = 0u;
++    for (uint32_t i = s->head; i != s->tail; i = (i + 1u) % INBOX_CAP) {
++        uint32_t rank = ui_inbox_evict_rank(s->inbox[i]);
++        if (rank && (!best || rank < best)) { victim = i; best = rank; if (rank == 1u) break; }
++    }
++    if (victim == INBOX_CAP) return false;
++    for (uint32_t dst = victim, src = (dst + 1u) % INBOX_CAP; src != s->tail; dst = src, src = (src + 1u) % INBOX_CAP) {
++        s->inbox[dst] = s->inbox[src];
++        s->inbox_gen[dst] = s->inbox_gen[src];
++        s->inbox_seq[dst] = s->inbox_seq[src];
++    }
++    s->tail = (s->tail + INBOX_CAP - 1u) % INBOX_CAP;
++    return true;
++}
++
+ static bool push_core_locked(WinShell *s, HostEvent ev) {
++    if (s->cpu_interactive) {
++        if (ev.kind == EV_RESIZE || ev.kind == EV_QUIT || ev.kind == UI_EV_BLUR) {
++            cpu_input_revoke_locked(s);
++        }
++    }
++    uint64_t gen = s->cpu_interactive ? cpu_input_generation_locked(s) : 0uLL;
++    if (s->cpu_interactive) {
++        if ((ev.kind == UI_EV_PREEDIT || ev.kind == UI_EV_COMMIT) && !s->cpu_ime_composition_live) {
++            gen = 0uLL;
++        }
++        if (!cpu_interactive_lifecycle_event(ev.kind) && gen == 0uLL) {
++            return false;
++        }
++    }
++    uint64_t seq = (s->cpu_ev_seq == UINT64_MAX) ? 0uLL : ++s->cpu_ev_seq;
++    if (s->cpu_interactive && !seq && !cpu_interactive_lifecycle_event(ev.kind)) return false;
++
+     if (s->head != s->tail) {
+         uint32_t last = (s->tail + INBOX_CAP - 1u) % INBOX_CAP;
+         HostEvent *prev = &s->inbox[last];
+@@ -433,10 +602,12 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
+             if (ev.mods == 0u) s->queued_resize_synthetic = false;
+             return true;
+         }
+-        if (ev.kind == EV_MOVE && prev->kind == EV_MOVE && prev->mods == ev.mods) {
++        if (ev.kind == EV_MOVE && prev->kind == EV_MOVE && prev->mods == ev.mods &&
++            (!s->cpu_interactive || s->inbox_gen[last] == gen)) {
+             prev->a = ev.a;
+             prev->b = ev.b;
+             prev->t_ns = ev.t_ns;
++            s->inbox_seq[last] = seq;
+             return true;
+         }
+         if (ev.kind == EV_TICK
+@@ -449,19 +620,24 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
+     if (next == s->head) {
+         if (ev.kind == EV_QUIT) return false;
+         if (!ui_inbox_is_never_drop(ev.kind)) return false;
+-        if (!ui_inbox_evict_one(s->inbox, INBOX_CAP, s->head, &s->tail)) return false;
++        if (s->cpu_interactive ? !cpu_evict_locked(s) : !ui_inbox_evict_one(s->inbox, INBOX_CAP, s->head, &s->tail)) return false;
+         next = (s->tail + 1u) % INBOX_CAP;
+     }
+     s->inbox[s->tail] = ev;
++    s->inbox_gen[s->tail] = gen;
++    s->inbox_seq[s->tail] = seq;
++    if (s->cpu_interactive && ev.kind == UI_EV_PREEDIT) {
++        s->cpu_ime_preedit_gen = gen;
++        s->cpu_ime_preedit_seq = seq;
++    }
+     s->tail = next;
+     if (ev.kind == EV_RESIZE && ev.mods == 0u) s->queued_resize_synthetic = false;
+     return true;
+ }
+ 
+-static bool cpu_lifecycle_event(uint64_t kind){return kind==EV_TICK||kind==EV_RESIZE||kind==EV_QUIT;}
+ static bool push_locked(WinShell *s, HostEvent ev) {
+     // All queue producers converge here, including UIA, IME and public post_event.
+-    if(s->cpu_tracer&&!cpu_lifecycle_event(ev.kind))return false;
++    if (cpu_read_only(s) && !cpu_lifecycle_event(ev.kind)) return false;
+     if (ev.kind == EV_QUIT) {
+         if (!s->quit_pending && push_core_locked(s, ev)) return true;
+         ui_inbox_latch_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, ev.mods, ev.t_ns);
+@@ -499,7 +675,11 @@ static void inbox_drop_resize_locked(WinShell *s) {
+             if (s->inbox[src].mods == 0u) s->queued_resize_synthetic = false;
+             continue;
+         }
+-        if (dst != src) s->inbox[dst] = s->inbox[src];
++        if (dst != src) {
++            s->inbox[dst] = s->inbox[src];
++            s->inbox_gen[dst] = s->inbox_gen[src];
++            s->inbox_seq[dst] = s->inbox_seq[src];
++        }
+         dst = (dst + 1u) % INBOX_CAP;
+     }
+     s->tail = dst;
+@@ -540,7 +720,7 @@ static void wake_shell_for_close(void *ptr) {
+ 
+ static void on_a11y_action(void *ctx, uint32_t action, uint64_t node_id) {
+     WinShell *s = (WinShell *)ctx;
+-    if (!s || s->cpu_tracer) return;
++    if (!s || cpu_read_only(s)) return;
+     HostEvent ev = {
+         .kind = UI_EV_A11Y_ACTION,
+         .mods = action,
+@@ -772,7 +952,7 @@ static bool sync_dcomp_swapchain(WinShell *s) {
+ }
+ 
+ static void sync_ime_windows(WinShell *s) {
+-    if (!s || s->cpu_tracer || s->headless || !s->hwnd) return;
++    if (!s || cpu_read_only(s) || s->headless || !s->hwnd) return;
+     UiImeCursor cur;
+     AcquireSRWLockShared(&s->mu);
+     cur = s->ime_cursor;
+@@ -810,7 +990,7 @@ static void sync_ime_windows(WinShell *s) {
+ }
+ 
+ static void handle_ime_composition(WinShell *s, LPARAM lp) {
+-    if (!s || !s->hwnd || s->cpu_tracer) return;
++    if (!s || !s->hwnd || cpu_read_only(s)) return;
+     HIMC himc = ImmGetContext(s->hwnd);
+     if (!himc) return;
+     uint64_t ts = mono_ns();
+@@ -832,7 +1012,10 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
+                             if (n8 > 0) {
+                                 AcquireSRWLockExclusive(&s->mu);
+                                 bool composed = s->ime_preedit_len > 0u;
+-                                uint32_t queued = ui_ime_commit_queue_push(&s->ime_commits, u8, (size_t)n8);
++                                uint64_t ime_gen = s->cpu_interactive ? cpu_input_generation_locked(s) : 0uLL;
++                                uint32_t queued = (!s->cpu_interactive || (ime_gen && s->cpu_ime_composition_live))
++                                    ? ui_ime_commit_queue_push(&s->ime_commits, u8, (size_t)n8) : 0u;
++                                uint32_t commit_slot = (s->ime_commits.tail + UI_IME_COMMIT_MAX - 1u) % UI_IME_COMMIT_MAX;
+                                 if (queued > 0u) {
+                                     int32_t first = (int32_t)ui_utf8_first_scalar(u8, queued);
+                                     if (!push_locked(s, (HostEvent){
+@@ -843,8 +1026,15 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
+                                         .t_ns = ts,
+                                     })) {
+                                         ui_ime_commit_queue_unpush(&s->ime_commits);
++                                    } else if (s->cpu_interactive) {
++                                        s->cpu_ime_commit_seq[commit_slot] = s->cpu_ev_seq;
+                                     }
+                                 }
++                                if (s->cpu_interactive && !queued && s->cpu_ime_composition_live) {
++                                    (void)push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .t_ns = ts });
++                                    s->cpu_ime_composition_live = false;
++                                }
++                                s->cpu_ime_preedit_seq = 0uLL;
+                                 s->ime_preedit_len = 0u;
+                                 s->ime_preedit[0] = '\0';
+                                 ReleaseSRWLockExclusive(&s->mu);
+@@ -879,6 +1069,7 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
+                                 AcquireSRWLockExclusive(&s->mu);
+                                 if (clamped > 0u) memcpy(s->ime_preedit, u8, clamped);
+                                 s->ime_preedit[clamped] = '\0';
++                                s->cpu_ime_preedit_seq = 0uLL;
+                                 s->ime_preedit_len = (uint32_t)clamped;
+                                 pre_len = s->ime_preedit_len;
+                                 ReleaseSRWLockExclusive(&s->mu);
+@@ -904,17 +1095,25 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
+             }
+         } else {
+             AcquireSRWLockExclusive(&s->mu);
++            s->cpu_ime_preedit_seq = 0uLL;
+             s->ime_preedit_len = 0u;
+             s->ime_preedit[0] = '\0';
+             ReleaseSRWLockExclusive(&s->mu);
+         }
+-        (void)push_event_shell(s, (HostEvent){
++        AcquireSRWLockExclusive(&s->mu);
++        if (s->cpu_interactive && !s->cpu_ime_composition_live) {
++            s->cpu_ime_preedit_seq = 0uLL;
++            s->ime_preedit_len = 0u;
++            pre_len = 0u;
++        }
++        (void)push_locked(s, (HostEvent){
+             .kind = UI_EV_PREEDIT,
+             .mods = pre_len,
+             .a = (int32_t)byte_cur,
+             .b = (int32_t)byte_cur,
+             .t_ns = ts,
+         });
++        ReleaseSRWLockExclusive(&s->mu);
+     }
+ 
+     ImmReleaseContext(s->hwnd, himc);
+@@ -974,6 +1173,7 @@ static uint64_t toggle_fullscreen_shell(WinShell *s) {
+ 
+ static void resize_gpu_for_shell(WinShell *s) {
+     if (!s || !s->gpu) return;
++    if (s->cpu_interactive) cpu_input_revoke(s);
+     if (!ui_gpu_resize(s->gpu, s->w_pt, s->h_pt, effective_scale(s))) {
+         if (s->cpu_tracer) ui_gpu_cpu_refuse(s->gpu, UI_CPU_HOST_MISMATCH);
+         return;
+@@ -1034,14 +1234,20 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+ 
+     switch (msg) {
+         case WM_SHOWWINDOW:
+-            if(s->cpu_tracer&&!wp)ui_gpu_cpu_hide(s->gpu);
++            if (s->cpu_tracer && !wp) {
++                cpu_input_revoke(s);
++                ui_gpu_cpu_hide(s->gpu);
++            }
+             return def_window_proc_unborrowed(&wb,hwnd,msg,wp,lp);
+         case WM_ENTERSIZEMOVE:
+-            if(s->cpu_tracer)
++            if (s->cpu_tracer) {
++                cpu_input_revoke(s);
+                 ui_gpu_cpu_refuse(s->gpu,UI_CPU_HOST_MISMATCH);
++            }
+             return def_window_proc_unborrowed(&wb,hwnd,msg,wp,lp);
+         case WM_EXITSIZEMOVE:
+-            if(s->cpu_tracer){
++            if (s->cpu_tracer) {
++                cpu_input_revoke(s);
+                 ui_gpu_cpu_refuse(s->gpu,UI_CPU_HOST_MISMATCH);
+                 if(s->w_pt>0u&&s->h_pt>0u)
+                     (void)push_event_shell(s,(HostEvent){.kind=EV_RESIZE,.a=(int32_t)(s->w_pt*16u),.b=(int32_t)(s->h_pt*16u),.t_ns=mono_ns()});
+@@ -1053,8 +1259,19 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+         case WM_PAINT:
+             if(s->cpu_tracer){
+                 PAINTSTRUCT p;HDC dc=BeginPaint(hwnd,&p);
+-                if(dc&&!ui_gpu_cpu_paint(s->gpu,dc))FillRect(dc,&p.rcPaint,(HBRUSH)(INT_PTR)(COLOR_WINDOW+1));
+-                EndPaint(hwnd,&p);return 0;
++                bool painted=false;
++                if(dc){
++                    painted=ui_gpu_cpu_paint(s->gpu,dc);
++                    if(!painted)FillRect(dc,&p.rcPaint,(HBRUSH)(INT_PTR)(COLOR_WINDOW+1));
++                }
++                EndPaint(hwnd,&p);
++                if(s->cpu_interactive){
++                    if(painted&&ui_gpu_cpu_status(s->gpu)==UI_CPU_PAINT_ACCEPTED)
++                        (void)cpu_input_try_promote(s);
++                    else
++                        cpu_input_revoke(s);
++                }
++                return 0;
+             }
+             return def_window_proc_unborrowed(&wb,hwnd,msg,wp,lp);
+         case WM_APP_WAKE:
+@@ -1130,6 +1347,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+         }
+ 
+         case WM_DPICHANGED: {
++            if (s->cpu_interactive) cpu_input_revoke(s);
+             UINT new_dpi = HIWORD(wp);
+             if (new_dpi >= 48u) s->scale = (float)new_dpi / 96.0f;
+             AcquireSRWLockShared(&s->a11y_mu);
+@@ -1170,15 +1388,16 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+ 
+         case WM_SIZE: {
+             if (wp == SIZE_MINIMIZED) {
+-                if(s->cpu_tracer)ui_gpu_cpu_hide(s->gpu);
++                if (s->cpu_tracer) { cpu_input_revoke(s); ui_gpu_cpu_hide(s->gpu); }
+                 return 0;
+             }
+             uint32_t px_w = (uint32_t)LOWORD(lp);
+             uint32_t px_h = (uint32_t)HIWORD(lp);
+             if (px_w == 0u || px_h == 0u) {
+-                if(s->cpu_tracer)ui_gpu_cpu_hide(s->gpu);
++                if (s->cpu_tracer) { cpu_input_revoke(s); ui_gpu_cpu_hide(s->gpu); }
+                 return 0;
+             }
++            if (s->cpu_interactive) cpu_input_revoke(s);
+             float es = effective_scale(s);
+             uint32_t nw = (uint32_t)lroundf((float)px_w / es);
+             uint32_t nh = (uint32_t)lroundf((float)px_h / es);
+@@ -1238,6 +1457,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+             return 0;
+ 
+         case WM_KILLFOCUS:
++            if (s->cpu_interactive) cpu_input_revoke(s);
+             s->pending_high_surrogate = 0u;
+             if (s->focused) {
+                 s->focused = false;
+@@ -1274,17 +1494,17 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+ 
+         // Primary button only until the host event wire carries button identity (matches macOS/X11/Wayland).
+         case WM_LBUTTONDOWN: {
+-            SetCapture(hwnd);
+             float es = effective_scale(s);
+             double x_pt = (double)win_lparam_x(lp) / (double)es;
+             double y_pt = (double)win_lparam_y(lp) / (double)es;
+-            (void)push_event_shell(s, (HostEvent){
++            bool ok = push_event_shell(s, (HostEvent){
+                 .kind = EV_DOWN,
+                 .mods = win_current_mods(),
+                 .a = clamp_fp16(x_pt),
+                 .b = clamp_fp16(y_pt),
+                 .t_ns = mono_ns(),
+             });
++            if (ok || !s->cpu_interactive) SetCapture(hwnd);
+             return 0;
+         }
+ 
+@@ -1427,28 +1647,33 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+             return 0;
+ 
+         case WM_IME_STARTCOMPOSITION:
+-            if(s->cpu_tracer)return 0;
++            if (cpu_read_only(s)) return 0;
++            if (s->cpu_interactive) {
++                AcquireSRWLockExclusive(&s->mu);
++                s->cpu_ime_composition_live = cpu_input_generation_locked(s) != 0uLL;
++                ReleaseSRWLockExclusive(&s->mu);
++            }
+             sync_ime_windows(s);
+             return 0;
+ 
+         case WM_IME_COMPOSITION:
+-            if(s->cpu_tracer)return 0;
++            if (cpu_read_only(s)) return 0;
+             sync_ime_windows(s);
+             handle_ime_composition(s, lp);
+             return 0;
+ 
+         case WM_IME_ENDCOMPOSITION: {
+-            if(s->cpu_tracer)return 0;
++            if (cpu_read_only(s)) return 0;
+             bool had_preedit = false;
+             AcquireSRWLockExclusive(&s->mu);
+             if (s->ime_preedit_len > 0u) {
++                s->cpu_ime_preedit_seq = 0uLL;
+                 s->ime_preedit_len = 0u;
+                 s->ime_preedit[0] = '\0';
+                 had_preedit = true;
+             }
+-            ReleaseSRWLockExclusive(&s->mu);
+             if (had_preedit) {
+-                (void)push_event_shell(s, (HostEvent){
++                (void)push_locked(s, (HostEvent){
+                     .kind = UI_EV_PREEDIT,
+                     .mods = 0u,
+                     .a = 0,
+@@ -1456,6 +1681,8 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+                     .t_ns = mono_ns(),
+                 });
+             }
++            s->cpu_ime_composition_live = false;
++            ReleaseSRWLockExclusive(&s->mu);
+             return 0;
+         }
+ 
+@@ -1504,15 +1731,23 @@ static bool env_flag_set(const wchar_t *name) {
+ 
+ static INIT_ONCE cpu_tracer_once=INIT_ONCE_STATIC_INIT;
+ static bool cpu_tracer_mode;
++static bool cpu_interactive_mode;
+ static BOOL CALLBACK cpu_tracer_init(PINIT_ONCE once,PVOID arg,PVOID *context){
+     (void)once;(void)arg;(void)context;
+     wchar_t value[4]={0};
+-    cpu_tracer_mode=GetEnvironmentVariableW(L"BLOOD_UI_CPU_TRACER",value,4)==1&&value[0]==L'1';
++    bool ro=GetEnvironmentVariableW(L"BLOOD_UI_CPU_TRACER",value,4)==1&&value[0]==L'1';
++    wchar_t iv[4]={0};
++    bool inter=!ro&&GetEnvironmentVariableW(L"BLOOD_UI_CPU_INTERACTIVE",iv,4)==1&&iv[0]==L'1';
++    cpu_tracer_mode=ro||inter;
++    cpu_interactive_mode=inter;
+     return TRUE;
+ }
+ static bool cpu_tracer_enabled(void){
+     InitOnceExecuteOnce(&cpu_tracer_once,cpu_tracer_init,NULL,NULL);return cpu_tracer_mode;
+ }
++static bool cpu_interactive_enabled(void){
++    InitOnceExecuteOnce(&cpu_tracer_once,cpu_tracer_init,NULL,NULL);return cpu_interactive_mode;
++}
+ 
+ static void parse_win_cmdline(WinShell *s) {
+     const wchar_t *cmd = GetCommandLineW();
+@@ -1929,15 +2164,50 @@ static DWORD ms_until(uint64_t when, uint64_t now) {
+     return ms > 2000uLL ? 2000u : (DWORD)ms;
+ }
+ 
++static void cpu_validate_witness_on_owner(WinShell *s) {
++    if (!s || !s->cpu_interactive || !s->gpu || s->owner_tid != GetCurrentThreadId()) return;
++    float es = effective_scale(s);
++    uint64_t w[5] = {0};
++    if (ui_gpu_cpu_paint_witness(s->gpu, es, w, 5uLL) != 5uLL ||
++        w[0] != UI_CPU_PAINT_ACCEPTED || !w[1] || !w[2] || !w[3] || !w[4] ||
++        s->headless || s->hidden || !s->hwnd || !IsWindow(s->hwnd) ||
++        !IsWindowVisible(s->hwnd) || IsIconic(s->hwnd) ||
++        GetWindowThreadProcessId(s->hwnd, NULL) != s->owner_tid) {
++        cpu_input_revoke(s);
++        return;
++    }
++    uint64_t scale_milli = (uint64_t)llround((double)es * 1000.0);
++    uint64_t hwnd_val = (uint64_t)(uintptr_t)s->hwnd;
++    uint64_t tid_val = (uint64_t)s->owner_tid;
++    AcquireSRWLockExclusive(&s->mu);
++    bool match = (s->cpu_input_gen != 0uLL) &&
++        s->cpu_last_paint_seq == w[1] &&
++        s->cpu_last_paint_geo == w[2] &&
++        s->cpu_last_paint_w == w[3] &&
++        s->cpu_last_paint_h == w[4] &&
++        s->cpu_last_paint_scale_milli == scale_milli &&
++        s->cpu_last_paint_hwnd == hwnd_val &&
++        s->cpu_last_paint_tid == tid_val;
++    if (!match && s->cpu_input_gen != 0uLL) {
++        cpu_input_revoke_locked(s);
++    }
++    ReleaseSRWLockExclusive(&s->mu);
++}
++
+ static uint64_t drain_inbox(WinShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
++    cpu_validate_witness_on_owner(s);
+     uint64_t written = 0uLL;
+     AcquireSRWLockExclusive(&s->mu);
+     (void)flush_quit_locked(s);
+     while (s->head != s->tail && written < ev_cap) {
+         HostEvent popped = s->inbox[s->head];
++        uint64_t popped_gen = s->inbox_gen[s->head];
++        s->head = (s->head + 1u) % INBOX_CAP;
+         if (popped.kind == EV_RESIZE && popped.mods == 0u) s->queued_resize_synthetic = false;
++        if (s->cpu_interactive && !cpu_interactive_lifecycle_event(popped.kind)) {
++            if (popped_gen == 0uLL || popped_gen != s->cpu_input_gen) continue;
++        }
+         ev_buf[written++] = popped;
+-        s->head = (s->head + 1u) % INBOX_CAP;
+     }
+     written = ui_inbox_finish_drain_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, s->head, s->tail, ev_buf, written, ev_cap);
+     if (s->quit_pending) (void)flush_quit_locked(s);
+@@ -1999,8 +2269,27 @@ static void pump_win_messages(void) {
+             }
+             ui_host_borrow_end(&wb);
+         }
++        if (msg.hwnd && (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)) {
++            UiHostBorrow kb = { &g_shells, 0uLL, NULL };
++            WinShell *ks = borrow_shell_for_hwnd(msg.hwnd, &kb.handle);
++            kb.ptr = ks;
++            if (ks) {
++                AcquireSRWLockShared(&ks->mu);
++                if (ks->cpu_interactive && (!ks->cpu_input_gen || !cpu_input_after_ms(msg.time, ks->cpu_boundary_ms))) {
++                    skip_translate = true;
++                }
++                ReleaseSRWLockShared(&ks->mu);
++            }
++            ui_host_borrow_end(&kb);
++        }
+         if (!skip_translate) TranslateMessage(&msg);
++        bool old_dispatch = tl_win_queued_dispatch;
++        uint32_t old_time = tl_win_message_ms;
++        tl_win_queued_dispatch = true;
++        tl_win_message_ms = msg.time;
+         if (!skip_dispatch) DispatchMessageW(&msg);
++        tl_win_queued_dispatch = old_dispatch;
++        tl_win_message_ms = old_time;
+     }
+ }
+ 
+@@ -2080,8 +2369,15 @@ uint64_t ui_win_cpu_host_paints(uint64_t host){BORROW_SHELL(s,host);return s?ui_
+ // 1. blood_ui_capabilities
+ uint64_t blood_ui_capabilities(void) {
+     // Bit 15 identifies the process-frozen read-only host to ui.app.Runner.
++    // Bit 16 identifies the opt-in frame-bound interactive CPU host to ui.app.Runner.
+     const uint64_t read_only_cpu = 1uLL << 15;
+-    return cpu_tracer_enabled() ? (read_only_cpu | (UI_CAP_WIN_ALL & ~(UI_CAP_TRIS|UI_CAP_EXTERNAL_TEX|UI_CAP_HOTKEYS|UI_CAP_A11Y|UI_CAP_IME))) : UI_CAP_WIN_ALL;
++    const uint64_t interactive_cpu = 1uLL << 16;
++    if (cpu_interactive_enabled()) {
++        return interactive_cpu | (UI_CAP_WIN_ALL & ~(UI_CAP_TRIS | UI_CAP_EXTERNAL_TEX));
++    }
++    return cpu_tracer_enabled()
++        ? (read_only_cpu | (UI_CAP_WIN_ALL & ~(UI_CAP_TRIS|UI_CAP_EXTERNAL_TEX|UI_CAP_HOTKEYS|UI_CAP_A11Y|UI_CAP_IME)))
++        : UI_CAP_WIN_ALL;
+ }
+ 
+ static bool match_scripted_headless(void *ptr, void *ctx) {
+@@ -2130,6 +2426,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
+     s->script_len = 240;
+     s->hcursor = LoadCursorW(NULL, IDC_ARROW);
+     s->cpu_tracer = cpu_tracer_enabled();
++    s->cpu_interactive = cpu_interactive_enabled();
+     if(s->cpu_tracer)s->custom_headless=true;
+     s->prefer_warp = !s->cpu_tracer && env_flag_set(L"BLOOD_UI_PREFER_WARP");
+ 
+@@ -2152,7 +2449,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
+         return 0uLL;
+     }
+ 
+-    s->a11y = s->cpu_tracer?NULL:ui_win_a11y_create(s->title, on_a11y_action, s);
++    s->a11y = cpu_read_only(s) ? NULL : ui_win_a11y_create(s->title, on_a11y_action, s);
+ 
+     WinShell *prev_creating_shell = tl_win_creating_shell;
+     HWND prev_creating_hwnd = tl_win_creating_hwnd;
+@@ -2268,7 +2565,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
+         MSG hm;
+         while (PeekMessageW(&hm, s->hwnd, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) {}
+     }
+-    if (!s->cpu_tracer && !s->headless && s->hwnd) {
++    if (!cpu_read_only(s) && !s->headless && s->hwnd) {
+         HIMC himc = ImmGetContext(s->hwnd);
+         if (himc) {
+             (void)ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0u);
+@@ -2279,7 +2576,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
+     HCURSOR prev_cursor = s->hcursor;
+     s->hcursor = arrow;
+     if (!s->headless && s->hwnd && s->hcursor != prev_cursor) SetCursor(arrow);
+-    UiWinA11y *fresh_a11y = s->cpu_tracer?NULL:ui_win_a11y_create(s->title, on_a11y_action, s);
++    UiWinA11y *fresh_a11y = cpu_read_only(s) ? NULL : ui_win_a11y_create(s->title, on_a11y_action, s);
+     AcquireSRWLockExclusive(&s->a11y_mu);
+     AcquireSRWLockExclusive(&s->mu);
+     if (ui_shell_core_is_closing(&s->core) ||
+@@ -2319,6 +2616,8 @@ uint64_t blood_ui_adopt(uint64_t host) {
+         return 0uLL;
+     }
+     if (s->headless) s->custom_headless = true;
++    cpu_input_revoke_locked(s);
++    if (s->cpu_tracer && s->gpu) ui_gpu_cpu_refuse(s->gpu, UI_CPU_HOST_MISMATCH);
+     s->pending_high_surrogate = 0u;
+     s->last_mods = 0u;
+     s->ime_cursor = (UiImeCursor){ 0 };
+@@ -2373,8 +2672,10 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
+     if (!s || s->headless || !s->hwnd) return 0uLL;
+     bool want_hidden = (visible == 0uLL);
+     if (s->hidden == want_hidden) return 0uLL;
++    if (s->cpu_interactive) cpu_input_revoke(s);
+     s->hidden = want_hidden;
+     if (want_hidden) {
++        if (s->cpu_tracer && s->gpu) ui_gpu_cpu_hide(s->gpu);
+         ShowWindow(s->hwnd, SW_HIDE);
+     } else {
+         ShowWindow(s->hwnd, s->no_key ? SW_SHOWNOACTIVATE : SW_SHOW);
+@@ -2430,6 +2731,7 @@ uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
+ void blood_ui_set_logical_size(uint64_t host, uint32_t w_pt, uint32_t h_pt) {
+     BORROW_SHELL(s, host);
+     if (!s) return;
++    if (s->cpu_interactive) cpu_input_revoke(s);
+     if (w_pt < 10u || h_pt < 10u) {
+         if (s->cpu_tracer && s->gpu) ui_gpu_cpu_refuse(s->gpu, UI_CPU_HOST_MISMATCH);
+         return;
+@@ -2473,6 +2775,7 @@ uint64_t blood_ui_set_min_size(uint64_t host, float min_w_pt, float min_h_pt) {
+     uint32_t min_w_u = s->min_w_pt > 0.0f ? (uint32_t)ceilf(s->min_w_pt) : 0u;
+     uint32_t min_h_u = s->min_h_pt > 0.0f ? (uint32_t)ceilf(s->min_h_pt) : 0u;
+     if (min_w_u > s->w_pt || min_h_u > s->h_pt) {
++        if (s->cpu_interactive) cpu_input_revoke(s);
+         uint32_t nw = min_w_u > s->w_pt ? min_w_u : s->w_pt;
+         uint32_t nh = min_h_u > s->h_pt ? min_h_u : s->h_pt;
+         s->w_pt = nw;
+@@ -2517,7 +2820,7 @@ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
+ // 9. blood_ui_post_event
+ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
+     BORROW_SHELL(s, host);
+-    if (!s || (s->cpu_tracer&&!cpu_lifecycle_event(kind))) return 0uLL;
++    if (!s || (cpu_read_only(s) && !cpu_lifecycle_event(kind))) return 0uLL;
+     HostEvent ev = {
+         .kind = (uint32_t)kind,
+         .mods = (uint32_t)mods,
+@@ -3200,6 +3503,7 @@ uint64_t blood_ui_present_frame(
+ ) {
+     BORROW_SHELL(s, host);
+     if (!s || !s->gpu) return 0uLL;
++    if (s->cpu_interactive) cpu_input_revoke(s);
+     if(s->cpu_tracer&&(icon_count||quad_count>UINT32_MAX||run_count>UINT32_MAX||stroke_count>UINT32_MAX||clip_count>UINT32_MAX||tri_count>UINT32_MAX||image_count>UINT32_MAX)){
+         ui_gpu_cpu_refuse(s->gpu,UI_CPU_UNSUPPORTED);s->animating=false;return 0;
+     }
+@@ -3406,6 +3710,7 @@ uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t scale_milli) {
+     if (scale_milli > 1600uLL) scale_milli = 1600uLL;
+     float next_ui = (float)scale_milli / 1000.0f;
+     if (fabsf(next_ui - ui_scale_of(s)) < 0.0005f) return 1uLL;
++    if (s->cpu_interactive) cpu_input_revoke(s);
+     s->ui_scale = next_ui;
+     AcquireSRWLockShared(&s->a11y_mu);
+     if (s->a11y) ui_win_a11y_set_scale(s->a11y, s->scale, next_ui);
+@@ -3437,7 +3742,7 @@ static uint64_t unregister_hotkey_locked_slot(WinShell *s, uint32_t id) {
+ 
+ uint64_t blood_ui_register_hotkey(uint64_t host, uint64_t id, uint64_t key_code, uint64_t mods) {
+     BORROW_SHELL(s, host);
+-    if (!s || s->cpu_tracer || id == 0uLL || id > 0xBFFFuLL || key_code > UINT32_MAX) return 0uLL;
++    if (!s || cpu_read_only(s) || id == 0uLL || id > 0xBFFFuLL || key_code > UINT32_MAX) return 0uLL;
+     (void)unregister_hotkey_locked_slot(s, (uint32_t)id);
+     int free_i = -1;
+     for (int i = 0; i < (int)MAX_HOTKEYS && free_i < 0; i++) {
+@@ -3591,7 +3896,14 @@ uint64_t blood_ui_reload_shaders(uint64_t host, const uint8_t *msl_src, uint64_t
+ 
+ // 38. blood_ui_shader_reload_status (UI_CAP_SHADER_RELOAD unset)
+ uint64_t blood_ui_shader_reload_status(uint64_t host, uint8_t *msg_out, uint64_t msg_cap) {
+-    (void)host; (void)msg_out; (void)msg_cap;
++    if (cpu_interactive_enabled() && msg_out && msg_cap == 80uLL && memcmp(msg_out, "CPUAUTH?", 8u) == 0) {
++        uint64_t w[10] = {0};
++        if (blood_ui_win_cpu_authority_witness(host, w, 10uLL) == 10uLL) {
++            memcpy(msg_out, w, sizeof(w));
++            return 80uLL;
++        }
++        return 0uLL;
++    }
+     return 0uLL;
+ }
+ 
+@@ -3632,13 +3944,16 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t tex
+ // 41. blood_ui_set_ime_cursor
+ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint64_t count) {
+     BORROW_SHELL(s, host);
+-    if (!s || s->cpu_tracer || !cursor || count == 0uLL) return 0uLL;
++    if (!s || cpu_read_only(s) || !cursor || count == 0uLL) return 0uLL;
+     UiImeCursor next = cursor[0];
+     bool deactivated = false;
+     AcquireSRWLockExclusive(&s->mu);
+     deactivated = (s->ime_cursor.active != 0u && next.active == 0u);
+     s->ime_cursor = next;
+     if (next.active == 0u) {
++        s->cpu_ime_composition_live = false;
++        s->cpu_ime_preedit_gen = 0uLL;
++        s->cpu_ime_preedit_seq = 0uLL;
+         s->ime_preedit_len = 0u;
+         s->ime_preedit[0] = '\0';
+     }
+@@ -3661,11 +3976,11 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
+ // 42. blood_ui_ime_preedit
+ uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+     BORROW_SHELL(s, host);
+-    if (!s || s->cpu_tracer || !out || out_cap == 0uLL) return 0uLL;
++    if (!s || cpu_read_only(s) || !out || out_cap == 0uLL) return 0uLL;
+     size_t cap = out_cap > (uint64_t)UI_IME_BUF_CAP ? (size_t)UI_IME_BUF_CAP : (size_t)out_cap;
+     uint64_t n = 0uLL;
+     AcquireSRWLockShared(&s->mu);
+-    if (s->ime_preedit_len > 0u) {
++    if ((!s->cpu_interactive || s->cpu_input_gen != 0uLL) && s->ime_preedit_len > 0u) {
+         n = (uint64_t)ui_utf8_clamp((const uint8_t *)s->ime_preedit, s->ime_preedit_len, cap);
+         if (n > 0uLL) memcpy(out, s->ime_preedit, (size_t)n);
+         if (n < (uint64_t)cap) out[n] = 0u;
+@@ -3677,11 +3992,13 @@ uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+ // 43. blood_ui_ime_commit
+ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+     BORROW_SHELL(s, host);
+-    if (!s || s->cpu_tracer || !out || out_cap == 0uLL) return 0uLL;
++    if (!s || cpu_read_only(s) || !out || out_cap == 0uLL) return 0uLL;
+     size_t cap = out_cap > (uint64_t)UI_IME_BUF_CAP ? (size_t)UI_IME_BUF_CAP : (size_t)out_cap;
+     uint64_t n = 0uLL;
+     AcquireSRWLockExclusive(&s->mu);
+-    n = (uint64_t)ui_ime_commit_queue_pop(&s->ime_commits, out, cap);
++    if (!s->cpu_interactive || s->cpu_input_gen != 0uLL) {
++        n = (uint64_t)ui_ime_commit_queue_pop(&s->ime_commits, out, cap);
++    }
+     ReleaseSRWLockExclusive(&s->mu);
+     return n;
+ }
+@@ -3728,16 +4045,82 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
+ }
+ 
+ uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
+-    if(cpu_tracer_enabled())return 0;
++    if (cpu_tracer_enabled() && !cpu_interactive_enabled()) return 0;
+     return ui_win_clipboard_get_utf8(host, out, cap);
+ }
+ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) {
+-    if(cpu_tracer_enabled())return 0;
++    if (cpu_tracer_enabled() && !cpu_interactive_enabled()) return 0;
+     return ui_win_clipboard_set_utf8(host, text, len) ? 1 : 0;
+ }
+ 
+-extern uint64_t ui_gpu_cpu_paint_witness(UiGpu*,float,uint64_t*,uint64_t);
+ uint64_t blood_ui_win_cpu_paint_witness(uint64_t host,uint64_t*out,uint64_t cap){
+     BORROW_SHELL(s,host);if(!s||!s->cpu_tracer||s->owner_tid!=GetCurrentThreadId()||ui_shell_core_is_closing(&s->core))return 0;
+     return ui_gpu_cpu_paint_witness(s->gpu,effective_scale(s),out,cap);
+ }
++
++uint64_t blood_ui_win_cpu_authority_witness(uint64_t host, uint64_t *out, uint64_t cap) {
++    if (!out || cap < 10uLL) return 0uLL;
++    memset(out, 0, 10u * sizeof(uint64_t));
++    BORROW_SHELL(s, host);
++    if (!s || !s->cpu_tracer || !s->cpu_interactive || !s->gpu ||
++        s->owner_tid != GetCurrentThreadId() || ui_shell_core_is_closing(&s->core)) {
++        out[0] = UI_CPU_HOST_MISMATCH;
++        return 10uLL;
++    }
++    float es = effective_scale(s);
++    uint64_t w[5] = {0};
++    if (ui_gpu_cpu_paint_witness(s->gpu, es, w, 5uLL) != 5uLL) {
++        cpu_input_revoke(s);
++        out[0] = UI_CPU_HOST_MISMATCH;
++        return 10uLL;
++    }
++    uint64_t scale_milli = (uint64_t)llround((double)es * 1000.0);
++    uint64_t hwnd_val = (uint64_t)(uintptr_t)s->hwnd;
++    uint64_t tid_val = (uint64_t)s->owner_tid;
++    uint64_t owner_tag = hwnd_val ^ ((tid_val << 48) | (tid_val >> 16));
++    if (!owner_tag) owner_tag = 1uLL;
++
++    bool hwnd_ok = !s->headless && !s->hidden && s->hwnd && IsWindow(s->hwnd) &&
++        IsWindowVisible(s->hwnd) && !IsIconic(s->hwnd) &&
++        GetWindowThreadProcessId(s->hwnd, NULL) == s->owner_tid;
++
++    AcquireSRWLockExclusive(&s->mu);
++    bool active_ok = (w[0] == UI_CPU_PAINT_ACCEPTED) &&
++        s->cpu_input_gen != 0uLL &&
++        hwnd_ok &&
++        s->cpu_last_paint_seq == w[1] &&
++        s->cpu_last_paint_geo == w[2] &&
++        s->cpu_last_paint_w == w[3] &&
++        s->cpu_last_paint_h == w[4] &&
++        s->cpu_last_paint_scale_milli == scale_milli &&
++        s->cpu_last_paint_hwnd == hwnd_val &&
++        s->cpu_last_paint_tid == tid_val;
++    uint64_t gen_out = 0uLL;
++    bool need_refuse = false;
++    if (w[0] == UI_CPU_PAINT_ACCEPTED && !active_ok) {
++        cpu_input_revoke_locked(s);
++        need_refuse = true;
++    } else if (w[0] != UI_CPU_PAINT_ACCEPTED) {
++        if (s->cpu_input_gen != 0uLL) cpu_input_revoke_locked(s);
++    } else {
++        gen_out = s->cpu_input_gen;
++    }
++    ReleaseSRWLockExclusive(&s->mu);
++    if (need_refuse) {
++        ui_gpu_cpu_refuse(s->gpu, UI_CPU_HOST_MISMATCH);
++        w[0] = UI_CPU_HOST_MISMATCH;
++        w[1] = 0uLL;
++    }
++
++    out[0] = w[0];
++    out[1] = w[1];
++    out[2] = w[2];
++    out[3] = w[3];
++    out[4] = w[4];
++    out[5] = scale_milli;
++    out[6] = gen_out;
++    out[7] = owner_tag;
++    out[8] = (uint64_t)s->w_pt;
++    out[9] = (uint64_t)s->h_pt;
++    return 10uLL;
++}
+diff --git a/pkg/ui/win/ui_win.h b/pkg/ui/win/ui_win.h
+index 30a945f..7f9504c 100644
+--- a/pkg/ui/win/ui_win.h
++++ b/pkg/ui/win/ui_win.h
+@@ -177,6 +177,8 @@ bool ui_gpu_cpu_paint(UiGpu *g,void *dc);
+ uint64_t ui_gpu_cpu_paints(const UiGpu *g);
+ UiCpuResult ui_win_cpu_host_status(uint64_t host);
+ uint64_t ui_win_cpu_host_paints(uint64_t host);
++uint64_t blood_ui_win_cpu_paint_witness(uint64_t host, uint64_t *out, uint64_t cap);
++uint64_t blood_ui_win_cpu_authority_witness(uint64_t host, uint64_t *out, uint64_t cap);
+ #ifdef UI_WIN_CPU_TEST
+ void ui_win_cpu_test_fail_raster(uint64_t host,uint32_t n);
+ bool ui_win_cpu_test_ingress(uint64_t host);
