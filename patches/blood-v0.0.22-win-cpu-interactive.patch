@@ -1,8 +1,8 @@
 diff --git a/pkg/ui/app/runner.blood b/pkg/ui/app/runner.blood
-index c14e90a..75e7da8 100644
+index c14e90a..ef3cc15 100644
 --- a/pkg/ui/app/runner.blood
 +++ b/pkg/ui/app/runner.blood
-@@ -8,6 +8,12 @@
+@@ -8,6 +8,16 @@
  namespace ui.app
  
  priv const READ_ONLY_CPU_HOST: u64 = 32768u64
@@ -10,12 +10,16 @@ index c14e90a..75e7da8 100644
 +priv const UI_CPU_PAINT_ACCEPTED: u64 = 2u64
 +
 +priv fn ev_is_cpu_lifecycle(kind: u32) -> bool {
-+    kind == ui.engine.EV_TICK || kind == ui.engine.EV_RESIZE || kind == ui.engine.EV_QUIT
++    kind == ui.engine.EV_TICK
++        || kind == ui.engine.EV_RESIZE
++        || kind == ui.engine.EV_QUIT
++        || kind == ui.engine.EV_FOCUS
++        || kind == ui.engine.EV_BLUR
 +}
  
  @derive(Copy, Eq)
  priv enum HostVisibility {
-@@ -35,6 +41,14 @@ pub struct WindowSlot<WinId, Msg> {
+@@ -35,6 +45,14 @@ pub struct WindowSlot<WinId, Msg> {
      priv last_info: Option<ui.WindowInfo> = .None
      priv hidden_by_user: bool = false
      priv applied_origin: Option<ui.app.Point> = .None
@@ -30,7 +34,7 @@ index c14e90a..75e7da8 100644
  }
  
  priv struct LiveFd {
-@@ -174,9 +188,98 @@ priv fn slot_needs_disarm<WinId, Msg>(lw: ui.app.WindowSlot<WinId, Msg>) -> bool
+@@ -174,9 +192,98 @@ priv fn slot_needs_disarm<WinId, Msg>(lw: ui.app.WindowSlot<WinId, Msg>) -> bool
      lw.sh.needs_active_disarm(slot_wants_display_link(lw.session))
  }
  
@@ -130,7 +134,7 @@ index c14e90a..75e7da8 100644
          let bytes = lw.session.scene.slab.v.decl.bytes.view_of()
          let sync = (!(kind is ui.engine.FrameKind.Idle) && lw.session.scene.surfaces_changed())
              || (lw.sh.core.pending_onscreen.pending && lw.sh.core.pending_onscreen.sync_surfaces)
-@@ -189,6 +292,9 @@ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui
+@@ -189,6 +296,9 @@ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui
          lw.pending_reveal = false
          lw.host_vis = .Visible
      }
@@ -140,7 +144,7 @@ index c14e90a..75e7da8 100644
  }
  
  priv fn apply_panel_origin<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, pt: ui.app.Point) needs { ui.WindowHost } {
-@@ -401,6 +507,7 @@ pub struct Runner<WinId, Msg> {
+@@ -401,6 +511,7 @@ pub struct Runner<WinId, Msg> {
      priv route: ui.engine.RouteDriver = ui.engine.RouteDriver.idle()
      priv ev_buf: buf<ui.engine.HostEvent>
      priv ev_win: Vec<u64>
@@ -148,7 +152,7 @@ index c14e90a..75e7da8 100644
      priv carried_wakes: Vec<CarriedWake>
      priv ev_i: u64 = 0u64
      priv ev_n: u64 = 0u64
-@@ -422,6 +529,7 @@ priv fn new_runner<WinId, Msg>(headless: bool, scale: ui.BackingScale) -> ui.app
+@@ -422,6 +533,7 @@ priv fn new_runner<WinId, Msg>(headless: bool, scale: ui.BackingScale) -> ui.app
          headless_scale: scale
          ev_buf: std.buf.filled<ui.engine.HostEvent>(PER_WINDOW_EVENT_CAP, z)
          ev_win: []
@@ -156,7 +160,7 @@ index c14e90a..75e7da8 100644
          carried_wakes: []
      }
  }
-@@ -536,6 +644,7 @@ pub fn Runner.close<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.Win
+@@ -536,6 +648,7 @@ pub fn Runner.close<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.Win
      r.post_route = false
      r.quit_fired = false
      r.ev_win.clear()
@@ -164,7 +168,7 @@ index c14e90a..75e7da8 100644
      r.ev_i = 0u64
      r.ev_n = 0u64
      if r.live.is_empty() {
-@@ -904,6 +1013,7 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
+@@ -904,6 +1017,7 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
                  clear_closed_by_user(mut r, decl_id)
                  diff_window_props(mut r.live[ix], shell_title_slice(r.sh, di), decl_spec, on_macos, r.headless)
                  r.live[ix].has_change = decl_has_change
@@ -172,7 +176,7 @@ index c14e90a..75e7da8 100644
              }
              .None => {
                  if is_closed_by_user(r, decl_id) { di += 1u64; continue }
-@@ -947,6 +1057,9 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
+@@ -947,6 +1061,9 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
                      // and timer updates live without publishing input on encode.
                      if ui.host_capabilities().has(READ_ONLY_CPU_HOST) {
                          lw.session.scene.routing.read_only_cpu = true
@@ -182,7 +186,7 @@ index c14e90a..75e7da8 100644
                      }
                      copy_bytes(shell_title_slice(r.sh, di), mut lw.title_bytes)
                      apply_initial_props(mut lw, r.fonts)
-@@ -1321,17 +1434,20 @@ priv fn carry_fd_wake<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, seq: u64, fd
+@@ -1321,17 +1438,20 @@ priv fn carry_fd_wake<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, seq: u64, fd
  
  priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
      let limit = if r.ev_n < r.ev_win.len() { r.ev_n } else { r.ev_win.len() }
@@ -203,7 +207,7 @@ index c14e90a..75e7da8 100644
              }
              write += 1u64
          }
-@@ -1340,6 +1456,9 @@ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+@@ -1340,6 +1460,9 @@ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
      while r.ev_win.len() > write {
          let _ = vec_pop_opt(mut r.ev_win)
      }
@@ -213,7 +217,7 @@ index c14e90a..75e7da8 100644
      r.ev_i = 0u64
      r.ev_n = write
  }
-@@ -1992,6 +2111,7 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+@@ -1992,6 +2115,7 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
      while r.ev_i < r.ev_n {
          let ev = r.ev_buf.get(r.ev_i)
          let seq = r.ev_win[r.ev_i]
@@ -221,7 +225,7 @@ index c14e90a..75e7da8 100644
          r.ev_i += 1u64
          if ev.t_ns > r.last_now_ns { r.last_now_ns = ev.t_ns }
          if ev.kind == ui.app.FD_WAKE_EVENT_KIND {
-@@ -2000,6 +2120,12 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+@@ -2000,6 +2124,12 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
          }
          // Match polled event by monotonic window sequence id (safe across removals mid-batch).
          let .Some(ix) = find_live_seq(r, seq) else { continue }
@@ -234,7 +238,7 @@ index c14e90a..75e7da8 100644
          if ev.kind == ui.engine.EV_QUIT {
              let wid = r.live[ix].id
              let slot_seq = r.live[ix].seq
-@@ -2035,6 +2161,11 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+@@ -2035,6 +2165,11 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
                      r.live[ix].sh.set_visible(false)
                      r.live[ix].pending_reveal = false
                      r.live[ix].host_vis = .Hidden
@@ -246,7 +250,7 @@ index c14e90a..75e7da8 100644
                  }
                  .Ask => {
                      if std.os.target_os() == OS_MACOS && !r.headless {
-@@ -2057,6 +2188,11 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+@@ -2057,6 +2192,11 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
              queue_window_change_for(mut r, ix)
          } else if ev.kind == ui.engine.EV_BLUR {
              r.live[ix].focused = false
@@ -258,7 +262,7 @@ index c14e90a..75e7da8 100644
              queue_window_change_for(mut r, ix)
          }
          let (rd, pump) = ui.engine.RouteDriver.begin_step(mut r.live[ix].sh, ev, mut r.live[ix].session.scene)
-@@ -2151,6 +2287,7 @@ priv fn queue_due_timer_ticks<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, host
+@@ -2151,6 +2291,7 @@ priv fn queue_due_timer_ticks<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, host
              if !has_tick_covering(r, seq, polled_n, cover_ns) && r.ev_n < r.ev_buf.len() {
                  r.ev_buf.set(r.ev_n, ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0u32, a: 0i32, b: 0i32, t_ns: eff_now })
                  r.ev_win.push(seq)
@@ -266,7 +270,7 @@ index c14e90a..75e7da8 100644
                  r.ev_n += 1u64
              }
          }
-@@ -2192,11 +2329,13 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+@@ -2192,11 +2333,13 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
              return advance_route(mut r)
          }
          r.ev_win.clear()
@@ -280,7 +284,7 @@ index c14e90a..75e7da8 100644
      r.ev_i = 0u64
      r.ev_n = 0u64
      if use_host_clock { let _ = sample_host_clock(mut r) }
-@@ -2213,9 +2352,15 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+@@ -2213,9 +2356,15 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
                  r.live[0u64].sh.poll_window(wait_ms, mut into, mut r.live[0u64].session.scene, text, false)
              }
              if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
@@ -297,7 +301,7 @@ index c14e90a..75e7da8 100644
              r.ev_n = start + ni
          } else {
              r.live_handles.clear()
-@@ -2247,9 +2392,15 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+@@ -2247,9 +2396,15 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
                      }
                  }
                  if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
@@ -315,10 +319,10 @@ index c14e90a..75e7da8 100644
                  wi += 1u64
              }
 diff --git a/pkg/ui/app/runner_internal_tests.blood b/pkg/ui/app/runner_internal_tests.blood
-index 4b07fc5..dda67b0 100644
+index 4b07fc5..86e8cde 100644
 --- a/pkg/ui/app/runner_internal_tests.blood
 +++ b/pkg/ui/app/runner_internal_tests.blood
-@@ -2929,3 +2929,123 @@ test "Runner clears applied_origin on rejection, height change, or removal so su
+@@ -2929,3 +2929,201 @@ test "Runner clears applied_origin on rejection, height change, or removal so su
          assert r.live[0u64].applied_origin is .None
      }
  }
@@ -406,8 +410,8 @@ index 4b07fc5..dda67b0 100644
 +    assert !ev_is_cpu_lifecycle(ui.engine.EV_UP)
 +    assert !ev_is_cpu_lifecycle(ui.engine.EV_KEY)
 +    assert !ev_is_cpu_lifecycle(ui.engine.EV_TEXT)
-+    assert !ev_is_cpu_lifecycle(ui.engine.EV_FOCUS)
-+    assert !ev_is_cpu_lifecycle(ui.engine.EV_BLUR)
++    assert ev_is_cpu_lifecycle(ui.engine.EV_FOCUS)
++    assert ev_is_cpu_lifecycle(ui.engine.EV_BLUR)
 +    assert !ev_is_cpu_lifecycle(ui.engine.EV_SCROLL)
 +    assert !ev_is_cpu_lifecycle(ui.engine.EV_PREEDIT)
 +    assert !ev_is_cpu_lifecycle(ui.engine.EV_COMMIT)
@@ -442,6 +446,84 @@ index 4b07fc5..dda67b0 100644
 +        assert r.open_count() == 0u64
 +    }
 +}
++
++
++test "Runner interactive CPU permits EV_BLUR and EV_FOCUS at ev_cpu_gen == 0 without granting input authority" {
++    provide { ui.WindowHost } {
++        let r = ui.app.Runner.open_headless<TWin, TMsg>()
++        defer r.close()
++        let spec = ui.app.WindowSpec.standard(320.0, 200.0)
++        let seq = add_headless(mut r, .Main, "CpuFocusBlur", spec, false)
++        r.live[0u64].cpu_interactive = true
++        r.live[0u64].session.scene.routing.deferred_cpu_paint = true
++        r.live[0u64].focused = false
++
++        // Prior to first paint (ev_cpu_gen == 0), EV_FOCUS updates slot focus without opening pointer routes.
++        push_ev_cpu(mut r, seq, ui.engine.EV_FOCUS, 0i32, 0i32, 100u64, 0u64)
++        let p0 = advance_route(mut r)
++        assert p0 is .Done
++        assert r.live[0u64].focused
++        assert r.live[0u64].cpu_paint_gen == 0u64
++        assert r.live[0u64].session.scene.pointer_routes_len() == 0u64
++
++        // On WM_KILLFOCUS -> cpu_input_revoke -> EV_BLUR pushed with gen == 0 clears focused state.
++        push_ev_cpu(mut r, seq, ui.engine.EV_BLUR, 0i32, 0i32, 200u64, 0u64)
++        let p1 = advance_route(mut r)
++        assert p1 is .Done
++        assert !r.live[0u64].focused
++        assert r.live[0u64].cpu_paint_gen == 0u64
++        assert r.live[0u64].session.scene.pointer_routes_len() == 0u64
++    }
++}
++
++test "Routing.retire_cpu_routes clears all displayed fields even when latch.routes().rows is empty" {
++    provide { ui.WindowHost } {
++        let r = ui.app.Runner.open_headless<TWin, TMsg>()
++        defer r.close()
++        let spec = ui.app.WindowSpec.standard(320.0, 200.0)
++        let _ = add_headless(mut r, .Main, "RetireDisplayed", spec, false)
++        let dummy_target = ui.authority.Target {
++            owner: ui.authority.Owner { key: 42u64, gen: 1u64 }
++            window: 1u64
++            epoch: 1u64
++            action: 1u32
++        }
++        assert r.live[0u64].session.scene.latch.routes().rows.is_empty()
++        r.live[0u64].session.scene.routing.displayed.block = .Some(7u64)
++        r.live[0u64].session.scene.routing.displayed.focus = .Some(dummy_target)
++        r.live[0u64].session.scene.routing.displayed.top_modal = .Some(3u32)
++        r.live[0u64].session.scene.routing.displayed.editors.push(ui.engine.EditorTarget {
++            field: ui.Id { bits: 42u64 }
++            document: dummy_target.owner
++            target: dummy_target
++        })
++        r.live[0u64].session.scene.routing.displayed.scrolls.push(ui.engine.ScrollRange {
++            key: 42u64
++            height: 100.0
++            most: 200.0
++        })
++        r.live[0u64].session.scene.routing.displayed.drags.push(ui.engine.DisplayedRect {
++            key: 42u64
++            rect: ui.Rect.new(0.0, 0.0, 50.0, 20.0)
++        })
++        r.live[0u64].session.scene.routing.displayed.keys.push(ui.engine.DisplayedKey {
++            node: 1u32
++            overlay: false
++        })
++        r.live[0u64].session.scene.routing.displayed.occluded.push(ui.Id { bits: 42u64 })
++
++        r.live[0u64].session.scene.retire_cpu_routes(false)
++
++        assert r.live[0u64].session.scene.routing.displayed.block is .None
++        assert r.live[0u64].session.scene.routing.displayed.focus is .None
++        assert r.live[0u64].session.scene.routing.displayed.top_modal is .None
++        assert r.live[0u64].session.scene.routing.displayed.editors.is_empty()
++        assert r.live[0u64].session.scene.routing.displayed.scrolls.is_empty()
++        assert r.live[0u64].session.scene.routing.displayed.drags.is_empty()
++        assert r.live[0u64].session.scene.routing.displayed.keys.is_empty()
++        assert r.live[0u64].session.scene.routing.displayed.occluded.is_empty()
++    }
++}
 diff --git a/pkg/ui/linux/wayland_stubs.c b/pkg/ui/linux/wayland_stubs.c
 index f78a450..103a4e9 100644
 --- a/pkg/ui/linux/wayland_stubs.c
@@ -458,7 +540,7 @@ index f78a450..103a4e9 100644
 +}
 +#endif
 diff --git a/pkg/ui/routing/routes.blood b/pkg/ui/routing/routes.blood
-index b953431..5464344 100644
+index b953431..5af8411 100644
 --- a/pkg/ui/routing/routes.blood
 +++ b/pkg/ui/routing/routes.blood
 @@ -157,6 +157,9 @@ fn FrameData.is_occluded(f: FrameData, id: ui.Id) -> bool {
@@ -509,7 +591,7 @@ index b953431..5464344 100644
      hover
  }
  
-@@ -592,12 +609,92 @@ fn Routing.staged_has_tab(r: Routing, target: ui.authority.Target) -> bool {
+@@ -592,12 +609,89 @@ fn Routing.staged_has_tab(r: Routing, target: ui.authority.Target) -> bool {
  @budget(max_heap_allocs: 0)
  pub fn Routing.publish(mut r: Routing, mut latch: ui.authority.DisplayedLatch) {
      // Shared by ordinary steps and synchronous live relayout.
@@ -559,24 +641,21 @@ index b953431..5464344 100644
 +pub fn Routing.retire_cpu_routes(mut r: Routing, mut latch: ui.authority.DisplayedLatch, clear_held: bool) {
 +    if clear_held {
 +        r.cpu_held_ready = false
-+        r.prepared = .None
 +    }
-+    if latch.routes().rows.len() == 0u64 && !r.pointer_frozen && r.pointer_routes.rows.len() == 0u64
-+        && r.displayed.inputs.is_empty() && r.displayed.fields.is_empty() && r.displayed.tabs.is_empty() {
-+        return
-+    }
-+    let cur = latch.routes().stamp
-+    let next_rev = if r.revision > cur.rev { r.revision + 1u64 } else { cur.rev + 1u64 }
-+    r.revision = next_rev
-+    let stamp = ui.authority.Stamp { window: cur.window, rev: next_rev }
-+    r.scratch.stamp = stamp
-+    r.scratch.rows.clear()
-+    r.scratch.fields.clear()
-+    r.scratch.stops.clear()
-+    if latch.prepare(mut r.scratch) {
-+        let receipt = ui.authority.Submission { stamp, device_gen: 0u64, fence: next_rev }
-+        if latch.submit(receipt) {
-+            let _ = latch.confirm(receipt, .Displayed)
++    if latch.routes().rows.len() > 0u64 {
++        let cur = latch.routes().stamp
++        let next_rev = if r.revision > cur.rev { r.revision + 1u64 } else { cur.rev + 1u64 }
++        r.revision = next_rev
++        let stamp = ui.authority.Stamp { window: cur.window, rev: next_rev }
++        r.scratch.stamp = stamp
++        r.scratch.rows.clear()
++        r.scratch.fields.clear()
++        r.scratch.stops.clear()
++        if latch.prepare(mut r.scratch) {
++            let receipt = ui.authority.Submission { stamp, device_gen: 0u64, fence: next_rev }
++            if latch.submit(receipt) {
++                let _ = latch.confirm(receipt, .Displayed)
++            }
 +        }
 +    }
 +    r.displayed.block = .None
@@ -603,7 +682,7 @@ index b953431..5464344 100644
  namespace ui
  
  @budget(max_heap_allocs: 0)
-@@ -650,6 +747,22 @@ pub fn Scene.pointer_routes_len<Msg>(w: Scene<Msg>) -> u64 {
+@@ -650,6 +744,22 @@ pub fn Scene.pointer_routes_len<Msg>(w: Scene<Msg>) -> u64 {
      if w.routing.pointer_frozen { w.routing.pointer_routes.rows.len() } else { w.latch.routes().rows.len() }
  }
  
