@@ -1049,6 +1049,30 @@ pub fn Tree.copy_prepared_text(t: Tree, stamp: ui.authority.Stamp, mut out: Vec<
     out.push_bytes(t.scene.slab.v.decl.bytes.view_of())
     true
 }
+/// Resolve the bytes for the current encoder packet before native admission.
+/// The caller must supply the FrameBuffers encoded for this prepared stamp.
+/// Field/ghost splices preserve the declaration prefix and extend its offsets;
+/// static frames use the declaration directly. Invalid input leaves out intact.
+pub fn Tree.resolve_prepared_frame_text(t: Tree, stamp: ui.authority.Stamp, fb: ui.engine.FrameBuffers, mut out: Vec<u8>) -> bool {
+    if t.prepared_stamp()!=.Some(stamp) { return false }
+    let decl=t.scene.slab.v.decl.bytes.view_of()
+    let bytes: [u8]=if fb.text.len()>0u64 {fb.text.view_of()} else {decl}
+    if fb.text.len()>0u64 {
+        if bytes.len<decl.len {return false}
+        for i in 0u64..decl.len {if bytes[i]!=decl[i] {return false}}
+    }
+    let ink=false
+    for run in fb.runs {
+        if run.byte_len==0u32 {continue}
+        let off=run.byte_off.to_u64()
+        let len=run.byte_len.to_u64()
+        if off>bytes.len || len>bytes.len-off {return false}
+        ink=true
+    }
+    out.clear()
+    if ink {out.push_bytes(bytes)}
+    true
+}
 pub fn Tree.submit_present(mut t: Tree, receipt: ui.authority.Submission) -> bool {
     if !t.model.environment.visible || (t.pending_backing is .Some(_)) || (t.env_pending && t.env_stamp != .Some(receipt.stamp)) { return false }
     if !t.scene.submit_present(receipt) { return false }

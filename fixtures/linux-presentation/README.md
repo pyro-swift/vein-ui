@@ -101,6 +101,19 @@ Unknown and the default renderer untouched until qualified. This
 specimen neither imports a second presentation owner into the product
 nor promotes a Tree or input route.
 
+## Opt-in requested client mapping accounting (#140)
+
+Run the portable mapping gate `scripts/wayland-mapping-gauge.sh` without
+Weston, GPU or Blood. On an existing approved isolated Linux fixture host,
+`run_fixture.py --out <new-directory> --mapping-gauge` opts the real content
+owner into mapping accounting (combine with `--cpu-core-source` if needed).
+The ordinary presentation rows are unchanged; the runner records a numeric
+mapping-gauge summary per owned mode, and requires exact mapped bytes and
+allocation count before disconnect and zero/balanced after it. A failed
+unmap or unavailable gauge prevents that mode from passing. No GPU or
+process-memory estimate is inferred. This new native option is not qualified
+by the portable witness.
+
 ### CPU packet scratch gauge (#140, portable)
 
 The same opt-in CPU packet raster seam used by this fixture exposes an

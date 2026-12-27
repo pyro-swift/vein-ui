@@ -31,6 +31,7 @@ struct App {
     int width,height;
     uint64_t geometry_gen;
     WcOwner owner;
+    WcMappingGauge mapping_gauge;
     bool cpu_packet_checked[WC_SLOT_COUNT];
 };
 static uint64_t mono(void) {return wc_clock_ns(CLOCK_MONOTONIC);}
@@ -134,7 +135,8 @@ static void draw_record(const char *mode,App *a,unsigned i) {
     puts("}");
 }
 int main(int argc,char **argv) {
-    if(argc!=2)return 2;
+    bool gauge=argc==3&&!strcmp(argv[2],"--mapping-gauge");
+    if(argc!=2&&!gauge)return 2;
     const char *mode=argv[1];
     bool cpu_packet=false;
 #ifdef VEIN125_CPU_PACKET
@@ -144,6 +146,7 @@ int main(int argc,char **argv) {
     if(!positive&&!unknown&&!kill)return 2;
     App a={.clock_id=-1,.width=240,.height=180,.geometry_gen=1};
     int rc=1;unsigned count=0;
+    uint64_t expected_mapped=0,before_disconnect=0;
     a.display=wl_display_connect(NULL);
     if(!a.display)goto out;
     a.registry=wl_display_get_registry(a.display);
@@ -163,11 +166,17 @@ int main(int argc,char **argv) {
     if(!a.configured||a.closed)goto out;
     FrameKey identity={1,wl_proxy_get_id((struct wl_proxy*)a.surface),1,1,a.geometry_gen,0,0};
     if(!wc_bind(&a.owner,a.display,a.surface,a.shm,a.presentation,a.clock_id,identity,a.format_ok,a.width,a.height,1))goto out;
+    if(gauge&&!wc_enable_mapping_gauge(&a.owner,&a.mapping_gauge))goto out;
     count=positive?2:1;
     for(unsigned i=0;i<count;i++) {
         WcSlot *f=&a.owner.slots[i];
         FrameKey k=identity;k.geometry_gen=a.geometry_gen;k.revision=k.serial=i+1;
         if(!init_frame(&a,i,i?0x0000c080u:0x00204080u,cpu_packet))goto out;
+        if(gauge){
+            expected_mapped+=f->size;
+            if(!a.mapping_gauge.valid||a.mapping_gauge.acquired!=i+1u||a.mapping_gauge.released||
+               a.mapping_gauge.mapped_bytes!=expected_mapped)goto out;
+        }
         FrameKey decoy=k;decoy.host++;
         if(wc_submit(&a.owner,i,decoy,!unknown)||!wc_state_commit_allowed(&a.owner)||
            !wc_submit(&a.owner,i,k,!unknown))goto out;
@@ -200,6 +209,10 @@ out:
         }
         for(unsigned i=0;i<count;i++) draw_record(mode,&a,i);
         if(a.owner.bound)(void)wc_destroy_proxies(&a.owner);
+        if(gauge){
+            before_disconnect=a.mapping_gauge.mapped_bytes;
+            if(!a.mapping_gauge.valid||before_disconnect!=expected_mapped||a.mapping_gauge.released)rc=1;
+        }
         if(a.presentation)wp_presentation_destroy(a.presentation);
         if(a.shm)wl_shm_destroy(a.shm);
         if(a.wm)xdg_wm_base_destroy(a.wm);
@@ -208,6 +221,16 @@ out:
         wl_display_disconnect(a.display);
     }
     if(a.owner.bound)wc_after_disconnect(&a.owner);
+    if(gauge){
+        const WcMappingGauge *g=&a.mapping_gauge;
+        bool balanced=wc_mapping_gauge_balanced(g);
+        if(!balanced||g->acquired!=count||g->released!=count||g->peak_mapped_bytes!=expected_mapped)rc=1;
+        fprintf(stderr,"MAPPING_GAUGE_JSON {\"owner\":%llu,\"before_disconnect_bytes\":%llu,\"mapped_bytes\":%llu,"
+                       "\"peak_mapped_bytes\":%llu,\"acquired\":%llu,\"released\":%llu,\"valid\":%s,\"closed\":%s,\"balanced\":%s}\n",
+                (unsigned long long)g->owner.window,(unsigned long long)before_disconnect,(unsigned long long)g->mapped_bytes,
+                (unsigned long long)g->peak_mapped_bytes,(unsigned long long)g->acquired,(unsigned long long)g->released,
+                g->valid?"true":"false",g->closed?"true":"false",balanced?"true":"false");
+    }
     if(rc)fprintf(stderr,"fixture %s exit %d clock=%d configured=%d\n",mode,rc,a.clock_id,a.configured);
     return rc;
 }
