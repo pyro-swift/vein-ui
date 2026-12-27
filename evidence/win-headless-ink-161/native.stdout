@@ -1,0 +1,5 @@
+RENDERER_WARP=1
+BLANK_READBACK_BYTES=115200 RECT=0.0,0.0,200.0,32.0
+NATIVE_READBACK case=0 bytes=115200 changed_rgb=274 brighter=274 outside=0 displayed=0
+NATIVE_READBACK case=1 bytes=115200 changed_rgb=303 brighter=303 outside=0 displayed=0
+WIN_161_HEADLESS_INK_OK
