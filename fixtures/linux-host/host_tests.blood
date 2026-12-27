@@ -609,13 +609,16 @@ test "measured commit uses actual host width before layout and refuses unqualifi
         assert ui.LinuxHost.identity(s.host_handle(),mut ident)==1u64
         let pw=ident[0].pixel_w.to_u64()
         let ph=ident[0].pixel_h.to_u64()
-        assert pw==400u64 && ph==220u64
+        assert pw>=400u64 && ph>=220u64
+        let sx=pw.to_f32()/400.0
+        let sy=ph.to_f32()/220.0
+        assert sx==sy
         let pixels: buf<u8> = std.buf.filled<u8>(pw*ph*4u64,0u8)
         assert ui.WindowHost.read_pixels(s.host_handle(),mut std.buf.slice_mut<u8>(mut pixels,0u64,pw*ph*4u64))==pw*ph*4u64
         for r in [nr,wr] {
             let bright=0u64
-            for y in r.y.to_u64()..(r.y+r.h).to_u64() {
-                for x in r.x.to_u64()..(r.x+r.w).to_u64() {
+            for y in (r.y*sy).to_u64()..((r.y+r.h)*sy).to_u64() {
+                for x in (r.x*sx).to_u64()..((r.x+r.w)*sx).to_u64() {
                     let i=(y*pw+x)*4u64
                     if pixels[i]>160u8 && pixels[i+1u64]>160u8 && pixels[i+2u64]>160u8 { bright+=1u64 }
                 }
