@@ -32,6 +32,9 @@ struct App {
     uint64_t geometry_gen;
     WcOwner owner;
     WcMappingGauge mapping_gauge;
+#ifdef VEIN125_CPU_PACKET
+    VpScratchGauge scratch_gauge;
+#endif
     bool cpu_packet_checked[WC_SLOT_COUNT];
 };
 static uint64_t mono(void) {return wc_clock_ns(CLOCK_MONOTONIC);}
@@ -96,13 +99,23 @@ static bool pump(App *a,int timeout_ms) {
     if(n<0&&errno!=EINTR)return false;
     return !(p.revents&(POLLERR|POLLHUP|POLLNVAL));
 }
-static bool init_frame(App *a,unsigned i,uint32_t color,bool cpu_packet) {
+static bool init_frame(App *a,unsigned i,uint32_t color,bool cpu_packet,bool gauge) {
+#ifndef VEIN125_CPU_PACKET
+    (void)gauge;
+#endif
     size_t bytes=0;
     uint32_t *pix=wc_prepare(&a->owner,i,a->width,a->height,1,&bytes);
     if(!pix)return false;
     if(cpu_packet){
 #ifdef VEIN125_CPU_PACKET
-        if(!vp_fixture(pix,bytes,a->width,a->height,color==0x0000c080u)){
+        VpScratchGauge *scratch=gauge?&a->scratch_gauge:NULL;
+        if(!vp_fixture_observed(pix,bytes,a->width,a->height,color==0x0000c080u,scratch,&a->owner)){
+            (void)wc_cancel_prepared(&a->owner,i);return false;
+        }
+        // The scratch must have returned before any backing is submitted.
+        // Both are measured independently at their actual ownership boundaries.
+        if(scratch&&(!scratch->valid||scratch->owner!=&a->owner||scratch->bytes||
+                    scratch->acquired!=i+1u||scratch->released!=i+1u||scratch->peak<bytes)){
             (void)wc_cancel_prepared(&a->owner,i);return false;
         }
         a->cpu_packet_checked[i]=true;
@@ -147,6 +160,9 @@ int main(int argc,char **argv) {
     App a={.clock_id=-1,.width=240,.height=180,.geometry_gen=1};
     int rc=1;unsigned count=0;
     uint64_t expected_mapped=0,before_disconnect=0;
+#ifdef VEIN125_CPU_PACKET
+    uint64_t expected_scratch_peak=0,scratch_before_disconnect=0,scratch_owner=0;
+#endif
     a.display=wl_display_connect(NULL);
     if(!a.display)goto out;
     a.registry=wl_display_get_registry(a.display);
@@ -167,11 +183,23 @@ int main(int argc,char **argv) {
     FrameKey identity={1,wl_proxy_get_id((struct wl_proxy*)a.surface),1,1,a.geometry_gen,0,0};
     if(!wc_bind(&a.owner,a.display,a.surface,a.shm,a.presentation,a.clock_id,identity,a.format_ok,a.width,a.height,1))goto out;
     if(gauge&&!wc_enable_mapping_gauge(&a.owner,&a.mapping_gauge))goto out;
+#ifdef VEIN125_CPU_PACKET
+    if(gauge&&cpu_packet){
+        if(!vp_scratch_open(&a.scratch_gauge,&a.owner))goto out;
+        scratch_owner=identity.window;
+    }
+#endif
     count=positive?2:1;
     for(unsigned i=0;i<count;i++) {
         WcSlot *f=&a.owner.slots[i];
         FrameKey k=identity;k.geometry_gen=a.geometry_gen;k.revision=k.serial=i+1;
-        if(!init_frame(&a,i,i?0x0000c080u:0x00204080u,cpu_packet))goto out;
+        if(!init_frame(&a,i,i?0x0000c080u:0x00204080u,cpu_packet,gauge))goto out;
+#ifdef VEIN125_CPU_PACKET
+        if(gauge&&cpu_packet){
+            if(f->size>expected_scratch_peak)expected_scratch_peak=f->size;
+            if(a.scratch_gauge.peak!=expected_scratch_peak)goto out;
+        }
+#endif
         if(gauge){
             expected_mapped+=f->size;
             if(!a.mapping_gauge.valid||a.mapping_gauge.acquired!=i+1u||a.mapping_gauge.released||
@@ -213,6 +241,9 @@ out:
             before_disconnect=a.mapping_gauge.mapped_bytes;
             if(!a.mapping_gauge.valid||before_disconnect!=expected_mapped||a.mapping_gauge.released)rc=1;
         }
+#ifdef VEIN125_CPU_PACKET
+        if(gauge&&cpu_packet)scratch_before_disconnect=a.scratch_gauge.bytes;
+#endif
         if(a.presentation)wp_presentation_destroy(a.presentation);
         if(a.shm)wl_shm_destroy(a.shm);
         if(a.wm)xdg_wm_base_destroy(a.wm);
@@ -231,6 +262,20 @@ out:
                 (unsigned long long)g->peak_mapped_bytes,(unsigned long long)g->acquired,(unsigned long long)g->released,
                 g->valid?"true":"false",g->closed?"true":"false",balanced?"true":"false");
     }
+#ifdef VEIN125_CPU_PACKET
+    if(gauge&&cpu_packet){
+        const VpScratchGauge *s=&a.scratch_gauge;
+        bool balanced=s->valid&&s->owner==&a.owner&&scratch_owner&&scratch_owner==a.mapping_gauge.owner.window&&
+            !s->bytes&&s->acquired==count&&s->released==count;
+        if(!balanced||scratch_before_disconnect||s->peak!=expected_scratch_peak)rc=1;
+        fprintf(stderr,"CPU_SCRATCH_GAUGE_JSON {\"owner\":%llu,\"before_disconnect_bytes\":%llu,\"bytes\":%llu,"
+                       "\"peak_bytes\":%llu,\"acquired\":%llu,\"released\":%llu,\"valid\":%s,\"balanced\":%s}\n",
+                (unsigned long long)scratch_owner,(unsigned long long)scratch_before_disconnect,
+                (unsigned long long)s->bytes,(unsigned long long)s->peak,
+                (unsigned long long)s->acquired,(unsigned long long)s->released,
+                s->valid?"true":"false",balanced?"true":"false");
+    }
+#endif
     if(rc)fprintf(stderr,"fixture %s exit %d clock=%d configured=%d\n",mode,rc,a.clock_id,a.configured);
     return rc;
 }

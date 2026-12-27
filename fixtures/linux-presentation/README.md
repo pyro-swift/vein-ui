@@ -136,3 +136,23 @@ pixel/oracle/refusal behavior with the same optional accounting seam,
 two independent owners, successful release, injected allocation failure,
 stale/duplicate/foreign events and cumulative overflow. Native per-phase
 accounting and #140 production qualification are not established.
+
+
+### Combined native CPU packet gauges (#140)
+
+The existing `--mapping-gauge` option combined with `--cpu-core-source`
+now opts the real CPU raster packet into both per-owner gauges. The
+scratch gauge checks each successful packet before native submission:
+the linear scratch allocation has already been released, while the
+mapping gauge still owns that frame's backing. Before disconnect, scratch
+is zero and the client mappings remain owned; after disconnect both must
+balance. The runner independently verifies one numeric scratch receipt
+on the CPU packet mode only, exact owner, peak equal to the largest
+single frame (not the sum of mapped backing), and exact counts.
+No aggregation into RSS, GPU residency, or process footprint is implied.
+
+Run `python3 fixtures/linux-presentation/scratch_receipt_test.py` for
+the pure receipt parser regressions; the existing mapping and CPU
+scratch portable scripts cover actual allocator boundaries. This combined
+native mode still needs an approved isolated compositor test; no native
+run or owner-visible window is part of the source-only change.
