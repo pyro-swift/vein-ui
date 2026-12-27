@@ -173,6 +173,19 @@ static void wrapped_plain(UiText *t,float scale,bool narrow) {
     assert(a.rect[3]<pitch*2.f-.5f/scale);
     assert(paint(c,text,a)==UI_CPU_UNSUPPORTED);
     assert(ui_cpu_read_pixels(c,(uint8_t*)actual,bytes)==bytes&&!memcmp(actual,oracle,bytes));
+    // Primary-face ascent is not proof that fallback glyph ink is outside
+    // the clip. More nonblank text beyond the admitted two lines must refuse.
+    if(!narrow){
+        const char *overflow="MMMM MMMM \xe4\xb8\xad\xe6\x96\x87";
+        TextRun extra=run(overflow,0,width);extra.size_milli=12u*16u;
+        extra.rect[3]=pitch*2.f;
+        assert(paint(c,overflow,extra)==UI_CPU_UNSUPPORTED);
+        assert(ui_cpu_read_pixels(c,(uint8_t*)actual,bytes)==bytes&&!memcmp(actual,oracle,bytes));
+    }
+    // A size below the existing 6pt emitter floor keeps its original guard.
+    TextRun tiny=run("M",0,width);tiny.size_milli=5u*16u;tiny.rect[3]=12.f;
+    assert(paint(c,"M",tiny)==UI_CPU_UNSUPPORTED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)actual,bytes)==bytes&&!memcmp(actual,oracle,bytes));
     printf("WRAPPED_PLAIN_TEXT_PIXEL_ORACLE_OK scale=%.2f narrow=%d height=%.3f lines=2 ink=%u/%u\n",scale,(int)narrow,pitch*2.f,upper,lower);
     free(actual);free(oracle);ui_cpu_destroy(c);
 }
