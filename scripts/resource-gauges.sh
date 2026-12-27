@@ -2,7 +2,8 @@
 # A local, network-free portable resource gauge ledger gate against Blood v0.0.22.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# != 1 ]]; then echo "usage: $0 <Blood-v0.0.22-directory>" >&2; exit 2; fi
+if [[ $# -lt 1 || $# -gt 2 ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--confirm-owned-window]" >&2; exit 2; fi
+if [[ $# == 2 && $2 != --confirm-owned-window ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--confirm-owned-window]" >&2; exit 2; fi
 pin=$(cd "$1" && pwd)
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'BLOCKED: resource-gauges requires an arm64 Mac' >&2; exit 2; }
 archive=blood-0.0.22-macos-arm64.tar.gz
@@ -21,6 +22,7 @@ if grep -rnE 'ui\.Window|ui\.WindowHost|MacReceiptHost|vein_host_mac|blood_mac_'
 fi
 
 mkdir -p "$repo/build"
+export GIT_CEILING_DIRECTORIES="$repo/build"
 out=$(mktemp -d "$repo/build/resource-gauges.XXXXXX")
 mkdir "$out/toolchain" "$out/ws"
 printf 'Evidence directory: %s\n' "$out"
@@ -56,7 +58,7 @@ WORKSPACE
 # Only tracked sources, with an exact Git commit and independently verified manifest.
 git -C "$repo" diff --quiet HEAD --
 head=$(git -C "$repo" rev-parse HEAD)
-(cd "$repo" && shasum -a 256 engine/*.blood fixtures/resource-gauges/*.blood scripts/resource-gauges.* scripts/stage-*.sh patches/*.patch) > "$out/sources.sha256"
+(cd "$repo" && shasum -a 256 engine/*.blood fixtures/resource-gauges/*.blood fixtures/resource-gauges/*.m scripts/resource-gauges.* scripts/stage-*.sh patches/*.patch) > "$out/sources.sha256"
 (cd "$repo" && shasum -a 256 -c "$out/sources.sha256" >/dev/null)
 cd "$out/ws"
 "$blood" --db "$out/db" test fixtures/resource-gauges/gauge_tests.blood | tee "$out/tests.txt"
@@ -94,5 +96,60 @@ summary = {
 (out / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
 print("RESOURCE_GAUGES_PORTABLE_OK")
 PYCODE
+(cd "$repo" && shasum -a 256 -c "$out/sources.sha256" >/dev/null)
+
+# Native Mac #140 CGContext/CGImage + Metal atlas/staging/target + ri_phys_footprint/RSS gauge probe.
+mkdir -p "$out/native_ws"
+git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C "$out/native_ws"
+for patch in constraint-flow overlay-anchors planned-grid composite-semantics environment mac-receipts mac-native-text mac-native-offsets mac-native-layout mac-input mac-a11y mac-native-cpu-host mac-native-cpu-paint; do
+    "$repo/scripts/stage-$patch.sh" "$out/native_ws" >/dev/null
+done
+pm="$out/native_ws/pkg/ui/mac"
+xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -O1 -I"$pm" \
+    "$repo/fixtures/resource-gauges/mac_native_gauge.m" \
+    "$pm/shell_mac.m" "$pm/metal_mac.m" "$pm/a11y_mac.m" \
+    -framework Cocoa -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics \
+    -framework ImageIO -framework UniformTypeIdentifiers -framework Carbon -framework CoreVideo -framework IOSurface \
+    -o "$out/mac_native_gauge"
+native_args=()
+if [[ ${2:-} == --confirm-owned-window ]]; then
+    native_args+=(--onscreen)
+fi
+# Bash 3.2 treats an empty array as unset under nounset.
+"$out/mac_native_gauge" ${native_args[@]+"${native_args[@]}"} | tee "$out/native_gauge.txt"
+grep -q '^MAC_NATIVE_GAUGE_OK$' "$out/native_gauge.txt"
+python3 - "$out/native_gauge.txt" "$out/native_summary.json" <<'PYNATIVE'
+import json, pathlib, statistics, sys
+lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+rows = []
+for ln in lines:
+    if ln.startswith("NATIVE_GAUGE_HEADLESS "):
+        kv = {}
+        for tok in ln.split()[1:]:
+            k, v = tok.split("=", 1)
+            kv[k] = int(v)
+        rows.append(kv)
+off = [r for r in rows if r["enabled"] == 0]
+on = [r for r in rows if r["enabled"] == 1]
+if len(off) != 3 or len(on) != 3 or any(r["balanced"] != 1 for r in rows):
+    raise SystemExit("FAIL: incomplete or unbalanced native Mac #140 trials")
+med_off = statistics.median([r["elapsed_ns"] for r in off])
+med_on = statistics.median([r["elapsed_ns"] for r in on])
+cpu_off = statistics.median([r["cpu_us"] for r in off])
+cpu_on = statistics.median([r["cpu_us"] for r in on])
+overhead_ratio = (med_on / med_off) if med_off > 0 else 1.0
+out_doc = {
+    "status": "PASS",
+    "scope": "native Mac headless CGContext/CGImage + Metal offscreen/atlas/staging",
+    "elapsed_median_ns_disabled": med_off,
+    "elapsed_median_ns_enabled": med_on,
+    "overhead_ratio": overhead_ratio,
+    "cpu_median_us_disabled": cpu_off,
+    "cpu_median_us_enabled": cpu_on,
+    "samples": rows,
+}
+pathlib.Path(sys.argv[2]).write_text(json.dumps(out_doc, indent=2, sort_keys=True) + "\n")
+print(f"RESOURCE_GAUGES_MAC_NATIVE_OK overhead_ratio={overhead_ratio:.3f}")
+PYNATIVE
 (cd "$repo" && shasum -a 256 -c "$out/sources.sha256" >/dev/null)
 exit "$failed"

@@ -184,3 +184,44 @@ test "idle native witness rejects stale active state and delivered display ticks
     assert !idle_native_quiet(1u64, 1u64, true, 0u64)
     assert !idle_native_quiet(1u64, 1u64, false, 1u64)
 }
+
+test "residency policy enforces 30s soft-trim, configurable visible-idle, hidden reclaim, and busy GPU fence deferral" {
+    let cfg_default = vein_ui_engine.ResidencyConfig {}
+    assert cfg_default.soft_trim_ns == vein_ui_engine.DEFAULT_SOFT_TRIM_NS
+    assert cfg_default.visible_idle_threshold_ns is .None
+    assert cfg_default.reclaim_hidden_targets
+    assert !cfg_default.shrink_hidden_drawable_1x1
+    assert !cfg_default.purge_cold_glyph_staging
+
+    let r0 = vein_ui_engine.ResidencyStateMachine.new(cfg_default, 1_000_000_000u64)
+    // Before 30s: no trim under default baseline policy.
+    assert r0.evaluate_tick(11_000_000_000u64, false, false) is .None
+    // While GPU busy at 30s: defers cleanly without freeing in-flight resources.
+    assert r0.evaluate_tick(31_000_000_000u64, false, true) is .DeferredBusy
+    assert r0.stats.deferred_busy_trims == 1u64 && r0.stats.soft_trims == 0u64
+    // Once GPU is idle: soft-trim executes.
+    assert r0.evaluate_tick(31_500_000_000u64, false, false) is .SoftTrim
+    assert r0.stats.soft_trims == 1u64
+
+    // Visible-idle 2s arm vs resize deferral + hidden reclaim + restore.
+    let cfg_2s = vein_ui_engine.ResidencyConfig {
+        visible_idle_threshold_ns: .Some(vein_ui_engine.IDLE_THRESHOLD_2S_NS)
+        ..cfg_default
+    }
+    let r2 = vein_ui_engine.ResidencyStateMachine.new(cfg_2s, 1_000_000_000u64)
+    assert r2.evaluate_tick(2_500_000_000u64, false, false) is .None
+    // During live resize/DPI transition: defer cleanly.
+    assert r2.evaluate_tick(3_000_000_000u64, true, false) is .DeferredBusy
+    assert r2.evaluate_tick(3_100_000_000u64, false, false) is .VisibleIdleTrim
+    // Only fires once per idle period until new activity arrives.
+    assert r2.evaluate_tick(5_000_000_000u64, false, false) is .None
+    r2.note_activity(5_500_000_000u64)
+    assert r2.evaluate_tick(7_500_000_000u64, false, false) is .VisibleIdleTrim
+    // Hide while GPU busy -> defer, then reclaim once fence settles.
+    r2.note_hidden(8_000_000_000u64)
+    assert r2.evaluate_tick(8_000_000_000u64, false, true) is .DeferredBusy
+    assert r2.evaluate_tick(8_050_000_000u64, false, false) is .HiddenReclaim
+    assert r2.evaluate_tick(8_100_000_000u64, false, false) is .None
+    r2.note_restored(9_000_000_000u64)
+    assert r2.stats.restores == 1u64
+}
