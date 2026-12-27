@@ -1195,3 +1195,19 @@ test "composite arrows preserve editable fields and explicit child key handlers"
     let _=t.route_input(stamp,.Key {key:.Left})
     assert t.take_action() is .None && t.focused()==field && t.value_of(field)==.Some("abc")
 }
+
+test "current measured line requests preserve exact committed typography and reject unqualified content" {
+    let t=vein_ui_engine.Tree.open(64u64,400.0,220.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let shell=ui.FakeShell {}
+    assert t.set_environment(vein_ui_engine.Environment {font_scale:1.25,..t.environment()})
+    t.commit_nodes(0u64,[
+        vein_ui_engine.Node {key:"header",kind:.Text {label:"Process"},layout:ui.Box {w:.Hug,h:.Fixed(30.0)},typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(22.0),face:.Medium})},
+        vein_ui_engine.Node {key:"number",kind:.Text {label:"42 MiB"},layout:ui.Box.fixed(120.0,24.0),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(12.0),face:.TabularMono})}
+    ],mut shell,ui.OutlineText {})?
+    let .Some(rs)=t.current_single_line_spans() else {assert false;return}
+    assert rs.len()==2u64 && rs[0].0=="Process" && rs[0].1.effective_pt()==27.5 && rs[0].1.face==ui.FACE_MEDIUM
+    assert rs[1].0=="42 MiB" && rs[1].1.effective_pt()==15.0 && rs[1].1.face==ui.FACE_TABULAR_MONO
+    t.commit_nodes(1u64,[vein_ui_engine.Node {key:"field",kind:.Field {label:"Name",value:"A"}}],mut shell,ui.OutlineText {})?
+    assert t.current_single_line_spans() is .None
+}

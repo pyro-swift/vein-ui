@@ -23,6 +23,7 @@ pub struct MacCoreTextSystem {
     priv spans: Vec<CoreTextSpan> = []
     priv metrics: Vec<CoreTextMetric> = []
     priv fallback: ui.OutlineText = ui.OutlineText {}
+    priv measured_single_line: bool = false
 }
 
 priv fn ct_add_metric(mut ct: MacCoreTextSystem, win: ui.Window, size_pt: f32, face: u8) needs { ui.WindowHost } {
@@ -92,12 +93,43 @@ pub fn MacCoreTextSystem.capture(win: ui.Window, tree: vein_ui_engine.Tree) -> M
     ct
 }
 
+priv fn ct_has_metric(ct: MacCoreTextSystem, pt: f32, face: u8) -> bool {
+    for m in ct.metrics { if m.size_bits==pt.to_bits() && m.face==face { return true } }
+    false
+}
+
+/// Preflight exact pending label/font pairs. Legacy capture remains unchanged.
+priv fn capture_pending_lines(win: ui.Window, spans: Vec<(str,ui.Font)>, scale: f32) -> Option<MacCoreTextSystem> needs { ui.WindowHost } {
+    let ct = MacCoreTextSystem { measured_single_line:true }
+    ct_add_metric(mut ct,win,13.0*scale,ui.FACE_REGULAR)
+    if !ct_has_metric(ct,13.0*scale,ui.FACE_REGULAR) { return .None }
+    for (label,font) in spans {
+        let pt=font.effective_pt()
+        ct_add_metric(mut ct,win,pt,font.face)
+        if !ct_has_metric(ct,pt,font.face) { return .None }
+        ct_add_words(mut ct,win,label,pt,font.face)
+        let bytes=std.bytes.of_str(label)
+        let view=bytes.view_of()
+        if label.len>0u64 && !(ct_lookup_width(ct,font,view) is .Some(w) && w>0.0) { return .None }
+        // Intrinsic min-content probes may ask for exact ASCII words.
+        let start=0u64
+        for i in 0u64..label.len+1u64 {
+            if i==label.len || label.byte(i)==32u8 {
+                if i>start && !(ct_lookup_width(ct,font,view[start..i]) is .Some(w) && w>0.0) { return .None }
+                start=i+1u64
+            }
+        }
+    }
+    .Some(ct)
+}
+
 priv fn ct_lookup_metric(ct: MacCoreTextSystem, font: ui.Font) -> ui.FontMetrics {
     let pt = font.effective_pt()
     let bits = pt.to_bits()
     for m in ct.metrics {
         if m.size_bits == bits && m.face == font.face { return m.fm }
     }
+    if ct.measured_single_line { return ui.FontMetrics {ascent:0.0,descent:0.0,leading:0.0,cap_height:0.0} }
     ui.FontMetrics.fallback(font.effective_scale())
 }
 
@@ -123,6 +155,7 @@ impl ui.engine.TextSystem for MacCoreTextSystem {
         if ct_lookup_width(t, font, view) is .Some(w) {
             return fm.ink(w, 1u64)
         }
+        if t.measured_single_line { return ui.engine.GlyphMetrics {w:0.0,h:0.0,base:0.0,cap:0.0} }
         t.fallback.line(font, bytes, at, len)
     }
 
@@ -134,6 +167,10 @@ impl ui.engine.TextSystem for MacCoreTextSystem {
         let fm = ct_lookup_metric(t, font)
         if ct_lookup_width(t, font, view) is .Some(full_w) && full_w <= width {
             return fm.ink(full_w, 1u64)
+        }
+        if t.measured_single_line {
+            if ct_lookup_width(t,font,view) is .Some(w) { return fm.ink(w,1u64) }
+            return ui.engine.GlyphMetrics {w:0.0,h:0.0,base:0.0,cap:0.0}
         }
         let sp_slice = [32u8]
         let sp_w = ct_lookup_width(t, font, sp_slice) ?? (t.fallback.advance * font.effective_scale())
@@ -181,13 +218,53 @@ impl ui.engine.TextSystem for MacCoreTextSystem {
     }
 }
 
+/// Opt-in built-in-face, bounded ASCII single-line commit. Native font
+/// identity, paragraph and Field typography are not qualified by this seam.
+pub fn MacSession.accept_prepared_measured(mut s: MacSession, move permit: vein_ui_engine.Permit) -> bool needs { ui.WindowHost,ui.MacReceiptHost } {
+    let .Some(spans)=s.tree.pending_single_line_spans(permit) else {
+        vein_ui_engine.Permit.cancel(move permit);return false
+    }
+    if s.closed || !s.window.is_open() || !s.tree.environment().visible || (s.pending is .Some(_)) {
+        vein_ui_engine.Permit.cancel(move permit);return false
+    }
+    s.sync_identity()
+    let dg=s.device_gen
+    let lg=s.layer_gen
+    let scale=s.window.ui_scale()
+    let px=s.window.pixel_size()
+    if dg==0u64 || !std.f32.is_finite(scale) || !(scale>0.0) {
+        vein_ui_engine.Permit.cancel(move permit);return false
+    }
+    let .Some(ct)=capture_pending_lines(s.window,spans,s.tree.environment().font_scale) else {
+        vein_ui_engine.Permit.cancel(move permit);return false
+    }
+    s.sync_identity()
+    if s.device_gen!=dg || s.layer_gen!=lg || s.window.ui_scale()!=scale || s.window.pixel_size()!=px {
+        vein_ui_engine.Permit.cancel(move permit);return false
+    }
+    try { s.tree.accept(move permit,mut s.window,ct)?; true } catch { _ => false }
+}
+
 priv fn MacSession.step_and_present_coretext_with(
     mut s: MacSession,
     offscreen: bool,
+    measured: bool,
 ) -> bool needs { ui.WindowHost, ui.MacReceiptHost } {
     if s.closed || !s.window.is_open() { return false }
     s.sync_identity()
-    let ct = MacCoreTextSystem.capture(s.window, s.tree)
+    let ct = if measured {
+        if s.pending is .Some(_) || s.device_gen==0u64 || !s.tree.environment().visible { return false }
+        let dg=s.device_gen
+        let lg=s.layer_gen
+        let scale=s.window.ui_scale()
+        let px=s.window.pixel_size()
+        if !std.f32.is_finite(scale) || !(scale>0.0) { return false }
+        let .Some(spans)=s.tree.current_single_line_spans() else { return false }
+        let .Some(value)=capture_pending_lines(s.window,spans,s.tree.environment().font_scale) else { return false }
+        s.sync_identity()
+        if s.device_gen!=dg || s.layer_gen!=lg || s.window.ui_scale()!=scale || s.window.pixel_size()!=px { return false }
+        value
+    } else { MacCoreTextSystem.capture(s.window,s.tree) }
     let kind = s.tree.step_frame(mut s.window, ct)
     if kind is .Idle && !s.window.has_pending_submit() { return false }
     if s.pending is .Some(_) { return false }
@@ -246,12 +323,22 @@ priv fn MacSession.step_and_present_coretext_with(
 
 /// Steps `Tree` using live macOS CoreText metrics and submits a `#27`-armed onscreen frame.
 pub fn MacSession.step_and_present_coretext(mut s: MacSession) -> bool needs { ui.WindowHost, ui.MacReceiptHost } {
-    s.step_and_present_coretext_with(false)
+    s.step_and_present_coretext_with(false,false)
 }
 
 /// Steps `Tree` using live macOS CoreText metrics and flushes an offscreen frame.
 pub fn MacSession.step_and_present_coretext_offscreen(mut s: MacSession) -> bool needs { ui.WindowHost, ui.MacReceiptHost } {
-    s.step_and_present_coretext_with(true)
+    s.step_and_present_coretext_with(true,false)
+}
+
+/// Presents using the same measured single-line contract as the measured commit.
+pub fn MacSession.step_and_present_measured(mut s: MacSession) -> bool needs { ui.WindowHost,ui.MacReceiptHost } {
+    s.step_and_present_coretext_with(false,true)
+}
+
+/// Offscreen evidence only; never promotes a native displayed receipt.
+pub fn MacSession.step_and_present_measured_offscreen(mut s: MacSession) -> bool needs { ui.WindowHost,ui.MacReceiptHost } {
+    s.step_and_present_coretext_with(true,true)
 }
 
 pub fn MacSession.ime_cursor_rect(s: MacSession) -> Option<vein_ui_engine.ImeCandidateRect> {
