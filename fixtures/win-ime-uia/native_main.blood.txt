@@ -255,9 +255,9 @@ priv fn run_nvda_live_window() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, s
 
     let shot_path = std.sys.Env.var_non_empty("VEIN_WIN_NVDA_SCREENSHOT") ?? ""
     if code == 0u8 && shot_path.len > 0u64 {
-        let _ = drain_win_events(mut s, mut ev, 0u64)
-        let snap_ok = s.render_offscreen_snapshot()
-        if !snap_ok {
+        let open = drain_win_events(mut s, mut ev, 0u64)
+        let snap_ok = open && s.render_offscreen_snapshot()
+        if open && !snap_ok {
             let _ = s.sync_backing()
             if commit_native(mut s, s.revision(), ime_uia_nodes("Vein NVDA UIA Live", "Ada", .Mixed, 4u64, true, false))
                 && s.step_and_present_dwrite_a11y()
@@ -590,13 +590,14 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
                 if code == 0u8 && s.invoke_semantic_action(stamp1, agree_id, .None, .Press) != .Err(.Stale) { code = 76u8 }
                 let shot_path = std.sys.Env.var_non_empty("VEIN_WIN_IME_UIA_SCREENSHOT") ?? ""
                 if code == 0u8 && shot_path.len > 0u64 {
-                    let _ = drain_win_events(mut s, mut ev, 0u64)
-                    let snap_ok = s.render_offscreen_snapshot()
-                    if !snap_ok {
+                    let open = drain_win_events(mut s, mut ev, 0u64)
+                    let snap_ok = open && s.render_offscreen_snapshot()
+                    if open && !snap_ok {
                         let _ = s.sync_backing()
                         if commit_native(mut s, s.revision(), ime_uia_nodes("Cleaned", "Hi 中文 世界😀", .On, 8u64, false, false))
                             && s.step_and_present_dwrite_a11y()
-                            && pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(_) {
+                            && pump_dwrite_a11y_with_retry(mut s, mut ev) is .Some(_)
+                            && s.sync_confirmed_a11y(mut bridge) {
                             snap_ok = s.render_offscreen_snapshot()
                         }
                     }
