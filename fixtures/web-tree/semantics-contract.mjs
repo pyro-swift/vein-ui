@@ -90,3 +90,19 @@ for(const [label,bytes] of [
   assert.equal(committed,0);assert.equal(corrupted.dead,true)
   corrupted.close();console.log('REJECTED before compositor: '+label)
 }
+
+// Existing plain controls never acquire a sequential scope by default.
+// The independent same-frame owner witness must not be invented by Wasm output.
+let plainFrame
+const plain=await openWindow(wasm,400,160,true,f=>{plainFrame=f})
+plain.step(0)
+assert.ok(plainFrame.controls.length>0 && plainFrame.controls.every(c=>!c.scope))
+plain.close()
+const bogusScope=mutateExport(wasm,'web_semantic_word',[0,0x20,3,0x41,17,0x46,0x04,0x7e,0x42,42,0x05,0x42,0,0x0b,0x0b])
+let scopeCommitted=0
+const forgedScope=await openWindow(bogusScope,400,160,true,()=>scopeCommitted++)
+assert.throws(()=>forgedScope.step(0),/Invalid sequential scope owner/)
+assert.equal(scopeCommitted,0)
+assert.equal(forgedScope.dead,true)
+forgedScope.close()
+console.log('PASS: stock ordinary controls have no scope; forged sequential scope rejects before composition')
