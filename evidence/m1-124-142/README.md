@@ -2,6 +2,8 @@
 
 This non-RC-21 evidence summary captures observed telemetry for `#141` (macOS rest & residency), `#140` / `#142` (Windows native backing gauge parity & D3D12 residency), `#124` (Mac `aortask` + matched Metal vs CPU-directed engine/kit comparisons), and ADR-0002 / cross-platform lane status. Historical RC-21 artifacts (`evidence/rc-21-matrix/`, `evidence/gate20-readiness-win-20261226/`, `docs/release-pin-rollback.md`) are untouched.
 
+**PARTIAL measurement scope.** CPU figures below are process totals where available. External driver CPU was not isolated. Historical rest-trial CPU percentages were withdrawn because the CPU and wall-clock intervals differed. The nine Mac CPU runs repeat the same no-trim control. The Windows matrix measures headless offscreen render time, not display latency. Neither the Mac CPU nor Windows rest probe measured post-close leaks. The separate gauge balance checks only cover tracked resources.
+
 ---
 
 ## 1. macOS `#141` Rest & Residency (`rest_trials.py`, 18-Trial Matrix)
@@ -9,13 +11,11 @@ This non-RC-21 evidence summary captures observed telemetry for `#141` (macOS re
 - **Decision**: **`NO_GO_RETAIN_DEFAULT`** on both Metal (`desktop_gate_native`) and CPU-directed (`cpu_rest_probe`) lanes (`18/18` trials passed, `exit=0`).
 - **Observed medians (3 reps x 3 arms per lane)**:
   - **Metal (`desktop_gate_native`, 480x460 + 10k list)**:
-    - Baseline whole-trial App CPU%: `0.638%` (`idle_2s: 0.669%`, `idle_10s: 0.687%`)
     - `active`: `ri_phys_footprint = 329,515,920 B (314.25 MiB)`, `RSS = 105,725,952 B (100.83 MiB)`, `gpu_uma_dirty = 20,561,920 B (19.61 MiB)`
     - `visible_idle` (paused): `ri_phys_footprint = 58,426,256 B (55.72 MiB)`, `gpu_uma_dirty = 18,055,168 B (17.22 MiB)` (`idle_2s: 11.67 MiB`)
     - `hidden`: `ri_phys_footprint = 320,340,880 B (305.50 MiB)`, `gpu_uma_dirty = 16,547,840 B (15.78 MiB)`
     - `restored`: `ri_phys_footprint = 324,092,816 B (309.08 MiB)`, `restore_ns` median `135.20 ms` / max `146.13 ms`
   - **CPU-directed (`cpu_rest_probe`, 960x680 @ 2x)**:
-    - Baseline whole-trial App CPU%: `0.780%` (`idle_2s: 0.827%`, `idle_10s: 0.833%`)
     - `active`: `ri_phys_footprint = 68,469,624 B (65.30 MiB)`, `RSS = 132,792,320 B (126.64 MiB)`, `gpu_uma_dirty = 13,713,408 B (13.08 MiB)`
     - `visible_idle` (paused): `ri_phys_footprint = 68,617,080 B (65.44 MiB)`, `gpu_uma_dirty = 13,713,408 B (13.08 MiB)`
     - `hidden`: `ri_phys_footprint = 37,110,648 B (35.39 MiB)`, `gpu_uma_dirty = 2,916,352 B (2.78 MiB)`
@@ -23,7 +23,7 @@ This non-RC-21 evidence summary captures observed telemetry for `#141` (macOS re
 
 ---
 
-## 2. Windows `#140` / `#142` D3D12 Residency & Gauge Parity (`formd-win`, Commit `7ad28ce`)
+## 2. Windows `#140` / `#142` D3D12 Residency & Gauge Parity (Windows x64, Commit `7ad28ce`)
 
 - **Latest completed run (`scripts/win-residency.ps1` on `7ad28ce`)**: **PASS (`WIN_RESIDENCY_GATE_OK policy_decision=NO_GO_RETAIN_DEFAULT hw=NO_GO_RETAIN_DEFAULT warp=NO_GO_RETAIN_DEFAULT`, `"status": "PASS"`)**.
 - **Related M5 `#192` Windows gate (`scripts/win-cpu-interactive.ps1` on `7ad28ce`)**: **PASS** in both Session 0 (`36/36`, `PASS stock capability defaults`) and Session 1 (`-ConfirmOwnedWindow` via `schtasks /IT`: `36/36`, `PASS interactive CPU frame-bound input authority`, `M5_S1_EXIT=0`).
@@ -34,7 +34,7 @@ This non-RC-21 evidence summary captures observed telemetry for `#141` (macOS re
   - **HW (`warp=0`)**: `elapsed_median_ns_disabled = 82,747,600`, `elapsed_median_ns_enabled = 82,545,600`, `overhead_ratio = 0.9976`, `6/6 balanced=1`, `reclaimed_bytes = 5,222,400`, `peak_gpu_target = 2,611,200`, `peak_gpu_atlas = 4,194,304`, `peak_gpu_stage = 14,289,664`, `peak_gpu_uploaded = 16,384`.
   - **WARP (`warp=1`)**: `elapsed_median_ns_disabled = 45,005,800`, `elapsed_median_ns_enabled = 46,672,000`, `overhead_ratio = 1.037`, `6/6 balanced=1`, `reclaimed_bytes = 5,222,400`.
   - Both HW & WARP passed `WIN_RESIDENCY_FAULT_AND_ISOLATION_OK` (including direct `ui_gpu_trim_residency(..., true) == 2uLL` busy-fence defer preservation), `WIN_SHELL_ABI_RESIDENCY_OK`, and `WIN_NATIVE_GAUGE_OK`.
-- **`#142` 18-Trial Rest & Residency Matrix (`7ad28ce`, 3 reps x 3 arms x 2 modes, all `leaked=0`)**:
+- **`#142` 18-Trial Rest & Residency Matrix (`7ad28ce`, 3 reps x 3 arms x 2 modes, leak count unavailable)**:
   - **HW medians**:
     - `baseline`: `restore_median_ns = 3,836,500`, `idle_stage_bytes = 14,289,664`, `idle_priv_bytes = 95,326,208`, `idle_ws_bytes = 82,735,104`, `hidden_target_bytes = 0`
     - `idle_2s`: `restore_median_ns = 3,692,900`, `idle_stage_bytes = 11,678,464`, `idle_priv_bytes = 92,467,200` (`-3.00%`), `idle_ws_bytes = 80,146,432`, `hidden_target_bytes = 0`
@@ -43,7 +43,7 @@ This non-RC-21 evidence summary captures observed telemetry for `#141` (macOS re
     - `baseline`: `restore_median_ns = 1,700,200`, `idle_stage_bytes = 14,289,664`, `idle_priv_bytes = 76,992,512`, `idle_ws_bytes = 59,682,816`, `hidden_target_bytes = 0`
     - `idle_2s`: `restore_median_ns = 1,667,400`, `idle_stage_bytes = 11,678,464`, `idle_priv_bytes = 74,280,960` (`-3.52%`), `idle_ws_bytes = 57,090,048`, `hidden_target_bytes = 0`
     - `idle_10s`: `restore_median_ns = 1,647,300`, `idle_stage_bytes = 11,678,464`, `idle_priv_bytes = 77,033,472` (`+0.05%`), `idle_ws_bytes = 59,666,432`, `hidden_target_bytes = 0`
-  - **Policy outcome**: Programmatic `policy_decision = "NO_GO_RETAIN_DEFAULT"` on both `hw` and `warp` (visible-idle staging trim saved `< 5%` `PrivateBytes` and `< 5%` `WorkingSet`, while fence-safe hidden target reclamation remains active with `hidden_target_bytes = 0`).
+  - **Policy outcome**: Historical `policy_decision = "NO_GO_RETAIN_DEFAULT"` on both `hw` and `warp` (visible-idle staging trim saved `< 5%` `PrivateBytes` and `< 5%` `WorkingSet`, while fence-safe hidden target reclamation remains active with `hidden_target_bytes = 0`).
 
 ---
 
@@ -71,4 +71,4 @@ Identical frame workload (`34 quads + 96 text runs + 59 strokes`), alternating `
 - **`vein-ui-kit` (`d55ebe5`)**: `table_model.blood` and `table_window.blood` export `0` engine types; `table_paint.blood` retains 3 open `pub fn` leaks (`table_cell` `:15`, `table_row` `:44`, `table_focus` `:57` returning `vein_ui_engine.{Node, FocusRegion}`) tracked under `vein-ui-kit#41`.
 - **`BLOCKED` Lanes**:
   - **Windows `aortask` `#124` (`probe_product_windows.ps1`)**: `BLOCKED` (pending Windows sibling `aortask` checkout wiring and `vein-ui-kit#41` resolution).
-  - **Linux (`formd-wsl`) `#124` / compositor probes**: `BLOCKED` (WSL/remote Linux host unreachable / lacks hardware GPU Wayland/X11 live probes unless explicitly verified on a live desktop session).
+  - **Linux (WSL) `#124` / compositor probes**: `BLOCKED` (hardware GPU Wayland/X11 desktop probes were not verified in this run).

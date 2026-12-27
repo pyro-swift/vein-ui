@@ -148,6 +148,7 @@ pub fn WinResourceBridge.enable_backing_gauge(
     s: WinSession,
     enabled: bool,
 ) -> bool {
+    if !br.backing_ledger.is_closed_balanced() { return false }
     let cap = br.pool.stats().max_textures + 16u64
     let owner = if s.window_id != 0u64 { s.window_id } else { 1u64 }
     let .Ok(ledger) = vein_ui_engine.NativeBackingLedger.open(

@@ -442,7 +442,7 @@ static void run_rest_trial(void) {
 
     ui_gpu_destroy(g1);
     ui_gpu_destroy(g2);
-    printf("REST_TRIAL_OK mode=%s idle_ms=%llu restore_ns=%llu leaked=0\n",
+    printf("REST_TRIAL_OK mode=%s idle_ms=%llu restore_ns=%llu leaked=unmeasured\n",
            mode, idle_ms, (unsigned long long)restore_ns);
 }
 

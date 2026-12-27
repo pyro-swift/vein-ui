@@ -8,8 +8,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-if ($DwellMs -lt 500 -or $HiddenMs -lt 100 -or $Reps -lt 3) {
-    throw "Invalid parameters: require DwellMs>=500, HiddenMs>=100, Reps>=3"
+if ($DwellMs -lt 10000 -or $HiddenMs -lt 100 -or $Reps -lt 3) {
+    throw "Invalid parameters: require DwellMs>=10000, HiddenMs>=100, Reps>=3"
 }
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $PinDir = (Resolve-Path $Pin).Path
@@ -233,7 +233,7 @@ for mode in ["hw", "warp"]:
                     phases[kv["phase"]] = kv
                 elif ln.startswith("REST_TRIAL_OK "):
                     summary = {k: v for k, v in (tok.split("=", 1) for tok in ln.split()[1:])}
-            assert "restore_ns" in summary and int(summary.get("leaked", -1)) == 0
+            assert int(summary["restore_ns"]) > 0
             assert all(k in phases for k in ("active", "visible_idle", "hidden", "restored"))
             trials.append({"rep": rep, "phases": phases, "summary": summary})
         restore_vals = [int(t["summary"]["restore_ns"]) for t in trials]
@@ -250,33 +250,18 @@ for mode in ["hw", "warp"]:
             "idle_priv_samples": priv_vals,
             "idle_ws_samples": ws_vals,
             "hidden_target_bytes_median": int(statistics.median([int(t["phases"]["hidden"]["target_bytes"]) for t in trials])),
-            "leaked_total": sum(int(t["summary"]["leaked"]) for t in trials),
+            "leaked_total": None,
+            "trimmed_reps": sum(
+                int(t["phases"]["visible_idle"]["trims"]) > 0
+                and int(t["phases"]["visible_idle"]["stage_bytes"]) < int(t["phases"]["active"]["stage_bytes"])
+                for t in trials
+            ),
             "trials": trials,
         }
-    base = mode_arms["baseline"]
+    # Headless readback targets cannot qualify a retained-window policy.
+    # Keep the measured savings for diagnosis without inventing a leak count.
     lane_decision = "NO_GO_RETAIN_DEFAULT"
-    lane_reason = "Visible-idle staging trim did not produce >=5% and >=1 MiB PrivateBytes + WorkingSet reduction across all reps; hidden target reclamation already active."
-    for cand_name in ("idle_2s", "idle_10s"):
-        cand = mode_arms[cand_name]
-        base_priv_med = base["idle_priv_bytes_median"]
-        cand_priv_med = cand["idle_priv_bytes_median"]
-        base_ws_med = base["idle_ws_bytes_median"]
-        cand_ws_med = cand["idle_ws_bytes_median"]
-        consistent_priv = all(c < b for c, b in zip(cand["idle_priv_samples"], base["idle_priv_samples"]))
-        consistent_ws = all(c < b for c, b in zip(cand["idle_ws_samples"], base["idle_ws_samples"]))
-        restore_ok = cand["restore_max_ns"] <= 100_000_000
-        leaks_ok = cand["leaked_total"] == 0
-        if base_priv_med > 0 and base_ws_med > 0 and consistent_priv and consistent_ws and restore_ok and leaks_ok:
-            saved_priv = base_priv_med - cand_priv_med
-            saved_ws = base_ws_med - cand_ws_med
-            if saved_priv >= 1_048_576 and (saved_priv / base_priv_med) >= 0.05 and saved_ws >= 1_048_576 and (saved_ws / base_ws_med) >= 0.05:
-                lane_decision = f"ADOPT_{cand_name.upper()}"
-                lane_reason = (
-                    f"{cand_name} saved {saved_priv} B PrivateBytes ({saved_priv / base_priv_med * 100:.2f}%) "
-                    f"and {saved_ws} B WorkingSet ({saved_ws / base_ws_med * 100:.2f}%) across all reps "
-                    f"with restore_max={cand['restore_max_ns']} ns <= 100 ms and leaked=0."
-                )
-                break
+    lane_reason = "Offscreen render only. Display restore latency and post-destroy leaks are unmeasured."
     rest_results[mode] = {
         "policy_decision": lane_decision,
         "reason": lane_reason,
@@ -289,6 +274,7 @@ overall_decision = decisions["hw"] if decisions["hw"] == decisions["warp"] else 
 report = {
     "status": "PASS",
     "policy_decision": overall_decision,
+    "retained_window_qualification": "PARTIAL",
     "gauges_140": gauge_results,
     "residency_142": rest_results,
 }
