@@ -8,6 +8,8 @@ priv linear struct WebState {
     list: KeyedList
     vp: SpatialViewport
     managed: bool = false
+    // Caller-owned declarations; built-in demo actions never mutate this surface.
+    typed: bool = false
     dashboard: bool = false
     spatial: bool = false
     list_result: u32 = 0u32
@@ -224,6 +226,7 @@ priv fn WebState.managed_scroll(mut s: WebState, x: f32, y: f32, dy: f32) -> boo
 }
 
 priv fn WebState.rebuild(mut s: WebState) -> bool {
+    if s.typed { return true } // Tree retains the caller declaration and reflows it.
     let rev = s.tree.revision()
     try {
         if s.spatial {
@@ -263,6 +266,24 @@ pub fn open_surface(width: f32, height: f32, reduced: bool, epoch: u64) -> u64 {
     if managed { state.list.set_semantic_label(node_id("managed-tools","label")) }
     state.asset.reduced = reduced
     if !state.rebuild() { state.close(); return 0u64 }
+    match std.hot.try_box_new<WebState>(move state) {
+        .Ok(handle) => handle,
+        .Err(s) => { s.close(); 0u64 }
+    }
+}
+
+// Opt-in downstream assembly. The application supplies its own
+// open_surface export, while the engine retains projection and receipt authority.
+// No kit import, raw Scene access, browser object or serialized component code.
+pub fn open_typed_surface(width: f32, height: f32, reduced: bool, epoch: u64, move nodes: Vec<Node>) -> u64 {
+    if epoch == 0u64 || !(width > 0.0 && width <= 4096.0 && height > 0.0 && height <= 4096.0) { return 0u64 }
+    let list = try { KeyedList.open(managed_records(false), 280.0, 160.0, 40.0)? } catch { _ => return 0u64 }
+    let vp = try { open_spatial_viewport(false, reduced)? } catch { _ => { list.close(); return 0u64 } }
+    let cap = 1024u64
+    let state = WebState { tree: Tree.open(cap, width, height), list: move list, vp: move vp, typed: true, projector: ui.web.Projector.open(cap), epoch }
+    state.asset.reduced = reduced
+    try { state.tree.commit_nodes(state.tree.revision(), move nodes, mut state.projector.shell, ui.OutlineText {})? }
+    catch { _ => { state.close(); return 0u64 } }
     match std.hot.try_box_new<WebState>(move state) {
         .Ok(handle) => handle,
         .Err(s) => { s.close(); 0u64 }
@@ -346,7 +367,32 @@ pub fn web_receipt(handle: u64, epoch: u64, window: u64, rev: u64, drawn: bool) 
     if drawn && (s.tree.wants_frame_now() || s.keyboard_request) { 2u32 } else { 1u32 }
 }
 
+// The caller owns its model; the retained engine supplies only admitted action
+// and geometry. Rebuild occurs before the next frame is projected/submitted.
+pub struct TypedWebChange {
+    width: f32
+    height: f32
+    action: Option<u64>
+    field_value: Option<str>
+}
+
+pub trait TypedWebDriver {
+    fn update(mut s: Self, change: TypedWebChange) -> Option<Vec<Node>> from {};
+}
+priv struct StaticWebDriver {}
+impl TypedWebDriver for StaticWebDriver {
+    fn update(mut s: StaticWebDriver, change: TypedWebChange) -> Option<Vec<Node>> { .None }
+}
+
 pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, epoch: u64, basis_window: u64, basis_rev: u64, mut header: [u32]) -> u32 {
+    let ignored = StaticWebDriver {}
+    step_surface_for<StaticWebDriver>(handle, now_ns, kind, mods, a, b, epoch, basis_window, basis_rev,
+        mut header, ui.Id.none(), mut ignored)
+}
+
+pub fn step_surface_for<M: TypedWebDriver>(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, epoch: u64, basis_window: u64, basis_rev: u64,
+        mut header: [u32], field: ui.Id, mut model: M) -> u32 {
+
     if header.len() != ui.web.HEADER_WORDS { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
     defer { std.hot.box_put<WebState>(handle, move s) }
@@ -427,7 +473,18 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
             }
         }
     }
-    if s.spatial {
+    if s.typed {
+        // Application state never resides in the engine or JS. A delivered
+        // action, the current viewport and optional field value are sufficient.
+        let _ = s.tree.take_semantic_action()
+        let action = s.tree.take_action()
+        let vp = s.tree.scene.vp()
+        let field_value: Option<str> = if field.is_none() { .None } else { s.tree.value_of(field) }
+        if TypedWebDriver.update(mut model, TypedWebChange { width: vp.w, height: vp.h, action, field_value }) is .Some(nodes) {
+            try { s.tree.commit_nodes(s.tree.revision(), move nodes, mut s.projector.shell, ui.OutlineText {})? }
+            catch { _ => return 0u32 }
+        }
+    } else if s.spatial {
         if spatial_action(mut s.vp, mut s.tree, s.tree.environment()) && !s.rebuild() { s.poisoned = true; return 0u32 }
     } else {
         let semantic = s.tree.take_semantic_action()
@@ -584,7 +641,7 @@ pub fn web_control_role(handle: u64, epoch: u64, index: u32, id: u64) -> u32 {
     if s.poisoned || epoch != s.epoch || index.to_u64() >= s.projector.controls.len() { return 0u32 }
     let control = s.projector.controls[index.to_u64()]
     if control.id != id { return 0u32 }
-    control.role.to_u32()
+    if control.role.to_u32() == 0u32 { 256u32 } else { control.role.to_u32() }
 }
 
 
@@ -648,10 +705,38 @@ pub fn web_alert_id(handle: u64, epoch: u64, index: u64, overlay: bool) -> u64 {
     if s.tree.scene.a11y.node(id) is .Some(node) && node.composite is .Some(sem) && sem.role == .Alert { id.bits } else { 0u64 }
 }
 
+// Scope witness belongs to the same snapshot used by this projected frame.
+// Scope owners and descendants must share its overlay and retained ancestry.
+priv fn web_tab_scope(snap: PresentedSnapshot, id: ui.Id) -> u64 {
+    let .Some(ix) = snap.index.get_cloned(id.bits) else { return 0u64 }
+    if ix >= snap.nodes.len() { return 0u64 }
+    let child = snap.nodes[ix]
+    let owner = if child.tab_scope && child.focus_region && !child.disabled && child.owner is .Some(_) { id.bits } else { 0u64 }
+    let i = ix
+    while i > 0u64 {
+        i -= 1u64
+        let n = snap.nodes[i]
+        if ix >= n.node_end.to_u64() || n.overlay != child.overlay || !n.tab_scope { continue }
+        if !n.focus_region || n.disabled || n.owner is .None { return 0u64 }
+        // Nested scopes are refused by the browser group-owner check.
+        return n.id.bits
+    }
+    owner
+}
+
 pub fn web_semantic_word(handle: u64, epoch: u64, id: u64, word: u32) -> u64 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u64 }
     defer { std.hot.box_put<WebState>(handle, move s) }
     if s.poisoned || s.epoch != epoch || !s.tree.environment().visible { return 0u64 }
+    if word == 17u32 {
+        if s.tree.model.tab_scopes.len() == 0u64 { return 0u64 }
+        if s.pending is .Some(rec) {
+            if s.tree.snapshots.submitted is .Some(snap) && snap.stamp == rec.stamp { return web_tab_scope(snap, ui.Id { bits: id }) }
+            return 0u64
+        }
+        if s.composed == .Some(s.tree.snapshots.confirmed.stamp) { return web_tab_scope(s.tree.snapshots.confirmed, ui.Id { bits: id }) }
+        return 0u64
+    }
     if spatial_semantic_word(s, ui.Id { bits: id }, word) is .Some(v) { return v }
     let .Some(node) = s.tree.scene.a11y.node(ui.Id { bits: id }) else { return 0u64 }
     if word == 10u32 { return node.label_at.to_u64() }

@@ -1,0 +1,193 @@
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -358,9 +358,14 @@
+           const semBits=Number(rawSem)
+           const choice=[2,4].includes(semBits&255)
+           const choiceFlags=choice?(A11Y_FLAG.selectable|A11Y_FLAG.selected):0
++          const nativeWord=(word)=>BigInt.asUintN(64,e.web_semantic_word(handle,epoch,c.id,word))
++          c.scope=nativeWord(17)
++          const group=c.role===ROLE.group && c.scope===c.id && nativeWord(13)===1n &&
++            semBits===0 && c.flags===(c.overlay?CTRL_OVERLAY:0)
++
+           if ((choice && (!(c.flags&A11Y_FLAG.selectable)||!!(c.flags&A11Y_FLAG.selected)!==!!(semBits&1024))) ||
+               !c.id || seen.has(c.id) || !c.rect.every(Number.isFinite) || c.rect[2] < 0 || c.rect[3] < 0 ||
+-              ![ROLE.button,ROLE.textField].includes(c.role) || e.web_control_role(handle,epoch,i,c.id)!==c.role ||
++              (!group && ![ROLE.button,ROLE.textField].includes(c.role)) || e.web_control_role(handle,epoch,i,c.id)!==(group?256:c.role) ||
+               (c.flags & ~(A11Y_FLAG.disabled|CTRL_OVERLAY|choiceFlags|(c.role===ROLE.textField?A11Y_FLAG.readOnly:0))) ||
+               c.posInSet !== 0 || c.setSize !== 0 ||
+               d.getUint16(A11Y.reserved,true) !== 0 || d.getUint32(A11Y.pad,true) !== 0)
+@@ -416,10 +421,32 @@
+           extra(id,overlay,word(id,0)===9n?9:11)
+         }
+         for(const c of controls) {
++          if(c.scope) {
++            const g=controlById.get(c.scope)
++            if(!g || g.role!==ROLE.group || g.scope!==g.id || g.overlay!==c.overlay ||
++               (c.id!==g.id && c.role!==ROLE.button))
++              throw Error('Invalid sequential scope owner')
++          }
+           const sem=readSemantic(c.id,c.overlay)
+           if (!sem) continue
+           if(sem.role===10 ? c.role!==ROLE.textField : c.role!==ROLE.button||![2,4,6].includes(sem.role)) throw Error('Invalid composite control role')
+           if(BigInt(c.flags&~CTRL_OVERLAY)!==word(c.id,16))throw Error('Composite flags differ from retained semantics')
++          // Transitional composite: retain the native action/selected state
++          // as an ordinary pressed button, not an orphan ARIA option. The
++          // precise TreeGrid schema remains unsupported. The native focus
++          // scope and same-frame group ancestry are mandatory.
++          if(c.scope && sem.role===2 && word(sem.parent,13)===1n && word(sem.parent,0)===0n) {
++            let p=sem.parent, depth=0
++            const visited=new Set()
++            while(p!==c.scope && p && depth++<128 && !visited.has(p) && word(p,13)===1n && word(p,0)===0n && word(p,17)===c.scope) {
++              visited.add(p); p=word(p,12)
++            }
++            if(p!==c.scope || sem.labelledby || sem.description || sem.controls || sem.active)
++              throw Error('Invalid scoped selection ancestry')
++            c.scopedChoice=true
++            continue
++          }
++          if(c.scope) throw Error('Unsupported scoped composite role')
+           c.semantic=sem
+           if(sem.role===2&&word(sem.parent,13)===5n) {
+             // VirtualList owns ListItem seats; each selectable label is an
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -51,7 +51,7 @@
+ const HOST_STYLE_CSS = `@layer blood-ui-host {
+   #surface { position: relative; }
+   #surface > :is(canvas, #access, #access-overlay),
+-  :is(#access, #access-overlay) button { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
++  :is(#access, #access-overlay) :is(button, [role=group][data-id]) { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+   :is(#access, #access-overlay) button { margin: 0; background: none; border: 0; padding: 0; color: transparent; border-radius: 6px; }
+   :is(#access, #access-overlay) button:focus-visible { outline: 1.5px solid #dee2e7; outline-offset: -5px; border-radius: 12px; }
+   :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; margin: 0; pointer-events: auto; user-select: text; touch-action: auto; background: transparent; border: 0; padding: 0; font: 13px/1.25 system-ui; color: #efeff1; caret-color: #b9d5ff; border-radius: 6px; min-width: 0; box-sizing: border-box; outline: none; }
+@@ -321,9 +321,12 @@
+   const host = c.overlay ? accessOverlay : access
+   const surface = access.parentNode
+   if (!n || !host || !surface || n.parentNode !== host || !n.isConnected ||
+-      n.tagName !== (c.role===ROLE.textField?'INPUT':'BUTTON') || n.dataset.id !== c.id.toString(16).padStart(16,'0') ||
++      n.tagName !== (c.role===ROLE.textField?'INPUT':c.role===ROLE.group?'DIV':'BUTTON') || n.dataset.id !== c.id.toString(16).padStart(16,'0') ||
+       n.ariaLabel !== c.name || n.disabled !== !!(c.flags&A11Y_FLAG.disabled) ||
+       (c.role===ROLE.textField && n.readOnly!==!!(c.flags&A11Y_FLAG.readOnly))) return false
++  if (c.role===ROLE.group && (n.role!=='group' || n.tabIndex!==0)) return false
++  if (c.scope && c.scope!==c.id && n.tabIndex!==-1) return false
++  if (c.scopedChoice && n.getAttribute('aria-pressed')!==String(!!(c.flags&A11Y_FLAG.selected))) return false
+   if (c.role===ROLE.textField) {
+     const ink=getComputedStyle(n)
+     if (![ink.fontSize,ink.paddingLeft,ink.paddingTop,ink.paddingRight,ink.paddingBottom,ink.lineHeight].every((v,i)=>Math.abs(parseFloat(v)-c.metrics[i])<=.01)) return false
+@@ -357,6 +360,13 @@
+   }
+   let projected = new Map(), projectedExtras=new Map(), members=new Map()
+   function currentComposite(c,n) {
++    if(c.scope) {
++      const g=projected.get(c.scope), group=nodes.get(c.scope)
++      if(!g || !group || group.id!==domId(g.id) || !matchesControl(g,group,access,accessOverlay)) return false
++      const children=[...projected.values()].filter(x=>x.scope===g.id && x.id!==g.id)
++      if(group.getAttribute('aria-owns')!==children.map(x=>domId(x.id)).join(' ') ||
++         !children.every(x=>{ const n=nodes.get(x.id); return n?.id===domId(x.id) && matchesControl(x,n,access,accessOverlay) })) return false
++    }
+     if(!c.semantic)return true
+     const host=c.overlay?accessOverlay:access
+     if(!host||host.inert||host.getAttribute('aria-hidden')==='true'||n.id!==domId(c.id))return false
+@@ -425,7 +435,7 @@
+     if (document.visibilityState === 'hidden' || !canRoute()) return
+     if (id !== 0n) {
+       const c = projected.get(id), n=nodes.get(id)
+-      if (!c || !matchesControl(c,n,access,accessOverlay) || !currentComposite(c,n) || n.disabled || (modalOpen && !c.overlay)) return
++      if (!c || (c.role===ROLE.group && kind!==focus) || !matchesControl(c,n,access,accessOverlay) || !currentComposite(c,n) || n.disabled || (modalOpen && !c.overlay)) return
+     }
+     return send(ev.access, kind, Number(id & 0xffffffffn), Number(id >> 32n))
+   }
+@@ -543,8 +553,8 @@
+     }
+   }
+ 
+-  function create(id, input) {
+-    const b = document.createElement(input ? 'input' : 'button')
++  function create(id, input, group) {
++    const b = document.createElement(input ? 'input' : group ? 'div' : 'button')
+     if (input) {
+       b.syncEditor = bindEditor(
+         b,
+@@ -578,7 +588,7 @@
+           scheduleBlurDrop(id, b)
+         }
+       }
+-    } else b.type = 'button'
++    } else if (!group) b.type = 'button'
+     b.dataset.id = id.toString(16).padStart(16, '0')
+     b.onfocus = () => {
+       if (syncing || destroyed || nodes.get(id) !== b || !b.isConnected) return
+@@ -596,7 +606,7 @@
+         commit(id, EDIT_OP.select, end, end, '', b.syncEditor.rev())
+       }
+     }
+-    if (!input) b.onclick = () => { if (!destroyed && nodes.get(id) === b && b.isConnected && !b.disabled && !syncing && projected.get(id)?.semantic?.role!==6) action(press, id) }
++    if (!input && !group) b.onclick = () => { if (!destroyed && nodes.get(id) === b && b.isConnected && !b.disabled && !syncing && projected.get(id)?.semantic?.role!==6) action(press, id) }
+     nodes.set(id, b)
+     return b
+   }
+@@ -619,7 +629,7 @@
+       if (modalOpen && e.key==='Tab') e.preventDefault()
+       return
+     }
+-    if (e.target?.tagName === 'BUTTON') {
++    if (e.target?.tagName === 'BUTTON' || (e.target?.tagName==='DIV' && e.target?.dataset?.id)) {
+       const raw = e.target.dataset.id
+       const id = /^[a-f0-9]{16}$/.test(raw) ? BigInt('0x'+raw) : 0n
+       const c = projected.get(id)
+@@ -629,6 +639,7 @@
+       }
+     }
+     const targetControl=projected.get(lastFocus)
++    if (targetControl?.role===ROLE.group && (e.key===' '||e.key==='Enter')) {e.preventDefault();return}
+     if (targetControl?.semantic?.role===6 && nodes.get(lastFocus)===e.target) {
+       const request={ArrowRight:4,ArrowUp:4,ArrowLeft:5,ArrowDown:5,Home:6,End:7}[e.key]
+       if(request){e.preventDefault();if(!e.repeat)action(request,lastFocus);return}
+@@ -713,9 +724,10 @@
+         const host = (isOverlay && accessOverlay) ? accessOverlay : access
+         const idx = host === accessOverlay ? ovIx++ : baseIx++
+         const input = c.role === ROLE.textField
++        const group=c.role===ROLE.group
+         let b = nodes.get(c.id)
+-        if (b && input !== isInputElement(b)) { dropNode(c.id, b); b = null }
+-        b ??= create(c.id, input)
++        if (b && (input !== isInputElement(b) || group!==(b.tagName==='DIV'))) { dropNode(c.id, b); b = null }
++        b ??= create(c.id, input, group)
+         if (parked.delete(c.id)) {
+           clearBlurDrop(b)
+           unparkNode(b)
+@@ -738,7 +750,7 @@
+           b.style.padding=`${top}px ${right}px ${bottom}px ${left}px`
+           b.dir = "auto"; b.syncEditor(c, frame)
+         }
+-        const isPlainButton = !input && c.role !== ROLE.switch && !c.semantic
++        const isPlainButton = !input && !group && c.role !== ROLE.switch && !c.semantic
+         if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
+         else b.removeAttribute('aria-pressed')
+         // Only emit aria-expanded="true" on plain buttons: the 6-bit A11Y_FLAG ABI has no EXPANDABLE
+@@ -772,6 +784,16 @@
+         else if(b.id===domId(c.id)) {
+           b.removeAttribute('id');b.removeAttribute('tabindex')
+           for(const k of ['aria-selected','aria-valuemin','aria-valuemax','aria-valuenow','aria-labelledby','aria-describedby','aria-controls','aria-activedescendant'])b.removeAttribute(k)
++        }
++        if(c.scope) {
++          if(b.id!==domId(c.id)) b.id=domId(c.id)
++          b.tabIndex=c.scope===c.id?0:-1
++          if(group) {
++            b.role='group'
++            b.setAttribute('aria-owns',frame.controls.filter(x=>x.scope===c.id&&x.id!==c.id).map(x=>domId(x.id)).join(' '))
++          }
++        } else {
++          b.removeAttribute('aria-owns')
+         }
+         const ref = host.children[idx] ?? null
+         if (b.parentNode === host && (ref === b || b.nextSibling === ref)) {
+@@ -1058,6 +1080,8 @@
+         }
+         for (let i=0; i<expected.length; i++) {
+           const c=expected[i], n=committed[i]
++          if (c.scope && (!n.id.startsWith('vein-sem-') || !n.id.endsWith(c.id.toString(16).padStart(16,'0')) ||
++              (c.role===ROLE.group && n.getAttribute('aria-owns')!==expected.filter(x=>x.scope===c.id&&x.id!==c.id).map(x=>findSemantic(x.id,x.overlay)?.id).join(' ')))) throw Error('Wrong sequential scope commit')
+           if (!matchesControl(c,n,access,accessOverlay) ||
+               (c.role===ROLE.textField && !n.isComposing?.() && n.value!==c.value) ||
+               ([2,4].includes(c.semantic?.role) && (n.role!==(c.semantic.role===2?'option':'tab')||n.getAttribute('aria-selected')!==String(c.semantic.selected))) ||
