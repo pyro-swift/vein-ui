@@ -1,0 +1,106 @@
+namespace runner_cpu_live_resize_portable
+
+@derive(Copy, Eq, Show) enum Msg { Tap }
+@derive(Copy) struct App { taps: u64 = 0u64 }
+
+fn draw_vp(app: App, mut v: ui.View<Msg>) {
+    let vw = v.width()
+    let vh = v.height()
+    v.col("root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+        v.text("title", "Activity · applications (${vw.to_u32()}x${vh.to_u32()})", ui.StyleId.none())
+        v.text("para",
+            "Highest measured resident memory: App 0 (tied) (64 KiB; verified application; taps=${app.taps}, vw=${vw.to_u32()}).", ui.StyleId.none())
+        v.row("tools", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.button("cpu", "CPU", .Tap)
+            v.button("pid", "PID", .Tap)
+            v.button("act", "Action", .Tap)
+        }
+        v.text_box("sq20", "Narrow <=20pt clipped text", .Fixed { pt: 18.0 }, .Fixed { pt: 22.0 }, ui.StyleId.none())
+        v.text_box("sq1", "Sub-1pt clipped text", .Fixed { pt: 0.5 }, .Fixed { pt: 16.0 }, ui.StyleId.none())
+        v.text_box("sq0", "Zero-width clipped text", .Fixed { pt: 0.0 }, .Fixed { pt: 16.0 }, ui.StyleId.none())
+    }
+}
+
+fn resize_ev(w: i32, h: i32, t_ns: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: w * 16i32, b: h * 16i32, t_ns }
+}
+
+test "reads_viewport live-resize reflows during modal drag, retires stale routes, handles 0x0, and rebuilds on unpark" {
+    provide { ui.WindowHost } {
+        let pool = ui.LiveRelayoutPool.empty()
+        defer pool.close()
+
+        let sh = ui.Window.open(950.0, 640.0, "live-resize", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+        defer sh.close()
+        let h = sh.host_handle()
+        assert h != 0u64
+
+        let app = App {}
+        let w = ui.Scene.open<Msg>(1u64, 950.0, 640.0)
+
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_vp)
+        assert w.reads_viewport()
+        assert w.latch.routes().rows.len() > 0u64
+        assert w.pointer_routes_len() > 0u64
+
+        // Monotonic shrink across 950 -> 320 -> 300 -> 280 -> 200 -> 64 during modal live resize.
+        let targets: [i32; 7] = [850i32, 400i32, 320i32, 300i32, 280i32, 200i32, 64i32]
+        let i: u64 = 0u64
+        let t: u64 = 1000u64
+        while i < 7u64 {
+            let vw = targets[i]
+            assert pool.park(mut sh, mut w, false, 2u64)
+            let pid = pool.box_id()
+            assert pid != 0u64
+            assert ui.live_relayout_dispatch(h, resize_ev(vw, 360i32, t), pid) == 1u64
+            // Same-size tick while parked must still return cleanly without republishing stale routes.
+            assert ui.live_relayout_dispatch(h, resize_ev(vw, 360i32, t + 100u64), pid) == 1u64
+            pool.unpark_last(mut sh, mut w)
+            assert w.slab.v.vw == vw.to_f32()
+            // Routes MUST stay retired (fail-closed) until Runner steps the Viewport rebuild.
+            assert w.latch.routes().rows.len() == 0u64
+            assert w.pointer_routes_len() == 0u64
+            assert !w.staged && w.pending is ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Viewport }
+
+            // Rebuild via step_with (what Runner.next runs after poll_window/unpark_last) restores fresh routes.
+            let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_vp)
+            assert w.latch.routes().rows.len() > 0u64
+            assert w.pointer_routes_len() > 0u64
+            i += 1u64
+            t += 1000u64
+        }
+
+        // Transient 0x0 during modal resize: non-fatal visual suppression + fail-closed routes (0).
+        assert pool.park(mut sh, mut w, false, 2u64)
+        let pid0 = pool.box_id()
+        assert ui.live_relayout_dispatch(h, resize_ev(0i32, 0i32, 9000u64), pid0) == 1u64
+        pool.unpark_last(mut sh, mut w)
+        assert w.latch.routes().rows.len() == 0u64
+        assert w.pointer_routes_len() == 0u64
+        assert !w.staged && w.pending is ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Viewport }
+
+        // Step at 0x0 (non-fatal, clears pending rebuild) then recover to 300x360 via modal resize.
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_vp)
+        assert pool.park(mut sh, mut w, false, 2u64)
+        let pid_rec = pool.box_id()
+        assert ui.live_relayout_dispatch(h, resize_ev(300i32, 360i32, 9500u64), pid_rec) == 1u64
+        pool.unpark_last(mut sh, mut w)
+        assert w.slab.v.vw == 300.0 && w.slab.v.vh == 360.0
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_vp)
+        assert w.latch.routes().rows.len() > 0u64
+
+        // Fractional/retina scale reflow: 1x -> 1.25x -> 2x preserves layout & route integrity at 280x360.
+        let scales: [u64; 3] = [1000u64, 1250u64, 2000u64]
+        let si: u64 = 0u64
+        while si < 3u64 {
+            let _ = sh.set_ui_scale(scales[si])
+            assert pool.park(mut sh, mut w, false, 2u64)
+            let pid_s = pool.box_id()
+            assert ui.live_relayout_dispatch(h, resize_ev(280i32, 360i32, 10000u64 + si), pid_s) == 1u64
+            pool.unpark_last(mut sh, mut w)
+            let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_vp)
+            assert w.latch.routes().rows.len() > 0u64
+            si += 1u64
+        }
+    }
+}

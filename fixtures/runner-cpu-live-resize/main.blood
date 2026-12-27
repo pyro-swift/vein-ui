@@ -1,0 +1,170 @@
+namespace runner_cpu_live_resize
+
+pub shareable extern service Native {
+    @target(os="windows") priv fn status(host: u64) -> u64 = "lr_cpu_status";
+    @target(os="windows") priv fn front_seq(host: u64) -> u64 = "lr_cpu_front_seq";
+    @target(os="windows") priv fn set_ui_scale(host: u64, scale_milli: u64) -> u64 = "lr_set_ui_scale";
+    @target(os="windows") priv fn modal_enter(host: u64) -> u64 = "lr_modal_enter";
+    @target(os="windows") priv fn modal_exit(host: u64) -> u64 = "lr_modal_exit";
+    @target(os="windows") priv fn resize_hwnd_px(host: u64, px_w: u32, px_h: u32) -> u64 = "lr_resize_hwnd_px";
+    @target(os="windows") priv fn send_wm_size(host: u64, px_w: u32, px_h: u32) -> u64 = "lr_send_wm_size";
+    @target(os="windows") priv fn check_minmax(host: u64, min_w: u32, min_h: u32) -> u64 = "lr_check_minmax";
+    @target(os="windows") priv fn client_px(host: u64) -> u64 = "lr_client_px";
+}
+
+@derive(Copy, Eq, Show) pub enum Win { Main }
+@derive(Copy, Eq, Show) pub enum Msg { Inc }
+@derive(Copy) pub struct State { n: u64 = 0u64, target_w: u32 = 950u32, target_h: u32 = 640u32 }
+
+priv fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window(.Main, "Vein CPU Live Resize #187", s.target_w.to_f32(), s.target_h.to_f32())
+    sh.at("step", 0u64, .Inc)
+}
+
+priv fn draw(_w: Win, s: State, mut v: ui.View<Msg>) {
+    let vw = v.width()
+    let vh = v.height()
+    let compact = vw <= 300.0
+    v.col("root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+        v.text("hdr", "Activity · applications (${vw.to_u32()}x${vh.to_u32()})", ui.StyleId.none())
+        v.text("summary",
+            "Highest measured resident memory: App 0 (tied) (64 KiB; verified application, 1/1 members measured; 10/10 processes measured; compact=${compact}, tick=${s.n}).", ui.StyleId.none())
+        v.row("tools", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.button("cpu", "CPU", .Inc)
+            v.button("pid", "PID", .Inc)
+            v.button("mem", "Memory", .Inc)
+            v.button("narrow20", "NarrowLabelTextOverflow", .Inc)
+        }
+        v.text_box("sq-20", "Overflowing narrow <=20pt text run", .Fixed { pt: 18.0 }, .Fixed { pt: 22.0 }, ui.StyleId.none())
+        v.text_box("sq-1", "Sub-1pt clipped run", .Fixed { pt: 0.5 }, .Fixed { pt: 16.0 }, ui.StyleId.none())
+        v.text_box("sq-0", "Zero-width clipped run", .Fixed { pt: 0.0 }, .Fixed { pt: 16.0 }, ui.StyleId.none())
+    }
+}
+
+priv fn update(mut s: State, move _msg: Msg, mut _cmds: ui.Cmds<Msg>) { s.n += 1u64 }
+
+priv fn pump(mut r: ui.app.Runner<Win, Msg>, mut s: State, turns: u64) -> bool needs { ui.WindowHost } {
+    let i: u64 = 0u64
+    while i < turns {
+        r.wake_now()
+        if !r.next(mut s, shell, draw, update) { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn run() -> u8 needs { ui.WindowHost, Native, std.sys.Stdio } {
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    let s = State {}
+    if !pump(mut r, mut s, 3u64) { return 2u8 }
+
+    let h = r.window_handle(.Main)
+    if h == 0u64 { return 3u8 }
+    if Native.status(h) != 2u64 || Native.front_seq(h) == 0u64 {
+        std.sys.Stdio.eprintln("FAIL_INIT status=${Native.status(h)} seq=${Native.front_seq(h)}")
+        return 30u8
+    }
+    if Native.check_minmax(h, 64u32, 64u32) != 1u64 { return 4u8 }
+
+    // Monotonic shrink across 950..320, 300, 280, 200, 64 and grow back to 950 across 1x/1.25x/1.6x ui_scale.
+    let widths: [u32; 10] = [950u32, 850u32, 400u32, 320u32, 300u32, 280u32, 200u32, 64u32, 300u32, 950u32]
+    let scales: [u64; 3] = [1000u64, 1250u64, 1600u64]
+    let si: u64 = 0u64
+    while si < 3u64 {
+        if Native.set_ui_scale(h, scales[si]) != 1u64 { return 5u8 }
+        let wi: u64 = 0u64
+        while wi < 10u64 {
+            let w_pt = widths[wi]
+            let h_pt: u32 = if w_pt <= 120u32 { 120u32 } else { 420u32 }
+            let .Some(ix) = r.find_slot(.Main) else { return 6u8 }
+            let slot = r.take_slot(ix)
+            if move slot is .Some(lw) {
+                lw.sh.set_logical_size(w_pt, h_pt)
+                let routes_on_resize = lw.session.scene.pointer_routes_len()
+                // Programmatic set_logical_size suppresses EV_RESIZE on Windows; invalidate Runner scene
+                // and sync target_w/h in State so Runner steps, draws, and paints the new geometry.
+                lw.session.invalidate()
+                r.restore_slot(ix, move lw)
+                if routes_on_resize != 0u64 { return 7u8 }
+            } else { return 6u8 }
+            s.target_w = w_pt
+            s.target_h = h_pt
+            // Retired immediately after resize until next Runner paint lands.
+            if Native.status(h) != 6u64 || Native.front_seq(h) != 0u64 { return 8u8 }
+            if !pump(mut r, mut s, 3u64) { return 9u8 }
+            let st = Native.status(h)
+            if st == 3u64 {
+                std.sys.Stdio.eprintln("FAIL_STATUS_3 at scale=${scales[si]} w=${w_pt}")
+                return 10u8
+            }
+            if st != 2u64 || Native.front_seq(h) == 0u64 {
+                let px = Native.client_px(h)
+                std.sys.Stdio.eprintln("FAIL_NOT_ACCEPTED status=${st} seq=${Native.front_seq(h)} px=${px >> 32u64}x${px & 4294967295u64} scale=${scales[si]} w=${w_pt}")
+                return 11u8
+            }
+            wi += 1u64
+        }
+        si += 1u64
+    }
+
+    // Reset to 1x, test repeated modal enter/exit with real HWND resize + sub-minimum & transient 0x0.
+    if Native.set_ui_scale(h, 1000u64) != 1u64 { return 12u8 }
+    let .Some(ix_r) = r.find_slot(.Main) else { return 6u8 }
+    let slot_r = r.take_slot(ix_r)
+    if move slot_r is .Some(lw) { lw.session.invalidate(); r.restore_slot(ix_r, move lw) }
+    if !pump(mut r, mut s, 2u64) { return 13u8 }
+
+    let cycle: u64 = 0u64
+    while cycle < 3u64 {
+        let modal_w: u32 = if cycle == 1u64 { 560u32 } else { 600u32 }
+        let modal_h: u32 = if cycle == 1u64 { 640u32 } else { 720u32 }
+        if Native.modal_enter(h) != 1u64 { return 14u8 }
+        if Native.status(h) != 6u64 || Native.front_seq(h) != 0u64 { return 15u8 }
+        if Native.resize_hwnd_px(h, modal_w, modal_h) != 1u64 { return 16u8 }
+        if Native.status(h) != 6u64 || Native.front_seq(h) != 0u64 { return 17u8 }
+        if Native.modal_exit(h) != 1u64 { return 18u8 }
+        if Native.status(h) != 6u64 || Native.front_seq(h) != 0u64 { return 19u8 }
+        if !pump(mut r, mut s, 3u64) { return 20u8 }
+        if Native.status(h) != 2u64 || Native.front_seq(h) == 0u64 {
+            std.sys.Stdio.eprintln("FAIL_MODAL status=${Native.status(h)} seq=${Native.front_seq(h)} cycle=${cycle}")
+            return 21u8
+        }
+        cycle += 1u64
+    }
+
+    // Sub-minimum WM_SIZE (20x20) and transient 0x0 minimize: fail closed on routes/front_seq, non-fatal!
+    if Native.send_wm_size(h, 20u32, 20u32) != 1u64 { return 22u8 }
+    let .Some(ix_s) = r.find_slot(.Main) else { return 6u8 }
+    let slot_s = r.take_slot(ix_s)
+    if move slot_s is .Some(lw) { lw.session.invalidate(); r.restore_slot(ix_s, move lw) }
+    if !pump(mut r, mut s, 2u64) { return 23u8 }
+    if Native.status(h) != 6u64 || Native.front_seq(h) != 0u64 { return 24u8 }
+
+    if Native.send_wm_size(h, 0u32, 0u32) != 1u64 { return 25u8 }
+    if Native.status(h) != 6u64 || Native.front_seq(h) != 0u64 { return 26u8 }
+
+    // Restore valid size 280x360 cleanly via set_logical_size + Runner rebuild.
+    let .Some(ix_rec) = r.find_slot(.Main) else { return 6u8 }
+    let slot_rec = r.take_slot(ix_rec)
+    if move slot_rec is .Some(lw) {
+        lw.sh.set_logical_size(280u32, 360u32)
+        lw.session.invalidate()
+        r.restore_slot(ix_rec, move lw)
+    }
+    s.target_w = 280u32
+    s.target_h = 360u32
+    if !pump(mut r, mut s, 3u64) { return 28u8 }
+    if Native.status(h) != 2u64 || Native.front_seq(h) == 0u64 {
+        std.sys.Stdio.eprintln("FAIL_RESTORE status=${Native.status(h)} seq=${Native.front_seq(h)}")
+        return 29u8
+    }
+
+    let px = Native.client_px(h)
+    std.sys.Stdio.eprintln("CPU_LIVE_RESIZE_OK updates=${s.n} final_px=${px >> 32u64}x${px & 4294967295u64} status=${Native.status(h)}")
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { ui.WindowHost, Native } { run() }
+}
