@@ -158,8 +158,16 @@ int main(int argc,char **argv){
         PostMessageW(h,WM_IME_STARTCOMPOSITION,0,0);PostMessageW(h,WM_IME_COMPOSITION,0,0x800);PostMessageW(h,WM_IME_ENDCOMPOSITION,0,0);
         PostMessageW(h,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(20,20));PostMessageW(h,WM_LBUTTONUP,0,MAKELPARAM(20,20));
         uint64_t count=blood_ui_poll(host,20,ev,256);for(uint64_t i=0;i<count;i++)REQUIRE(ev[i].kind==1||ev[i].kind==2||ev[i].kind==10);
-        RECT wr;REQUIRE(GetWindowRect(h,&wr));REQUIRE(SetWindowPos(h,NULL,0,0,wr.right-wr.left+64,wr.bottom-wr.top+64,SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER));
-        (void)blood_ui_poll(host,20,ev,256);REQUIRE(ui_win_cpu_host_status(host)==UI_CPU_HOST_MISMATCH);
+        RECT wr;REQUIRE(GetWindowRect(h,&wr));
+        const uint64_t paints=ui_win_cpu_host_paints(host);
+        REQUIRE(SetWindowPos(h,NULL,0,0,wr.right-wr.left+64,wr.bottom-wr.top+64,SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER));
+        REQUIRE(InvalidateRect(h,NULL,FALSE));(void)UpdateWindow(h);
+        (void)blood_ui_poll(host,20,ev,256);
+        REQUIRE(ui_win_cpu_host_status(host)==UI_CPU_HOST_MISMATCH&&ui_win_cpu_host_paints(host)==paints);
+        REQUIRE(!blood_ui_read_pixels(host,after,n));
+        REQUIRE(submit(host,&q,&r,text,0)>0);
+        REQUIRE(InvalidateRect(h,NULL,FALSE));(void)UpdateWindow(h);
+        REQUIRE(ui_win_cpu_host_status(host)==UI_CPU_PAINT_ACCEPTED&&ui_win_cpu_host_paints(host)>paints);
     }
     fprintf(stderr,"CPU_SHELL_OK partial_glyph_refused=1 atomic=1 fence=0 visible=%d paints=%llu no_display_authority=1 read_only_ingress=1 reserved_face_refused=1\n",visible,(unsigned long long)ui_win_cpu_host_paints(host));rc=0;
 done:

@@ -85,10 +85,10 @@ index 0000000..1bfed05
 +#endif
 diff --git a/pkg/ui/win/cpu_win.c b/pkg/ui/win/cpu_win.c
 new file mode 100644
-index 0000000..3faa3d1
+index 0000000..aa51536
 --- /dev/null
 +++ b/pkg/ui/win/cpu_win.c
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,325 @@
 +/* Test-only CPU packet adapter for the existing Windows shell.
 + * No HWND creation, DXGI, DComp, device or queue here.
 + * Bounded subset; strict rejection is atomic and never represents display authority. */
@@ -266,7 +266,9 @@ index 0000000..3faa3d1
 +    int pw=valid?(int)lround(w):0,ph=valid?(int)lround(h):0;
 +    valid=valid&&(uint64_t)pw*(uint64_t)ph<=PIXEL_CAP;
 +    if(!valid||pw!=cpu->w||ph!=cpu->h||scale!=cpu->scale){
-+        dispose(&cpu->front);dispose(&cpu->offscreen);cpu->front_sequence=0;cpu->last=UI_CPU_HOST_MISMATCH;
++        // A valid resize may keep one old DIB for visual continuity only.
++        if(!valid||!cpu->hwnd)dispose(&cpu->front);
++        dispose(&cpu->offscreen);cpu->front_sequence=0;cpu->last=UI_CPU_HOST_MISMATCH;
 +        if(cpu->hwnd)InvalidateRect(cpu->hwnd,NULL,FALSE);
 +    }
 +    cpu->w=valid?pw:0;cpu->h=valid?ph:0;cpu->scale=scale;
@@ -384,11 +386,22 @@ index 0000000..3faa3d1
 +uint64_t ui_cpu_paints(const UiCpu *cpu){return cpu?cpu->paint_count:0;}
 +bool ui_cpu_paint(UiCpu *cpu,void *paint_dc){
 +    if(!cpu||!paint_dc||!cpu->hwnd||!cpu->front.dib)return false;
-+    RECT r;if(!GetClientRect(cpu->hwnd,&r)||r.right!=cpu->w||r.bottom!=cpu->h||cpu->front.w!=cpu->w||cpu->front.h!=cpu->h)return false;
-+    BITMAPINFO bi={0};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=cpu->w;bi.bmiHeader.biHeight=-cpu->h;
++    RECT r;
++    if(cpu->w<=0||cpu->h<=0||!GetClientRect(cpu->hwnd,&r)||r.left||r.top||
++       r.right<=0||r.bottom<=0||r.right>8192||r.bottom>8192||
++       (uint64_t)r.right*(uint64_t)r.bottom>PIXEL_CAP)return false;
++    bool current=cpu->front_sequence&&r.right==cpu->w&&r.bottom==cpu->h&&
++        cpu->front.w==cpu->w&&cpu->front.h==cpu->h;
++    if(!current){
++        cpu->front_sequence=0;
++        if(cpu->last==UI_CPU_PACKET_ACCEPTED||cpu->last==UI_CPU_PAINT_ACCEPTED)cpu->last=UI_CPU_HOST_MISMATCH;
++    }
++    BITMAPINFO bi={0};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=cpu->front.w;bi.bmiHeader.biHeight=-cpu->front.h;
 +    bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
-+    int rc=StretchDIBits((HDC)paint_dc,0,0,cpu->w,cpu->h,0,0,cpu->w,cpu->h,cpu->front.dib,&bi,DIB_RGB_COLORS,SRCCOPY);
++    int rc=StretchDIBits((HDC)paint_dc,0,0,r.right,r.bottom,0,0,cpu->front.w,cpu->front.h,cpu->front.dib,&bi,DIB_RGB_COLORS,SRCCOPY);
 +    if(rc<=0)return false;
++    // Stretching stale pixels is never an accepted paint of the new geometry.
++    if(!current)return true;
 +    cpu->paint_count++;
 +    if(cpu->front_sequence==cpu->sequence&&cpu->last==UI_CPU_PACKET_ACCEPTED)cpu->last=UI_CPU_PAINT_ACCEPTED;
 +    return true;
