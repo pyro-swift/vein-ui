@@ -1,0 +1,154 @@
+namespace vein_web_preview
+
+// Only this browser entry package owns native-library exports. The retained
+// adapter remains an ordinary Blood dependency, callable by downstream apps.
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool, epoch: u64) -> u64 {
+    vein_ui_engine.open_surface(width, height, reduced, epoch)
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64, epoch: u64) -> bool {
+    vein_ui_engine.close_surface(handle, epoch)
+}
+
+@export("web_set_environment")
+pub fn web_set_environment(handle: u64, epoch: u64, scale: f32, font: f32, flags: u32, now: u64) -> bool {
+    vein_ui_engine.web_set_environment(handle, epoch, scale, font, flags, now)
+}
+
+@export("web_receipt")
+pub fn web_receipt(handle: u64, epoch: u64, window: u64, rev: u64, drawn: bool) -> u32 {
+    vein_ui_engine.web_receipt(handle, epoch, window, rev, drawn)
+}
+
+@export("step_surface")
+pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, epoch: u64, basis_window: u64, basis_rev: u64, mut header: [u32]) -> u32 {
+    vein_ui_engine.step_surface(handle, now_ns, kind, mods, a, b, epoch, basis_window, basis_rev, mut header)
+}
+
+@export("edit_surface")
+pub fn edit_surface(handle: u64, epoch: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8], basis_window: u64, basis_rev: u64) -> bool {
+    vein_ui_engine.edit_surface(handle, epoch, id, time_ns, basis, command, anchor, caret, data, basis_window, basis_rev)
+}
+
+@export("web_control_role")
+pub fn web_control_role(handle: u64, epoch: u64, index: u32, id: u64) -> u32 {
+    vein_ui_engine.web_control_role(handle, epoch, index, id)
+}
+
+@export("web_field_revision")
+pub fn web_field_revision(handle: u64, epoch: u64, id: u64) -> u64 {
+    vein_ui_engine.web_field_revision(handle, epoch, id)
+}
+
+@export("web_field_metric")
+pub fn web_field_metric(handle: u64, epoch: u64, index: u32, id: u64, metric: u32) -> f32 {
+    vein_ui_engine.web_field_metric(handle, epoch, index, id, metric)
+}
+
+@export("web_alert_count")
+pub fn web_alert_count(handle: u64, epoch: u64) -> u64 {
+    vein_ui_engine.web_alert_count(handle, epoch)
+}
+
+@export("web_alert_id")
+pub fn web_alert_id(handle: u64, epoch: u64, index: u64, overlay: bool) -> u64 {
+    vein_ui_engine.web_alert_id(handle, epoch, index, overlay)
+}
+
+@export("web_semantic_word")
+pub fn web_semantic_word(handle: u64, epoch: u64, id: u64, word: u32) -> u64 {
+    vein_ui_engine.web_semantic_word(handle, epoch, id, word)
+}
+
+@export("read_surface_text")
+pub fn read_surface_text(handle: u64, epoch: u64, mut out: [u8]) -> u32 {
+    vein_ui_engine.read_surface_text(handle, epoch, mut out)
+}
+
+@export("read_surface_quads")
+pub fn read_surface_quads(handle: u64, epoch: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    vein_ui_engine.read_surface_quads(handle, epoch, mut out)
+}
+
+@export("read_surface_tris")
+pub fn read_surface_tris(handle: u64, epoch: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    vein_ui_engine.read_surface_tris(handle, epoch, mut out)
+}
+
+@export("read_surface_icons")
+pub fn read_surface_icons(handle: u64, epoch: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    vein_ui_engine.read_surface_icons(handle, epoch, mut out)
+}
+
+@export("read_surface_runs")
+pub fn read_surface_runs(handle: u64, epoch: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    vein_ui_engine.read_surface_runs(handle, epoch, mut out)
+}
+
+@export("read_surface_glyphs")
+pub fn read_surface_glyphs(handle: u64, epoch: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    vein_ui_engine.read_surface_glyphs(handle, epoch, mut out)
+}
+
+@export("read_surface_strokes")
+pub fn read_surface_strokes(handle: u64, epoch: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    vein_ui_engine.read_surface_strokes(handle, epoch, mut out)
+}
+
+@export("read_surface_images")
+pub fn read_surface_images(handle: u64, epoch: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    vein_ui_engine.read_surface_images(handle, epoch, mut out)
+}
+
+@export("read_surface_clips")
+pub fn read_surface_clips(handle: u64, epoch: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    vein_ui_engine.read_surface_clips(handle, epoch, mut out)
+}
+
+@export("read_surface_controls")
+pub fn read_surface_controls(handle: u64, epoch: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    vein_ui_engine.read_surface_controls(handle, epoch, mut out)
+}
+
+@export("read_surface_names")
+pub fn read_surface_names(handle: u64, epoch: u64, mut out: [u8]) -> u32 {
+    vein_ui_engine.read_surface_names(handle, epoch, mut out)
+}
+
+@export("read_surface_surfaces")
+pub fn read_surface_surfaces(handle: u64, epoch: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    vein_ui_engine.read_surface_surfaces(handle, epoch, mut out)
+}
+
+@export("web_asset_request")
+pub fn web_asset_request(handle: u64, epoch: u64, generation: u64, format: u32, w: u64, h: u64, data: [u8]) -> u32 {
+    vein_ui_engine.web_asset_request(handle, epoch, generation, format, w, h, data)
+}
+
+@export("web_asset_policy")
+pub fn web_asset_policy(handle: u64, epoch: u64, now: u64, visible: bool, reduced: bool) -> bool {
+    vein_ui_engine.web_asset_policy(handle, epoch, now, visible, reduced)
+}
+
+@export("web_asset_info")
+pub fn web_asset_info(handle: u64, epoch: u64, mut out: [u32]) -> u32 {
+    vein_ui_engine.web_asset_info(handle, epoch, mut out)
+}
+
+@export("web_asset_pixels")
+pub fn web_asset_pixels(handle: u64, epoch: u64, gen: u32, mut out: [u8]) -> u32 {
+    vein_ui_engine.web_asset_pixels(handle, epoch, gen, mut out)
+}
+
+@export("web_managed_word")
+pub fn web_managed_word(handle: u64, epoch: u64, word: u32) -> u64 {
+    vein_ui_engine.web_managed_word(handle, epoch, word)
+}
+
+@export("web_spatial_word")
+pub fn web_spatial_word(handle: u64, epoch: u64, word: u32) -> u64 {
+    vein_ui_engine.web_spatial_word(handle, epoch, word)
+}

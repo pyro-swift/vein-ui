@@ -17,7 +17,10 @@ scratch sink and a browser epoch. The original Scene remains private to
 the Tree. It is not copied, replicated or auto-confirmed. No browser
 code or dependency is added to the native engine package; the adapter
 file and web dependency are included only in the disposable target
-workspace. The fixture is not yet a general application shell.
+workspace. The browser entry package owns the exported ABI; the staged
+engine adapter exposes ordinary Blood functions to that entry. Downstream
+applications can own a different entry without importing their kit into the
+engine. The fixture is not yet a general application shell.
 
 The hash-pinned patch extracts `ui.web.Projector` from the upstream
 Surface: all twelve copy planes and the existing projection implementation

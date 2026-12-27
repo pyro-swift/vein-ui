@@ -251,7 +251,6 @@ priv fn WebState.rebuild(mut s: WebState) -> bool {
     } catch { _ => false }
 }
 
-@export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool, epoch: u64) -> u64 {
     if epoch == 0u64 || !(width > 0.0 && width <= 4096.0 && height > 0.0 && height <= 4096.0) { return 0u64 }
     let spatial = width >= 640.0 && height == WEB_SPATIAL_HEIGHT
@@ -270,7 +269,6 @@ pub fn open_surface(width: f32, height: f32, reduced: bool, epoch: u64) -> u64 {
     }
 }
 
-@export("close_surface")
 pub fn close_surface(handle: u64, epoch: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return false }
     if epoch != s.epoch { std.hot.box_put<WebState>(handle, move s); return false }
@@ -283,7 +281,6 @@ pub fn close_surface(handle: u64, epoch: u64) -> bool {
 // The Tree and the bounded asset clock accept one host monotonic environment
 // transition. Refuse stale time before either can change; hidden owners step
 // neither frame nor animation. Raw asset-only controls remain test interfaces.
-@export("web_set_environment")
 pub fn web_set_environment(handle: u64, epoch: u64, scale: f32, font: f32, flags: u32, now: u64) -> bool {
     if flags > 15u32 { return false }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return false }
@@ -326,7 +323,6 @@ pub fn web_set_environment(handle: u64, epoch: u64, scale: f32, font: f32, flags
 
 /// The host calls this only after the exact frame's canvas draw and DOM sync.
 /// Displayed is Blood's routing term, not physical monitor scanout.
-@export("web_receipt")
 pub fn web_receipt(handle: u64, epoch: u64, window: u64, rev: u64, drawn: bool) -> u32 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
     defer { std.hot.box_put<WebState>(handle, move s) }
@@ -350,7 +346,6 @@ pub fn web_receipt(handle: u64, epoch: u64, window: u64, rev: u64, drawn: bool) 
     if drawn && (s.tree.wants_frame_now() || s.keyboard_request) { 2u32 } else { 1u32 }
 }
 
-@export("step_surface")
 pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, epoch: u64, basis_window: u64, basis_rev: u64, mut header: [u32]) -> u32 {
     if header.len() != ui.web.HEADER_WORDS { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -537,7 +532,6 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
     1u32
 }
 
-@export("edit_surface")
 pub fn edit_surface(handle: u64, epoch: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8], basis_window: u64, basis_rev: u64) -> bool {
     if data.len() > MAX_PLANE { return false }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return false }
@@ -584,7 +578,6 @@ pub fn edit_surface(handle: u64, epoch: u64, id: u64, time_ns: u64, basis: u64, 
 
 // Web-only checked role witness prevents a malformed 64-byte native control
 // record from manufacturing an editable DOM owner. No native ABI expansion.
-@export("web_control_role")
 pub fn web_control_role(handle: u64, epoch: u64, index: u32, id: u64) -> u32 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
     defer { std.hot.box_put<WebState>(handle, move s) }
@@ -599,7 +592,6 @@ pub fn web_control_role(handle: u64, epoch: u64, index: u32, id: u64) -> u32 {
 // The host never guesses a second font scale or changes the admitted rect.
 // Zero is a legitimate revision for an initially empty editor. Check the
 // header against the same retained binding, independent of route admission.
-@export("web_field_revision")
 pub fn web_field_revision(handle: u64, epoch: u64, id: u64) -> u64 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u64 }
     defer { std.hot.box_put<WebState>(handle, move s) }
@@ -610,7 +602,6 @@ pub fn web_field_revision(handle: u64, epoch: u64, id: u64) -> u64 {
     0u64
 }
 
-@export("web_field_metric")
 pub fn web_field_metric(handle: u64, epoch: u64, index: u32, id: u64, metric: u32) -> f32 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return -1.0 }
     defer { std.hot.box_put<WebState>(handle, move s) }
@@ -641,14 +632,12 @@ pub fn web_field_metric(handle: u64, epoch: u64, index: u32, id: u64, metric: u3
 // same projected frame; actions still require the exact composed Pick.
 // Enumerate retained alert owners only, not DOM-invented messages. Bounded
 // declaration scan, keyed by index with explicit native overlay scope.
-@export("web_alert_count")
 pub fn web_alert_count(handle: u64, epoch: u64) -> u64 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u64 }
     defer { std.hot.box_put<WebState>(handle, move s) }
     if s.poisoned || s.epoch != epoch || !s.tree.environment().visible { return 0u64 }
     s.tree.scene.slab.v.decl.id.len()
 }
-@export("web_alert_id")
 pub fn web_alert_id(handle: u64, epoch: u64, index: u64, overlay: bool) -> u64 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u64 }
     defer { std.hot.box_put<WebState>(handle, move s) }
@@ -659,7 +648,6 @@ pub fn web_alert_id(handle: u64, epoch: u64, index: u64, overlay: bool) -> u64 {
     if s.tree.scene.a11y.node(id) is .Some(node) && node.composite is .Some(sem) && sem.role == .Alert { id.bits } else { 0u64 }
 }
 
-@export("web_semantic_word")
 pub fn web_semantic_word(handle: u64, epoch: u64, id: u64, word: u32) -> u64 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u64 }
     defer { std.hot.box_put<WebState>(handle, move s) }
@@ -698,7 +686,6 @@ pub fn web_semantic_word(handle: u64, epoch: u64, id: u64, word: u32) -> u64 {
     }
 }
 
-@export("read_surface_text")
 pub fn read_surface_text(handle: u64, epoch: u64, mut out: [u8]) -> u32 {
     if out.len() > MAX_PLANE { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -711,7 +698,6 @@ pub fn read_surface_text(handle: u64, epoch: u64, mut out: [u8]) -> u32 {
     count
 }
 
-@export("read_surface_quads")
 pub fn read_surface_quads(handle: u64, epoch: u64, mut out: [ui.engine.QuadInst]) -> u32 {
     if out.len() > 4096u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -724,7 +710,6 @@ pub fn read_surface_quads(handle: u64, epoch: u64, mut out: [ui.engine.QuadInst]
     count
 }
 
-@export("read_surface_tris")
 pub fn read_surface_tris(handle: u64, epoch: u64, mut out: [ui.engine.TriInst]) -> u32 {
     if out.len() > 4096u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -737,7 +722,6 @@ pub fn read_surface_tris(handle: u64, epoch: u64, mut out: [ui.engine.TriInst]) 
     count
 }
 
-@export("read_surface_icons")
 pub fn read_surface_icons(handle: u64, epoch: u64, mut out: [ui.engine.IconRun]) -> u32 {
     if out.len() > 4096u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -750,7 +734,6 @@ pub fn read_surface_icons(handle: u64, epoch: u64, mut out: [ui.engine.IconRun])
     count
 }
 
-@export("read_surface_runs")
 pub fn read_surface_runs(handle: u64, epoch: u64, mut out: [ui.engine.TextRun]) -> u32 {
     if out.len() > 4096u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -763,7 +746,6 @@ pub fn read_surface_runs(handle: u64, epoch: u64, mut out: [ui.engine.TextRun]) 
     count
 }
 
-@export("read_surface_glyphs")
 pub fn read_surface_glyphs(handle: u64, epoch: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
     if out.len() > 4096u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -776,7 +758,6 @@ pub fn read_surface_glyphs(handle: u64, epoch: u64, mut out: [ui.engine.GlyphIns
     count
 }
 
-@export("read_surface_strokes")
 pub fn read_surface_strokes(handle: u64, epoch: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
     if out.len() > 4096u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -789,7 +770,6 @@ pub fn read_surface_strokes(handle: u64, epoch: u64, mut out: [ui.engine.StrokeI
     count
 }
 
-@export("read_surface_images")
 pub fn read_surface_images(handle: u64, epoch: u64, mut out: [ui.engine.ImageInst]) -> u32 {
     if out.len() > 4096u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -802,7 +782,6 @@ pub fn read_surface_images(handle: u64, epoch: u64, mut out: [ui.engine.ImageIns
     count
 }
 
-@export("read_surface_clips")
 pub fn read_surface_clips(handle: u64, epoch: u64, mut out: [ui.engine.ClipRect]) -> u32 {
     if out.len() > 4096u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -815,7 +794,6 @@ pub fn read_surface_clips(handle: u64, epoch: u64, mut out: [ui.engine.ClipRect]
     count
 }
 
-@export("read_surface_controls")
 pub fn read_surface_controls(handle: u64, epoch: u64, mut out: [ui.engine.A11yNode]) -> u32 {
     if out.len() > 4096u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -828,7 +806,6 @@ pub fn read_surface_controls(handle: u64, epoch: u64, mut out: [ui.engine.A11yNo
     count
 }
 
-@export("read_surface_names")
 pub fn read_surface_names(handle: u64, epoch: u64, mut out: [u8]) -> u32 {
     if out.len() > MAX_PLANE { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }
@@ -841,7 +818,6 @@ pub fn read_surface_names(handle: u64, epoch: u64, mut out: [u8]) -> u32 {
     count
 }
 
-@export("read_surface_surfaces")
 pub fn read_surface_surfaces(handle: u64, epoch: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
     if out.len() > 4096u64 { return 0u32 }
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u32 }

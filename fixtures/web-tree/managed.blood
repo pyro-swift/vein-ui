@@ -21,7 +21,6 @@ priv fn managed_toolbar(l: KeyedList, result: u32, measured: u64) -> Vec<Node> {
 }
 
 // Read-only witness from the same model and frame (not a second list or hit map).
-@export("web_managed_word")
 pub fn web_managed_word(handle: u64, epoch: u64, word: u32) -> u64 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u64 }
     defer { std.hot.box_put<WebState>(handle, move s) }

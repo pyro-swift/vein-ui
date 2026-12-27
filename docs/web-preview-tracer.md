@@ -11,7 +11,8 @@ required. No tool is installed and no remote CI is invoked.
 scripts/web-preview.sh /path/to/pin
 ```
 
-The script uses a fresh, ignored `build/web-preview.*` directory. It verifies
+The script stages in a fresh temporary directory outside the Git checkout,
+printed as the evidence directory. It verifies
 the release archive, compiler, packaged std-store and source commit. The
 preview uses source std (`BLOOD_STD_STORE=0`) and stages exact Git trees
 for std, verify, abi, ui (including web), and preview. Tool versions,

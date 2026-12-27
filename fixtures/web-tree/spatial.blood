@@ -156,7 +156,6 @@ pub fn spatial_semantic_word(s: WebState, id: ui.Id, word: u32) -> Option<u64> {
 }
 
 // Read-only witness from the same SpatialViewport and retained Tree.
-@export("web_spatial_word")
 pub fn web_spatial_word(handle: u64, epoch: u64, word: u32) -> u64 {
     let .Some(s) = std.hot.try_box_take<WebState>(handle) else { return 0u64 }
     defer { std.hot.box_put<WebState>(handle, move s) }
