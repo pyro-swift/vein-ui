@@ -1027,3 +1027,28 @@ test "selected button retains its selected fill and exact focus ring is distinct
     let _=t.step_frame(mut sh,ui.OutlineText {})
     assert chrome_ring(sh) && !chrome_hover(sh)
 }
+
+test "one existing row owner hovers through empty trailing cells without adding an action or focus stop" {
+    let t=vein_ui_engine.Tree.open(32,160.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let sh=ChromeWitness {}
+    let nodes=chrome_nodes(true)
+    nodes[0u64].children[0u64].children[0u64]=vein_ui_engine.Node {key:"child",kind:.Text {label:"Cell"},layout:ui.Box.fixed(40.0,30.0)}
+    let id=vein_ui_engine.group_id("clip").child("row")
+    t.commit_nodes(0u64,move nodes,mut sh,ui.OutlineText {})?
+    confirm(mut t,1u64)
+    let .Some(r)=t.rect_of(id) else {assert false;return}
+    assert t.control(id).is_some() && t.control(id.child("child")).is_none()
+    let routed=t.route_input(t.presented_stamp(),.PointerMove {x:r.x+85.0,y:r.y+15.0})
+    assert routed is .Delivered {outcome} && outcome.target==.Some(id)
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    assert chrome_hover(sh) && !chrome_ring(sh) && t.focused().is_none() && t.take_action().is_none()
+    confirm(mut t,2u64)
+    assert t.request_focus(t.presented_stamp(),id) is .Focused {..}
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    assert chrome_hover(sh) && chrome_ring(sh) && t.focused()==id
+    confirm(mut t,3u64)
+    let _=t.route_input(t.presented_stamp(),.PointerMove {x:r.x+105.0,y:r.y+15.0})
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    assert !chrome_hover(sh) && chrome_ring(sh) && t.take_action().is_none()
+}
