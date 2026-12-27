@@ -94,6 +94,7 @@ pub struct PresentedNode {
     blocks_input: bool = false
     disabled: bool = false
     owner: Option<ui.authority.Owner> = .None
+    focus_region: bool = false
     own_scroll_y: f32 = 0.0
     ancestor_scroll_y: f32 = 0.0
     node_end: u32 = 0u32
@@ -179,8 +180,10 @@ fn capture_snapshot<Msg>(scene: ui.Scene<Msg>, env: Environment, stamp: ui.autho
         let id = shown.id[i]
         let kind = shown.kind[i]
         let aligned_i = decl_aligned && i < decl.id.len() && decl.id[i] == id
+        let input_owner = false
         if aligned_i {
             while mark_ix < decl.marks.len() && decl.marks[mark_ix].node.to_u64() <= i {
+                if decl.marks[mark_ix].node.to_u64() == i && decl.marks[mark_ix].input_handler { input_owner=true }
                 if decl.marks[mark_ix].node.to_u64() == i && i >= disabled_until
                     && (decl.marks[mark_ix].flags & ui.DISABLED) != 0u8 && i < decl.end.len() {
                     disabled_until = decl.end[i].to_u64()
@@ -219,7 +222,7 @@ fn capture_snapshot<Msg>(scene: ui.Scene<Msg>, env: Environment, stamp: ui.autho
         let at = nodes.len()
         nodes.push(PresentedNode {
             id, kind, laid, rect, clip, clip_radii, alpha, enter_dy, state, overlay,
-            blocks_input, disabled, owner, own_scroll_y, ancestor_scroll_y, node_end,
+            blocks_input, disabled, owner, focus_region:input_owner && (owner is .Some(_)) && (kind is .Row { .. } | .Col { .. } | .Stack | .Grid { .. }), own_scroll_y, ancestor_scroll_y, node_end,
             has_sem, sem_parent, composite
         })
         labels.push(scene.a11y.speak(id))
