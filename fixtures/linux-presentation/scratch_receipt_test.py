@@ -1,6 +1,6 @@
 """Deterministic receipt checks only; no Wayland, GPU, or user data."""
 import unittest
-from run_fixture import check_scratch_gauge
+from run_fixture import check_scratch_gauge, check_owned_compositor
 
 class ScratchReceiptTests(unittest.TestCase):
     def setUp(self):
@@ -28,6 +28,16 @@ class ScratchReceiptTests(unittest.TestCase):
             check_scratch_gauge(self.rows, self.gauge, {"owner": 43})
         with self.assertRaises(AssertionError):
             check_scratch_gauge([self.rows[0], {**self.rows[1], "surface": 43}], self.gauge, self.mapping)
+
+class OwnedCompositorTests(unittest.TestCase):
+    def test_failed_or_manually_cleaned_compositor_never_passes(self):
+        clean={"weston_exit":0,"socket_removed":True,"owned_process_group_gone":True}
+        check_owned_compositor(clean)
+        for failed in ({"weston_exit":-11},{"socket_removed":False,"manual_owned_socket_cleanup":True},
+                       {"owned_process_group_gone":False}):
+            with self.subTest(failed=failed), self.assertRaises(AssertionError):
+                check_owned_compositor({**clean,**failed})
+
 
 if __name__ == "__main__":
     unittest.main()

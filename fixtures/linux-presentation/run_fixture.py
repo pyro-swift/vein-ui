@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import resource
 import subprocess as sp
 import tempfile
 import time
@@ -30,15 +31,30 @@ def check_scratch_gauge(rows, gauge, mapping):
     assert gauge["acquired"] == gauge["released"] == len(rows)
 
 
-def check_report(result, cpu_packet=False, mapping_gauge=False, idle_reclaim=False):
-    modes = {m["mode"]: m for m in result["modes"]}
+IDLE_COMPARE=("cpu-packet-idle-control-long","cpu-packet-idle-reclaim-2s-long","cpu-packet-idle-reclaim-10s-long")
+
+def check_owned_compositor(receipt):
+    assert receipt["weston_exit"] == 0
+    assert receipt["socket_removed"] is True and receipt["owned_process_group_gone"] is True
+
+
+def check_report(result, cpu_packet=False, mapping_gauge=False, idle_reclaim=False, idle_compare=False):
+    modes = {m["mode"]: m for m in result["modes"] if m["mode"] not in IDLE_COMPARE}
+    trials=[m for m in result["modes"] if m["mode"] in IDLE_COMPARE]
+    assert {(m["mode"],m["trial"]) for m in trials}==({(name,trial) for name in IDLE_COMPARE for trial in (1,2,3)} if idle_compare else set())
+    assert len(trials)==(9 if idle_compare else 0)
     expected = {"presented", "no-feedback", "destroy"}
     if cpu_packet:
         expected.add("cpu-packet")
     if idle_reclaim:
         expected.update(("cpu-packet-idle-control","cpu-packet-idle-reclaim"))
     assert set(modes) == expected
-    assert all(m["exit"] == 0 for m in modes.values())
+    assert all(m["exit"] == 0 for m in result["modes"])
+    if idle_compare:
+        assert result["compositor_scope"]=="one owned compositor per mode"
+        assert result["compositor_receipts"]==[mode["compositor"] for mode in result["modes"]]
+        for mode in result["modes"]:
+            check_owned_compositor(mode["compositor"])
     for name in ("presented", "cpu-packet") if cpu_packet else ("presented",):
         positive = modes[name]["rows"]
         assert len(positive) == 2
@@ -59,7 +75,7 @@ def check_report(result, cpu_packet=False, mapping_gauge=False, idle_reclaim=Fal
     assert destroyed["raw_discarded"] == 1 and destroyed["raw_presented"] == destroyed["presented_ns"] == 0
     assert destroyed["invalidated"] and destroyed["buffer_released"]
     if mapping_gauge:
-        for mode in modes.values():
+        for mode in result["modes"]:
             if mode["mode"].startswith("cpu-packet-idle-"):
                 rows,gauge,rest=mode["rows"],mode["mapping_gauge"],mode["idle_reclaim"]
                 assert len(rows)==2+rest["restored"] and [r["serial"] for r in rows]==list(range(1,len(rows)+1))
@@ -67,10 +83,18 @@ def check_report(result, cpu_packet=False, mapping_gauge=False, idle_reclaim=Fal
                 assert all(r["surface"]==rows[0]["surface"] for r in rows)
                 assert gauge["balanced"] and gauge["valid"] and gauge["closed"] and gauge["mapped_bytes"]==0
                 assert gauge["acquired"]==gauge["released"]==len(rows)
-                assert rest["trim"]==(mode["mode"]=="cpu-packet-idle-reclaim")
+                assert rest["trim"]==("reclaim" in mode["mode"] and "control" not in mode["mode"])
+                expected_threshold=10 if mode["mode"] in (IDLE_COMPARE[0],IDLE_COMPARE[2]) else 2
+                expected_horizon=10 if mode["mode"] in IDLE_COMPARE else 2
+                assert rest["threshold_s"]==expected_threshold and rest["horizon_s"]==expected_horizon
+                assert rest["threshold_elapsed_ns"]>=expected_threshold*10**9 and rest["idle_elapsed_ns"]>=expected_horizon*10**9
+                assert rest["idle_cpu_ns"]>=0 and rest["idle_pump_calls"]>0
+                assert (rest["wake_to_receipt_ns"]>0)==bool(rest["restored"])
+                assert rest["end_idle_bytes"]==rest["after_bytes"]
                 assert rest["before_bytes"]==sum(r["width"]*r["height"]*4 for r in rows[:2])
                 assert rest["after_bytes"]+rest["reclaimed_bytes"]==rest["before_bytes"]
-                assert rest["reclaimed_bytes"]==(sum(r["width"]*r["height"]*4 for r in rows[:2] if r["buffer_released"]) if rest["trim"] else 0)
+                assert 0<=rest["eligible_at_threshold_bytes"]<=sum(r["width"]*r["height"]*4 for r in rows[:2] if r["buffer_released"])
+                assert rest["reclaimed_bytes"]==(rest["eligible_at_threshold_bytes"] if rest["trim"] else 0)
                 assert rest["restored"]==int(any(r["buffer_released"] for r in rows[:2]))
                 assert gauge["before_disconnect_bytes"]==rest["after_bytes"]-rest["reclaimed_at_wake_bytes"]+(rows[-1]["width"]*rows[-1]["height"]*4 if rest["restored"] else 0)
                 check_scratch_gauge(rows,mode["scratch_gauge"],gauge)
@@ -112,17 +136,103 @@ def stage_cpu_core(source, out):
         raise RuntimeError("staged CPU raster header hash mismatch")
     return stage/"pkg/ui"
 
+def run_mode(binary,out,mode,trial,mapping_gauge,env):
+    name=mode+(f"-trial-{trial}" if trial else "")
+    try:
+        cp = sp.run([str(binary), mode] + (["--mapping-gauge"] if mapping_gauge else []), env=env, capture_output=True, text=True, timeout=22 if trial else 12)
+    except sp.TimeoutExpired as failure:
+        (out / (name+".stdout")).write_bytes(failure.stdout or b"")
+        (out / (name+".stderr")).write_bytes(failure.stderr or b"")
+        return {"mode": mode, "trial": trial, "exit": None, "timed_out": True, "rows": []}
+    (out / (name+".stdout")).write_text(cp.stdout)
+    (out / (name+".stderr")).write_text(cp.stderr)
+    row = {"mode": mode, "exit": cp.returncode,
+           "rows": [json.loads(line) for line in cp.stdout.splitlines()]}
+    if trial:row["trial"]=trial
+    if mapping_gauge:
+        prefix="MAPPING_GAUGE_JSON "
+        tags=[line[len(prefix):] for line in cp.stderr.splitlines() if line.startswith(prefix)]
+        try:
+            row["mapping_gauge"]=json.loads(tags[0]) if len(tags)==1 else None
+        except json.JSONDecodeError:
+            row["mapping_gauge"]=None
+        prefix="CPU_SCRATCH_GAUGE_JSON "
+        tags=[line[len(prefix):] for line in cp.stderr.splitlines() if line.startswith(prefix)]
+        if mode.startswith("cpu-packet") or tags:
+            try:
+                row["scratch_gauge"]=json.loads(tags[0]) if len(tags)==1 else None
+            except json.JSONDecodeError:
+                row["scratch_gauge"]=None
+    if mode.startswith("cpu-packet-idle-"):
+        prefix="IDLE_RECLAIM_JSON "
+        tags=[line[len(prefix):] for line in cp.stderr.splitlines() if line.startswith(prefix)]
+        row["idle_reclaim"]=json.loads(tags[0]) if len(tags)==1 else None
+    return row
+
+
+def run_owned_batch(binary,out,runs,mapping_gauge,isolated,label,rows,receipt):
+    runtime = Path(tempfile.mkdtemp(prefix="runtime-", dir=out))
+    os.chmod(runtime, 0o700)
+    socket = runtime / "vein125-owned"
+    env = os.environ.copy()
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "XDG_SESSION_TYPE"):
+        env.pop(key, None)
+    env.update(XDG_RUNTIME_DIR=str(runtime),WAYLAND_DISPLAY="vein125-owned",XDG_SESSION_TYPE="wayland")
+    weston = None
+    try:
+        with (out / (label+".weston.log" if isolated else "weston.log")).open("wb") as log:
+            weston = sp.Popen(["weston","--backend=headless","--renderer=pixman","--shell=kiosk-shell.so",
+                               "--no-config","--idle-time=0","--socket=vein125-owned","--width=640","--height=480",
+                               "--scale=1"], env=env, stdout=log, stderr=log, start_new_session=True)
+            for _ in range(100):
+                if socket.is_socket(): break
+                if weston.poll() is not None: raise RuntimeError("owned Weston failed")
+                time.sleep(.05)
+            else:
+                raise RuntimeError("owned Weston socket timeout")
+            for mode,trial in runs:
+                row=run_mode(binary,out,mode,trial,mapping_gauge,env)
+                rows.append(row)
+                if isolated and row["exit"] != 0:
+                    raise RuntimeError("owned comparison mode failed")
+    finally:
+        if weston is not None:
+            if weston.poll() is None:
+                try: os.killpg(weston.pid,signal.SIGTERM)
+                except ProcessLookupError: pass
+                try: weston.wait(timeout=5)
+                except sp.TimeoutExpired:
+                    os.killpg(weston.pid,signal.SIGKILL)
+                    weston.wait(timeout=5)
+            receipt["weston_exit"]=weston.returncode
+            receipt["socket_removed"]=not socket.exists()
+            try:
+                os.killpg(weston.pid,0)
+                receipt["owned_process_group_gone"]=False
+            except ProcessLookupError:
+                receipt["owned_process_group_gone"]=True
+            except PermissionError:
+                receipt["owned_process_group_gone"]=False
+            if receipt["owned_process_group_gone"] and not receipt["socket_removed"]:
+                # Only the fresh private runtime socket and lock. Preserve NO-GO receipt.
+                if socket.is_socket(): socket.unlink()
+                lock=runtime / "vein125-owned.lock"
+                if lock.is_file(): lock.unlink()
+                receipt["manual_owned_socket_cleanup"]=not socket.exists()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, required=True, help="new output directory; never overwrites")
     ap.add_argument("--build-only", action="store_true")
     ap.add_argument("--mapping-gauge", action="store_true", help="opt in to owned client mapping accounting")
+    ap.add_argument("--idle-compare", action="store_true", help="three matched long-idle trials of no trim, 2s, 10s")
     ap.add_argument("--idle-reclaim", action="store_true", help="opt-in 2s visible-idle control/reclaim and fresh redraw")
     ap.add_argument("--cpu-core-source", type=Path, help="existing pinned Blood Git source; opt-in actual CPU packet witness")
     ap.add_argument("--protocol-root", type=Path, default=Path("/usr/share/wayland-protocols/stable"))
     args = ap.parse_args()
-    if args.idle_reclaim and not (args.mapping_gauge and args.cpu_core_source):
-        ap.error("--idle-reclaim requires --mapping-gauge and --cpu-core-source")
+    if (args.idle_reclaim or args.idle_compare) and not (args.mapping_gauge and args.cpu_core_source):
+        ap.error("idle fixture requires --mapping-gauge and --cpu-core-source")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     cc = os.environ.get("CC", "cc")
@@ -155,7 +265,7 @@ def main():
     if gauge_stdout.strip()!="WAYLAND_MAPPING_GAUGE_OK real_maps=6 owners=2 stale_duplicate_overflow=1 failure_retained=1 disabled=1":
         raise RuntimeError("mapping gauge receipt mismatch")
     (out/"mapping_gauge.stdout").write_text(gauge_stdout)
-    if args.idle_reclaim:
+    if args.idle_reclaim or args.idle_compare:
         sp.run(common+["-pedantic",str(SOURCE/"idle_reclaim_test.c"),"-o",str(out/"idle_reclaim_test")],check=True)
         pure=sp.check_output([str(out/"idle_reclaim_test")],text=True,timeout=5)
         assert pure.strip()=="WAYLAND_IDLE_RECLAIM_OK cases=8192 accepted=1"
@@ -180,80 +290,45 @@ def main():
     if cpu_packet:
         metadata["cpu_core_headers_sha256"] = cpu_headers
         metadata["source_sha256"].update({name: sha(SOURCE/name) for name in ("cpu_packet.h","cpu_packet_test.c")})
-    if args.idle_reclaim:
+    if args.idle_reclaim or args.idle_compare:
         metadata["source_sha256"].update({name:sha(SOURCE/name) for name in ("idle_reclaim.h","idle_reclaim_test.c")})
     (out / "build.json").write_text(json.dumps(metadata, indent=2) + "\n")
     if args.build_only:
         return
-    runtime = Path(tempfile.mkdtemp(prefix="runtime-", dir=out))
-    os.chmod(runtime, 0o700)
-    env = os.environ.copy()
-    for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "XDG_SESSION_TYPE"):
-        env.pop(key, None)
-    env.update(XDG_RUNTIME_DIR=str(runtime),WAYLAND_DISPLAY="vein125-owned",XDG_SESSION_TYPE="wayland")
-    weston = None
+    modes=["presented","no-feedback","destroy"]+(["cpu-packet"] if cpu_packet else [])
+    if args.idle_reclaim:modes+=["cpu-packet-idle-control","cpu-packet-idle-reclaim"]
+    runs=[(mode,0) for mode in modes]
+    if args.idle_compare:
+        # Each trial has a fresh owned compositor; rotation avoids order confounding.
+        runs += [(IDLE_COMPARE[(i+trial-1)%3],trial) for trial in (1,2,3) for i in range(3)]
+        resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     result = {"environment": "WSL/Linux isolated Weston headless Pixman, not physical output", "modes": []}
+    if args.idle_compare:
+        result["compositor_scope"]="one owned compositor per mode"
+    receipts=[]
     try:
-        with (out / "weston.log").open("wb") as log:
-            weston = sp.Popen(["weston","--backend=headless","--renderer=pixman","--shell=kiosk-shell.so",
-                               "--no-config","--idle-time=0","--socket=vein125-owned","--width=640","--height=480",
-                               "--scale=1"], env=env, stdout=log, stderr=log, start_new_session=True)
-            for _ in range(100):
-                if (runtime / "vein125-owned").is_socket():
-                    break
-                if weston.poll() is not None:
-                    raise RuntimeError("owned Weston failed")
-                time.sleep(.05)
-            else:
-                raise RuntimeError("owned Weston socket timeout")
-            modes=["presented","no-feedback","destroy"]+(["cpu-packet"] if cpu_packet else [])
-            if args.idle_reclaim:modes+=["cpu-packet-idle-control","cpu-packet-idle-reclaim"]
-            for mode in modes:
-                cp = sp.run([str(binary), mode] + (["--mapping-gauge"] if args.mapping_gauge else []), env=env, capture_output=True, text=True, timeout=12)
-                (out / (mode+".stdout")).write_text(cp.stdout)
-                (out / (mode+".stderr")).write_text(cp.stderr)
-                row = {"mode": mode, "exit": cp.returncode,
-                       "rows": [json.loads(line) for line in cp.stdout.splitlines()]}
-                if args.mapping_gauge:
-                    prefix="MAPPING_GAUGE_JSON "
-                    tags=[line[len(prefix):] for line in cp.stderr.splitlines() if line.startswith(prefix)]
-                    try:
-                        row["mapping_gauge"]=json.loads(tags[0]) if len(tags)==1 else None
-                    except json.JSONDecodeError:
-                        row["mapping_gauge"]=None
-                    prefix="CPU_SCRATCH_GAUGE_JSON "
-                    tags=[line[len(prefix):] for line in cp.stderr.splitlines() if line.startswith(prefix)]
-                    if mode.startswith("cpu-packet") or tags:
-                        try:
-                            row["scratch_gauge"]=json.loads(tags[0]) if len(tags)==1 else None
-                        except json.JSONDecodeError:
-                            row["scratch_gauge"]=None
-                if mode.startswith("cpu-packet-idle-"):
-                    prefix="IDLE_RECLAIM_JSON "
-                    tags=[line[len(prefix):] for line in cp.stderr.splitlines() if line.startswith(prefix)]
-                    row["idle_reclaim"]=json.loads(tags[0]) if len(tags)==1 else None
-                result["modes"].append(row)
-    finally:
-        if weston is not None:
-            if weston.poll() is None:
-                os.killpg(weston.pid, signal.SIGTERM)
-                try:
-                    weston.wait(timeout=5)
-                except sp.TimeoutExpired:
-                    os.killpg(weston.pid, signal.SIGKILL)
-                    weston.wait(timeout=5)
-            result["weston_exit"] = weston.returncode
-            result["socket_removed"] = not (runtime / "vein125-owned").exists()
+        batches=[[run] for run in runs] if args.idle_compare else [runs]
+        for batch in batches:
+            mode,trial=batch[0]
+            label=mode+(f"-trial-{trial}" if trial else "")
+            receipt={}
+            begin=len(result["modes"])
             try:
-                os.killpg(weston.pid, 0)
-                result["owned_process_group_gone"] = False
-            except ProcessLookupError:
-                result["owned_process_group_gone"] = True
-            except PermissionError:
-                result["owned_process_group_gone"] = False
+                run_owned_batch(binary,out,batch,args.mapping_gauge,args.idle_compare,label,result["modes"],receipt)
+            finally:
+                receipts.append(receipt)
+                if args.idle_compare:
+                    for row in result["modes"][begin:]:
+                        row["compositor"]=receipt
+            check_owned_compositor(receipt)
+    finally:
+        if args.idle_compare: result["compositor_receipts"]=receipts
+        result["weston_exit"]=next((r["weston_exit"] for r in receipts if r.get("weston_exit") != 0),0) if receipts and all("weston_exit" in r for r in receipts) else None
+        result["socket_removed"]=bool(receipts) and all(r.get("socket_removed") is True for r in receipts)
+        result["owned_process_group_gone"]=bool(receipts) and all(r.get("owned_process_group_gone") is True for r in receipts)
         (out / "native_report.json").write_text(json.dumps(result, indent=2)+"\n")
         print(json.dumps(result, indent=2))
-    check_report(result,cpu_packet,args.mapping_gauge,args.idle_reclaim)
+    check_report(result,cpu_packet,args.mapping_gauge,args.idle_reclaim,args.idle_compare)
 
 if __name__ == "__main__":
     main()
