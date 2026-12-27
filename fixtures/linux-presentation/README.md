@@ -100,3 +100,26 @@ or buffer release may stand in for display. Keep Strict WSI Submitted/
 Unknown and the default renderer untouched until qualified. This
 specimen neither imports a second presentation owner into the product
 nor promotes a Tree or input route.
+
+### CPU packet scratch gauge (#140, portable)
+
+The same opt-in CPU packet raster seam used by this fixture exposes an
+optional caller-owned single-scratch gauge via `vp_render_observed` and
+`vp_fixture_observed`. The default caller passes no gauge. The gauge counts
+one actual successful allocation and release of the temporary linear
+`UiCpuPixel` buffer, never the caller-owned destination or Wayland buffer.
+Requested scratch bytes are bounded by the existing 2048×2048 packet cap.
+Peak, current and cumulative allocation/release counts are per owner and
+recorded at the allocation/free boundaries. Failed allocation is not counted.
+Stale, duplicate or mismatched accounting invalidates the gauge without
+changing raster acceptance or resource release. The last known counters of
+an invalidated gauge are unavailable, not a zero/residency claim. Do not
+add these bytes to logical lease estimates or process/GPU memory totals.
+
+Run `scripts/wayland-cpu-scratch-gauge.sh <pinned Blood Git source>` for
+the actual raster and allocator boundary tests without a compositor,
+native window, user data or Blood execution. It checks existing exact
+pixel/oracle/refusal behavior with the same optional accounting seam,
+two independent owners, successful release, injected allocation failure,
+stale/duplicate/foreign events and cumulative overflow. Native per-phase
+accounting and #140 production qualification are not established.
