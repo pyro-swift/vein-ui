@@ -127,6 +127,55 @@ static void fractional_clip(UiText *t, unsigned logical_w, unsigned logical_h, f
     printf("POSITIVE_SUBPIXEL_CLIP_PIXEL_ORACLE_OK scale=%.2f backing=%ux%u\n",scale,w,h);
     free(full);free(px);ui_cpu_destroy(c);
 }
+/* Independent line oracle: the wrapped packet must equal two explicitly
+ * placed single-line packets using the face's measured pitch and baseline.
+ * Both routes use the existing native atlas and exact CPU pixel clip. */
+static void wrapped_plain(UiText *t,float scale,bool narrow) {
+    UiCpu *c=ui_cpu_create(NULL,t,160,80,scale);assert(c);
+    size_t n=(size_t)c->w*c->h,bytes=n*sizeof(uint32_t);
+    uint32_t *actual=malloc(bytes),*oracle=malloc(bytes);assert(actual&&oracle);
+    const char *word=narrow?"M":"MMMM";
+    const char *text=narrow?"MM":"MMMM MMMM";
+    uint32_t len=(uint32_t)strlen(word),second=narrow?len:len+1u;
+    float fm[4]={0};assert(ui_text_font_metrics(t,12.f,0,fm));
+    float pitch=fm[0]+fm[1]+fm[2];
+    float wide=ui_text_measure(t,scale,(const uint8_t*)word,len,12.f,0,NULL,0);
+    assert(pitch>0.f&&wide>0.f);
+    float width=wide+(narrow?.25f:2.f);
+    TextRun a=run(text,0,width);a.size_milli=12u*16u;
+    a.rect[3]=pitch*2.f;
+    assert(a.rect[3]>26.4f);
+    assert(paint(c,text,a)==UI_CPU_PACKET_ACCEPTED); /* RED on the original height guard */
+    assert(ui_cpu_read_pixels(c,(uint8_t*)actual,bytes)==bytes);
+    TextRun lines[2]={a,a};
+    lines[0].byte_len=len;lines[1].byte_len=len;lines[1].byte_off=second;
+    lines[0].rect[1]+=fm[2]*.5f;lines[1].rect[1]+=pitch+fm[2]*.5f;
+    lines[0].rect[3]=lines[1].rect[3]=pitch;
+    assert(ui_cpu_submit(c,false,NULL,0,lines,2,(const uint8_t*)text,strlen(text),NULL,0,NULL,0,0,0,0)==UI_CPU_PACKET_ACCEPTED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)oracle,bytes)==bytes);
+    assert(!memcmp(actual,oracle,bytes));
+    uint32_t bg=oracle[n-1];unsigned upper=0,lower=0;
+    for(unsigned y=0;y<(unsigned)c->h;y++)for(unsigned x=0;x<(unsigned)c->w;x++){
+        if(oracle[(size_t)y*c->w+x]!=bg){if((float)y/scale<8.f+pitch)upper++;else lower++;}
+    }
+    assert(upper&&lower);
+    // The owner-reported 12pt/29.538pt case is a two-line box on the measured face.
+    if(!narrow&&fabsf(pitch*2.f-29.538f)<.25f){
+        a.rect[3]=29.538f;
+        assert(paint(c,text,a)==UI_CPU_PACKET_ACCEPTED);
+        assert(ui_cpu_read_pixels(c,(uint8_t*)actual,bytes)==bytes&&!memcmp(actual,oracle,bytes));
+    }
+    // Unsupported alignment and partially visible omitted lines remain atomic refusals.
+    a.rect[3]=pitch*2.f;a.align=2u;
+    assert(paint(c,text,a)==UI_CPU_UNSUPPORTED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)actual,bytes)==bytes&&!memcmp(actual,oracle,bytes));
+    a.align=0u;a.rect[3]=fmaxf(26.5f,pitch*1.85f);
+    assert(a.rect[3]<pitch*2.f-.5f/scale);
+    assert(paint(c,text,a)==UI_CPU_UNSUPPORTED);
+    assert(ui_cpu_read_pixels(c,(uint8_t*)actual,bytes)==bytes&&!memcmp(actual,oracle,bytes));
+    printf("WRAPPED_PLAIN_TEXT_PIXEL_ORACLE_OK scale=%.2f narrow=%d height=%.3f lines=2 ink=%u/%u\n",scale,(int)narrow,pitch*2.f,upper,lower);
+    free(actual);free(oracle);ui_cpu_destroy(c);
+}
 int main(void) {
     assert(ui_text_test_cluster_ownership());
     puts("LTR_CLUSTER_OWNERSHIP_AND_TRUNCATION_OK");
@@ -180,6 +229,10 @@ int main(void) {
     ui_cpu_destroy(c);
     fractional_clip(t,W/2,H/2,2.0f);
     fractional_clip(t,257,77,1.25f); // odd-width physical backing
+    wrapped_plain(t,1.f,false);
+    wrapped_plain(t,1.25f,false);
+    wrapped_plain(t,2.f,false);
+    wrapped_plain(t,2.f,true);
     ui_text_destroy(t);
     puts("WIN_CPU_STRICT_TEXT_OK");return 0;
 }
