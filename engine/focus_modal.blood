@@ -80,13 +80,14 @@ pub fn Tree.validate_focus_target(t: Tree, id: ui.Id) -> Result<ui.authority.Pic
     }
     if ix >= snap.nodes.len() { return .Err(.NotMounted) }
     let n = snap.nodes[ix]
-    if !(n.kind is ui.engine.Kind.Button) { return .Err(.NotFocusable) }
+    if !(n.kind is ui.engine.Kind.Button) && !n.focus_region { return .Err(.NotFocusable) }
     if n.disabled { return .Err(.Disabled) }
     let (visible, unclipped) = focus_node_visible_unclipped(n)
     if !visible { return .Err(.Hidden) }
     if !unclipped { return .Err(.Clipped) }
     if snapshot_is_modal_occluded(snap, ix) { return .Err(.Occluded) }
     if t.control(id) is .Some(pick) {
+        if n.focus_region && (n.owner != .Some(pick.target.owner) || (t.prepared_stamp() is .Some(pending) && pending!=snap.stamp)) { return .Err(.Unconfirmed) }
         return .Ok(pick)
     }
     if t.scene.authority.right(id.bits) is .Some(r) && !r.enabled {
@@ -117,11 +118,11 @@ pub fn Tree.focus_order(t: Tree) -> Vec<ui.Id> {
         for i in 0u64..snap.nodes.len() {
             let n = snap.nodes[i]
             if n.overlay != want_overlay { continue }
-            if !(n.kind is ui.engine.Kind.Button) || n.disabled { continue }
+            if (!(n.kind is ui.engine.Kind.Button) && !n.focus_region) || n.disabled { continue }
             let (visible, unclipped) = focus_node_visible_unclipped(n)
             if !visible || !unclipped { continue }
             if snapshot_is_modal_occluded(snap, i) { continue }
-            if t.control(n.id) is .Some(_) {
+            if (if n.focus_region { t.validate_focus_target(n.id) is .Ok(_) } else { t.control(n.id) is .Some(_) }) {
                 out.push(n.id)
             }
         }

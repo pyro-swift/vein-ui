@@ -245,7 +245,7 @@ priv fn hit_candidate(n: PresentedNode, want_scroll: bool) -> bool {
     if want_scroll {
         n.kind is ui.engine.Kind.Scroll
     } else {
-        n.kind is ui.engine.Kind.Button
+        n.kind is ui.engine.Kind.Button || n.focus_region
     }
 }
 
@@ -390,6 +390,12 @@ pub fn Tree.route_input(mut t: Tree, expected_stamp: ui.authority.Stamp, ev: Nor
             }
             match hit_test_snapshot(snap, x, y, false) {
                 .Hit { node } => {
+                    if node.focus_region {
+                        // Reverse-z snapshot hit already excludes an actual child control.
+                        // A region focuses on its own hit only, without capture or click.
+                        if button!=.Left || !(t.request_focus(expected_stamp,node.id) is .Focused {..}) { return .Rejected {reason:.NoTarget} }
+                        return .Delivered {outcome:RoutedOutcome {stamp:snap.stamp,target:.Some(node.id),owner:node.owner,button:.Some(button),local_x:x-node.rect.x,local_y:y-node.rect.y}}
+                    }
                     if button == .Left {
                         t.input(.Down { x, y })
                     }
@@ -456,8 +462,10 @@ pub fn Tree.route_input(mut t: Tree, expected_stamp: ui.authority.Stamp, ev: Nor
                     }
                 }
             }
+            let hit=hit_test_snapshot(snap,x,y,false)
+            if hit is .Hit {node} && node.focus_region && !(t.validate_focus_target(node.id) is .Ok(_)) { return .Rejected {reason:.Unconfirmed} }
             t.input(.Move { x, y })
-            match hit_test_snapshot(snap, x, y, false) {
+            match hit {
                 .Hit { node } => .Delivered {
                     outcome: RoutedOutcome {
                         stamp: snap.stamp
@@ -539,8 +547,10 @@ pub fn Tree.route_input(mut t: Tree, expected_stamp: ui.authority.Stamp, ev: Nor
                     }
                 }
             }
+            let hit=hit_test_snapshot(snap,x,y,false)
+            if hit is .Hit {node} && node.focus_region && !(t.validate_focus_target(node.id) is .Ok(_)) { return .Rejected {reason:.Unconfirmed} }
             if button == .Left { t.input(.Up { x, y }) }
-            match hit_test_snapshot(snap, x, y, false) {
+            match hit {
                 .Hit { node } => .Delivered {
                     outcome: RoutedOutcome {
                         stamp: snap.stamp
@@ -608,6 +618,10 @@ pub fn Tree.route_input(mut t: Tree, expected_stamp: ui.authority.Stamp, ev: Nor
             let (norm_key, norm_mods) = normalize_key(key, mods)
             let before_rev = t.model.rev
             let before_focus = t.focused()
+            if t.prepared_stamp() is .Some(pending) && pending!=snap.stamp {
+                for n in snap.nodes { if n.focus_region { return .Rejected {reason:.Unconfirmed} } }
+            }
+            if snap.node(before_focus) is .Some(n) && n.focus_region && !(t.validate_focus_target(before_focus) is .Ok(_)) { return .Rejected {reason:.Unconfirmed} }
             let before_del = t.model.delivered
             t.input(.Key { key: norm_key, mods: norm_mods })
             let handled = t.scene.key_handled

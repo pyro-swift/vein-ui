@@ -1,0 +1,15 @@
+#177: owner-confirmed focus region (portable MVP)
+
+Source 655b49e23b4f9596c1d2fa1af11b619a889cb5fc; tree ac4b7b4489610b63fdca6494ddfc384b5c423c42; base 41c3b34bff6e4c0d9b6d7acdac15c251dc996482.
+
+The opt-in `Node.focus_region` supports existing Row, Column, Stack and Grid containers with two nonzero distinct consumer navigation actions (Up/Down). It reuses Blood input-handler ownership and key bindings, not a fake Button, click action or platform ABI. A real Grid retains its native semantic role; a Column remains Group. Keyboard focus uses the stock theme ring at 1.5pt width and 3.5pt outset through the existing `focus_for` style. Direct region pointer hit can focus without capture or activation; a child control hit continues to route to the child. Typed keyboard navigation does not imply a complete ARIA grid: the kit still owns active row, horizontal/other key behavior and row/cell semantics.
+
+Portable evidence (pinned Blood v0.0.22 compiler, deterministic synthetic declared scenes, not physical input or display):
+- Red: new test refused missing FocusRegion API; subsequent diagnostic revealed absent ring before binding existing focus_for.
+- Green: environment 29/29 and identity 22/22, including actual portable encoder packet ring geometry, one region tab stop between ordinary controls, typed Up/Down actions with no Enter/Press activation, semantic Group Focus, actual child click vs region pointer focus, disabled/hidden, stale/foreign/removed/replaced owner refusal, rejected raw compatibility route and malformed declarations.
+- Source SHA256 engine/identity.blood 7f1a835a6c7951a4b8d31c88b27f6182e2aa6e0b288e6be3e60bfb116e962719; engine/focus_modal.blood e46a6899e38e50254c9f2f54bfe53b11aee7ab6678947c0580921693ba7e46c0; engine/input.blood 6493400b99f4e995463d630ef19401a6e7e959c6d9e902fe370102926f8807d1; engine/presented.blood 564633862c3e4e43a8ad1222bda14cd366d839804e506be2e1286f81cbf31402; engine/semantics.blood 46d9657d5d8069111149b8ce592e833b67335e393706f4e1954714d6e726dcb7; fixtures/environment/environment_tests.blood 64617622e7bec52f9367149934c166adf5a04e55c4c148faf03649be985ab72b.
+- Portable log SHA256 red 5818ddeb8a7ed2c144bc8c32b1e8550faaf5f6bf49e5f4ce587b880320c1eace; absent-ring diagnostic ecc1994d8a064490a6577d88195037b334f87d02de20cef50b5ec959f75a8909; final environment 98c373a0835b236a85c016073650c57f32f698ad03f89c695e740a7281a93131; final identity 77c494011faf8cfe82d78f133a8c999b5d10308deb693fb71e69433ea5b40d42.
+
+Scope: portable focus-region primitive only. Existing hover palette and native ring encoder unchanged; no custom ring width/color/offset, hover-color/subtree rewrite, native physical input/AT/scanout or strict offscreen display claim. #177 stays open for these slices and actual matched design #29 qualification.
+
+References: [WAI-ARIA APG grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/grid/), [GPUI input example](https://github.com/zed-industries/zed/blob/main/crates/gpui/examples/input.rs), [Rune native UI example](https://github.com/anomalyco/rune).

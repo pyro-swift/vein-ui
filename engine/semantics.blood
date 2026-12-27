@@ -687,7 +687,8 @@ pub fn Tree.invoke_semantic_action(
             })
         }
         .Focus => {
-            if !(n.kind is .Button) { return .Err(.NotActionable) }
+            if !(n.kind is .Button) && !n.focus_region { return .Err(.NotActionable) }
+            if n.focus_region && !(t.validate_focus_target(id) is .Ok(_)) { return .Err(.Stale) }
             let .Some(pick) = t.control(id) else {
                 return .Err(if n.disabled { .Disabled } else { .Occluded })
             }

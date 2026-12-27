@@ -114,6 +114,10 @@ priv fn NodeTypography.font(t: NodeTypography, scale: f32) -> ui.Font {
     ui.Font.aligned(pt * scale, face, t.align)
 }
 
+/// One table-like keyboard stop; row navigation remains consumer-owned.
+@derive(Copy)
+pub struct FocusRegion { previous: u64, next: u64, enabled: bool = true }
+
 pub struct Node {
     key: str
     kind: NodeKind
@@ -121,6 +125,7 @@ pub struct Node {
     logical_pad: Option<LogicalInsets> = .None
     paint: NodePaint = NodePaint {}
     typography: Option<NodeTypography> = .None
+    focus_region: Option<FocusRegion> = .None
     flow: Option<ui.FlowOptions> = .None
     semantics: Option<ui.CompositeSem> = .None
     children: Vec<Node> = []
@@ -283,6 +288,7 @@ priv fn draw_node_nav(n: Node, space: WidthSpace, mut names: Vec<NamedWidth>, en
     let desired = ui.Style {
         bg: role_color(n.paint.fill_role, env, n.paint.bg), color: role_color(n.paint.ink_role, env, n.paint.color), hover_bg: role_color(n.paint.hover_role, env, .None), radius: n.paint.radius,
         animate: n.paint.animate, clip_children: n.paint.clip_children, pad,
+        focus_for: if n.focus_region is .Some(f) && f.enabled { v.scope_id().child(n.key) } else { ui.Id.none() },
         mirror_inline: env.direction == .Rtl,
         font: if n.typography is .Some(t) { t.font(env.font_scale) } else { ui.Font { scale: env.font_scale } }, gradient: n.paint.gradient,
         shadow_blur: if n.paint.shadow is .Some(sh) { sh.blur } else { 0.0 },
@@ -375,6 +381,14 @@ priv fn draw_node_nav(n: Node, space: WidthSpace, mut names: Vec<NamedWidth>, en
             let id = v.scope_id().child(n.key)
             v.field(n.key, label, value, ui.FieldSpec { w: box.w, h: box.h, style }, |move value| .Text { id, value: move value })
         }
+    }
+    if n.focus_region is .Some(nav_region) {
+        // Existing raw input-handler mark grants focusability without a fake click.
+        v.on_input(|move _| .Pass)
+        if nav_region.enabled {
+            v.on_key(.Up,ui.Mods {},.Action {action:nav_region.previous})
+            v.on_key(.Down,ui.Mods {},.Action {action:nav_region.next})
+        } else { v.describe(ui.DISABLED,"") }
     }
     if n.container_name is .Some(_) { names.truncate(names.len() - 1u64) }
     if n.flow is .Some(opts) { assert v.flow_options(opts) }
@@ -622,6 +636,9 @@ priv fn validate_node(n: Node, parent: ui.Id, depth: u64, mut budget: DeclBudget
         (n.paint.color is .Some(_) && n.paint.ink_role is .Some(_)) { fail KeyError.Invalid }
     validate_color(n.paint.bg)?
     validate_color(n.paint.color)?
+    if n.focus_region is .Some(r) {
+        if !(n.kind is .Row | .Column | .Stack | .Grid { .. }) || r.previous==0u64 || r.next==0u64 || r.previous==r.next { fail KeyError.Invalid }
+    }
     if n.typography is .Some(t) {
         // Editable field alignment needs separate caret/IME qualification.
         if !(n.kind is .Text { .. } || n.kind is .Button { .. }) { fail KeyError.Invalid }
@@ -1254,6 +1271,7 @@ pub fn Tree.restore_focus(mut t: Tree, saved: ui.authority.Pick) -> bool {
     if !environment_ready(t) { return false }
     if saved.target.window != t.window || saved.stamp.window != t.window { return false }
     let id = ui.Id { bits: saved.target.owner.key }
+    if t.presented_node(id) is .Some(n) && n.focus_region && !(t.validate_focus_target(id) is .Ok(_)) { return false }
     let .Some(current) = t.scene.control(id) else { return false }
     if current.target.owner != saved.target.owner { return false }
     t.input(.Focus { id })
@@ -1288,6 +1306,16 @@ pub fn Tree.edit_field(mut t: Tree, pick: ui.authority.Pick, change: ui.FieldCha
 }
 pub fn Tree.input(mut t: Tree, ev: ui.Input) {
     if t.model.rev == std.u64.MAX { return }
+    // Existing raw compatibility routes must not bypass an opt-in region's
+    // stricter confirmed owner gate. Clearing focus remains allowed.
+    if ev is .Focus {id} && t.presented_node(id) is .Some(n) && n.focus_region && !(t.validate_focus_target(id) is .Ok(_)) { return }
+    if ev is .Key {..} {
+        if t.prepared_stamp() is .Some(pending) && pending!=t.presented_stamp() {
+            for n in t.snapshots.confirmed.nodes { if n.focus_region { return } }
+        }
+        let id=t.focused()
+        if t.presented_node(id) is .Some(n) && n.focus_region && !(t.validate_focus_target(id) is .Ok(_)) { return }
+    }
     if ev is .Resize { width, height } && t.model.environment.backing is .Some(_) {
         // Even a same-size native resize may signal a backing-scale change.
         // Wait for a complete snapshot instead of guessing the new target.
