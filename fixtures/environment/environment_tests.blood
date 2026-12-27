@@ -960,7 +960,7 @@ test "measured pending single-line requests bind typography to the current permi
     assert t.set_environment(vein_ui_engine.Environment {font_scale:1.25,..t.environment()})
     let permit=t.prepare_nodes(0u64,[
         vein_ui_engine.Node {key:"name",kind:.Text {label:"Wi MiB"},layout:ui.Box { w:.Hug,h:.Fixed(30.0) },typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(18.0),face:.Mono})},
-        vein_ui_engine.Node {key:"count",kind:.Button {label:"42%",action:1u64},typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(16.0),face:.Bold})}
+        vein_ui_engine.Node {key:"count",kind:.Button {label:"42%",action:1u64},layout:ui.Box.fixed(80.0,30.0),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(16.0),face:.Bold})}
     ])?
     let .Some(rs)=t.pending_single_line_spans(permit) else { assert false; vein_ui_engine.Permit.cancel(move permit); return }
     assert rs.len()==2u64 && rs[0].0=="Wi MiB" && rs[0].1.effective_pt()==22.5 && rs[0].1.face==ui.FACE_MONO
@@ -979,6 +979,17 @@ test "measured line admission refuses wrapping fields CJK and foreign permits" {
     for label in ["wrap","中文","A\nB"] {
         let box=if label=="wrap" {ui.Box.hug()} else {ui.Box.fixed(100.0,30.0)}
         let p=t.prepare_nodes(0u64,[vein_ui_engine.Node {key:"label",kind:.Text {label:label.clone()},layout:box}])?
+        assert t.pending_single_line_spans(p) is .None
+        vein_ui_engine.Permit.cancel(move p)
+    }
+    // A narrow tall box enables native multiline rendering despite no newline.
+    for h in [40.0f32,60.0] {
+        let p=t.prepare_nodes(0u64,[vein_ui_engine.Node {key:"tall",kind:.Text {label:"two words"},layout:ui.Box.fixed(24.0,h),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(18.0)})}])?
+        assert t.pending_single_line_spans(p) is .None
+        vein_ui_engine.Permit.cancel(move p)
+    }
+    for box in [ui.Box.hug(),ui.Box.fixed(24.0,60.0)] {
+        let p=t.prepare_nodes(0u64,[vein_ui_engine.Node {key:"button",kind:.Button {label:"two words",action:1u64},layout:box,typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(18.0)})}])?
         assert t.pending_single_line_spans(p) is .None
         vein_ui_engine.Permit.cancel(move p)
     }

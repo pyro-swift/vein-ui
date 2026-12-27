@@ -1340,10 +1340,7 @@ pub fn Tree.take_semantic_action(mut t: Tree) -> Option<SemanticAction> { std.me
 priv fn pending_line_spans(nodes: Vec<Node>, scale: f32, mut out: Vec<(str,ui.Font)>) -> bool {
     for n in nodes {
         let label: Option<str> = match n.kind {
-            .Text { label } => {
-                if !(n.layout.h is .Fixed { .. }) { return false }
-                .Some(label.clone())
-            }
+            .Text { label } => .Some(label.clone())
             .Button { label, .. } => .Some(label.clone())
             .Field { .. } => return false
             _ => .None
@@ -1354,6 +1351,12 @@ priv fn pending_line_spans(nodes: Vec<Node>, scale: f32, mut out: Vec<(str,ui.Fo
                 if s.byte(i) < 32u8 || s.byte(i) > 126u8 { return false }
             }
             let font = if n.typography is .Some(t) { t.font(scale) } else { ui.Font { scale } }
+            let .Fixed { pt: height } = n.layout.h else { return false }
+            // The native packet quantizes points to 1/16. Floor conservatively
+            // so a borderline run cannot cross the renderer's wrap threshold.
+            let size = std.f32.floor(font.effective_pt()*16.0)/16.0
+            let max_height = size*ui.engine.RUN_WRAP_HEIGHT_RATIO
+            if height>max_height || n.layout.min_h>max_height || (n.flow is .Some(_)) { return false }
             out.push((s,font))
         }
         if !pending_line_spans(n.children,scale,mut out) || !pending_line_spans(n.wide_children,scale,mut out) { return false }

@@ -602,6 +602,12 @@ test "measured commit uses actual host width before layout and refuses unqualifi
         assert std.f32.abs(nr.w-narrow)<0.1 && std.f32.abs(wr.w-wide)<0.1
         let p2=s.prepare_nodes(1u64,[vein_ui_engine.Node {key:"cjk",kind:.Text {label:"中文"},layout:ui.Box.fixed(100.0,30.0)}])?
         assert !s.accept_prepared_measured(move p2) && s.revision()==1u64
+        let tall=s.prepare_nodes(1u64,[vein_ui_engine.Node {key:"tall",kind:.Text {label:"two words"},layout:ui.Box.fixed(24.0,60.0),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(18.0)})}])?
+        assert !s.accept_prepared_measured(move tall) && s.revision()==1u64
+        let button=s.prepare_nodes(1u64,[vein_ui_engine.Node {key:"button",kind:.Button {label:"two words",action:1u64},layout:ui.Box.fixed(24.0,60.0),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(18.0)})}])?
+        assert !s.accept_prepared_measured(move button) && s.revision()==1u64
+        assert s.pending_receipt() is .None && !s.has_presented()
+        assert s.logical_rect_of(vein_ui_engine.group_id("wide"))==.Some(wr)
         assert s.step_and_present_offscreen()
         assert s.poll_receipts() is .Submitted {receipt} && receipt.status is .Unknown
         // Actual strict offscreen pixels must contain ink in both label boxes.
