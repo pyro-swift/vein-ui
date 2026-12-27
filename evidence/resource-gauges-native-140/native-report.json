@@ -1,0 +1,208 @@
+{
+  "environment": "WSL/Linux isolated Weston headless Pixman, not physical output",
+  "modes": [
+    {
+      "mode": "presented",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "presented",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 159966495876,
+          "presented_ns": 160002189488,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480
+        },
+        {
+          "mode": "presented",
+          "serial": 2,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 14,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 160003464057,
+          "presented_ns": 160029727450,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480
+        }
+      ],
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 2457600,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 2457600,
+        "acquired": 2,
+        "released": 2,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      }
+    },
+    {
+      "mode": "no-feedback",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "no-feedback",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 0,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "UNKNOWN",
+          "commit_ns": 160032938261,
+          "presented_ns": 0,
+          "raw_presented": 0,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480
+        }
+      ],
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 1228800,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 1228800,
+        "acquired": 1,
+        "released": 1,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      }
+    },
+    {
+      "mode": "destroy",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "destroy",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DROPPED",
+          "commit_ns": 160042559306,
+          "presented_ns": 0,
+          "raw_presented": 0,
+          "raw_discarded": 1,
+          "frame_called": false,
+          "buffer_released": true,
+          "invalidated": true,
+          "flags": 0,
+          "width": 640,
+          "height": 480
+        }
+      ],
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 1228800,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 1228800,
+        "acquired": 1,
+        "released": 1,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      }
+    },
+    {
+      "mode": "cpu-packet",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "cpu-packet",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 160051343582,
+          "presented_ns": 160084807606,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet",
+          "serial": 2,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 14,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 160091161806,
+          "presented_ns": 160112332159,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        }
+      ],
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 2457600,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 2457600,
+        "acquired": 2,
+        "released": 2,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      },
+      "scratch_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 0,
+        "bytes": 0,
+        "peak_bytes": 1228800,
+        "acquired": 2,
+        "released": 2,
+        "valid": true,
+        "balanced": true
+      }
+    }
+  ],
+  "weston_exit": 0,
+  "socket_removed": true,
+  "owned_process_group_gone": true
+}
