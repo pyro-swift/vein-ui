@@ -9,6 +9,11 @@ pub enum ThemeMode { Dark, Light }
 @derive(Copy, Eq)
 pub enum Contrast { Normal, High }
 
+/// Consumer paint policy for the retained root, independent of native surface mode.
+/// Transparent preserves the existing default and does not promise OS compositing alpha.
+@derive(Copy, Eq)
+pub enum SurfaceBackground { Transparent, Opaque }
+
 /// Values supplied by the consumer/host; never inferred from platform APIs.
 @derive(Copy, Eq)
 pub struct Environment {
@@ -17,6 +22,7 @@ pub struct Environment {
     direction: Direction = .Ltr
     theme: ThemeMode = .Dark
     contrast: Contrast = .Normal
+    surface_background: SurfaceBackground = .Transparent
     motion: ui.MotionPref = .Instant
     visible: bool = true
     /// Present only when the adapter observes a coherent full-viewport backing

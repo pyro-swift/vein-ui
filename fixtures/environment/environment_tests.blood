@@ -789,3 +789,76 @@ test "nominal resize and hide retire capture; redundant nominal size does not" {
     assert t.route_input(fresh.stamp, .PointerUp { x: 10.0, y: 10.0, button: .Left }) == .Rejected { reason: .CaptureRevoked }
     assert t.take_action() is .None
 }
+
+// Inspect the actual portable encoder packet, not a native clear or scanout.
+fn assert_surface_packet(sh: ui.Window, env: vein_ui_engine.Environment, w: f32, h: f32) {
+    let full=0u64
+    let translucent=0u64
+    let overlay=0u64
+    let bg=env.color(.Background)
+    let quad_index=0u64
+    for q in sh.core.fb.quads {
+        let r=std.simd.f32x4.to_array(q.rect)
+        let c=std.simd.f16x4.to_array(q.fill)
+        if r[0]==0.0 && r[1]==0.0 && r[2]==w && r[3]==h {
+            full+=1u64
+            assert quad_index==0u64
+            assert c[3].to_f32()==1.0
+            assert (c[0].to_f32()-bg.r).abs()<0.001 && (c[1].to_f32()-bg.g).abs()<0.001 && (c[2].to_f32()-bg.b).abs()<0.001
+            assert (q.flags & ui.engine.QUAD_OVERLAY)==0u32
+        }
+        if c[3].to_f32()==0.5 {
+            translucent+=1u64
+            if (q.flags & ui.engine.QUAD_OVERLAY)!=0u32 {overlay+=1u64}
+        }
+        quad_index+=1u64
+    }
+    assert full==(if env.surface_background==.Opaque {1u64} else {0u64})
+    assert translucent==2u64 && overlay==1u64
+    let ink=env.color(.Text)
+    let found=false
+    for run in sh.core.fb.runs {
+        if run.byte_len==3u32 {
+            assert run.rgba[0]==ui.linear_to_srgb_u8(ink.r) && run.rgba[1]==ui.linear_to_srgb_u8(ink.g) && run.rgba[2]==ui.linear_to_srgb_u8(ink.b) && run.rgba[3]==255u8
+            found=true
+        }
+    }
+    assert found
+}
+
+test "explicit opaque palette surface covers viewport and leaves HUD and overlays transparent" {
+    let t=vein_ui_engine.Tree.open(48u64,200.0,120.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let shell=ui.Window.headless(ui.tokens.Theme.Dark)
+    let id=vein_ui_engine.group_id("ink")
+    t.commit_nodes(0u64,[
+        vein_ui_engine.Node {key:"ink",kind:.Text {label:"Ink"},layout:ui.Box.fixed(60.0,24.0),paint:vein_ui_engine.NodePaint {ink_role:.Some(.Text)}},
+        vein_ui_engine.Node {key:"hud",kind:.Rect,layout:ui.Box.fixed(20.0,20.0),paint:vein_ui_engine.NodePaint {bg:.Some(ui.Color.from_rgb(0x4488ffu32,0.5))}},
+        vein_ui_engine.Node {key:"popup",kind:.Portal {spec:vein_ui_engine.OverlaySpec {anchor:id,dismiss_action:9u64}},layout:ui.Box.fixed(35.0,25.0),paint:vein_ui_engine.NodePaint {bg:.Some(ui.Color.from_rgb(0xff4422u32,0.5))}}
+    ],mut shell,ui.OutlineText {})?
+    assert_surface_packet(shell,t.environment(),200.0,120.0)
+    confirm(mut t,1u64)
+    assert t.set_environment(vein_ui_engine.Environment {surface_background:.Opaque,..t.environment()})
+    let _=t.step_frame(mut shell,ui.OutlineText {})
+    assert_surface_packet(shell,t.environment(),200.0,120.0)
+    confirm(mut t,2u64)
+    assert t.set_environment(vein_ui_engine.Environment {theme:.Light,..t.environment()})
+    assert t.step_frame(mut shell,ui.OutlineText {})==.Paint
+    assert t.frame_work().builds==0u64 && t.frame_work().layouts==0u64
+    assert_surface_packet(shell,t.environment(),200.0,120.0)
+    confirm(mut t,3u64)
+    assert t.set_environment(vein_ui_engine.Environment {contrast:.High,..t.environment()})
+    assert t.step_frame(mut shell,ui.OutlineText {})==.Paint
+    assert_surface_packet(shell,t.environment(),200.0,120.0)
+    confirm(mut t,4u64)
+    assert t.set_environment(vein_ui_engine.Environment {theme:.Dark,backing_scale:1.25,..t.environment()})
+    t.input(.Resize {width:240.0,height:140.0})
+    let _=t.step_frame(mut shell,ui.OutlineText {})
+    assert_surface_packet(shell,t.environment(),240.0,140.0)
+    confirm(mut t,5u64)
+    assert t.pixel_rect(ui.key("vein-root"))==.Some(vein_ui_engine.PixelRect {left:0i64,top:0i64,right:300i64,bottom:175i64})
+    assert t.set_environment(vein_ui_engine.Environment {surface_background:.Transparent,..t.environment()})
+    let _=t.step_frame(mut shell,ui.OutlineText {})
+    assert_surface_packet(shell,t.environment(),240.0,140.0)
+    confirm(mut t,6u64)
+}

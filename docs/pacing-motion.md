@@ -53,3 +53,39 @@ bash scripts/geometry-input.sh <Blood-v0.0.22-directory>
 bash scripts/identity.sh <Blood-v0.0.22-directory>
 WEB_PREVIEW_BUILD_ONLY=1 bash scripts/web-preview.sh <Blood-v0.0.22-directory> --vein-tree
 ```
+
+## Consumer surface background (#162)
+
+The retained Tree does not infer surface opacity from the renderer or window
+flags. An ordinary opaque-window consumer explicitly opts into a palette-owned
+full-viewport background through the existing environment API before its first
+commit (or as an ordinary environment transition):
+
+```blood
+let env = vein_ui_engine.Environment { surface_background: .Opaque, ..tree.environment() }
+assert tree.set_environment(env)
+```
+
+The same `environment()` / `set_environment()` methods are available on the
+Mac, Linux and Windows sessions. Use the current environment as the base when
+changing theme, contrast, scale or visibility so the surface choice stays intact.
+The opaque mode paints the existing keyed root as a single full-viewport quad
+before content, using `Environment.color(.Background)`; palette-aware text uses
+`NodePaint { ink_role: .Some(.Text) }`. Theme and contrast changes use the existing
+paint-only palette rebind. Mode changes rebuild the same keyed root (the palette
+rebind cannot remove a previously painted background); no new wrapper identity,
+layout constraint, hit target or rendering backend is introduced.
+
+The compatibility default is `.Transparent`: no root-owned fill. Keep that mode
+for transparent HUDs, popovers and offscreen targets that need uncovered alpha.
+An opaque window may still contain translucent overlays; its root background does
+not override their paint. This is consumer paint policy, not a guarantee of native
+compositor transparency or a change to platform clear colors. Existing default
+renderer and Windows canonical patch are unchanged.
+
+The portable environment replay inspects the actual encoded quad/run packet at
+normal light/dark, high contrast light/dark, resize and fractional backing scale,
+and when returning to a transparent root. It checks the opaque quad's full-viewport
+extent and first draw order, palette ink, and unchanged translucent HUD/overlay
+quads. Native pixel readback, OS transparency and actual exposed-corner contrast
+remain unqualified; #162 remains open pending those tests.
