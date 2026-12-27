@@ -23,6 +23,7 @@ pub struct WinDirectWriteTextSystem {
     priv spans: Vec<DirectWriteSpan> = []
     priv metrics: Vec<DirectWriteMetric> = []
     priv fallback: ui.OutlineText = ui.OutlineText {}
+    priv measured_single_line: bool = false
 }
 
 priv fn dw_add_metric(mut dw: WinDirectWriteTextSystem, win: ui.Window, size_pt: f32, face: u8) needs { ui.WindowHost } {
@@ -92,12 +93,43 @@ pub fn WinDirectWriteTextSystem.capture(win: ui.Window, tree: vein_ui_engine.Tre
     dw
 }
 
+priv fn dw_has_metric(dw: WinDirectWriteTextSystem, pt: f32, face: u8) -> bool {
+    for m in dw.metrics { if m.size_bits==pt.to_bits() && m.face==face { return true } }
+    false
+}
+
+/// Preflight exact pending label/font pairs. Legacy capture remains unchanged.
+priv fn capture_pending_lines(win: ui.Window, spans: Vec<(str,ui.Font)>, scale: f32) -> Option<WinDirectWriteTextSystem> needs { ui.WindowHost } {
+    let dw = WinDirectWriteTextSystem { measured_single_line:true }
+    dw_add_metric(mut dw,win,13.0*scale,ui.FACE_REGULAR)
+    if !dw_has_metric(dw,13.0*scale,ui.FACE_REGULAR) { return .None }
+    for (label,font) in spans {
+        let pt=font.effective_pt()
+        dw_add_metric(mut dw,win,pt,font.face)
+        if !dw_has_metric(dw,pt,font.face) { return .None }
+        dw_add_words(mut dw,win,label,pt,font.face)
+        let bytes=std.bytes.of_str(label)
+        let view=bytes.view_of()
+        if label.len>0u64 && !(dw_lookup_width(dw,font,view) is .Some(w) && w>0.0) { return .None }
+        // Intrinsic min-content probes may ask for exact ASCII words.
+        let start=0u64
+        for i in 0u64..label.len+1u64 {
+            if i==label.len || label.byte(i)==32u8 {
+                if i>start && !(dw_lookup_width(dw,font,view[start..i]) is .Some(w) && w>0.0) { return .None }
+                start=i+1u64
+            }
+        }
+    }
+    .Some(dw)
+}
+
 priv fn dw_lookup_metric(dw: WinDirectWriteTextSystem, font: ui.Font) -> ui.FontMetrics {
     let pt = font.effective_pt()
     let bits = pt.to_bits()
     for m in dw.metrics {
         if m.size_bits == bits && m.face == font.face { return m.fm }
     }
+    if dw.measured_single_line { return ui.FontMetrics {ascent:0.0,descent:0.0,leading:0.0,cap_height:0.0} }
     ui.FontMetrics.fallback(font.effective_scale())
 }
 
@@ -123,6 +155,7 @@ impl ui.engine.TextSystem for WinDirectWriteTextSystem {
         if dw_lookup_width(t, font, view) is .Some(w) {
             return fm.ink(w, 1u64)
         }
+        if t.measured_single_line { return ui.engine.GlyphMetrics {w:0.0,h:0.0,base:0.0,cap:0.0} }
         t.fallback.line(font, bytes, at, len)
     }
 
@@ -134,6 +167,10 @@ impl ui.engine.TextSystem for WinDirectWriteTextSystem {
         let fm = dw_lookup_metric(t, font)
         if dw_lookup_width(t, font, view) is .Some(full_w) && full_w <= width {
             return fm.ink(full_w, 1u64)
+        }
+        if t.measured_single_line {
+            if dw_lookup_width(t,font,view) is .Some(w) { return fm.ink(w,1u64) }
+            return ui.engine.GlyphMetrics {w:0.0,h:0.0,base:0.0,cap:0.0}
         }
         let sp_slice = [32u8]
         let sp_w = dw_lookup_width(t, font, sp_slice) ?? (t.fallback.advance * font.effective_scale())
@@ -181,13 +218,64 @@ impl ui.engine.TextSystem for WinDirectWriteTextSystem {
     }
 }
 
+/// Opt-in built-in-face, bounded ASCII single-line commit. Native font
+/// identity, paragraph and Field typography are not qualified by this seam.
+pub fn WinSession.accept_prepared_measured(mut s: WinSession, move permit: vein_ui_engine.Permit) -> bool needs { ui.WindowHost,ui.WinReceiptHost } {
+    let .Some(spans)=s.tree.pending_single_line_spans(permit) else {
+        vein_ui_engine.Permit.cancel(move permit);return false
+    }
+    if s.closed || !s.window.is_open() || !s.tree.environment().visible || (s.pending is .Some(_)) {
+        vein_ui_engine.Permit.cancel(move permit);return false
+    }
+    s.sync_identity()
+    let dg=s.device_gen
+    let lg=s.layer_gen
+    let scale=s.window.ui_scale()
+    let px=s.window.pixel_size()
+    if dg==0u64 || !std.f32.is_finite(scale) || !(scale>0.0) || px.w==0u32 || px.h==0u32 {
+        vein_ui_engine.Permit.cancel(move permit);return false
+    }
+    let .Some(dw)=capture_pending_lines(s.window,spans,s.tree.environment().font_scale) else {
+        vein_ui_engine.Permit.cancel(move permit);return false
+    }
+    s.sync_identity()
+    if s.device_gen!=dg || s.layer_gen!=lg || s.window.ui_scale()!=scale || s.window.pixel_size()!=px {
+        vein_ui_engine.Permit.cancel(move permit);return false
+    }
+    try { s.tree.accept(move permit,mut s.window,dw)?; true } catch {
+        vein_ui_engine.KeyError.Stale => false
+        vein_ui_engine.KeyError.Invalid => false
+        vein_ui_engine.KeyError.Duplicate => false
+    }
+}
+
+// Capture only against the owner and its exact current backing geometry.
+priv fn WinSession.capture_current_measured(mut s: WinSession) -> Option<WinDirectWriteTextSystem> needs { ui.WindowHost,ui.WinReceiptHost } {
+    s.sync_identity()
+    if s.pending is .Some(_) || s.device_gen==0u64 || !s.tree.environment().visible { return .None }
+    let dg=s.device_gen
+    let lg=s.layer_gen
+    let scale=s.window.ui_scale()
+    let px=s.window.pixel_size()
+    if !std.f32.is_finite(scale) || !(scale>0.0) || px.w==0u32 || px.h==0u32 { return .None }
+    let .Some(spans)=s.tree.current_single_line_spans() else { return .None }
+    let .Some(value)=capture_pending_lines(s.window,spans,s.tree.environment().font_scale) else { return .None }
+    s.sync_identity()
+    if s.device_gen!=dg || s.layer_gen!=lg || s.window.ui_scale()!=scale || s.window.pixel_size()!=px { return .None }
+    .Some(value)
+}
+
 priv fn WinSession.step_and_present_dwrite_with(
     mut s: WinSession,
     offscreen: bool,
+    measured: bool,
 ) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {
     if s.closed || !s.window.is_open() { return false }
     s.sync_identity()
-    let dw = WinDirectWriteTextSystem.capture(s.window, s.tree)
+    let dw = if measured {
+        let .Some(value)=s.capture_current_measured() else { return false }
+        value
+    } else { WinDirectWriteTextSystem.capture(s.window,s.tree) }
     let kind = s.tree.step_frame(mut s.window, dw)
     if kind is .Idle && !s.window.has_pending_submit() { return false }
     if s.pending is .Some(_) { return false }
@@ -249,12 +337,33 @@ priv fn WinSession.step_and_present_dwrite_with(
 
 /// Steps `Tree` using live Windows DirectWrite metrics and submits a `#27`-armed onscreen frame.
 pub fn WinSession.step_and_present_dwrite(mut s: WinSession) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {
-    s.step_and_present_dwrite_with(false)
+    s.step_and_present_dwrite_with(false,false)
 }
 
 /// Steps `Tree` using live Windows DirectWrite metrics and flushes an offscreen frame.
 pub fn WinSession.step_and_present_dwrite_offscreen(mut s: WinSession) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {
-    s.step_and_present_dwrite_with(true)
+    s.step_and_present_dwrite_with(true,false)
+}
+
+/// Re-measures the qualified labels using the existing DirectWrite host path.
+pub fn WinSession.step_and_present_measured(mut s:WinSession)->bool needs {ui.WindowHost,ui.WinReceiptHost} {
+    s.step_and_present_dwrite_with(false,true)
+}
+
+/// Offscreen readback only, using the normal exact submission/receipt path.
+pub fn WinSession.step_and_present_measured_offscreen(mut s:WinSession)->bool needs {ui.WindowHost,ui.WinReceiptHost} {
+    s.step_and_present_dwrite_with(true,true)
+}
+
+/// Headless counterpart without a swapchain receipt.
+pub fn WinSession.step_and_present_headless_measured(mut s:WinSession)->bool needs {ui.WindowHost,ui.WinReceiptHost} {
+    if s.closed || !s.window.is_open() || s.pending is .Some(_) { return false }
+    let .Some(dw)=s.capture_current_measured() else { return false }
+    let kind=s.tree.step_frame(mut s.window,dw)
+    if kind is .Idle && !s.window.has_pending_submit() { return false }
+    let .Some(stamp)=s.tree.prepared_stamp() else { return false }
+    if !s.resolve_frame_text(stamp) { return false }
+    s.window.flush_offscreen(s.frame_text.bytes.view_of(),kind,false)>0u64
 }
 
 /// Steps `Tree` using live DirectWrite metrics on a headless surface without swapchain receipts.

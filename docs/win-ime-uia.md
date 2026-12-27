@@ -77,3 +77,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/win-ime-uia.ps1 -Pin
 # Run #20 Windows Resource & Latency Gate (add -SoakSeconds 7200 for full 2h soak)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/win-gate.ps1 -Pin <pin> -Work <work>
 ```
+
+## Measured single-line declarations
+
+The opt-in `WinSession` path, `WinSession.accept_prepared_measured` and
+`step_and_present_measured`, uses DirectWrite for the bounded ASCII Text/Button declaration
+contract; `step_and_present_headless_measured` supports pixel readback without
+presentation authority. The Windows native fixture in
+`fixtures/win-ime-uia/ime_uia_tests.blood` checks unequal proportional widths,
+a tabular numeric label, right alignment, scale 1.25 and refusal of unsupported
+content. Windows native qualification is pending.

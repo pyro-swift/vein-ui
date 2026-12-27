@@ -308,3 +308,55 @@ test "Windows DirectWrite metrics, field offsets, surrogate-pair EV_TEXT, and he
         assert s.value_of(vein_ui_engine.node_id("editor", "input")) == .Some("Hello 世界")
     }
 }
+
+test "measured DirectWrite layout and headless ink for Kit headers and numeric labels" {
+    provide {ui.WindowHost,ui.WinReceiptHost} {
+        if ui.host_capabilities().is_empty() {return}
+        let .Some(s)=vein_host_win.WinSession.open(400.0,220.0,"Measured DirectWrite",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {scale:.Scale1x},64u64) else {assert false;return}
+        defer vein_host_win.WinSession.close(move s)
+        let narrow=s.measure_text("iiii",22.0,ui.FACE_MEDIUM,"")
+        let wide=s.measure_text("WWWW",22.0,ui.FACE_MEDIUM,"")
+        let number=s.measure_text("42 MiB",12.0,ui.FACE_TABULAR_MONO,"")
+        assert narrow>0.0 && wide>narrow && number>0.0 && number<120.0
+        let p=s.prepare_nodes(0u64,[
+            vein_ui_engine.Node {key:"header-a",kind:.Text {label:"iiii"},layout:ui.Box {w:.Hug,h:.Fixed(32.0)},typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(22.0),face:.Medium})},
+            vein_ui_engine.Node {key:"header-b",kind:.Text {label:"WWWW"},layout:ui.Box {w:.Hug,h:.Fixed(32.0)},typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(22.0),face:.Medium})},
+            vein_ui_engine.Node {key:"number",kind:.Text {label:"42 MiB"},layout:ui.Box {w:.Hug,h:.Fixed(24.0)},typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(12.0),face:.TabularMono})},
+            vein_ui_engine.Node {key:"right",kind:.Text {label:"42 MiB"},layout:ui.Box.fixed(140.0,24.0),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(12.0),face:.TabularMono,align:.Right})}
+        ])?
+        assert s.accept_prepared_measured(move p)
+        let .Some(nr)=s.logical_rect_of(vein_ui_engine.group_id("header-a")) else {assert false;return}
+        let .Some(wr)=s.logical_rect_of(vein_ui_engine.group_id("header-b")) else {assert false;return}
+        let .Some(qr)=s.logical_rect_of(vein_ui_engine.group_id("number")) else {assert false;return}
+        let .Some(rr)=s.logical_rect_of(vein_ui_engine.group_id("right")) else {assert false;return}
+        assert std.f32.abs(nr.w-narrow)<0.1 && std.f32.abs(wr.w-wide)<0.1 && std.f32.abs(qr.w-number)<0.1 && rr.w==140.0
+        let invalid=s.prepare_nodes(1u64,[vein_ui_engine.Node {key:"non-ascii",kind:.Text {label:"中文"},layout:ui.Box.fixed(100.0,24.0)}])?
+        assert !s.accept_prepared_measured(move invalid) && s.revision()==1u64
+        assert s.logical_rect_of(vein_ui_engine.group_id("header-b"))==.Some(wr)
+        assert s.step_and_present_headless_measured() && !s.has_presented()
+        let dims=s.read_pixels_size()
+        let pw=dims.w.to_u64();let ph=dims.h.to_u64()
+        assert pw==400u64 && ph==220u64
+        let pixels=std.buf.filled<u8>(pw*ph*4u64,0u8)
+        assert s.read_pixels(mut std.buf.slice_mut<u8>(mut pixels,0u64,pw*ph*4u64))==pw*ph*4u64
+        for r in [nr,wr,qr,rr] {
+            let bright=0u64
+            for y in r.y.to_u64()..(r.y+r.h).to_u64() {
+                for x in r.x.to_u64()..(r.x+r.w).to_u64() {
+                    let i=(y*pw+x)*4u64
+                    if pixels[i]>160u8 && pixels[i+1u64]>160u8 && pixels[i+2u64]>160u8 {
+                        bright+=1u64
+                        if r==rr {assert x.to_f32()>=rr.x+rr.w-number-2.0}
+                    }
+                }
+            }
+            assert bright>8u64
+        }
+        assert s.set_environment(vein_ui_engine.Environment {font_scale:1.25,..s.environment()})
+        let scaled=s.measure_text("42 MiB",15.0,ui.FACE_TABULAR_MONO,"")
+        assert scaled>number
+        assert s.step_and_present_headless_measured() && !s.has_presented()
+        let .Some(sr)=s.logical_rect_of(vein_ui_engine.group_id("number")) else {assert false;return}
+        assert std.f32.abs(sr.w-scaled)<0.1 && s.revision()==1u64
+    }
+}
