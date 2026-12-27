@@ -1241,3 +1241,500 @@ pub fn ResourceGaugeLedger.observe(
             && pool.stats.allocated_total == pool.stats.reclaimed_total
     })
 }
+
+/// Disjoint native backing categories (`#140`). CPU software backing and GPU backing
+/// are reported separately and never summed with OS RSS/footprint/UMA metrics.
+@derive(Copy, Eq, Show)
+pub enum NativeBackingDomain {
+    CpuContext
+    CpuImage
+    GpuDrawableSurface
+    GpuGlyphAtlas
+    GpuIconAtlas
+    GpuStagingBuffer
+    GpuRenderTarget
+    GpuUploadedImage
+}
+
+/// Monotonic token binding a native backing allocation to its exact owner and domain.
+@derive(Copy, Eq, Show)
+pub struct NativeBackingToken {
+    token: u64
+    owner_id: u64
+    device_gen: u64
+    layer_gen: u64
+    domain: NativeBackingDomain
+    bytes: u64
+}
+
+/// Disjoint CPU software backing byte accounting (e.g., CGContext / CGImage).
+@derive(Copy, Eq, Show)
+pub struct CpuBackingGauge {
+    context_bytes: u64 = 0u64
+    image_bytes: u64 = 0u64
+    peak_context_bytes: u64 = 0u64
+    peak_image_bytes: u64 = 0u64
+    alloc_count: u64 = 0u64
+    release_count: u64 = 0u64
+}
+
+/// Disjoint GPU backing & cache byte accounting (drawable surfaces, atlases, staging, targets, images).
+@derive(Copy, Eq, Show)
+pub struct GpuBackingGauge {
+    drawable_surface_bytes: u64 = 0u64
+    glyph_atlas_bytes: u64 = 0u64
+    icon_atlas_bytes: u64 = 0u64
+    staging_buffer_bytes: u64 = 0u64
+    render_target_bytes: u64 = 0u64
+    uploaded_image_bytes: u64 = 0u64
+    peak_total_bytes: u64 = 0u64
+    alloc_count: u64 = 0u64
+    release_count: u64 = 0u64
+}
+
+@budget(max_heap_allocs: 0)
+pub fn GpuBackingGauge.gpu_backing_total(g: GpuBackingGauge) -> Option<u64> {
+    if g.drawable_surface_bytes > std.u64.MAX - g.glyph_atlas_bytes { return .None }
+    let s1 = g.drawable_surface_bytes + g.glyph_atlas_bytes
+    if s1 > std.u64.MAX - g.icon_atlas_bytes { return .None }
+    let s2 = s1 + g.icon_atlas_bytes
+    if s2 > std.u64.MAX - g.staging_buffer_bytes { return .None }
+    let s3 = s2 + g.staging_buffer_bytes
+    if s3 > std.u64.MAX - g.render_target_bytes { return .None }
+    let s4 = s3 + g.render_target_bytes
+    if s4 > std.u64.MAX - g.uploaded_image_bytes { return .None }
+    .Some(s4 + g.uploaded_image_bytes)
+}
+
+/// Separate OS memory observation domains: RSS, physical footprint (`ri_phys_footprint`),
+/// and GPU UMA dirty/clean/reclaimable. Explicitly disjoint (no combined sum).
+@derive(Copy, Eq, Show)
+pub struct ProcessMemorySnapshot {
+    rss_bytes: Option<u64> = .None
+    phys_footprint_bytes: Option<u64> = .None
+    gpu_uma_dirty_bytes: Option<u64> = .None
+    gpu_uma_clean_bytes: Option<u64> = .None
+    gpu_uma_reclaimable_bytes: Option<u64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct NativeBackingRecord {
+    sequence: u64
+    phase: GaugePhase
+    accounting_valid: bool
+    cpu: CpuBackingGauge
+    gpu: GpuBackingGauge
+    os: ProcessMemorySnapshot
+    active_tokens: u64
+    closed_balanced: bool
+}
+
+/// Bounded opt-in native allocation/release ledger (`#140`).
+/// When `enabled == false`, allocation/release hooks are zero-cost no-ops.
+/// When `enabled == true`, pre-allocates a bounded token table on `open` for
+/// zero warm-path heap allocations and rejects duplicate/stale/wrong-size releases.
+pub struct NativeBackingLedger {
+    priv enabled: bool
+    priv owner_id: u64
+    priv device_gen: u64
+    priv layer_gen: u64
+    priv max_tracked: u64
+    priv next_token: u64 = 1u64
+    priv accounting_valid: bool = true
+    priv observation_count: u64 = 0u64
+    priv cpu: CpuBackingGauge = CpuBackingGauge {}
+    priv gpu: GpuBackingGauge = GpuBackingGauge {}
+    priv last_os: ProcessMemorySnapshot = ProcessMemorySnapshot {}
+    priv active_tokens: Vec<NativeBackingToken>
+}
+
+pub fn NativeBackingLedger.open(
+    owner_id: u64,
+    device_gen: u64,
+    layer_gen: u64,
+    enabled: bool,
+    max_tracked: u64 = 64u64,
+) -> Result<NativeBackingLedger, GaugeError> {
+    if owner_id == 0u64 || max_tracked == 0u64 || max_tracked > 4096u64 {
+        return .Err(.StaleHandle)
+    }
+    let active_tokens = if enabled {
+        Vec.with_capacity<NativeBackingToken>(max_tracked)
+    } else {
+        []
+    }
+    .Ok(NativeBackingLedger {
+        enabled
+        owner_id
+        device_gen
+        layer_gen
+        max_tracked
+        active_tokens: move active_tokens
+    })
+}
+
+pub fn NativeBackingLedger.disabled() -> NativeBackingLedger {
+    NativeBackingLedger {
+        enabled: false
+        owner_id: 0u64
+        device_gen: 0u64
+        layer_gen: 0u64
+        max_tracked: 64u64
+        active_tokens: []
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn NativeBackingLedger.is_enabled(l: NativeBackingLedger) -> bool { l.enabled }
+
+@budget(max_heap_allocs: 0)
+pub fn NativeBackingLedger.accounting_valid(l: NativeBackingLedger) -> bool { l.accounting_valid }
+
+@budget(max_heap_allocs: 0)
+pub fn NativeBackingLedger.cpu_gauge(l: NativeBackingLedger) -> CpuBackingGauge { l.cpu }
+
+@budget(max_heap_allocs: 0)
+pub fn NativeBackingLedger.gpu_gauge(l: NativeBackingLedger) -> GpuBackingGauge { l.gpu }
+
+@budget(max_heap_allocs: 0)
+pub fn NativeBackingLedger.update_generations(mut l: NativeBackingLedger, device_gen: u64, layer_gen: u64) {
+    l.device_gen = device_gen
+    l.layer_gen = layer_gen
+}
+
+priv fn NativeBackingLedger.apply_delta(mut l: NativeBackingLedger, domain: NativeBackingDomain, bytes: u64, add: bool) -> bool {
+    match domain {
+        .CpuContext => {
+            if add {
+                if l.cpu.context_bytes > std.u64.MAX - bytes { return false }
+                l.cpu.context_bytes += bytes
+                if l.cpu.context_bytes > l.cpu.peak_context_bytes {
+                    l.cpu.peak_context_bytes = l.cpu.context_bytes
+                }
+                l.cpu.alloc_count += 1u64
+            } else {
+                if l.cpu.context_bytes < bytes { return false }
+                l.cpu.context_bytes -= bytes
+                l.cpu.release_count += 1u64
+            }
+        }
+        .CpuImage => {
+            if add {
+                if l.cpu.image_bytes > std.u64.MAX - bytes { return false }
+                l.cpu.image_bytes += bytes
+                if l.cpu.image_bytes > l.cpu.peak_image_bytes {
+                    l.cpu.peak_image_bytes = l.cpu.image_bytes
+                }
+                l.cpu.alloc_count += 1u64
+            } else {
+                if l.cpu.image_bytes < bytes { return false }
+                l.cpu.image_bytes -= bytes
+                l.cpu.release_count += 1u64
+            }
+        }
+        .GpuDrawableSurface => {
+            if add {
+                if l.gpu.drawable_surface_bytes > std.u64.MAX - bytes { return false }
+                l.gpu.drawable_surface_bytes += bytes
+                l.gpu.alloc_count += 1u64
+            } else {
+                if l.gpu.drawable_surface_bytes < bytes { return false }
+                l.gpu.drawable_surface_bytes -= bytes
+                l.gpu.release_count += 1u64
+            }
+        }
+        .GpuGlyphAtlas => {
+            if add {
+                if l.gpu.glyph_atlas_bytes > std.u64.MAX - bytes { return false }
+                l.gpu.glyph_atlas_bytes += bytes
+                l.gpu.alloc_count += 1u64
+            } else {
+                if l.gpu.glyph_atlas_bytes < bytes { return false }
+                l.gpu.glyph_atlas_bytes -= bytes
+                l.gpu.release_count += 1u64
+            }
+        }
+        .GpuIconAtlas => {
+            if add {
+                if l.gpu.icon_atlas_bytes > std.u64.MAX - bytes { return false }
+                l.gpu.icon_atlas_bytes += bytes
+                l.gpu.alloc_count += 1u64
+            } else {
+                if l.gpu.icon_atlas_bytes < bytes { return false }
+                l.gpu.icon_atlas_bytes -= bytes
+                l.gpu.release_count += 1u64
+            }
+        }
+        .GpuStagingBuffer => {
+            if add {
+                if l.gpu.staging_buffer_bytes > std.u64.MAX - bytes { return false }
+                l.gpu.staging_buffer_bytes += bytes
+                l.gpu.alloc_count += 1u64
+            } else {
+                if l.gpu.staging_buffer_bytes < bytes { return false }
+                l.gpu.staging_buffer_bytes -= bytes
+                l.gpu.release_count += 1u64
+            }
+        }
+        .GpuRenderTarget => {
+            if add {
+                if l.gpu.render_target_bytes > std.u64.MAX - bytes { return false }
+                l.gpu.render_target_bytes += bytes
+                l.gpu.alloc_count += 1u64
+            } else {
+                if l.gpu.render_target_bytes < bytes { return false }
+                l.gpu.render_target_bytes -= bytes
+                l.gpu.release_count += 1u64
+            }
+        }
+        .GpuUploadedImage => {
+            if add {
+                if l.gpu.uploaded_image_bytes > std.u64.MAX - bytes { return false }
+                l.gpu.uploaded_image_bytes += bytes
+                l.gpu.alloc_count += 1u64
+            } else {
+                if l.gpu.uploaded_image_bytes < bytes { return false }
+                l.gpu.uploaded_image_bytes -= bytes
+                l.gpu.release_count += 1u64
+            }
+        }
+    }
+    if add {
+        if l.gpu.gpu_backing_total() is .Some(tot) {
+            if tot > l.gpu.peak_total_bytes {
+                l.gpu.peak_total_bytes = tot
+            }
+        } else {
+            return false
+        }
+    }
+    true
+}
+
+/// Records an owned native allocation when `enabled == true`; O(1) no-op when disabled.
+pub fn NativeBackingLedger.begin_alloc(
+    mut l: NativeBackingLedger,
+    domain: NativeBackingDomain,
+    bytes: u64,
+) -> Option<NativeBackingToken> {
+    if !l.enabled { return .None }
+    if !l.accounting_valid || bytes == 0u64 || l.active_tokens.len() >= l.max_tracked || l.next_token == std.u64.MAX {
+        l.accounting_valid = false
+        return .None
+    }
+    if !l.apply_delta(domain, bytes, true) {
+        l.accounting_valid = false
+        return .None
+    }
+    let tok = NativeBackingToken {
+        token: l.next_token
+        owner_id: l.owner_id
+        device_gen: l.device_gen
+        layer_gen: l.layer_gen
+        domain
+        bytes
+    }
+    l.next_token += 1u64
+    l.active_tokens.push(tok)
+    .Some(tok)
+}
+
+/// Records an owned native release strictly against a live `NativeBackingToken`.
+/// Rejects duplicate, stale, foreign-owner, or wrong-size releases by marking accounting invalid.
+pub fn NativeBackingLedger.end_release(
+    mut l: NativeBackingLedger,
+    tok: NativeBackingToken,
+) -> bool {
+    if !l.enabled { return true }
+    if tok.owner_id != l.owner_id || tok.token == 0u64 || tok.bytes == 0u64 {
+        l.accounting_valid = false
+        return false
+    }
+    let found: Option<u64> = .None
+    for i in 0u64..l.active_tokens.len() {
+        if l.active_tokens[i] == tok {
+            found = .Some(i)
+            break
+        }
+    }
+    let .Some(ix) = found else {
+        l.accounting_valid = false
+        return false
+    }
+    if !l.apply_delta(tok.domain, tok.bytes, false) {
+        l.accounting_valid = false
+        return false
+    }
+    let _ = try { l.active_tokens.remove(ix)? } catch { _ => { l.accounting_valid = false; return false } }
+    true
+}
+
+@budget(max_heap_allocs: 0)
+pub fn NativeBackingLedger.record_os_snapshot(mut l: NativeBackingLedger, snap: ProcessMemorySnapshot) {
+    if !l.enabled { return }
+    l.last_os = snap
+}
+
+@budget(max_heap_allocs: 0)
+pub fn NativeBackingLedger.is_closed_balanced(l: NativeBackingLedger) -> bool {
+    l.accounting_valid
+        && l.active_tokens.len() == 0u64
+        && l.cpu.context_bytes == 0u64
+        && l.cpu.image_bytes == 0u64
+        && l.cpu.alloc_count == l.cpu.release_count
+        && l.gpu.drawable_surface_bytes == 0u64
+        && l.gpu.glyph_atlas_bytes == 0u64
+        && l.gpu.icon_atlas_bytes == 0u64
+        && l.gpu.staging_buffer_bytes == 0u64
+        && l.gpu.render_target_bytes == 0u64
+        && l.gpu.uploaded_image_bytes == 0u64
+        && l.gpu.alloc_count == l.gpu.release_count
+}
+
+pub fn NativeBackingLedger.observe(
+    mut l: NativeBackingLedger,
+    phase: GaugePhase,
+) -> Result<NativeBackingRecord, GaugeError> {
+    if l.observation_count == std.u64.MAX { return .Err(.Overflow) }
+    l.observation_count += 1u64
+    .Ok(NativeBackingRecord {
+        sequence: l.observation_count
+        phase
+        accounting_valid: l.accounting_valid
+        cpu: l.cpu
+        gpu: l.gpu
+        os: l.last_os
+        active_tokens: l.active_tokens.len()
+        closed_balanced: (phase is .Closed) && l.is_closed_balanced()
+    })
+}
+
+/// Rest & residency policy defaults (`#141`).
+/// `visible_idle_threshold_ns` defaults to `.None` (no aggressive visible-idle trim)
+/// until matched trials prove measurable footprint gain without `#20` regressions.
+/// `shrink_hidden_drawable_1x1` and `purge_cold_glyph_staging` remain `false` (measured NO-GO).
+pub const DEFAULT_SOFT_TRIM_NS: u64 = 30_000_000_000u64
+pub const IDLE_THRESHOLD_2S_NS: u64 = 2_000_000_000u64
+pub const IDLE_THRESHOLD_10S_NS: u64 = 10_000_000_000u64
+
+@derive(Copy, Eq, Show)
+pub struct ResidencyConfig {
+    soft_trim_ns: u64 = DEFAULT_SOFT_TRIM_NS
+    visible_idle_threshold_ns: Option<u64> = .None
+    reclaim_hidden_targets: bool = true
+    shrink_hidden_drawable_1x1: bool = false
+    purge_cold_glyph_staging: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum ResidencyTrimAction {
+    None
+    DeferredBusy
+    SoftTrim
+    VisibleIdleTrim
+    HiddenReclaim
+}
+
+@derive(Copy, Eq, Show)
+pub struct ResidencyStats {
+    soft_trims: u64 = 0u64
+    visible_idle_trims: u64 = 0u64
+    hidden_reclaims: u64 = 0u64
+    deferred_busy_trims: u64 = 0u64
+    restores: u64 = 0u64
+    last_trim_ns: u64 = 0u64
+    last_action: ResidencyTrimAction = .None
+}
+
+/// Fence-safe per-window residency scheduler (`#141`).
+/// Never shrinks drawables to 1x1 or purges cold glyph staging by default,
+/// and always defers reclamation whenever GPU command buffers or resize transactions are active.
+@derive(Copy, Eq)
+pub struct ResidencyStateMachine {
+    config: ResidencyConfig = ResidencyConfig {}
+    stats: ResidencyStats = ResidencyStats {}
+    last_activity_ns: u64 = 0u64
+    hidden_since_ns: u64 = 0u64
+    is_hidden: bool = false
+    visible_idle_trimmed: bool = false
+    hidden_reclaimed: bool = false
+}
+
+@budget(max_heap_allocs: 0)
+pub fn ResidencyStateMachine.new(config: ResidencyConfig, now_ns: u64) -> ResidencyStateMachine {
+    ResidencyStateMachine {
+        config
+        stats: ResidencyStats { last_trim_ns: now_ns, ..ResidencyStats {} }
+        last_activity_ns: now_ns
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn ResidencyStateMachine.set_config(mut r: ResidencyStateMachine, config: ResidencyConfig) {
+    r.config = config
+}
+
+@budget(max_heap_allocs: 0)
+pub fn ResidencyStateMachine.note_activity(mut r: ResidencyStateMachine, now_ns: u64) {
+    if now_ns > r.last_activity_ns {
+        r.last_activity_ns = now_ns
+    }
+    r.visible_idle_trimmed = false
+}
+
+@budget(max_heap_allocs: 0)
+pub fn ResidencyStateMachine.note_hidden(mut r: ResidencyStateMachine, now_ns: u64) {
+    r.is_hidden = true
+    r.hidden_since_ns = now_ns
+    r.hidden_reclaimed = false
+}
+
+@budget(max_heap_allocs: 0)
+pub fn ResidencyStateMachine.note_restored(mut r: ResidencyStateMachine, now_ns: u64) {
+    r.is_hidden = false
+    r.hidden_reclaimed = false
+    r.visible_idle_trimmed = false
+    r.last_activity_ns = now_ns
+    r.stats.restores += 1u64
+}
+
+@budget(max_heap_allocs: 0)
+pub fn ResidencyStateMachine.evaluate_tick(
+    mut r: ResidencyStateMachine,
+    now_ns: u64,
+    resizing: bool,
+    gpu_busy: bool,
+) -> ResidencyTrimAction {
+    let want_hidden = r.is_hidden && r.config.reclaim_hidden_targets && !r.hidden_reclaimed
+    let want_idle = !r.is_hidden && match r.config.visible_idle_threshold_ns {
+        .Some(idle_ns) => idle_ns > 0u64 && !r.visible_idle_trimmed && now_ns >= r.last_activity_ns && (now_ns - r.last_activity_ns) >= idle_ns
+        .None => false
+    }
+    let want_soft = !r.is_hidden && r.config.soft_trim_ns > 0u64 && now_ns >= r.stats.last_trim_ns && (now_ns - r.stats.last_trim_ns) >= r.config.soft_trim_ns
+    if !want_hidden && !want_idle && !want_soft {
+        return .None
+    }
+    if resizing || gpu_busy {
+        r.stats.deferred_busy_trims += 1u64
+        r.stats.last_action = .DeferredBusy
+        return .DeferredBusy
+    }
+    if want_hidden {
+        r.hidden_reclaimed = true
+        r.stats.hidden_reclaims += 1u64
+        r.stats.last_trim_ns = now_ns
+        r.stats.last_action = .HiddenReclaim
+        return .HiddenReclaim
+    }
+    if want_idle {
+        r.visible_idle_trimmed = true
+        r.stats.visible_idle_trims += 1u64
+        r.stats.last_trim_ns = now_ns
+        r.stats.last_action = .VisibleIdleTrim
+        return .VisibleIdleTrim
+    }
+    r.stats.soft_trims += 1u64
+    r.stats.last_trim_ns = now_ns
+    r.stats.last_action = .SoftTrim
+    .SoftTrim
+}
