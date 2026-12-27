@@ -6,6 +6,7 @@
 #include <wayland-client.h>
 #include "presentation-time-client-protocol.h"
 #include "wayland_content_admission.h"
+#include "wayland_mapping_gauge.h"
 #include <pthread.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -21,6 +22,7 @@ typedef struct {
     struct wp_presentation_feedback *feedback;
     void *pixels;
     size_t size;
+    uint64_t gauge_token;
     unsigned raw_presented,raw_discarded,output_events;
     uint32_t flags;
     int width,height,buffer_scale;
@@ -38,7 +40,8 @@ struct WcOwner {
     uint64_t last_serial;
     int width,height,buffer_scale;
     WcSlot *active;
-    bool bound,poisoned,closing,transaction,proxies_destroyed;
+    WcMappingGauge *mapping_gauge;
+    bool bound,poisoned,closing,transaction,proxies_destroyed,mapping_started;
     WcSlot slots[WC_SLOT_COUNT];
 };
 static inline bool wc_supported_clock(int32_t id) {
@@ -63,6 +66,17 @@ static inline bool wc_bind(WcOwner *o,struct wl_display *display,struct wl_surfa
                  .presentation=presentation,.clock_id=clock_id,.identity=identity,
                  .geometry_gen=identity.geometry_gen,.width=w,.height=h,.buffer_scale=buffer_scale,.bound=true};
     for(unsigned i=0;i<WC_SLOT_COUNT;i++)o->slots[i].owner=o;
+    return true;
+}
+/* Diagnostic opt-in before any backing or content submission. Caller keeps
+ * the ledger alive on this thread through wc_after_disconnect. */
+static inline bool wc_enable_mapping_gauge(WcOwner *o,WcMappingGauge *g) {
+    if(!wc_on_thread(o)||!wc_content_admissible(true,o->closing,o->poisoned,o->transaction,o->active!=NULL)||
+       o->last_serial||o->mapping_gauge||o->mapping_started)return false;
+    for(unsigned i=0;i<WC_SLOT_COUNT;i++)
+        if(o->slots[i].pixels||o->slots[i].buffer||o->slots[i].prepared)return false;
+    if(!wc_mapping_gauge_open(g,o->identity))return false;
+    o->mapping_gauge=g;
     return true;
 }
 /* Buffer ownership and presentation are independent. A compositor may keep
@@ -114,7 +128,7 @@ static inline bool wc_reclaim(WcOwner *o,WcSlot *f) {
     if(!wc_on_thread(o)||o->poisoned||o->closing||o->transaction||!f||f->owner!=o||
        (f!=&o->slots[0]&&f!=&o->slots[1])||o->active==f||!wc_reusable(f))return false;
     if(f->buffer)wl_buffer_destroy(f->buffer);
-    if(f->pixels)munmap(f->pixels,f->size);
+    if(f->pixels)(void)wc_unmap_owned(o->mapping_gauge,o->identity,(unsigned)(f-o->slots),f->pixels,f->size,f->gauge_token);
     *f=(WcSlot){.owner=o};
     return true;
 }
@@ -134,16 +148,18 @@ static inline uint32_t *wc_prepare(WcOwner *o,unsigned index,int w,int h,int buf
     int fd=memfd_create("vein-wayland-content",MFD_CLOEXEC);
     if(fd<0)return NULL;
     if(ftruncate(fd,(off_t)size)){close(fd);return NULL;}
-    void *pixels=mmap(NULL,size,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+    uint64_t token=0;
+    void *pixels=wc_map_owned(o->mapping_gauge,o->identity,index,fd,size,&token);
     if(pixels==MAP_FAILED){close(fd);return NULL;}
+    o->mapping_started=true;
     struct wl_shm_pool *pool=wl_shm_create_pool(o->shm,fd,(int32_t)size);
     close(fd);
-    if(!pool){munmap(pixels,size);return NULL;}
+    if(!pool){(void)wc_unmap_owned(o->mapping_gauge,o->identity,index,pixels,size,token);return NULL;}
     struct wl_buffer *buffer=wl_shm_pool_create_buffer(pool,0,w,h,(int32_t)stride,WL_SHM_FORMAT_XRGB8888);
     wl_shm_pool_destroy(pool);
-    if(!buffer){munmap(pixels,size);return NULL;}
-    if(wl_buffer_add_listener(buffer,&wc_buffer_listener,f)<0){wl_buffer_destroy(buffer);munmap(pixels,size);return NULL;}
-    f->pixels=pixels;f->size=size;f->width=w;f->height=h;f->buffer_scale=buffer_scale;f->buffer=buffer;f->prepared=true;
+    if(!buffer){(void)wc_unmap_owned(o->mapping_gauge,o->identity,index,pixels,size,token);return NULL;}
+    if(wl_buffer_add_listener(buffer,&wc_buffer_listener,f)<0){wl_buffer_destroy(buffer);(void)wc_unmap_owned(o->mapping_gauge,o->identity,index,pixels,size,token);return NULL;}
+    f->pixels=pixels;f->size=size;f->gauge_token=token;f->width=w;f->height=h;f->buffer_scale=buffer_scale;f->buffer=buffer;f->prepared=true;
     *bytes=size;return pixels;
 }
 /* Cancel a prepared but unattached mapping. No surface request has been
@@ -242,7 +258,11 @@ static inline bool wc_destroy_proxies(WcOwner *o) {
 /* Only after caller disconnects the owned display; no protocol calls. */
 static inline void wc_after_disconnect(WcOwner *o) {
     if(!wc_on_thread(o)||!o->closing||!o->proxies_destroyed)return;
-    for(unsigned i=0;i<WC_SLOT_COUNT;i++)if(o->slots[i].pixels)munmap(o->slots[i].pixels,o->slots[i].size);
+    for(unsigned i=0;i<WC_SLOT_COUNT;i++){
+        WcSlot *f=&o->slots[i];
+        if(f->pixels)(void)wc_unmap_owned(o->mapping_gauge,o->identity,i,f->pixels,f->size,f->gauge_token);
+    }
+    if(o->mapping_gauge)(void)wc_mapping_gauge_close(o->mapping_gauge,o->identity);
     *o=(WcOwner){0};
 }
 #endif

@@ -54,6 +54,26 @@ bash scripts/identity.sh <Blood-v0.0.22-directory>
 WEB_PREVIEW_BUILD_ONLY=1 bash scripts/web-preview.sh <Blood-v0.0.22-directory> --vein-tree
 ```
 
+## Prepared text ownership (#161)
+
+The retained Tree's prepared stamp and the exact frame buffers encoded for it
+must travel together to a host submission. The encoder's text slab may be
+empty for static-only text; this is not a textless frame. The
+`Tree.resolve_prepared_frame_text` adapter checks the current prepared stamp,
+validates the declaration prefix of a spliced field/ghost slab, and checks
+each nonempty run against the selected byte span before native arm/submit.
+The caller must pass the actual frame buffers for that stamp, not an unrelated
+copy. The output vector retains capacity for reuse; malformed or stale input
+does not overwrite the prior bytes. Valid textless frames yield an empty span.
+
+macOS OutlineText/CoreText and Linux OutlineText/FreeType/A11y session
+submission paths use this adapter with per-session storage. The Windows
+compatibility and snapshot paths still need migration (including snapshots
+after a receipt has consumed the prepared stamp). The strict Windows
+submission and canonical renderer patches are unchanged. Native image-ink
+and transparent/opaque palette qualification remain separate tests; no
+native presentation claim follows from the portable contract checks.
+
 ## Consumer surface background (#162)
 
 The retained Tree does not infer surface opacity from the renderer or window
