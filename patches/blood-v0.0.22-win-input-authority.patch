@@ -1,5 +1,5 @@
 diff --git a/pkg/ui/host/abi.blood b/pkg/ui/host/abi.blood
-index 07b902e..a11a8ba 100644
+index 07b902e..9b562e4 100644
 --- a/pkg/ui/host/abi.blood
 +++ b/pkg/ui/host/abi.blood
 @@ -568,6 +568,19 @@ pub struct WinAdapterInfo {
@@ -22,7 +22,7 @@ index 07b902e..a11a8ba 100644
  /// Windows-only native presentation receipt and DXGI adapter service (`blood_ui_win_*` in `pkg/ui/win/{shell_win,d3d12_win}.c`).
  @derive(abi.C)
  pub extern service WinReceiptHost {
-@@ -587,6 +600,15 @@ pub extern service WinReceiptHost {
+@@ -587,6 +600,33 @@ pub extern service WinReceiptHost {
      ) -> u64 = "blood_ui_win_receipt_test_inject"
      fn adapter_info(host: u64, mut desc_utf8: [u8], mut out: [ui.WinAdapterInfo]) -> u64 = "blood_ui_win_adapter_info"
      fn trigger_device_removed(host: u64, mode: u64) -> u64 = "blood_ui_win_trigger_device_removed"
@@ -35,11 +35,29 @@ index 07b902e..a11a8ba 100644
 +    // Native retirement ACK is separate from the legacy release and display receipt.
 +    fn native_image_claim(host: u64, image: u64, mut out: [u64]) -> u64 = "blood_ui_win_native_image_claim"
 +    fn native_image_release(host: u64, owner: u64, device_gen: u64, image: u64, incarnation: u64) -> u64 = "blood_ui_win_native_image_release"
++}
++
++/// Explicit Windows-only strict diagnostic retirement service. Stock host
++/// functions refuse; no changes to the shared WindowHost or display ABI.
++/// Key: owner-device, queue-owner, host, layer, window, stamp, serial.
++/// Receipt appends native state and exact fence. Never display authority.
++@derive(abi.C)
++pub extern service WinRetirementHost {
++    fn open(mut out: [u64]) -> u64 = "blood_ui_win_strict_open"
++    fn reserve(ticket: u64, window: u64, stamp: u64, mut out: [u64]) -> u64 = "blood_ui_win_strict_reserve"
++    fn arm(ticket: u64, key: [u64]) -> u64 = "blood_ui_win_strict_arm"
++    fn cancel(ticket: u64, key: [u64]) -> u64 = "blood_ui_win_strict_cancel"
++    fn submit(ticket: u64, key: [u64], quads: [ui.engine.QuadInst], tris: [ui.engine.TriInst],
++        runs: [ui.engine.TextRun], text: [u8], strokes: [ui.engine.StrokeInst],
++        clips: [ui.engine.ClipRect]) -> u64 = "blood_ui_win_strict_submit"
++    fn poll(ticket: u64, key: [u64], mut out: [u64]) -> u64 = "blood_ui_win_strict_poll"
++    fn ack(ticket: u64, receipt: [u64]) -> u64 = "blood_ui_win_strict_ack"
++    fn close(ticket: u64) -> u64 = "blood_ui_win_strict_close"
  }
  
  /// Queries the linked platform host's capability bitmask without opening a window.
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
-index 638b0e0..9673caf 100644
+index 638b0e0..5633245 100644
 --- a/pkg/ui/win/shell_win.c
 +++ b/pkg/ui/win/shell_win.c
 @@ -41,6 +41,9 @@
@@ -890,14 +908,34 @@ index 638b0e0..9673caf 100644
      s->ime_preedit_len = 0u;
      s->ime_preedit[0] = '\0';
      s->ime_commits = (UiImeCommitQueue){ 0 };
-@@ -2344,6 +2717,7 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
-     if (!s || s->headless || !s->hwnd) return 0uLL;
+@@ -2341,9 +2714,10 @@ uint64_t blood_ui_adopt(uint64_t host) {
+ // 4. blood_ui_set_visible
+ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
+     BORROW_SHELL(s, host);
+-    if (!s || s->headless || !s->hwnd) return 0uLL;
++    if (!s || s->retirement_shell || s->headless || !s->hwnd) return 0uLL;
      bool want_hidden = (visible == 0uLL);
      if (s->hidden == want_hidden) return 0uLL;
 +    input_revoke(s);
      s->hidden = want_hidden;
      if (want_hidden) {
          ShowWindow(s->hwnd, SW_HIDE);
+@@ -2474,13 +2848,13 @@ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_
+ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
+     if (tl_win_in_live_cb) return 0uLL;
+     BORROW_SHELL(s, host);
+-    return s ? toggle_fullscreen_shell(s) : 0uLL;
++    return s && !s->retirement_shell ? toggle_fullscreen_shell(s) : 0uLL;
+ }
+ 
+ // 9. blood_ui_post_event
+ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
+     BORROW_SHELL(s, host);
+-    if (!s) return 0uLL;
++    if (!s || s->retirement_shell) return 0uLL;
+     HostEvent ev = {
+         .kind = (uint32_t)kind,
+         .mods = (uint32_t)mods,
 @@ -2498,7 +2872,7 @@ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_
  }
  
@@ -1013,6 +1051,15 @@ index 638b0e0..9673caf 100644
      tl_win_live_fn = prev_fn;
      tl_win_live_ctx = prev_ctx;
  
+@@ -3162,7 +3602,7 @@ uint64_t blood_ui_present_frame(
+     uint64_t flags, uint64_t sidebar_w_milli
+ ) {
+     BORROW_SHELL(s, host);
+-    if (!s || !s->gpu) return 0uLL;
++    if (!s || s->retirement_shell || !s->gpu) return 0uLL;
+     bool offscreen_only = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
+     if (s->hidden && !s->headless && !offscreen_only) {
+         if ((flags & 1uLL) == 0uLL) s->animating = false;
 @@ -3239,7 +3679,7 @@ uint64_t blood_ui_present_frame(
          flags
      );
@@ -1048,7 +1095,25 @@ index 638b0e0..9673caf 100644
  // 17. blood_ui_screenshot
  uint64_t blood_ui_screenshot(uint64_t host, const uint8_t *path, uint64_t path_len) {
      BORROW_SHELL(s, host);
-@@ -3573,6 +4032,25 @@ uint64_t blood_ui_a11y_update(
+@@ -3392,7 +3851,7 @@ static uint64_t unregister_hotkey_locked_slot(WinShell *s, uint32_t id) {
+ 
+ uint64_t blood_ui_register_hotkey(uint64_t host, uint64_t id, uint64_t key_code, uint64_t mods) {
+     BORROW_SHELL(s, host);
+-    if (!s || id == 0uLL || id > 0xBFFFuLL || key_code > UINT32_MAX) return 0uLL;
++    if (!s || s->retirement_shell || id == 0uLL || id > 0xBFFFuLL || key_code > UINT32_MAX) return 0uLL;
+     (void)unregister_hotkey_locked_slot(s, (uint32_t)id);
+     int free_i = -1;
+     for (int i = 0; i < (int)MAX_HOTKEYS && free_i < 0; i++) {
+@@ -3559,7 +4018,7 @@ uint64_t blood_ui_a11y_update(
+     uint64_t focus_id, uint64_t focus_changed
+ ) {
+     BORROW_SHELL(s, host);
+-    if (!s) return 0uLL;
++    if (!s || s->retirement_shell) return 0uLL;
+     AcquireSRWLockShared(&s->a11y_mu);
+     UiWinA11y *a = s->a11y;
+     uint64_t ok = 0uLL;
+@@ -3573,10 +4032,29 @@ uint64_t blood_ui_a11y_update(
      return ok;
  }
  
@@ -1074,7 +1139,20 @@ index 638b0e0..9673caf 100644
  // 40. blood_ui_a11y_announce
  uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t text_len, uint64_t polite) {
      BORROW_SHELL(s, host);
-@@ -3594,6 +4072,9 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
+-    if (!s || !text || text_len == 0uLL) return 0uLL;
++    if (!s || s->retirement_shell || !text || text_len == 0uLL) return 0uLL;
+     AcquireSRWLockShared(&s->a11y_mu);
+     UiWinA11y *a = s->a11y;
+     uint64_t ok = (a && ui_win_a11y_announce(a, text, text_len, polite != 0uLL)) ? 1uLL : 0uLL;
+@@ -3587,13 +4065,16 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t tex
+ // 41. blood_ui_set_ime_cursor
+ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint64_t count) {
+     BORROW_SHELL(s, host);
+-    if (!s || !cursor || count == 0uLL) return 0uLL;
++    if (!s || s->retirement_shell || !cursor || count == 0uLL) return 0uLL;
+     UiImeCursor next = cursor[0];
+     bool deactivated = false;
+     AcquireSRWLockExclusive(&s->mu);
      deactivated = (s->ime_cursor.active != 0u && next.active == 0u);
      s->ime_cursor = next;
      if (next.active == 0u) {
@@ -1153,6 +1231,132 @@ index 638b0e0..9673caf 100644
      if (!s || !s->gpu) return 0uLL;
      if (mode == 1uLL) {
          ui_gpu_mark_device_lost(s->gpu);
+@@ -3749,3 +4261,125 @@ uint64_t blood_ui_win_trigger_device_removed(uint64_t host, uint64_t mode) {
+     }
+     return ok ? 1uLL : 0uLL;
+ }
++
++// Explicit single-STA Blood diagnostic lane. Stock build stubs below are
++// fail-closed. No ordinary WindowHost or display receipt route can select it.
++#ifdef UI_WIN_RETIREMENT_SHELL_TEST
++static volatile LONG64 strict_blood_next;
++static _Thread_local uint64_t tl_strict_blood_ticket;
++static _Thread_local uint64_t tl_strict_blood_host;
++static bool strict_blood_live(uint64_t ticket) {
++    return ticket && ticket==tl_strict_blood_ticket;
++}
++static bool strict_blood_decode(const uint64_t *words,uint64_t n,UiWinFrameKey *key) {
++    if (!words || n!=7uLL || !key) return false;
++    for (uint64_t i=0;i<n;i++) if (!words[i]) return false;
++    *key=(UiWinFrameKey){{words[0],words[1]},words[2],words[3],words[4],words[5],words[6]};
++    return key->host==tl_strict_blood_host;
++}
++static void strict_blood_encode(UiWinFrameKey key,uint64_t *out) {
++    out[0]=key.owner.device;out[1]=key.owner.owner;out[2]=key.host;out[3]=key.layer;
++    out[4]=key.window;out[5]=key.stamp;out[6]=key.serial;
++}
++uint64_t blood_ui_win_strict_open(uint64_t *out,uint64_t n) {
++    if (!out || n!=5uLL || tl_strict_blood_ticket || tl_strict_test_host ||
++        tl_strict_test_blocked || tl_strict_test_close_status==UI_WIN_SHELL_CLOSE_DEFERRED) return 0uLL;
++    memset(out,0,5u*sizeof(uint64_t));
++    LONG64 ticket=InterlockedIncrement64(&strict_blood_next);
++    if (ticket<=0) return 0uLL;
++    tl_strict_blood_ticket=(uint64_t)ticket;
++    out[0]=tl_strict_blood_ticket;
++    tl_strict_blood_host=ui_win_test_retirement_shell_open(false,true);
++    out[1]=tl_strict_blood_host;
++    if (!tl_strict_blood_host) {
++        /* An uncertain/failed constructor may still own the whole STA root.
++         * Return the lane ticket for typed close polling, not false failure. */
++        if (ui_win_test_retirement_shell_close_status()==UI_WIN_SHELL_CLOSE_RETIRED) {
++            tl_strict_blood_ticket=0uLL;out[0]=0uLL;return 0uLL;
++        }
++        return 2uLL;
++    }
++    BORROW_SHELL(s,tl_strict_blood_host);
++    if (!s || !s->gpu || !strict_shell_thread_current(s)) return 2uLL;
++    UiWinRetireKey owner=ui_gpu_shell_owner_key(s->gpu);
++    UiWinReceiptIdentity identity={0};
++    if (!ui_gpu_receipt_identity(s->gpu,&identity) || identity.host_handle!=tl_strict_blood_host ||
++        !owner.owner || !owner.device || identity.device_gen!=owner.device || !identity.layer_gen) return 2uLL;
++    out[2]=owner.device;out[3]=identity.layer_gen;out[4]=owner.owner;
++    return 1uLL;
++}
++uint64_t blood_ui_win_strict_reserve(uint64_t ticket,uint64_t window,uint64_t stamp,uint64_t *out,uint64_t n) {
++    if (!strict_blood_live(ticket) || !out || n!=7uLL) return 0uLL;
++    UiWinFrameKey key={0};
++    if (!ui_win_test_frame_reserve(tl_strict_blood_host,window,stamp,&key)) return 0uLL;
++    strict_blood_encode(key,out);return 1uLL;
++}
++uint64_t blood_ui_win_strict_arm(uint64_t ticket,const uint64_t *words,uint64_t n) {
++    UiWinFrameKey key;
++    return strict_blood_live(ticket) && strict_blood_decode(words,n,&key) &&
++        ui_win_test_frame_arm(tl_strict_blood_host,key) ? 1uLL : 0uLL;
++}
++uint64_t blood_ui_win_strict_cancel(uint64_t ticket,const uint64_t *words,uint64_t n) {
++    UiWinFrameKey key;
++    return strict_blood_live(ticket) && strict_blood_decode(words,n,&key) &&
++        ui_win_test_frame_cancel(tl_strict_blood_host,key) ? 1uLL : 0uLL;
++}
++uint64_t blood_ui_win_strict_submit(uint64_t ticket,const uint64_t *words,uint64_t n,
++    const QuadInst *quads,uint64_t qn,const TriInst *tris,uint64_t tn,
++    const TextRun *runs,uint64_t rn,const uint8_t *text,uint64_t text_len,
++    const StrokeInst *strokes,uint64_t sn,const ClipRect *clips,uint64_t cn) {
++    UiWinFrameKey key;
++    if (!strict_blood_live(ticket) || !strict_blood_decode(words,n,&key) ||
++        qn>UINT32_MAX || tn>UINT32_MAX || rn>UINT32_MAX || sn>UINT32_MAX || cn>UINT32_MAX) return 0uLL;
++    BORROW_SHELL(s,tl_strict_blood_host);
++    return s && s->retirement_shell && strict_shell_thread_current(s) &&
++        ui_gpu_test_frame_render_packet(s->gpu,key,quads,(uint32_t)qn,tris,(uint32_t)tn,
++            runs,(uint32_t)rn,text,text_len,strokes,(uint32_t)sn,clips,(uint32_t)cn) ? 1uLL : 0uLL;
++}
++uint64_t blood_ui_win_strict_poll(uint64_t ticket,const uint64_t *words,uint64_t n,uint64_t *out,uint64_t cap) {
++    UiWinFrameKey key;UiWinFrameReceipt receipt;
++    if (!strict_blood_live(ticket) || !strict_blood_decode(words,n,&key) || !out || cap!=9uLL) return 0uLL;
++    BORROW_SHELL(s,tl_strict_blood_host);
++    if (!s || !s->retirement_shell || !strict_shell_thread_current(s) ||
++        !ui_gpu_test_frame_poll_wait(s->gpu,key,&receipt)) return 0uLL;
++    strict_blood_encode(receipt.key,out);out[7]=(uint64_t)receipt.state;out[8]=receipt.fence;
++    return 1uLL;
++}
++uint64_t blood_ui_win_strict_ack(uint64_t ticket,const uint64_t *words,uint64_t n) {
++    UiWinFrameKey key;
++    if (!strict_blood_live(ticket) || !words || n!=9uLL || !strict_blood_decode(words,7uLL,&key) ||
++        words[7]>UI_WIN_FRAME_REMOVED) return 0uLL;
++    UiWinFrameReceipt receipt={key,(UiWinFrameState)words[7],words[8]};
++    return ui_win_test_frame_ack(tl_strict_blood_host,receipt) ? 1uLL : 0uLL;
++}
++uint64_t blood_ui_win_strict_close(uint64_t ticket) {
++    if (!strict_blood_live(ticket)) return 0uLL;
++    UiWinShellCloseStatus status;
++    if (tl_strict_blood_host && tl_strict_test_host==tl_strict_blood_host)
++        status=ui_win_test_retirement_shell_close(tl_strict_blood_host);
++    else status=ui_win_test_retirement_shell_close_status();
++    if (status==UI_WIN_SHELL_CLOSE_RETIRED) {
++        tl_strict_blood_host=0uLL;tl_strict_blood_ticket=0uLL;return 1uLL;
++    }
++    return status==UI_WIN_SHELL_CLOSE_DEFERRED ? 2uLL : 0uLL;
++}
++#else
++uint64_t blood_ui_win_strict_open(uint64_t *out,uint64_t n) {(void)out;(void)n;return 0uLL;}
++uint64_t blood_ui_win_strict_reserve(uint64_t ticket,uint64_t window,uint64_t stamp,uint64_t *out,uint64_t n) {
++    (void)ticket;(void)window;(void)stamp;(void)out;(void)n;return 0uLL;
++}
++uint64_t blood_ui_win_strict_arm(uint64_t ticket,const uint64_t *words,uint64_t n) {(void)ticket;(void)words;(void)n;return 0uLL;}
++uint64_t blood_ui_win_strict_cancel(uint64_t ticket,const uint64_t *words,uint64_t n) {(void)ticket;(void)words;(void)n;return 0uLL;}
++uint64_t blood_ui_win_strict_submit(uint64_t ticket,const uint64_t *words,uint64_t n,
++    const QuadInst *quads,uint64_t qn,const TriInst *tris,uint64_t tn,
++    const TextRun *runs,uint64_t rn,const uint8_t *text,uint64_t text_len,
++    const StrokeInst *strokes,uint64_t sn,const ClipRect *clips,uint64_t cn) {
++    (void)ticket;(void)words;(void)n;(void)quads;(void)qn;(void)tris;(void)tn;(void)runs;(void)rn;
++    (void)text;(void)text_len;(void)strokes;(void)sn;(void)clips;(void)cn;return 0uLL;
++}
++uint64_t blood_ui_win_strict_poll(uint64_t ticket,const uint64_t *words,uint64_t n,uint64_t *out,uint64_t cap) {
++    (void)ticket;(void)words;(void)n;(void)out;(void)cap;return 0uLL;
++}
++uint64_t blood_ui_win_strict_ack(uint64_t ticket,const uint64_t *words,uint64_t n) {(void)ticket;(void)words;(void)n;return 0uLL;}
++uint64_t blood_ui_win_strict_close(uint64_t ticket) {(void)ticket;return 0uLL;}
++#endif
 diff --git a/pkg/ui/win/smoke_uia_win.c b/pkg/ui/win/smoke_uia_win.c
 index 7d40863..0e0d656 100644
 --- a/pkg/ui/win/smoke_uia_win.c

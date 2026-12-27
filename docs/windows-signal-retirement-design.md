@@ -613,3 +613,91 @@ before reservation, during Reserved, after exact terminal evidence but
 before its ACK, and after ACK; the exact host/key remains usable. The
 optional pinned shell source guard verifies this ordering (log SHA-256
 ae8e7b4a53ddc621604621c94357b7ecfbf26b909fd4dd5b77410984c0fae35d).
+
+## Explicit strict Blood/tree vertical slice
+
+The Windows-only additive WinRetirementHost service does not change the
+shared WindowHost or display ABI. Its stock build symbols refuse, and its
+explicit diagnostic implementation is confined to the existing four-macro
+hidden shell; one original-STA ticket is retained even when a constructor
+fails with unresolved native custody. The fixed 64x48 diagnostic opening
+uses the existing hidden shell, not a second UI engine or a new production
+constructor. Generic visibility/fullscreen, raw event/hotkey, IME, AX, and
+unkeyed frame calls refuse strict private handles.
+
+WinStrictSession is linear and owns one actual Tree, the existing
+Window.headless CPU encoder and one NativeResourcePool. It commits nodes
+against the same encoder. An already encoded frame is not discarded by an
+idle follow-up step. Ordinary text runs reference the prepared declaration
+bytes, not the usually empty optional spliced framebuffer text: the exact
+prepared-stamp copy is used only when no spliced text slab exists. The
+native keyed offscreen packet reuses the real D3D12 renderer. Images,
+icons, direct glyphs, glass and sidebar pass-through are not admitted in
+this slice, before native reservation. Packet counts/UTF-8 offsets and
+built-in face slots are bounded by the C service before Execute; a refused
+packet there remains a reservation and the bridge requests exact
+NotExecuted cancellation (not visual success). No pixel-fidelity or arbitrary text/atlas completeness
+claim follows from this diagnostic.
+
+Native serial first; exact linear logical flight reservation second; only
+then arm and submit. Failed reserve/arm/submit keeps the native key; a
+cancellation may release it only after native NotExecuted, and a
+native-only reservation may never ACK actual executed work. Poll validates
+all seven key fields, latches the exact fence, treats Unfenced separately,
+and settles the logical flight before ACKing sticky terminal evidence.
+An ACK refusal keeps the exact terminal receipt and retries ACK without
+settling twice. No display/Dropped outcome is a resource-retirement proof,
+and the Tree never submits or confirms display/input authority. The
+session refuses close with an outstanding logical/native flight. A close
+attempt seals new work; if the native close is refused or pending, the
+same linear session returns for retry. A constructor failure returns its
+linear lane separately. No premature owner destruction is introduced.
+
+`fixtures/win-strict-session` uses the native-only service and real Tree:
+reject an encoded Raster packet, commit rect and ordinary UTF-8 label,
+observe one flight, reject a competing submit, request close while the
+flight remains pending and recover the same owner, await exact native
+retirement/logical ACK, refuse new commit/submit after close intent, and
+retry typed close. Its owned executable entry reports success only
+after typed close; failure retains the owner in the refusal path and emits
+NO-GO (failed assertion/outer owned-process watchdog is not native cleanup).
+To build later, stage the exact pinned Blood native files and enable the
+four diagnostic macros only on a new scratch Windows package's C flags;
+stock production package flags remain unchanged. Do not launch without
+independent review and separate owned test scope.
+
+Portable Windows-source package check (host_win and actual fixture entry)
+passed with pinned compiler (log SHA-256
+6df7c4d4ff013dba756ec601a2aac50f7db529170292416bc0225f84d008ad90).
+Selected portable real-Tree test proved ordinary UTF-8 text bytes survive
+the input-disabled preparation, stale stamp refuses the copy, and Raster
+produces actual encoded image instances (1/1, log SHA-256
+5a936ed1cb1c3225467947d2fd901078a0089449ce6264eddfd80c35dc3f0ec6).
+Both existing portable native owner and frame state checks remain green;
+all 12 native post/pre manifests verified. No SDK/Blood native link or
+runtime proof yet. The next gate is actual linked Blood executable with
+the diagnostic service, then a separately approved owned hidden WARP
+fixture. Full packet/image allocation, font/atlas parity, durable general
+STA close ownership, backing changes, native display and input authority
+remain blockers before a default Windows activation.
+
+The first actual linked hidden Blood fixture on `4cb66bd` is NO-GO:
+SDK and Blood link succeeded, but the owned process exited 101 in 163 ms
+with `BLOOD_STRICT_SESSION_CLOSE_UNRESOLVED`. See the exact negative
+evidence. Child reaping is not proof of native retirement or close.
+
+The narrow corrective diagnostic changes only the Blood-private poll:
+if the exact mailbox is Pending, it calls the existing same-fence
+`strict_wait` (maximum 250 ms) and then re-observes actual retirement.
+Unfenced/Reserved/Armed/terminal cases never wait for an invented fence.
+The C fixture's old nonblocking poll remains unchanged. The Blood
+fixture now uses four bounded polls, reports numeric phase errors (1–9
+pre/close/timeout, 10+progress submit, 20+progress poll, 30 final ledger,
+31 late admission), and its failure path seals close then tries up to
+four exact poll/ACK iterations and retries typed close; even if cleanup
+succeeds the test remains NO-GO. A failed assertion/owned-process watchdog
+on unresolved custody is a failure, not successful retirement.
+The original hypothesis of a too-short busy poll loop is not confirmed.
+Pinned host/fixture source check passed, both patch manifests verified,
+and portable exact frame admission guard passed. No corrective native
+run occurred in this revision.

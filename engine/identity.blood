@@ -1041,6 +1041,14 @@ pub fn Tree.prepared_stamp(t: Tree) -> Option<ui.authority.Stamp> {
     if t.env_pending { return t.env_stamp }
     t.scene.prepared_stamp()
 }
+/// Copy only the currently prepared declaration bytes for an explicitly
+/// keyed backend packet (when the encoder has no spliced text slab).
+pub fn Tree.copy_prepared_text(t: Tree, stamp: ui.authority.Stamp, mut out: Vec<u8>) -> bool {
+    if t.prepared_stamp()!=.Some(stamp) { return false }
+    out.clear()
+    out.push_bytes(t.scene.slab.v.decl.bytes.view_of())
+    true
+}
 pub fn Tree.submit_present(mut t: Tree, receipt: ui.authority.Submission) -> bool {
     if !t.model.environment.visible || (t.pending_backing is .Some(_)) || (t.env_pending && t.env_stamp != .Some(receipt.stamp)) { return false }
     if !t.scene.submit_present(receipt) { return false }

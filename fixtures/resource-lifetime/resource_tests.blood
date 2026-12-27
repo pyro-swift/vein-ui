@@ -502,3 +502,31 @@ test "strict native NotExecuted only cancels exact Reserved flight" {
     assert pool.observe_gpu_retirement(h,91u64,.DeviceRemoved)==.Some(.Removed)
     assert pool.stats().in_flight_count==0u64 && pool.stats().dropped_flights==2u64
 }
+
+test "prepared Tree text copy is exact stamp and ordinary encoded UTF8" {
+    let tree=vein_ui_engine.Tree.open(16u64,64.0,48.0)
+    defer vein_ui_engine.Tree.close(move tree)
+    tree.disable_presentation_input()
+    let shell=ui.Window.headless(ui.tokens.Theme.Dark)
+    let nodes: Vec<vein_ui_engine.Node>=[
+        vein_ui_engine.Node {key:"title",kind:.Text {label:"VEIN"},layout:ui.Box.fixed(56.0,24.0)}
+    ]
+    let ok=try {tree.commit_nodes(tree.revision(),move nodes,mut shell,ui.OutlineText {})?;true} catch {_=>false}
+    assert ok && shell.core.fb.runs.len()>0u64
+    let .Some(stamp)=tree.prepared_stamp() else {assert false;return}
+    let raw: Vec<u8>=[]
+    assert tree.copy_prepared_text(stamp,mut raw)
+    let run=shell.core.fb.runs[0u64]
+    let off=run.byte_off.to_u64()
+    let n=run.byte_len.to_u64()
+    assert off+n<=raw.len() && n==4u64
+    assert raw[off]==86u8 && raw[off+1u64]==69u8 && raw[off+2u64]==73u8 && raw[off+3u64]==78u8
+    let before=raw.len()
+    assert !tree.copy_prepared_text(ui.authority.Stamp {window:stamp.window,rev:stamp.rev+1u64},mut raw)
+    assert raw.len()==before
+    let image: Vec<vein_ui_engine.Node>=[
+        vein_ui_engine.Node {key:"image",kind:.Raster {slot:1u32},layout:ui.Box.fixed(20.0,20.0)}
+    ]
+    let image_ok=try {tree.commit_nodes(tree.revision(),move image,mut shell,ui.OutlineText {})?;true} catch {_=>false}
+    assert image_ok && shell.core.fb.images.len()>0u64
+}
