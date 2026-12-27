@@ -1,5 +1,5 @@
 #!/bin/bash
-# Apply only to a disposable, verified Blood v0.0.22 archive after scripts/stage-win-uia-ime.sh.
+# Apply only to a disposable, verified Blood v0.0.22 archive after scripts/stage-win-input-authority.sh.
 # Never mix with scripts/stage-mac-* or scripts/stage-linux-* patches.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)

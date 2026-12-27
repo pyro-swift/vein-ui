@@ -8,7 +8,7 @@
  *              isolation checks (on active adapter: HW default or WARP via BLOOD_UI_FORCE_WARP=1).
  *   --rest-trial: runs a single active -> visible_idle -> hidden -> restored dwell trial
  *                 parametrized by VEIN_REST_IDLE_MS, VEIN_REST_DWELL_MS, VEIN_REST_HIDDEN_MS,
- *                 and VEIN_REST_MODE (hw|warp|cpu).
+ *                 and VEIN_REST_MODE (hw|warp).
  */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -242,7 +242,8 @@ static void run_gauge_trial(unsigned trial_idx, bool enabled) {
     assert(ledger_release(&ledger, tok_stage, DOM_GPU_STAGING, init_stage));
     assert(ledger_release(&ledger, tok_atlas, DOM_GPU_ATLAS, init_atlas));
     ui_gpu_destroy(g);
-    assert(ledger_balanced(&ledger));
+    bool balanced_ok = ledger_balanced(&ledger);
+    assert(balanced_ok);
 
     if (enabled) {
         assert(!ledger_release(&ledger, tok_img, DOM_GPU_UPLOADED, 64uLL * 64uLL * 4uLL));
@@ -254,7 +255,7 @@ static void run_gauge_trial(unsigned trial_idx, bool enabled) {
     printf("NATIVE_GAUGE_WIN trial=%u warp=%u enabled=%u elapsed_ns=%llu cpu_us=%llu "
            "ws_live=%llu priv_live=%llu ws_end=%llu priv_end=%llu "
            "peak_gpu_target=%llu peak_gpu_atlas=%llu peak_gpu_stage=%llu peak_gpu_uploaded=%llu "
-           "reclaimed_bytes=%llu balanced=1\n",
+           "reclaimed_bytes=%llu balanced=%u\n",
            trial_idx, env_is_warp() ? 1u : 0u, enabled ? 1u : 0u,
            (unsigned long long)elapsed_ns, (unsigned long long)(s_end.cpu_us - s0.cpu_us),
            (unsigned long long)s_live.working_set_bytes, (unsigned long long)s_live.private_bytes,
@@ -263,7 +264,7 @@ static void run_gauge_trial(unsigned trial_idx, bool enabled) {
            (unsigned long long)ledger.peak_bytes[DOM_GPU_ATLAS],
            (unsigned long long)ledger.peak_bytes[DOM_GPU_STAGING],
            (unsigned long long)ledger.peak_bytes[DOM_GPU_UPLOADED],
-           (unsigned long long)mem_hidden[5]);
+           (unsigned long long)mem_hidden[5], balanced_ok ? 1u : 0u);
 }
 
 static void run_residency_and_fault_checks(void) {
@@ -286,9 +287,18 @@ static void run_residency_and_fault_checks(void) {
     assert(px1 && ui_gpu_read_pixels(g1, px1, b1) == b1);
     free(px1);
 
-    // 1. Soft trim frees readback_buf while keeping headless target_tex.
-    uint64_t m_pre[8] = {0}, m_soft[8] = {0}, m_hid[8] = {0}, m_res[8] = {0}, m_g2[8] = {0};
+    // 0. Busy D3D12 fence must defer residency trim (2uLL) without reclaiming active target or staging.
+    uint64_t m_pre[8] = {0}, m_busy[8] = {0}, m_soft[8] = {0}, m_hid[8] = {0}, m_res[8] = {0}, m_g2[8] = {0};
     assert(ui_gpu_memory_status(g1, m_pre, 8uLL) == 8uLL);
+    assert(m_pre[0] > 0uLL && m_pre[2] > 0uLL);
+    assert(ui_gpu_test_fence_pending(g1, true) > 0uLL);
+    assert(ui_gpu_trim_residency(g1, true) == 2uLL);
+    assert(ui_gpu_memory_status(g1, m_busy, 8uLL) == 8uLL);
+    assert(m_busy[0] == m_pre[0] && m_busy[2] == m_pre[2] && m_busy[4] == m_pre[4]);
+    assert(m_busy[6] == m_pre[6] + 1uLL && m_busy[7] != 0uLL);
+    assert(ui_gpu_test_fence_pending(g1, false) == 0uLL);
+
+    // 1. Soft trim frees readback_buf while keeping headless target_tex.
     assert(ui_gpu_trim_residency(g1, false) == 1uLL);
     assert(ui_gpu_memory_status(g1, m_soft, 8uLL) == 8uLL);
     assert(m_soft[0] == m_pre[0] && m_soft[2] < m_pre[2] && m_soft[5] > 0uLL);

@@ -235,7 +235,7 @@ test "WinResourceBridge #140/#142 backing gauges, fence-safe transient trim, sus
 
         // Real D3D12 device-removed recovery preserves logical field value.
         let dgen0 = s0.device_gen()
-        let _ = br.trigger_real_device_removed(mut s0)
+        assert br.trigger_real_device_removed(mut s0) is .Ok(())
         assert s0.device_gen() > dgen0
         assert s0.value_of(note_id) == .Some("win-residency-kept")
 

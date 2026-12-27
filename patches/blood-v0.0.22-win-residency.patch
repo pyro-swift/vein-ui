@@ -1,5 +1,5 @@
 diff --git a/pkg/ui/win/d3d12_win.c b/pkg/ui/win/d3d12_win.c
-index 3132162..fb49a57 100644
+index 3132162..254e030 100644
 --- a/pkg/ui/win/d3d12_win.c
 +++ b/pkg/ui/win/d3d12_win.c
 @@ -648,6 +648,11 @@ struct UiGpu {
@@ -14,7 +14,7 @@ index 3132162..fb49a57 100644
  };
  
  #define STRICT_CLOSE_CAP 16u
-@@ -3164,4 +3169,86 @@ uint64_t ui_gpu_debug_error_count(const UiGpu *g) {
+@@ -3164,4 +3169,95 @@ uint64_t ui_gpu_debug_error_count(const UiGpu *g) {
      ID3D12InfoQueue_ClearStoredMessages(iq);
      COM_RELEASE(iq);
      return bad;
@@ -100,6 +100,15 @@ index 3132162..fb49a57 100644
 +    out[6] = g->residency_deferred_busy;
 +    out[7] = ui_gpu_pending_fence(g, 0uLL);
 +    return 8uLL;
++}
++
++uint64_t ui_gpu_test_fence_pending(UiGpu *g, bool pending) {
++    if (!g || !g->fence) return 0uLL;
++    if (pending) {
++        return ++g->fence_next;
++    }
++    wait_gpu_idle(g);
++    return 0uLL;
  }
 \ No newline at end of file
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
@@ -134,15 +143,16 @@ index 5633245..7310e52 100644
  // fail-closed. No ordinary WindowHost or display receipt route can select it.
  #ifdef UI_WIN_RETIREMENT_SHELL_TEST
 diff --git a/pkg/ui/win/ui_win.h b/pkg/ui/win/ui_win.h
-index 014f97d..c05ec91 100644
+index 014f97d..f94141a 100644
 --- a/pkg/ui/win/ui_win.h
 +++ b/pkg/ui/win/ui_win.h
-@@ -278,6 +278,10 @@ uint64_t blood_ui_win_receipt_test_inject(
+@@ -278,6 +278,11 @@ uint64_t blood_ui_win_receipt_test_inject(
  );
  uint64_t blood_ui_win_adapter_info(uint64_t host, uint8_t *desc_utf8, uint64_t desc_cap, UiWinAdapterInfo *out, uint64_t out_len);
  uint64_t blood_ui_win_trigger_device_removed(uint64_t host, uint64_t mode);
 +uint64_t ui_gpu_trim_residency(UiGpu *g, bool hidden);
 +uint64_t ui_gpu_memory_status(UiGpu *g, uint64_t *out, uint64_t cap);
++uint64_t ui_gpu_test_fence_pending(UiGpu *g, bool pending);
 +uint64_t blood_ui_win_trim_residency(uint64_t host, uint64_t mode);
 +uint64_t blood_ui_win_memory_status(uint64_t host, uint64_t *out, uint64_t cap);
  
