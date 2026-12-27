@@ -1,0 +1,1 @@
+Package { name:"cap_proof", entry:"cap_proof.main", caps:[.Stdio], ffi:Ffi {symbols:["fixture_witness"],windows:Link {c_sources:["native.c"]}} }

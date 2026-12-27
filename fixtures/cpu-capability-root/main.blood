@@ -1,0 +1,18 @@
+namespace cap_proof
+pub shareable extern service CpuPaintHost {
+    @target(os="windows") priv fn witness(host:u64)->u64="fixture_witness";
+}
+priv fn common(host:u64, witness: |u64| -> Option<u64>)->Option<u64> {
+    witness(host)
+}
+pub fn normal(host:u64)->Option<u64> {
+    common(host,{_h=>.None})
+}
+pub fn cpu(host:u64)->Option<u64> needs {CpuPaintHost} {
+    common(host,{h=>.Some(CpuPaintHost.witness(h))})
+}
+pub fn main()->u8 needs {std.sys.Stdio} {
+    let stock=normal(41u64)
+    let opt=provide {CpuPaintHost} {cpu(41u64)}
+    if stock==.None && opt==.Some(42u64) {0u8} else {7u8}
+}
