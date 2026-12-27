@@ -49,6 +49,7 @@ cd "$out/ws"
 for item in spatial-paint/paint_tests framework-exam/exam_tests keyed-collection/collection_tests identity/identity_tests; do
     "$blood" --db "$out/db" test "fixtures/$item.blood" | tee "$out/${item%%/*}-tests.txt"
 done
+"$blood" --db "$out/db" test fixtures/spatial-paint/polyline_tests.blood | tee "$out/polyline-tests.txt"
 # This helper is staged only after logical tests. It is not a production API.
 cp fixtures/spatial-paint/staged-native.blood.txt engine/spatial_native_fixture.blood
 cp fixtures/spatial-paint/native-main.blood.txt fixtures/spatial-paint/main.blood

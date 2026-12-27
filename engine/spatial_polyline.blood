@@ -1,0 +1,66 @@
+namespace vein_ui_engine
+
+/// An owned local polyline; None is a break, not an implicit zero or skipped
+/// position. Clip, band and placement still belong to the eventual Canvas.
+/// Only opaque straight ink is admitted in this initial planning seam.
+pub struct SpatialPolyline {
+    points: Vec<Option<ui.canvas.Pt>>
+    ink: SpatialInk
+}
+
+pub const MAX_POLYLINE_PATHS: u64 = 24u64
+pub const MAX_POLYLINE_POINTS: u64 = 64u64
+pub const MAX_POLYLINE_EDGES: u64 = 1512u64
+pub const MAX_PLANNED_STROKES: u64 = 2048u64
+/// Pinned StrokeInst is 64 bytes. This is packet payload, not RSS or GPU residency.
+pub const POLYLINE_STROKE_BYTES: u64 = 64u64
+
+/// Geometry only, not a commit permit or backend capability. Each paint is
+/// one ordinary legacy Canvas; callers may admit only the existing Tree cap.
+/// A larger plan gives an exact cost for a future explicit compatible host.
+pub struct SpatialPolylinePlan {
+    paints: Vec<SpatialPaint>
+    point_slots: u64
+    edges: u64
+    total_strokes: u64
+    stroke_bytes: u64
+    within_legacy_cap: bool
+}
+
+/// Validate the entire owned point set and cost before allocating any lowered
+/// drawing. The existing Tree still independently validates its full declaration.
+pub fn project_polylines(paths: Vec<SpatialPolyline>, legacy_strokes: u64) -> SpatialPolylinePlan fails {KeyError} {
+    if paths.len() > MAX_POLYLINE_PATHS || legacy_strokes > MAX_SPATIAL_STROKES { fail KeyError.Invalid }
+    let point_slots = 0u64
+    let edges = 0u64
+    for path in paths {
+        if path.points.len() > MAX_POLYLINE_POINTS || path.ink.color.a != 1.0 { fail KeyError.Invalid }
+        spatial_ink(path.ink)?
+        point_slots += path.points.len()
+        let previous: Option<ui.canvas.Pt> = .None
+        for point in path.points {
+            if point is .Some(p) {
+                spatial_point(p)?
+                if previous is .Some(a) {
+                    if a == p || edges == MAX_POLYLINE_EDGES { fail KeyError.Invalid }
+                    edges += 1u64
+                }
+            }
+            previous = point
+        }
+    }
+    if edges > MAX_PLANNED_STROKES - legacy_strokes { fail KeyError.Invalid }
+    let total = edges + legacy_strokes
+    let paints = Vec.with_capacity<SpatialPaint>(paths.len())
+    for path in paths {
+        let strokes: Vec<SpatialStroke> = []
+        let previous: Option<ui.canvas.Pt> = .None
+        for point in path.points {
+            if previous is .Some(a) && point is .Some(b) { strokes.push(.Line {a,b,ink:path.ink}) }
+            previous = point
+        }
+        paints.push(SpatialPaint {strokes:move strokes})
+    }
+    SpatialPolylinePlan {paints:move paints,point_slots,edges,total_strokes:total,
+        stroke_bytes:total*POLYLINE_STROKE_BYTES,within_legacy_cap:total<=MAX_SPATIAL_STROKES}
+}
