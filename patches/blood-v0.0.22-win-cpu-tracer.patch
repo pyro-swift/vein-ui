@@ -85,7 +85,7 @@ index 0000000..1bfed05
 +#endif
 diff --git a/pkg/ui/win/cpu_win.c b/pkg/ui/win/cpu_win.c
 new file mode 100644
-index 0000000..70e237a
+index 0000000..60f57c9
 --- /dev/null
 +++ b/pkg/ui/win/cpu_win.c
 @@ -0,0 +1,330 @@
@@ -302,7 +302,7 @@ index 0000000..70e237a
 +        if(!a->size_milli||!rectok(a->rect)||a->byte_off>tn||a->byte_len>tn-a->byte_off)return UI_CPU_MALFORMED;
 +        /* A positive but sub-threshold box is not proven fully clipped. */
 +        if(a->byte_len&&a->rgba[3]&&a->rect[2]>0&&a->rect[3]>0&&(a->rect[2]<=1||a->rect[3]<=1))return UI_CPU_UNSUPPORTED;
-+        if(a->rect[3]>a->size_milli/16.f*2.2f)return UI_CPU_UNSUPPORTED;
++        if(a->size_milli<6u*16u&&a->rect[3]>a->size_milli/16.f*2.2f)return UI_CPU_UNSUPPORTED;
 +        if((a->align&UI_RUN_BANDED)&&!(a->align&UI_RUN_CLIP_INDEX))return UI_CPU_MALFORMED;
 +        if(a->align&UI_RUN_CLIP_INDEX){
 +            uint32_t ix=runclip(a);
@@ -859,7 +859,7 @@ index d1e0ae4..101f77f 100644
      return ui_win_clipboard_set_utf8(host, text, len) ? 1 : 0;
  }
 diff --git a/pkg/ui/win/text_win.c b/pkg/ui/win/text_win.c
-index aa87c84..5597da7 100644
+index aa87c84..e03c019 100644
 --- a/pkg/ui/win/text_win.c
 +++ b/pkg/ui/win/text_win.c
 @@ -44,6 +44,8 @@ _Static_assert(FACE_ID_CAP >= UI_FACE_SLOTS && FACE_ID_CAP <= 0x3FFFu, "face_cac
@@ -1162,7 +1162,7 @@ index aa87c84..5597da7 100644
      *out_width_px = tw;
      *out_glyphs = t->shaped;
  
-@@ -1083,12 +1164,52 @@ static uint32_t shape_cached(
+@@ -1083,12 +1164,56 @@ static uint32_t shape_cached(
              .glyph_count = n,
              .width_px = tw,
              .used = true,
@@ -1173,7 +1173,7 @@ index aa87c84..5597da7 100644
      return n;
  }
  
-+/* Qualify only single-line, left-to-right BMP text and exact built-in slots.
++/* Qualify left-to-right BMP text and exact built-in slots.
 + * The GPU path is grayscale and does not analyze bidi or color emoji.
 + * Reject unresolved script classes rather than silently substitute/fake parity. */
 +UiCpuResult ui_text_cpu_admit(UiText *t, const TextRun *run, const uint8_t *utf8) {
@@ -1205,8 +1205,12 @@ index aa87c84..5597da7 100644
 +    uint32_t count = shape_cached(t, run->face, utf8, run->byte_len, em_px, &glyphs, &width_px);
 +    if (!count || !isfinite(width_px) || width_px <= 0.0f || !ui_text_frame_ok(t))
 +        return UI_CPU_UNSUPPORTED;
++    // Match text_shape_impl's choice of line emitter. The existing wrapped
++    // emitter is left-aligned; do not claim center/right wrapped alignment.
++    bool wrapped=run->rect[3]>fmaxf(6.f,run->size_milli/16.f)*2.2f;
++    if(wrapped && (run->align&3u))return UI_CPU_UNSUPPORTED;
 +    /* Shared emit_line supports ellipsis only for boxes wider than 20pt. */
-+    if (width_px > (run->rect[2] + 1.f) * t->scale && run->rect[2] <= 20.f)
++    if (!wrapped && width_px > (run->rect[2] + 1.f) * t->scale && run->rect[2] <= 20.f)
 +        return UI_CPU_UNSUPPORTED;
 +    t->cpu_clip = true;
 +    return UI_CPU_PACKET_ACCEPTED;
@@ -1215,7 +1219,7 @@ index aa87c84..5597da7 100644
  typedef struct EmitCtx {
      blood_f16x4 color;
      uint32_t    clip_ix;
-@@ -1098,12 +1219,14 @@ typedef struct EmitCtx {
+@@ -1098,12 +1223,14 @@ typedef struct EmitCtx {
      float       shift_x, shift_y, loose;
  } EmitCtx;
  
@@ -1233,7 +1237,7 @@ index aa87c84..5597da7 100644
      float inv = 1.0f / (float)UI_ATLAS_DIM;
      GlyphInst *g = &em->out[em->n++];
      float snap_y = roundf(base_px - dy);
-@@ -1125,7 +1248,7 @@ static void emit_range(UiText *t, EmitCtx *em, const ShapedGlyph *glyphs, uint32
+@@ -1125,7 +1252,7 @@ static void emit_range(UiText *t, EmitCtx *em, const ShapedGlyph *glyphs, uint32
      float pen = x_px;
      for (uint32_t i = i0; i < i1; i++) {
          const ShapedGlyph *g = &glyphs[i];
@@ -1242,7 +1246,7 @@ index aa87c84..5597da7 100644
          pen += g->adv;
      }
  }
-@@ -1159,9 +1282,13 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+@@ -1159,9 +1286,13 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
                  ell_adv = (float)gm.advanceWidth * em_px / du;
              }
          }
@@ -1256,7 +1260,7 @@ index aa87c84..5597da7 100644
          tw = w + ell_adv;
      }
      float ox = box_x;
-@@ -1180,7 +1307,7 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+@@ -1180,7 +1311,7 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
      if (keep < n && ell_gid != 0u) {
          float pen = ox;
          for (uint32_t i = 0u; i < keep; i++) pen += glyphs[i].adv;
@@ -1265,7 +1269,53 @@ index aa87c84..5597da7 100644
      }
  }
  
-@@ -1302,7 +1429,7 @@ static uint32_t text_shape_impl(
+@@ -1193,6 +1324,9 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
+     face_metrics_px(&slot->metrics, em_px, &asc, &desc, &line);
+     float pitch = line;
+     float base = tr->rect[1] * sc + pitch - desc;
++    if(t->cpu_clip&&(!isfinite(pitch)||pitch<=0.f||!isfinite(base)||!isfinite(bottom))){
++        t->strict_failed=true;return;
++    }
+     uint32_t lines = 0u;
+     uint32_t p0 = 0u;
+     while (p0 <= utf8_len) {
+@@ -1203,7 +1337,17 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
+         uint32_t n = p1 > p0 ? shape_cached(t, fslot, utf8 + p0, p1 - p0, em_px, &glyphs, &pw) : 0u;
+         uint32_t start = 0u;
+         do {
+-            if (base + desc > bottom + 0.5f || lines >= MAX_LINES) return;
++            if (base + desc > bottom + 0.5f) {
++                // Primary-face metrics cannot bound fallback glyph ink.
++                // Refuse omitted nonblank clusters until their ink is proven clipped.
++                if(t->cpu_clip)for(uint32_t j=start;j<n;j++)
++                    if(!(glyphs[j].u16_cluster&UI_CLUSTER_BLANK)){t->strict_failed=true;break;}
++                return;
++            }
++            if(lines>=MAX_LINES){
++                if(t->cpu_clip&&start<n)t->strict_failed=true;
++                return;
++            }
+             float w = 0.0f;
+             uint32_t i = start, brk = UINT32_MAX;
+             while (i < n) {
+@@ -1220,6 +1364,16 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
+             }
+             uint32_t end = i, next = i;
+             if (i < n && brk != UINT32_MAX && brk > start) { end = brk; next = brk + 1u; }
++            if(t->cpu_clip&&start<n){
++                // Preserve the renderer's word break, but refuse partial
++                // clusters or an omitted non-space glyph atomically.
++                if(end<=start||next<=start||
++                   (end<n&&!cluster_boundary(glyphs[end-1u].u16_cluster,glyphs[end].u16_cluster))||
++                   (next<n&&!cluster_boundary(glyphs[next-1u].u16_cluster,glyphs[next].u16_cluster))||
++                   (next>end&&!(glyphs[end].u16_cluster&UI_CLUSTER_SPACE))){
++                    t->strict_failed=true;return;
++                }
++            }
+             emit_range(t, em, glyphs, start, end, box_x, base);
+             lines++;
+             base += pitch;
+@@ -1302,7 +1456,7 @@ static uint32_t text_shape_impl(
              uint32_t ref_ix = 0u;
              memcpy(&ref_ix, &tr->clip, sizeof(ref_ix));
              if (!(banded && ref_ix == UI_NO_CLIP)) {
@@ -1274,7 +1324,7 @@ index aa87c84..5597da7 100644
                  ref_clip = clips[ref_ix];
                  if (!isfinite(ref_clip.rect[0]) || !isfinite(ref_clip.rect[1]) ||
                      !isfinite(ref_clip.rect[2]) || !isfinite(ref_clip.rect[3])) continue;
-@@ -1320,9 +1447,17 @@ static uint32_t text_shape_impl(
+@@ -1320,9 +1474,17 @@ static uint32_t text_shape_impl(
              float x1 = fminf(cx + cw, tr->clip[0] + tr->clip[2]), y1 = fminf(cy + ch, tr->clip[1] + tr->clip[3]);
              cx = x0; cy = y0; cw = fmaxf(0.0f, x1 - x0); ch = fmaxf(0.0f, y1 - y0);
          }
@@ -1294,7 +1344,7 @@ index aa87c84..5597da7 100644
          uint32_t slot = (*clip_count)++;
          float clip_y = cy, clip_h = ch;
          uint32_t clip_ix = slot;
-@@ -1373,6 +1508,11 @@ static uint32_t text_shape_impl(
+@@ -1373,6 +1535,11 @@ static uint32_t text_shape_impl(
      return em.n - start;
  }
  
