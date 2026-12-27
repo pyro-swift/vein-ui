@@ -74,21 +74,35 @@
    if (c.role===ROLE.textField) {
      const ink=getComputedStyle(n)
      if (![ink.fontSize,ink.paddingLeft,ink.paddingTop,ink.paddingRight,ink.paddingBottom,ink.lineHeight].every((v,i)=>Math.abs(parseFloat(v)-c.metrics[i])<=.01)) return false
-@@ -357,6 +360,13 @@
+@@ -357,6 +360,27 @@
    }
    let projected = new Map(), projectedExtras=new Map(), members=new Map()
    function currentComposite(c,n) {
 +    if(c.scope) {
++      const host=c.overlay?accessOverlay:access
++      const visible=element=>{
++        if(!element || !element.isConnected || element.hidden || element.inert || element.getAttribute('aria-hidden')==='true')return false
++        const style=getComputedStyle(element)
++        return style.display!=='none' && style.visibility!=='hidden' && style.visibility!=='collapse'
++      }
++      if(!visible(host))return false
++      const owned=(control,element)=>{
++        if(!visible(element)||element.parentNode!==host||element.id!==domId(control.id)||
++           document.getElementById(element.id)!==element||document.querySelectorAll('#'+element.id).length!==1||
++           !matchesControl(control,element,access,accessOverlay))return false
++        // Scoped choices are neutral action buttons, not fake ARIA options.
++        return control.role===ROLE.group || (!element.hasAttribute('role') && !element.hasAttribute('aria-selected'))
++      }
 +      const g=projected.get(c.scope), group=nodes.get(c.scope)
-+      if(!g || !group || group.id!==domId(g.id) || !matchesControl(g,group,access,accessOverlay)) return false
++      if(!g || !owned(g,group))return false
 +      const children=[...projected.values()].filter(x=>x.scope===g.id && x.id!==g.id)
 +      if(group.getAttribute('aria-owns')!==children.map(x=>domId(x.id)).join(' ') ||
-+         !children.every(x=>{ const n=nodes.get(x.id); return n?.id===domId(x.id) && matchesControl(x,n,access,accessOverlay) })) return false
++         !children.every(x=>owned(x,nodes.get(x.id))))return false
 +    }
      if(!c.semantic)return true
      const host=c.overlay?accessOverlay:access
      if(!host||host.inert||host.getAttribute('aria-hidden')==='true'||n.id!==domId(c.id))return false
-@@ -425,7 +435,7 @@
+@@ -425,7 +449,7 @@
      if (document.visibilityState === 'hidden' || !canRoute()) return
      if (id !== 0n) {
        const c = projected.get(id), n=nodes.get(id)
@@ -97,7 +111,7 @@
      }
      return send(ev.access, kind, Number(id & 0xffffffffn), Number(id >> 32n))
    }
-@@ -543,8 +553,8 @@
+@@ -543,8 +567,8 @@
      }
    }
  
@@ -108,7 +122,7 @@
      if (input) {
        b.syncEditor = bindEditor(
          b,
-@@ -578,7 +588,7 @@
+@@ -578,7 +602,7 @@
            scheduleBlurDrop(id, b)
          }
        }
@@ -117,7 +131,7 @@
      b.dataset.id = id.toString(16).padStart(16, '0')
      b.onfocus = () => {
        if (syncing || destroyed || nodes.get(id) !== b || !b.isConnected) return
-@@ -596,7 +606,7 @@
+@@ -596,7 +620,7 @@
          commit(id, EDIT_OP.select, end, end, '', b.syncEditor.rev())
        }
      }
@@ -126,7 +140,7 @@
      nodes.set(id, b)
      return b
    }
-@@ -619,7 +629,7 @@
+@@ -619,7 +643,7 @@
        if (modalOpen && e.key==='Tab') e.preventDefault()
        return
      }
@@ -135,7 +149,7 @@
        const raw = e.target.dataset.id
        const id = /^[a-f0-9]{16}$/.test(raw) ? BigInt('0x'+raw) : 0n
        const c = projected.get(id)
-@@ -629,6 +639,7 @@
+@@ -629,6 +653,7 @@
        }
      }
      const targetControl=projected.get(lastFocus)
@@ -143,7 +157,7 @@
      if (targetControl?.semantic?.role===6 && nodes.get(lastFocus)===e.target) {
        const request={ArrowRight:4,ArrowUp:4,ArrowLeft:5,ArrowDown:5,Home:6,End:7}[e.key]
        if(request){e.preventDefault();if(!e.repeat)action(request,lastFocus);return}
-@@ -713,9 +724,10 @@
+@@ -713,9 +738,10 @@
          const host = (isOverlay && accessOverlay) ? accessOverlay : access
          const idx = host === accessOverlay ? ovIx++ : baseIx++
          const input = c.role === ROLE.textField
@@ -156,7 +170,7 @@
          if (parked.delete(c.id)) {
            clearBlurDrop(b)
            unparkNode(b)
-@@ -738,7 +750,7 @@
+@@ -738,7 +764,7 @@
            b.style.padding=`${top}px ${right}px ${bottom}px ${left}px`
            b.dir = "auto"; b.syncEditor(c, frame)
          }
@@ -165,7 +179,7 @@
          if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
          else b.removeAttribute('aria-pressed')
          // Only emit aria-expanded="true" on plain buttons: the 6-bit A11Y_FLAG ABI has no EXPANDABLE
-@@ -772,6 +784,16 @@
+@@ -772,6 +798,16 @@
          else if(b.id===domId(c.id)) {
            b.removeAttribute('id');b.removeAttribute('tabindex')
            for(const k of ['aria-selected','aria-valuemin','aria-valuemax','aria-valuenow','aria-labelledby','aria-describedby','aria-controls','aria-activedescendant'])b.removeAttribute(k)
@@ -182,7 +196,7 @@
          }
          const ref = host.children[idx] ?? null
          if (b.parentNode === host && (ref === b || b.nextSibling === ref)) {
-@@ -1058,6 +1080,8 @@
+@@ -1058,6 +1094,8 @@
          }
          for (let i=0; i<expected.length; i++) {
            const c=expected[i], n=committed[i]
