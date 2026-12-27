@@ -72,6 +72,21 @@ probe = "\n".join([
     "#include <assert.h>",
     "#include <stdbool.h>",
     "#include <stdint.h>",
+    "#include <string.h>",
+    """
+typedef struct { unsigned tail; } UiImeCommitQueue;
+typedef struct {
+    bool cpu_interactive, cpu_ime_composition_live;
+    uint64_t cpu_input_gen, cpu_last_paint_seq, cpu_last_paint_geo, cpu_last_paint_w,
+             cpu_last_paint_h, cpu_last_paint_scale_milli, cpu_last_paint_hwnd,
+             cpu_last_paint_tid, cpu_ime_preedit_gen, cpu_ime_preedit_seq, cpu_ime_commit_seq[1];
+    unsigned ime_preedit_len, pending_high_surrogate, last_mods;
+    char ime_preedit[2];
+    UiImeCommitQueue ime_commits;
+} WinShell;
+""",
+    extract_fn("static void cpu_input_fence_locked("),
+    extract_fn("static void cpu_input_revoke_locked("),
     "#define EV_TICK 1u",
     "#define EV_RESIZE 2u",
     "#define EV_QUIT 10u",
@@ -91,6 +106,13 @@ probe = "\n".join([
     extract_fn("static bool cpu_interactive_lifecycle_event("),
     """
 int main(void) {
+    WinShell s = { .cpu_interactive=true, .cpu_input_gen=9, .cpu_ime_composition_live=true,
+                   .ime_preedit_len=1, .cpu_ime_commit_seq={42}, .ime_commits={1} };
+    cpu_input_fence_locked(&s);
+    assert(!s.cpu_input_gen && !s.cpu_ime_commit_seq[0] && !s.ime_commits.tail);
+    assert(s.cpu_ime_composition_live && s.ime_preedit_len == 1);
+    cpu_input_revoke_locked(&s);
+    assert(!s.cpu_ime_composition_live && !s.ime_preedit_len);
     assert(!cpu_input_after_ms(100u, 100u));
     assert(cpu_input_after_ms(101u, 100u));
     assert(!cpu_input_after_ms(99u, 100u));

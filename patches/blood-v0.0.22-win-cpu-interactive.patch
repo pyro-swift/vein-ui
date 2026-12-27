@@ -739,7 +739,7 @@ index cd6e218..c6ac7d2 100644
          if(!rectok(a->rect)||!inkok(a->fill)||!inkok(a->second_ink)||!isfinite((float)a->border[0])||a->border[0]<0||a->border[0]>32768)return UI_CPU_MALFORMED;
          for(int j=0;j<4;j++)if(!isfinite((float)a->radii[j])||a->radii[j]<0||a->radii[j]>32768)return UI_CPU_MALFORMED;
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
-index 03da82d..c22e36d 100644
+index 03da82d..0d34e98 100644
 --- a/pkg/ui/win/shell_win.c
 +++ b/pkg/ui/win/shell_win.c
 @@ -309,6 +309,22 @@ typedef struct WinShell {
@@ -783,7 +783,7 @@ index 03da82d..c22e36d 100644
  static _Thread_local UiLiveEventFn tl_win_live_fn = NULL;
  static _Thread_local uint64_t      tl_win_live_ctx = 0uLL;
  
-@@ -422,7 +442,156 @@ static float clamp_min_dim_pt(float v) {
+@@ -422,7 +442,163 @@ static float clamp_min_dim_pt(float v) {
      return v > 16384.0f ? 16384.0f : v;
  }
  
@@ -807,7 +807,9 @@ index 03da82d..c22e36d 100644
 +           kind == UI_EV_FOCUS || kind == UI_EV_BLUR;
 +}
 +
-+static void cpu_input_revoke_locked(WinShell *s) {
++// Fence queued input at submission. Normal repaint must not cancel an
++// ongoing OS composition or release mouse capture between down and up.
++static void cpu_input_fence_locked(WinShell *s) {
 +    if (!s || !s->cpu_interactive) return;
 +    s->cpu_input_gen = 0uLL;
 +    s->cpu_last_paint_seq = 0uLL;
@@ -817,15 +819,20 @@ index 03da82d..c22e36d 100644
 +    s->cpu_last_paint_scale_milli = 0uLL;
 +    s->cpu_last_paint_hwnd = 0uLL;
 +    s->cpu_last_paint_tid = 0uLL;
-+    s->cpu_ime_composition_live = false;
 +    s->cpu_ime_preedit_gen = 0uLL;
 +    s->cpu_ime_preedit_seq = 0uLL;
++    s->ime_commits = (UiImeCommitQueue){0};
++    memset(s->cpu_ime_commit_seq, 0, sizeof(s->cpu_ime_commit_seq));
++}
++
++static void cpu_input_revoke_locked(WinShell *s) {
++    if (!s || !s->cpu_interactive) return;
++    cpu_input_fence_locked(s);
++    s->cpu_ime_composition_live = false;
 +    s->ime_preedit_len = 0u;
 +    s->ime_preedit[0] = '\0';
 +    s->pending_high_surrogate = 0u;
 +    s->last_mods = 0u;
-+    s->ime_commits = (UiImeCommitQueue){0};
-+    memset(s->cpu_ime_commit_seq, 0, sizeof(s->cpu_ime_commit_seq));
 +}
 +
 +static void cpu_input_revoke(WinShell *s) {
@@ -940,7 +947,7 @@ index 03da82d..c22e36d 100644
      if (s->head != s->tail) {
          uint32_t last = (s->tail + INBOX_CAP - 1u) % INBOX_CAP;
          HostEvent *prev = &s->inbox[last];
-@@ -433,10 +602,12 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
+@@ -433,10 +609,12 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
              if (ev.mods == 0u) s->queued_resize_synthetic = false;
              return true;
          }
@@ -954,7 +961,7 @@ index 03da82d..c22e36d 100644
              return true;
          }
          if (ev.kind == EV_TICK
-@@ -449,19 +620,24 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
+@@ -449,19 +627,24 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
      if (next == s->head) {
          if (ev.kind == EV_QUIT) return false;
          if (!ui_inbox_is_never_drop(ev.kind)) return false;
@@ -982,7 +989,7 @@ index 03da82d..c22e36d 100644
      if (ev.kind == EV_QUIT) {
          if (!s->quit_pending && push_core_locked(s, ev)) return true;
          ui_inbox_latch_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, ev.mods, ev.t_ns);
-@@ -499,7 +675,11 @@ static void inbox_drop_resize_locked(WinShell *s) {
+@@ -499,7 +682,11 @@ static void inbox_drop_resize_locked(WinShell *s) {
              if (s->inbox[src].mods == 0u) s->queued_resize_synthetic = false;
              continue;
          }
@@ -995,7 +1002,7 @@ index 03da82d..c22e36d 100644
          dst = (dst + 1u) % INBOX_CAP;
      }
      s->tail = dst;
-@@ -540,7 +720,7 @@ static void wake_shell_for_close(void *ptr) {
+@@ -540,7 +727,7 @@ static void wake_shell_for_close(void *ptr) {
  
  static void on_a11y_action(void *ctx, uint32_t action, uint64_t node_id) {
      WinShell *s = (WinShell *)ctx;
@@ -1004,7 +1011,7 @@ index 03da82d..c22e36d 100644
      HostEvent ev = {
          .kind = UI_EV_A11Y_ACTION,
          .mods = action,
-@@ -772,7 +952,7 @@ static bool sync_dcomp_swapchain(WinShell *s) {
+@@ -772,7 +959,7 @@ static bool sync_dcomp_swapchain(WinShell *s) {
  }
  
  static void sync_ime_windows(WinShell *s) {
@@ -1013,7 +1020,7 @@ index 03da82d..c22e36d 100644
      UiImeCursor cur;
      AcquireSRWLockShared(&s->mu);
      cur = s->ime_cursor;
-@@ -810,7 +990,7 @@ static void sync_ime_windows(WinShell *s) {
+@@ -810,7 +997,7 @@ static void sync_ime_windows(WinShell *s) {
  }
  
  static void handle_ime_composition(WinShell *s, LPARAM lp) {
@@ -1022,7 +1029,7 @@ index 03da82d..c22e36d 100644
      HIMC himc = ImmGetContext(s->hwnd);
      if (!himc) return;
      uint64_t ts = mono_ns();
-@@ -832,7 +1012,10 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
+@@ -832,7 +1019,10 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
                              if (n8 > 0) {
                                  AcquireSRWLockExclusive(&s->mu);
                                  bool composed = s->ime_preedit_len > 0u;
@@ -1034,7 +1041,7 @@ index 03da82d..c22e36d 100644
                                  if (queued > 0u) {
                                      int32_t first = (int32_t)ui_utf8_first_scalar(u8, queued);
                                      if (!push_locked(s, (HostEvent){
-@@ -843,8 +1026,15 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
+@@ -843,8 +1033,15 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
                                          .t_ns = ts,
                                      })) {
                                          ui_ime_commit_queue_unpush(&s->ime_commits);
@@ -1050,7 +1057,7 @@ index 03da82d..c22e36d 100644
                                  s->ime_preedit_len = 0u;
                                  s->ime_preedit[0] = '\0';
                                  ReleaseSRWLockExclusive(&s->mu);
-@@ -879,6 +1069,7 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
+@@ -879,6 +1076,7 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
                                  AcquireSRWLockExclusive(&s->mu);
                                  if (clamped > 0u) memcpy(s->ime_preedit, u8, clamped);
                                  s->ime_preedit[clamped] = '\0';
@@ -1058,7 +1065,7 @@ index 03da82d..c22e36d 100644
                                  s->ime_preedit_len = (uint32_t)clamped;
                                  pre_len = s->ime_preedit_len;
                                  ReleaseSRWLockExclusive(&s->mu);
-@@ -904,17 +1095,25 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
+@@ -904,17 +1102,25 @@ static void handle_ime_composition(WinShell *s, LPARAM lp) {
              }
          } else {
              AcquireSRWLockExclusive(&s->mu);
@@ -1085,7 +1092,7 @@ index 03da82d..c22e36d 100644
      }
  
      ImmReleaseContext(s->hwnd, himc);
-@@ -974,6 +1173,7 @@ static uint64_t toggle_fullscreen_shell(WinShell *s) {
+@@ -974,6 +1180,7 @@ static uint64_t toggle_fullscreen_shell(WinShell *s) {
  
  static void resize_gpu_for_shell(WinShell *s) {
      if (!s || !s->gpu) return;
@@ -1093,7 +1100,7 @@ index 03da82d..c22e36d 100644
      if (!ui_gpu_resize(s->gpu, s->w_pt, s->h_pt, effective_scale(s))) {
          if (s->cpu_tracer) ui_gpu_cpu_refuse(s->gpu, UI_CPU_HOST_MISMATCH);
          return;
-@@ -1034,14 +1234,20 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1034,14 +1241,20 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
  
      switch (msg) {
          case WM_SHOWWINDOW:
@@ -1117,7 +1124,7 @@ index 03da82d..c22e36d 100644
                  ui_gpu_cpu_refuse(s->gpu,UI_CPU_HOST_MISMATCH);
                  if(s->w_pt>0u&&s->h_pt>0u)
                      (void)push_event_shell(s,(HostEvent){.kind=EV_RESIZE,.a=(int32_t)(s->w_pt*16u),.b=(int32_t)(s->h_pt*16u),.t_ns=mono_ns()});
-@@ -1053,8 +1259,19 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1053,8 +1266,19 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
          case WM_PAINT:
              if(s->cpu_tracer){
                  PAINTSTRUCT p;HDC dc=BeginPaint(hwnd,&p);
@@ -1139,7 +1146,7 @@ index 03da82d..c22e36d 100644
              }
              return def_window_proc_unborrowed(&wb,hwnd,msg,wp,lp);
          case WM_APP_WAKE:
-@@ -1130,6 +1347,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1130,6 +1354,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
          }
  
          case WM_DPICHANGED: {
@@ -1147,7 +1154,7 @@ index 03da82d..c22e36d 100644
              UINT new_dpi = HIWORD(wp);
              if (new_dpi >= 48u) s->scale = (float)new_dpi / 96.0f;
              AcquireSRWLockShared(&s->a11y_mu);
-@@ -1170,15 +1388,16 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1170,15 +1395,16 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
  
          case WM_SIZE: {
              if (wp == SIZE_MINIMIZED) {
@@ -1166,7 +1173,7 @@ index 03da82d..c22e36d 100644
              float es = effective_scale(s);
              uint32_t nw = (uint32_t)lroundf((float)px_w / es);
              uint32_t nh = (uint32_t)lroundf((float)px_h / es);
-@@ -1238,6 +1457,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1238,6 +1464,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
              return 0;
  
          case WM_KILLFOCUS:
@@ -1174,7 +1181,7 @@ index 03da82d..c22e36d 100644
              s->pending_high_surrogate = 0u;
              if (s->focused) {
                  s->focused = false;
-@@ -1274,17 +1494,17 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1274,17 +1501,17 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
  
          // Primary button only until the host event wire carries button identity (matches macOS/X11/Wayland).
          case WM_LBUTTONDOWN: {
@@ -1194,7 +1201,7 @@ index 03da82d..c22e36d 100644
              return 0;
          }
  
-@@ -1427,28 +1647,33 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1427,28 +1654,33 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
              return 0;
  
          case WM_IME_STARTCOMPOSITION:
@@ -1233,7 +1240,7 @@ index 03da82d..c22e36d 100644
                      .kind = UI_EV_PREEDIT,
                      .mods = 0u,
                      .a = 0,
-@@ -1456,6 +1681,8 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1456,6 +1688,8 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                      .t_ns = mono_ns(),
                  });
              }
@@ -1242,7 +1249,7 @@ index 03da82d..c22e36d 100644
              return 0;
          }
  
-@@ -1504,15 +1731,23 @@ static bool env_flag_set(const wchar_t *name) {
+@@ -1504,15 +1738,23 @@ static bool env_flag_set(const wchar_t *name) {
  
  static INIT_ONCE cpu_tracer_once=INIT_ONCE_STATIC_INIT;
  static bool cpu_tracer_mode;
@@ -1267,7 +1274,7 @@ index 03da82d..c22e36d 100644
  
  static void parse_win_cmdline(WinShell *s) {
      const wchar_t *cmd = GetCommandLineW();
-@@ -1929,15 +2164,50 @@ static DWORD ms_until(uint64_t when, uint64_t now) {
+@@ -1929,15 +2171,53 @@ static DWORD ms_until(uint64_t when, uint64_t now) {
      return ms > 2000uLL ? 2000u : (DWORD)ms;
  }
  
@@ -1275,7 +1282,10 @@ index 03da82d..c22e36d 100644
 +    if (!s || !s->cpu_interactive || !s->gpu || s->owner_tid != GetCurrentThreadId()) return;
 +    float es = effective_scale(s);
 +    uint64_t w[5] = {0};
-+    if (ui_gpu_cpu_paint_witness(s->gpu, es, w, 5uLL) != 5uLL ||
++    // The new packet is valid but WM_PAINT has not granted input yet.
++    uint64_t count = ui_gpu_cpu_paint_witness(s->gpu, es, w, 5uLL);
++    if (count == 5uLL && w[0] == UI_CPU_PACKET_ACCEPTED) return;
++    if (count != 5uLL ||
 +        w[0] != UI_CPU_PAINT_ACCEPTED || !w[1] || !w[2] || !w[3] || !w[4] ||
 +        s->headless || s->hidden || !s->hwnd || !IsWindow(s->hwnd) ||
 +        !IsWindowVisible(s->hwnd) || IsIconic(s->hwnd) ||
@@ -1319,7 +1329,7 @@ index 03da82d..c22e36d 100644
      }
      written = ui_inbox_finish_drain_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, s->head, s->tail, ev_buf, written, ev_cap);
      if (s->quit_pending) (void)flush_quit_locked(s);
-@@ -1999,8 +2269,27 @@ static void pump_win_messages(void) {
+@@ -1999,8 +2279,27 @@ static void pump_win_messages(void) {
              }
              ui_host_borrow_end(&wb);
          }
@@ -1347,7 +1357,7 @@ index 03da82d..c22e36d 100644
      }
  }
  
-@@ -2080,8 +2369,15 @@ uint64_t ui_win_cpu_host_paints(uint64_t host){BORROW_SHELL(s,host);return s?ui_
+@@ -2080,8 +2379,15 @@ uint64_t ui_win_cpu_host_paints(uint64_t host){BORROW_SHELL(s,host);return s?ui_
  // 1. blood_ui_capabilities
  uint64_t blood_ui_capabilities(void) {
      // Bit 15 identifies the process-frozen read-only host to ui.app.Runner.
@@ -1364,7 +1374,7 @@ index 03da82d..c22e36d 100644
  }
  
  static bool match_scripted_headless(void *ptr, void *ctx) {
-@@ -2130,6 +2426,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
+@@ -2130,6 +2436,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
      s->script_len = 240;
      s->hcursor = LoadCursorW(NULL, IDC_ARROW);
      s->cpu_tracer = cpu_tracer_enabled();
@@ -1372,7 +1382,7 @@ index 03da82d..c22e36d 100644
      if(s->cpu_tracer)s->custom_headless=true;
      s->prefer_warp = !s->cpu_tracer && env_flag_set(L"BLOOD_UI_PREFER_WARP");
  
-@@ -2152,7 +2449,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
+@@ -2152,7 +2459,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
          return 0uLL;
      }
  
@@ -1381,7 +1391,7 @@ index 03da82d..c22e36d 100644
  
      WinShell *prev_creating_shell = tl_win_creating_shell;
      HWND prev_creating_hwnd = tl_win_creating_hwnd;
-@@ -2268,7 +2565,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
+@@ -2268,7 +2575,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
          MSG hm;
          while (PeekMessageW(&hm, s->hwnd, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) {}
      }
@@ -1390,7 +1400,7 @@ index 03da82d..c22e36d 100644
          HIMC himc = ImmGetContext(s->hwnd);
          if (himc) {
              (void)ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0u);
-@@ -2279,7 +2576,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
+@@ -2279,7 +2586,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
      HCURSOR prev_cursor = s->hcursor;
      s->hcursor = arrow;
      if (!s->headless && s->hwnd && s->hcursor != prev_cursor) SetCursor(arrow);
@@ -1399,7 +1409,7 @@ index 03da82d..c22e36d 100644
      AcquireSRWLockExclusive(&s->a11y_mu);
      AcquireSRWLockExclusive(&s->mu);
      if (ui_shell_core_is_closing(&s->core) ||
-@@ -2319,6 +2616,8 @@ uint64_t blood_ui_adopt(uint64_t host) {
+@@ -2319,6 +2626,8 @@ uint64_t blood_ui_adopt(uint64_t host) {
          return 0uLL;
      }
      if (s->headless) s->custom_headless = true;
@@ -1408,7 +1418,7 @@ index 03da82d..c22e36d 100644
      s->pending_high_surrogate = 0u;
      s->last_mods = 0u;
      s->ime_cursor = (UiImeCursor){ 0 };
-@@ -2373,8 +2672,10 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
+@@ -2373,8 +2682,10 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
      if (!s || s->headless || !s->hwnd) return 0uLL;
      bool want_hidden = (visible == 0uLL);
      if (s->hidden == want_hidden) return 0uLL;
@@ -1419,7 +1429,7 @@ index 03da82d..c22e36d 100644
          ShowWindow(s->hwnd, SW_HIDE);
      } else {
          ShowWindow(s->hwnd, s->no_key ? SW_SHOWNOACTIVATE : SW_SHOW);
-@@ -2430,6 +2731,7 @@ uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
+@@ -2430,6 +2741,7 @@ uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
  void blood_ui_set_logical_size(uint64_t host, uint32_t w_pt, uint32_t h_pt) {
      BORROW_SHELL(s, host);
      if (!s) return;
@@ -1427,7 +1437,7 @@ index 03da82d..c22e36d 100644
      if (w_pt < 10u || h_pt < 10u) {
          if (s->cpu_tracer && s->gpu) ui_gpu_cpu_refuse(s->gpu, UI_CPU_HOST_MISMATCH);
          return;
-@@ -2473,6 +2775,7 @@ uint64_t blood_ui_set_min_size(uint64_t host, float min_w_pt, float min_h_pt) {
+@@ -2473,6 +2785,7 @@ uint64_t blood_ui_set_min_size(uint64_t host, float min_w_pt, float min_h_pt) {
      uint32_t min_w_u = s->min_w_pt > 0.0f ? (uint32_t)ceilf(s->min_w_pt) : 0u;
      uint32_t min_h_u = s->min_h_pt > 0.0f ? (uint32_t)ceilf(s->min_h_pt) : 0u;
      if (min_w_u > s->w_pt || min_h_u > s->h_pt) {
@@ -1435,7 +1445,7 @@ index 03da82d..c22e36d 100644
          uint32_t nw = min_w_u > s->w_pt ? min_w_u : s->w_pt;
          uint32_t nh = min_h_u > s->h_pt ? min_h_u : s->h_pt;
          s->w_pt = nw;
-@@ -2517,7 +2820,7 @@ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
+@@ -2517,7 +2830,7 @@ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
  // 9. blood_ui_post_event
  uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
      BORROW_SHELL(s, host);
@@ -1444,15 +1454,28 @@ index 03da82d..c22e36d 100644
      HostEvent ev = {
          .kind = (uint32_t)kind,
          .mods = (uint32_t)mods,
-@@ -3200,6 +3503,7 @@ uint64_t blood_ui_present_frame(
+@@ -3200,6 +3513,11 @@ uint64_t blood_ui_present_frame(
  ) {
      BORROW_SHELL(s, host);
      if (!s || !s->gpu) return 0uLL;
-+    if (s->cpu_interactive) cpu_input_revoke(s);
++    if (s->cpu_interactive) {
++        AcquireSRWLockExclusive(&s->mu);
++        cpu_input_fence_locked(s);
++        ReleaseSRWLockExclusive(&s->mu);
++    }
      if(s->cpu_tracer&&(icon_count||quad_count>UINT32_MAX||run_count>UINT32_MAX||stroke_count>UINT32_MAX||clip_count>UINT32_MAX||tri_count>UINT32_MAX||image_count>UINT32_MAX)){
          ui_gpu_cpu_refuse(s->gpu,UI_CPU_UNSUPPORTED);s->animating=false;return 0;
      }
-@@ -3406,6 +3710,7 @@ uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t scale_milli) {
+@@ -3284,7 +3602,7 @@ uint64_t blood_ui_present_frame(
+         flags
+     );
+     win_oob_filter_free(&oob_owned);
+-    if(s->cpu_tracer&&!us){if(!offscreen_only)s->animating=false;return 0;}
++    if(s->cpu_tracer&&!us){cpu_input_revoke(s);if(!offscreen_only)s->animating=false;return 0;}
+     if (!offscreen_only && s->uses_dcomp) {
+         (void)sync_dcomp_swapchain(s);
+     }
+@@ -3406,6 +3724,7 @@ uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t scale_milli) {
      if (scale_milli > 1600uLL) scale_milli = 1600uLL;
      float next_ui = (float)scale_milli / 1000.0f;
      if (fabsf(next_ui - ui_scale_of(s)) < 0.0005f) return 1uLL;
@@ -1460,7 +1483,7 @@ index 03da82d..c22e36d 100644
      s->ui_scale = next_ui;
      AcquireSRWLockShared(&s->a11y_mu);
      if (s->a11y) ui_win_a11y_set_scale(s->a11y, s->scale, next_ui);
-@@ -3437,7 +3742,7 @@ static uint64_t unregister_hotkey_locked_slot(WinShell *s, uint32_t id) {
+@@ -3437,7 +3756,7 @@ static uint64_t unregister_hotkey_locked_slot(WinShell *s, uint32_t id) {
  
  uint64_t blood_ui_register_hotkey(uint64_t host, uint64_t id, uint64_t key_code, uint64_t mods) {
      BORROW_SHELL(s, host);
@@ -1469,7 +1492,7 @@ index 03da82d..c22e36d 100644
      (void)unregister_hotkey_locked_slot(s, (uint32_t)id);
      int free_i = -1;
      for (int i = 0; i < (int)MAX_HOTKEYS && free_i < 0; i++) {
-@@ -3591,7 +3896,14 @@ uint64_t blood_ui_reload_shaders(uint64_t host, const uint8_t *msl_src, uint64_t
+@@ -3591,7 +3910,14 @@ uint64_t blood_ui_reload_shaders(uint64_t host, const uint8_t *msl_src, uint64_t
  
  // 38. blood_ui_shader_reload_status (UI_CAP_SHADER_RELOAD unset)
  uint64_t blood_ui_shader_reload_status(uint64_t host, uint8_t *msg_out, uint64_t msg_cap) {
@@ -1485,7 +1508,7 @@ index 03da82d..c22e36d 100644
      return 0uLL;
  }
  
-@@ -3632,13 +3944,16 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t tex
+@@ -3632,13 +3958,16 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t tex
  // 41. blood_ui_set_ime_cursor
  uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint64_t count) {
      BORROW_SHELL(s, host);
@@ -1503,7 +1526,7 @@ index 03da82d..c22e36d 100644
          s->ime_preedit_len = 0u;
          s->ime_preedit[0] = '\0';
      }
-@@ -3661,11 +3976,11 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
+@@ -3661,11 +3990,11 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
  // 42. blood_ui_ime_preedit
  uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
      BORROW_SHELL(s, host);
@@ -1517,7 +1540,7 @@ index 03da82d..c22e36d 100644
          n = (uint64_t)ui_utf8_clamp((const uint8_t *)s->ime_preedit, s->ime_preedit_len, cap);
          if (n > 0uLL) memcpy(out, s->ime_preedit, (size_t)n);
          if (n < (uint64_t)cap) out[n] = 0u;
-@@ -3677,11 +3992,13 @@ uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+@@ -3677,11 +4006,13 @@ uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
  // 43. blood_ui_ime_commit
  uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
      BORROW_SHELL(s, host);
@@ -1533,7 +1556,7 @@ index 03da82d..c22e36d 100644
      ReleaseSRWLockExclusive(&s->mu);
      return n;
  }
-@@ -3728,16 +4045,82 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
+@@ -3728,16 +4059,82 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
  }
  
  uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
