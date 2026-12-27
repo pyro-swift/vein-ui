@@ -1,7 +1,7 @@
 # CPU-local input authority (Mac-first prerequisite)
 
 This is a source-only prerequisite to NKTM's opt-in read-only CPU preview.
-It neither enables content input nor modifies the stock renderer. The
+It does not enable product content input or modify the stock renderer. An additional private Mac native keyboard diagnostic below wires the reducer to the optional CPU host only. The
 portable native owner reducer in
 [`host_mac/native/cpu_local_authority.h`](../host_mac/native/cpu_local_authority.h)
 has no dependency on a window server, UI framework, or GPU. Its result is
@@ -14,7 +14,7 @@ a process action permit, or a proof of scanout.
 The native UI-thread owner creates the reducer once for a nonzero host
 handle and the Scene's process-unique window stamp. The exact route key
 contains the existing `ui.authority.Stamp` fields (window/revision), host,
-geometry generation, logical extent, pixel extent, exact positive finite
+geometry generation, integer render extent, fractional native view extent (exact binary64), pixel extent, exact positive finite
 binary64 display/effective scales, submit-attempt serial, successful native
 backing serial and application observation. The two serials are distinct:
 a refused request consumes its attempt but need not install a backing.
@@ -63,7 +63,7 @@ Sequence overflow seals the local owner; no wrapped serials may be
 reused. Current owner/thread and real native paint evidence remain
 adapter responsibilities, not claims of this pure test.
 
-## Actual integration seam (not wired yet)
+## Actual integration seam (private Mac key diagnostic; Runner not wired)
 
 Pinned Blood `0d07ddcf89721ce27cff19f8a346029fc0f28937`;
 reviewed Vein baseline `2a35232be9c08635c3e165ea626b6a1a4813d402`.
@@ -134,11 +134,60 @@ enable controls only on positive capability. This release slice is
 read-only content navigation; process actions, IME and accessibility
 remain separate explicit qualification gates.
 
-The current implementation includes only the reusable private owner
-reducer and its deterministic tests; native patch, Runner route table,
-actual event payload bridge and product admission are **not implemented
-or qualified**. The tested state machine is a prerequisite, not a new
-public API or claim that NKTM is interactive.
+### Implemented private Mac diagnostic
+
+The staged `mac-cpu-local-keyboard` patch adds a private C-only opt-in
+on an existing CPU-only standard, keyable MacShell; no Blood package
+exports it. A single explicit local-present call carries the supplied
+Scene-shaped stamp and observation with the actual quad/text packet
+through the existing renderer. Before rendering, it reserves an
+independent attempt and expected native accepted-backing serial.
+The actual layer callback checks that backing serial, raster generation,
+exact render and backing geometry, successful native bitmap installation
+and local owner; its local key is returned only when the synchronous
+paint is accepted. Stock presentations revoke the local token and never
+promote it. Native close permanently seals the owner, adoption refuses,
+resize/scale/focus/occlusion/hide/minimize/refusal revoke immediately.
+
+The existing AppKit event poll loop matches the event's own window,
+accepts only unmodified nonrepeat left/right arrow keyDown events for
+the explicitly opted-in visible key window of the active app, and
+stamps one bounded private slot with the current exact local key.
+AppKit events already queued before a paint cannot acquire a fresh
+identity just because they are dequeued later: the event's system-start
+timestamp must be strictly after the successful paint activation's
+system uptime and not after the observed current uptime. This is a
+conservative timestamp-domain hypothesis to be checked in the native
+fixture, not a measured physical-key claim. The private take consumes
+the slot once with the caller's retained exact local frame. Raw
+WindowHost input still filters all content; no scene hit-test or
+general key/IME/clipboard/AX route changes.
+
+The fixture creates one owned window and posts synthetic key events
+only to its process-local AppKit queue for its own window number.
+It changes a fabricated page/bitmap via the private returned action,
+tests old private-slot and old AppKit-queue events, refusal and hide/
+close, and never inspects another window or real process data.
+Its supplied stamp/observation are fixture model identity, not a
+real Blood Runner Scene receipt. The fixture has not executed;
+native keyboard delivery, focus, timestamp alignment and bitmap
+transition assertions remain pending independent review and separately
+authorized own-window run. The private fixture is not a product
+keyboard API or proof of actual human input.
+
+Runner route table, full native event payload bridge and NKTM product
+admission are **not implemented or qualified**. The tested state
+machine and staged native key slot are prerequisites; NKTM is still
+not interactive by this change.
+
+Compile/link only with:
+```sh
+bash scripts/mac-cpu-local-keyboard-build.sh <Blood-v0.0.22-directory>
+```
+The build script stages exact upstream Git objects and verifies the
+existing patch stack plus the exact new shell preimage and four
+after-image hashes. It never executes the output. Native launch
+requires independent source review and separate authorization.
 
 ## Portable verification
 

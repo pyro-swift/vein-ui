@@ -9,7 +9,8 @@
 
 typedef struct { uint64_t window, rev; } CpuLocalStamp; /* ui.authority.Stamp */
 typedef struct {
-    uint64_t generation, logical_w, logical_h, pixel_w, pixel_h, display_scale_bits, effective_scale_bits;
+    uint64_t generation, logical_w, logical_h, pixel_w, pixel_h;
+    uint64_t native_w_bits, native_h_bits, display_scale_bits, effective_scale_bits;
 } CpuLocalGeometry;
 typedef struct {
     uint64_t host;
@@ -35,11 +36,13 @@ static inline bool cpu_local_scale_valid(uint64_t bits) {
 }
 static inline bool cpu_local_geometry_valid(CpuLocalGeometry g) {
     return g.generation && g.logical_w && g.logical_h && g.pixel_w && g.pixel_h &&
+           cpu_local_scale_valid(g.native_w_bits)&&cpu_local_scale_valid(g.native_h_bits)&&
            cpu_local_scale_valid(g.display_scale_bits)&&cpu_local_scale_valid(g.effective_scale_bits);
 }
 static inline bool cpu_local_geometry_equal(CpuLocalGeometry a,CpuLocalGeometry b) {
     return a.generation==b.generation && a.logical_w==b.logical_w && a.logical_h==b.logical_h &&
            a.pixel_w==b.pixel_w && a.pixel_h==b.pixel_h &&
+           a.native_w_bits==b.native_w_bits && a.native_h_bits==b.native_h_bits &&
            a.display_scale_bits==b.display_scale_bits && a.effective_scale_bits==b.effective_scale_bits;
 }
 static inline bool cpu_local_frame_equal(CpuLocalFrame a,CpuLocalFrame b) {

@@ -3,7 +3,7 @@
 #include "../../host_mac/native/cpu_local_authority.h"
 
 static CpuLocalGeometry geom(uint64_t gen) {
-    return (CpuLocalGeometry){.generation=gen,.logical_w=960,.logical_h=680,.pixel_w=1920,.pixel_h=1360,.display_scale_bits=UINT64_C(0x4000000000000000),.effective_scale_bits=UINT64_C(0x4000000000000000)};
+    return (CpuLocalGeometry){.generation=gen,.logical_w=960,.logical_h=680,.pixel_w=1920,.pixel_h=1360,.native_w_bits=UINT64_C(0x408e000000000000),.native_h_bits=UINT64_C(0x4085400000000000),.display_scale_bits=UINT64_C(0x4000000000000000),.effective_scale_bits=UINT64_C(0x4000000000000000)};
 }
 static CpuLocalFrame frame(uint64_t serial,uint64_t revision,uint64_t observation,uint64_t generation) {
     return (CpuLocalFrame){.host=11,.stamp={.window=22,.rev=revision},.geometry=geom(generation),.serial=serial,.backing_serial=serial,.observation=observation};
@@ -80,7 +80,7 @@ int main(void) {
     changed=next;changed.geometry.effective_scale_bits=UINT64_C(0x3ff0000000000000);
     assert(!cpu_local_dispatch(&a,old,changed));
     // Same geometry generation cannot silently change extent.
-    CpuLocalGeometry bad=geom(2);bad.pixel_w--;
+    CpuLocalGeometry bad=geom(2);bad.native_w_bits++; // fractional size, same integer/pixel dimensions
     assert(!cpu_local_surface(&a,bad,true,true));
     assert(!cpu_local_dispatch(&a,old,next));
     assert(cpu_local_surface(&a,geom(3),true,true));
