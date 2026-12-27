@@ -131,10 +131,10 @@ index 0000000..1bfed05
 +#endif
 diff --git a/pkg/ui/win/cpu_win.c b/pkg/ui/win/cpu_win.c
 new file mode 100644
-index 0000000..2644362
+index 0000000..cd6e218
 --- /dev/null
 +++ b/pkg/ui/win/cpu_win.c
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,384 @@
 +/* Test-only CPU packet adapter for the existing Windows shell.
 + * No HWND creation, DXGI, DComp, device or queue here.
 + * Bounded subset; strict rejection is atomic and never represents display authority. */
@@ -374,8 +374,6 @@ index 0000000..2644362
 +        const TextRun*a=&r[i];
 +        if((a->align&UI_RUN_TRIM_CAP)||(a->align&3)==3||a->shift[0]!=0||a->shift[1]!=0||a->loose!=0||a->fade_y!=0)return UI_CPU_UNSUPPORTED;
 +        if(!a->size_milli||!rectok(a->rect)||a->byte_off>tn||a->byte_len>tn-a->byte_off)return UI_CPU_MALFORMED;
-+        /* A positive but sub-threshold box is not proven fully clipped. */
-+        if(a->byte_len&&a->rgba[3]&&a->rect[2]>0&&a->rect[3]>0&&(a->rect[2]<=1||a->rect[3]<=1))return UI_CPU_UNSUPPORTED;
 +        if(a->size_milli<6u*16u&&a->rect[3]>a->size_milli/16.f*2.2f)return UI_CPU_UNSUPPORTED;
 +        if((a->align&UI_RUN_BANDED)&&!(a->align&UI_RUN_CLIP_INDEX))return UI_CPU_MALFORMED;
 +        if(a->align&UI_RUN_CLIP_INDEX){
@@ -385,7 +383,8 @@ index 0000000..2644362
 +            if(!goodclip(ix,clips,cn))return UI_CPU_UNSUPPORTED;
 +        }
 +        else if(!rectok(a->clip))return UI_CPU_MALFORMED;
-+        if(a->byte_len){
++        /* Match text_shape_impl: sub-threshold or transparent boxes emit 0 glyphs. */
++        if(a->byte_len&&a->rgba[3]&&a->rect[2]>1.f&&a->rect[3]>1.f){
 +            UiCpuResult admission=ui_text_cpu_admit(text_engine,a,text+a->byte_off);
 +            if(admission!=UI_CPU_PACKET_ACCEPTED)return admission;
 +        }
@@ -674,7 +673,7 @@ index 805dcce..78e9f91 100644
 +extern uint64_t ui_cpu_paint_witness(UiCpu*,float,uint64_t*,uint64_t);
 +uint64_t ui_gpu_cpu_paint_witness(UiGpu*g,float expected_scale,uint64_t*out,uint64_t cap){return g&&g->cpu?ui_cpu_paint_witness(g->cpu,expected_scale,out,cap):0;}
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
-index d1e0ae4..c099c97 100644
+index d1e0ae4..03da82d 100644
 --- a/pkg/ui/win/shell_win.c
 +++ b/pkg/ui/win/shell_win.c
 @@ -308,6 +308,7 @@ typedef struct WinShell {
@@ -735,7 +734,7 @@ index d1e0ae4..c099c97 100644
      (void)sync_dcomp_swapchain(s);
  }
  
-@@ -1026,6 +1033,24 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1026,6 +1033,30 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
      }
  
      switch (msg) {
@@ -743,9 +742,15 @@ index d1e0ae4..c099c97 100644
 +            if(s->cpu_tracer&&!wp)ui_gpu_cpu_hide(s->gpu);
 +            return def_window_proc_unborrowed(&wb,hwnd,msg,wp,lp);
 +        case WM_ENTERSIZEMOVE:
-+        case WM_EXITSIZEMOVE:
 +            if(s->cpu_tracer)
 +                ui_gpu_cpu_refuse(s->gpu,UI_CPU_HOST_MISMATCH);
++            return def_window_proc_unborrowed(&wb,hwnd,msg,wp,lp);
++        case WM_EXITSIZEMOVE:
++            if(s->cpu_tracer){
++                ui_gpu_cpu_refuse(s->gpu,UI_CPU_HOST_MISMATCH);
++                if(s->w_pt>0u&&s->h_pt>0u)
++                    (void)push_event_shell(s,(HostEvent){.kind=EV_RESIZE,.a=(int32_t)(s->w_pt*16u),.b=(int32_t)(s->h_pt*16u),.t_ns=mono_ns()});
++            }
 +            return def_window_proc_unborrowed(&wb,hwnd,msg,wp,lp);
 +        case WM_ERASEBKGND:
 +            if(s->cpu_tracer)return 1;
@@ -760,7 +765,40 @@ index d1e0ae4..c099c97 100644
          case WM_APP_WAKE:
              ui_shell_wake_clear(&s->core.wake);
              return 0;
-@@ -1132,10 +1157,16 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1072,21 +1103,27 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+ 
+         case WM_GETMINMAXINFO: {
+-            if (s->min_w_pt > 0.0f || s->min_h_pt > 0.0f) {
++            float min_w_pt = s->min_w_pt;
++            float min_h_pt = s->min_h_pt;
++            if (s->cpu_tracer) {
++                if (min_w_pt < 64.0f) min_w_pt = 64.0f;
++                if (min_h_pt < 64.0f) min_h_pt = 64.0f;
++            }
++            if (min_w_pt > 0.0f || min_h_pt > 0.0f) {
+                 MINMAXINFO *mmi = (MINMAXINFO *)lp;
+                 float es = effective_scale(s);
+                 RECT rc = {
+                     0, 0,
+-                    (LONG)llround((double)s->min_w_pt * (double)es),
+-                    (LONG)llround((double)s->min_h_pt * (double)es),
++                    (LONG)llround((double)min_w_pt * (double)es),
++                    (LONG)llround((double)min_h_pt * (double)es),
+                 };
+                 DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
+                 DWORD ex_style = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                 UINT dpi = GetDpiForWindow(hwnd);
+                 if (dpi < 48u) dpi = 96u;
+                 (void)AdjustWindowRectExForDpi(&rc, style, FALSE, ex_style, dpi);
+-                if (s->min_w_pt > 0.0f) mmi->ptMinTrackSize.x = rc.right - rc.left;
+-                if (s->min_h_pt > 0.0f) mmi->ptMinTrackSize.y = rc.bottom - rc.top;
++                if (min_w_pt > 0.0f) mmi->ptMinTrackSize.x = rc.right - rc.left;
++                if (min_h_pt > 0.0f) mmi->ptMinTrackSize.y = rc.bottom - rc.top;
+                 return 0;
+             }
+             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+@@ -1132,10 +1169,16 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
          }
  
          case WM_SIZE: {
@@ -779,7 +817,7 @@ index d1e0ae4..c099c97 100644
              float es = effective_scale(s);
              uint32_t nw = (uint32_t)lroundf((float)px_w / es);
              uint32_t nh = (uint32_t)lroundf((float)px_h / es);
-@@ -1384,15 +1415,18 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+@@ -1384,15 +1427,18 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
              return 0;
  
          case WM_IME_STARTCOMPOSITION:
@@ -798,7 +836,7 @@ index d1e0ae4..c099c97 100644
              bool had_preedit = false;
              AcquireSRWLockExclusive(&s->mu);
              if (s->ime_preedit_len > 0u) {
-@@ -1456,6 +1490,18 @@ static bool env_flag_set(const wchar_t *name) {
+@@ -1456,6 +1502,18 @@ static bool env_flag_set(const wchar_t *name) {
      return n > 0u && n < 16u && buf[0] != L'0' && buf[0] != L'\0';
  }
  
@@ -817,7 +855,7 @@ index d1e0ae4..c099c97 100644
  static void parse_win_cmdline(WinShell *s) {
      const wchar_t *cmd = GetCommandLineW();
      if (!cmd) return;
-@@ -1644,6 +1690,7 @@ static void clamp_window_to_work(
+@@ -1644,6 +1702,7 @@ static void clamp_window_to_work(
  
  static bool init_windowed_surface(WinShell *s) {
      if (!g_wndclass_ready) return false;
@@ -825,7 +863,7 @@ index d1e0ae4..c099c97 100644
  
      wchar_t wtitle[256];
      int tn = MultiByteToWideChar(CP_UTF8, 0u, s->title, -1, wtitle, 255);
-@@ -1657,7 +1704,7 @@ static bool init_windowed_surface(WinShell *s) {
+@@ -1657,7 +1716,7 @@ static bool init_windowed_surface(WinShell *s) {
  
      // Try DirectComposition first for tear-free SwapChainForComposition + vibrancy.
      BloodDCompDevice *dcomp_dev = NULL;
@@ -834,7 +872,7 @@ index d1e0ae4..c099c97 100644
  
      for (int attempt = 0; attempt < 2; attempt++) {
          bool use_dcomp = (attempt == 0) && try_dcomp;
-@@ -1751,7 +1798,7 @@ static bool init_windowed_surface(WinShell *s) {
+@@ -1751,7 +1810,7 @@ static bool init_windowed_surface(WinShell *s) {
              continue;
          } else {
              UiWinSurface surf = {
@@ -843,7 +881,7 @@ index d1e0ae4..c099c97 100644
                  .hwnd = hwnd,
                  .prefer_warp = s->prefer_warp,
              };
-@@ -1764,6 +1811,7 @@ static bool init_windowed_surface(WinShell *s) {
+@@ -1764,6 +1823,7 @@ static bool init_windowed_surface(WinShell *s) {
              tl_win_creating_hwnd = NULL;
              DestroyWindow(hwnd);
              s->hwnd = NULL;
@@ -851,7 +889,7 @@ index d1e0ae4..c099c97 100644
          }
      }
  
-@@ -1844,6 +1892,7 @@ static void destroy_shell(WinShell *s, bool save_png) {
+@@ -1844,6 +1904,7 @@ static void destroy_shell(WinShell *s, bool save_png) {
  // Headless scripted event generator & poll helpers
  // -----------------------------------------------------------------------------
  static uint64_t headless_next_event(WinShell *s, HostEvent *ev_buf) {
@@ -859,7 +897,7 @@ index d1e0ae4..c099c97 100644
      HostEvent ev;
      memset(&ev, 0, sizeof(ev));
      ev.t_ns = 1000000000uLL + (uint64_t)s->script_step * TICK_NS;
-@@ -2001,9 +2050,26 @@ void *ui_win_hwnd_for_host(uint64_t host) {
+@@ -2001,9 +2062,26 @@ void *ui_win_hwnd_for_host(uint64_t host) {
  // ALL 58 Unified WindowHost ABI Exports (pkg/ui/ui_host_abi.h)
  // -----------------------------------------------------------------------------
  
@@ -887,7 +925,7 @@ index d1e0ae4..c099c97 100644
  }
  
  static bool match_scripted_headless(void *ptr, void *ctx) {
-@@ -2051,7 +2117,9 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
+@@ -2051,7 +2129,9 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
      s->scale = 1.0f;
      s->script_len = 240;
      s->hcursor = LoadCursorW(NULL, IDC_ARROW);
@@ -898,7 +936,7 @@ index d1e0ae4..c099c97 100644
  
      size_t tl = 0u;
      if (title && title_len > 0uLL) {
-@@ -2072,7 +2140,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
+@@ -2072,7 +2152,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
          return 0uLL;
      }
  
@@ -907,7 +945,7 @@ index d1e0ae4..c099c97 100644
  
      WinShell *prev_creating_shell = tl_win_creating_shell;
      HWND prev_creating_hwnd = tl_win_creating_hwnd;
-@@ -2081,7 +2149,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
+@@ -2081,7 +2161,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
          s->headless = true;
          s->scale = (kind & UI_WINDOW_SCALE_1X) != 0uLL ? 1.0f : 2.0f;
          UiWinSurface surf = {
@@ -916,7 +954,7 @@ index d1e0ae4..c099c97 100644
              .hwnd = NULL,
              .prefer_warp = s->prefer_warp,
          };
-@@ -2188,7 +2256,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
+@@ -2188,7 +2268,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
          MSG hm;
          while (PeekMessageW(&hm, s->hwnd, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) {}
      }
@@ -925,7 +963,7 @@ index d1e0ae4..c099c97 100644
          HIMC himc = ImmGetContext(s->hwnd);
          if (himc) {
              (void)ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0u);
-@@ -2199,7 +2267,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
+@@ -2199,7 +2279,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
      HCURSOR prev_cursor = s->hcursor;
      s->hcursor = arrow;
      if (!s->headless && s->hwnd && s->hcursor != prev_cursor) SetCursor(arrow);
@@ -934,7 +972,28 @@ index d1e0ae4..c099c97 100644
      AcquireSRWLockExclusive(&s->a11y_mu);
      AcquireSRWLockExclusive(&s->mu);
      if (ui_shell_core_is_closing(&s->core) ||
-@@ -2429,7 +2497,7 @@ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
+@@ -2349,11 +2429,19 @@ uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
+ // 6. blood_ui_set_logical_size
+ void blood_ui_set_logical_size(uint64_t host, uint32_t w_pt, uint32_t h_pt) {
+     BORROW_SHELL(s, host);
+-    if (!s || w_pt < 10u || h_pt < 10u) return;
++    if (!s) return;
++    if (w_pt < 10u || h_pt < 10u) {
++        if (s->cpu_tracer && s->gpu) ui_gpu_cpu_refuse(s->gpu, UI_CPU_HOST_MISMATCH);
++        return;
++    }
+     if (w_pt > 16384u) w_pt = 16384u;
+     if (h_pt > 16384u) h_pt = 16384u;
+     uint32_t min_w_u = s->min_w_pt > 0.0f ? (uint32_t)ceilf(s->min_w_pt) : 0u;
+     uint32_t min_h_u = s->min_h_pt > 0.0f ? (uint32_t)ceilf(s->min_h_pt) : 0u;
++    if (s->cpu_tracer) {
++        if (min_w_u < 64u) min_w_u = 64u;
++        if (min_h_u < 64u) min_h_u = 64u;
++    }
+     if (w_pt < min_w_u) w_pt = min_w_u;
+     if (h_pt < min_h_u) h_pt = min_h_u;
+     if (w_pt > 16384u) w_pt = 16384u;
+@@ -2429,7 +2517,7 @@ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
  // 9. blood_ui_post_event
  uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
      BORROW_SHELL(s, host);
@@ -943,7 +1002,7 @@ index d1e0ae4..c099c97 100644
      HostEvent ev = {
          .kind = (uint32_t)kind,
          .mods = (uint32_t)mods,
-@@ -3112,6 +3180,9 @@ uint64_t blood_ui_present_frame(
+@@ -3112,7 +3200,15 @@ uint64_t blood_ui_present_frame(
  ) {
      BORROW_SHELL(s, host);
      if (!s || !s->gpu) return 0uLL;
@@ -951,9 +1010,15 @@ index d1e0ae4..c099c97 100644
 +        ui_gpu_cpu_refuse(s->gpu,UI_CPU_UNSUPPORTED);s->animating=false;return 0;
 +    }
      bool offscreen_only = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
++    if (s->cpu_tracer && !offscreen_only && (s->w_pt < 64u || s->h_pt < 64u)) {
++        ui_gpu_cpu_refuse(s->gpu, UI_CPU_HOST_MISMATCH);
++        s->animating = false;
++        return 0;
++    }
      if (s->hidden && !s->headless && !offscreen_only) {
          if ((flags & 1uLL) == 0uLL) s->animating = false;
-@@ -3156,7 +3227,7 @@ uint64_t blood_ui_present_frame(
+         return 0uLL;
+@@ -3156,7 +3252,7 @@ uint64_t blood_ui_present_frame(
          );
      }
      ui_gpu_set_icon_run_prefix(s->gpu, ic_prefix);
@@ -962,7 +1027,7 @@ index d1e0ae4..c099c97 100644
          bool dirty_face = false;
          for (uint32_t i = 0u; i < eff_rn; i++) {
              if (runs[i].face > UI_FACE_TABULAR_MONO && runs[i].face < UI_FACE_USER) { dirty_face = true; break; }
-@@ -3188,6 +3259,7 @@ uint64_t blood_ui_present_frame(
+@@ -3188,6 +3284,7 @@ uint64_t blood_ui_present_frame(
          flags
      );
      win_oob_filter_free(&oob_owned);
@@ -970,7 +1035,7 @@ index d1e0ae4..c099c97 100644
      if (!offscreen_only && s->uses_dcomp) {
          (void)sync_dcomp_swapchain(s);
      }
-@@ -3340,7 +3412,7 @@ static uint64_t unregister_hotkey_locked_slot(WinShell *s, uint32_t id) {
+@@ -3340,7 +3437,7 @@ static uint64_t unregister_hotkey_locked_slot(WinShell *s, uint32_t id) {
  
  uint64_t blood_ui_register_hotkey(uint64_t host, uint64_t id, uint64_t key_code, uint64_t mods) {
      BORROW_SHELL(s, host);
@@ -979,7 +1044,7 @@ index d1e0ae4..c099c97 100644
      (void)unregister_hotkey_locked_slot(s, (uint32_t)id);
      int free_i = -1;
      for (int i = 0; i < (int)MAX_HOTKEYS && free_i < 0; i++) {
-@@ -3535,7 +3607,7 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t tex
+@@ -3535,7 +3632,7 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t tex
  // 41. blood_ui_set_ime_cursor
  uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint64_t count) {
      BORROW_SHELL(s, host);
@@ -988,7 +1053,7 @@ index d1e0ae4..c099c97 100644
      UiImeCursor next = cursor[0];
      bool deactivated = false;
      AcquireSRWLockExclusive(&s->mu);
-@@ -3564,7 +3636,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
+@@ -3564,7 +3661,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
  // 42. blood_ui_ime_preedit
  uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
      BORROW_SHELL(s, host);
@@ -997,7 +1062,7 @@ index d1e0ae4..c099c97 100644
      size_t cap = out_cap > (uint64_t)UI_IME_BUF_CAP ? (size_t)UI_IME_BUF_CAP : (size_t)out_cap;
      uint64_t n = 0uLL;
      AcquireSRWLockShared(&s->mu);
-@@ -3580,7 +3652,7 @@ uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+@@ -3580,7 +3677,7 @@ uint64_t blood_ui_ime_preedit(uint64_t host, uint8_t *out, uint64_t out_cap) {
  // 43. blood_ui_ime_commit
  uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
      BORROW_SHELL(s, host);
@@ -1006,7 +1071,7 @@ index d1e0ae4..c099c97 100644
      size_t cap = out_cap > (uint64_t)UI_IME_BUF_CAP ? (size_t)UI_IME_BUF_CAP : (size_t)out_cap;
      uint64_t n = 0uLL;
      AcquireSRWLockExclusive(&s->mu);
-@@ -3631,8 +3703,16 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
+@@ -3631,8 +3728,16 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
  }
  
  uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
@@ -1024,7 +1089,7 @@ index d1e0ae4..c099c97 100644
 +    return ui_gpu_cpu_paint_witness(s->gpu,effective_scale(s),out,cap);
 +}
 diff --git a/pkg/ui/win/text_win.c b/pkg/ui/win/text_win.c
-index aa87c84..e03c019 100644
+index aa87c84..fd88107 100644
 --- a/pkg/ui/win/text_win.c
 +++ b/pkg/ui/win/text_win.c
 @@ -44,6 +44,8 @@ _Static_assert(FACE_ID_CAP >= UI_FACE_SLOTS && FACE_ID_CAP <= 0x3FFFu, "face_cac
@@ -1327,7 +1392,7 @@ index aa87c84..e03c019 100644
      *out_width_px = tw;
      *out_glyphs = t->shaped;
  
-@@ -1083,12 +1164,56 @@ static uint32_t shape_cached(
+@@ -1083,12 +1164,54 @@ static uint32_t shape_cached(
              .glyph_count = n,
              .width_px = tw,
              .used = true,
@@ -1374,9 +1439,7 @@ index aa87c84..e03c019 100644
 +    // emitter is left-aligned; do not claim center/right wrapped alignment.
 +    bool wrapped=run->rect[3]>fmaxf(6.f,run->size_milli/16.f)*2.2f;
 +    if(wrapped && (run->align&3u))return UI_CPU_UNSUPPORTED;
-+    /* Shared emit_line supports ellipsis only for boxes wider than 20pt. */
-+    if (!wrapped && width_px > (run->rect[2] + 1.f) * t->scale && run->rect[2] <= 20.f)
-+        return UI_CPU_UNSUPPORTED;
++    (void)width_px;
 +    t->cpu_clip = true;
 +    return UI_CPU_PACKET_ACCEPTED;
 +}
@@ -1384,7 +1447,7 @@ index aa87c84..e03c019 100644
  typedef struct EmitCtx {
      blood_f16x4 color;
      uint32_t    clip_ix;
-@@ -1098,12 +1223,14 @@ typedef struct EmitCtx {
+@@ -1098,12 +1221,14 @@ typedef struct EmitCtx {
      float       shift_x, shift_y, loose;
  } EmitCtx;
  
@@ -1402,7 +1465,7 @@ index aa87c84..e03c019 100644
      float inv = 1.0f / (float)UI_ATLAS_DIM;
      GlyphInst *g = &em->out[em->n++];
      float snap_y = roundf(base_px - dy);
-@@ -1125,7 +1252,7 @@ static void emit_range(UiText *t, EmitCtx *em, const ShapedGlyph *glyphs, uint32
+@@ -1125,7 +1250,7 @@ static void emit_range(UiText *t, EmitCtx *em, const ShapedGlyph *glyphs, uint32
      float pen = x_px;
      for (uint32_t i = i0; i < i1; i++) {
          const ShapedGlyph *g = &glyphs[i];
@@ -1411,7 +1474,7 @@ index aa87c84..e03c019 100644
          pen += g->adv;
      }
  }
-@@ -1159,9 +1286,13 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+@@ -1159,9 +1284,13 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
                  ell_adv = (float)gm.advanceWidth * em_px / du;
              }
          }
@@ -1425,7 +1488,7 @@ index aa87c84..e03c019 100644
          tw = w + ell_adv;
      }
      float ox = box_x;
-@@ -1180,7 +1311,7 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
+@@ -1180,7 +1309,7 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
      if (keep < n && ell_gid != 0u) {
          float pen = ox;
          for (uint32_t i = 0u; i < keep; i++) pen += glyphs[i].adv;
@@ -1434,7 +1497,7 @@ index aa87c84..e03c019 100644
      }
  }
  
-@@ -1193,6 +1324,9 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
+@@ -1193,6 +1322,9 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
      face_metrics_px(&slot->metrics, em_px, &asc, &desc, &line);
      float pitch = line;
      float base = tr->rect[1] * sc + pitch - desc;
@@ -1444,7 +1507,7 @@ index aa87c84..e03c019 100644
      uint32_t lines = 0u;
      uint32_t p0 = 0u;
      while (p0 <= utf8_len) {
-@@ -1203,7 +1337,17 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
+@@ -1203,7 +1335,17 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
          uint32_t n = p1 > p0 ? shape_cached(t, fslot, utf8 + p0, p1 - p0, em_px, &glyphs, &pw) : 0u;
          uint32_t start = 0u;
          do {
@@ -1463,7 +1526,7 @@ index aa87c84..e03c019 100644
              float w = 0.0f;
              uint32_t i = start, brk = UINT32_MAX;
              while (i < n) {
-@@ -1220,6 +1364,16 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
+@@ -1220,6 +1362,16 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
              }
              uint32_t end = i, next = i;
              if (i < n && brk != UINT32_MAX && brk > start) { end = brk; next = brk + 1u; }
@@ -1480,7 +1543,7 @@ index aa87c84..e03c019 100644
              emit_range(t, em, glyphs, start, end, box_x, base);
              lines++;
              base += pitch;
-@@ -1302,7 +1456,7 @@ static uint32_t text_shape_impl(
+@@ -1302,7 +1454,7 @@ static uint32_t text_shape_impl(
              uint32_t ref_ix = 0u;
              memcpy(&ref_ix, &tr->clip, sizeof(ref_ix));
              if (!(banded && ref_ix == UI_NO_CLIP)) {
@@ -1489,7 +1552,7 @@ index aa87c84..e03c019 100644
                  ref_clip = clips[ref_ix];
                  if (!isfinite(ref_clip.rect[0]) || !isfinite(ref_clip.rect[1]) ||
                      !isfinite(ref_clip.rect[2]) || !isfinite(ref_clip.rect[3])) continue;
-@@ -1320,9 +1474,17 @@ static uint32_t text_shape_impl(
+@@ -1320,9 +1472,17 @@ static uint32_t text_shape_impl(
              float x1 = fminf(cx + cw, tr->clip[0] + tr->clip[2]), y1 = fminf(cy + ch, tr->clip[1] + tr->clip[3]);
              cx = x0; cy = y0; cw = fmaxf(0.0f, x1 - x0); ch = fmaxf(0.0f, y1 - y0);
          }
@@ -1509,7 +1572,7 @@ index aa87c84..e03c019 100644
          uint32_t slot = (*clip_count)++;
          float clip_y = cy, clip_h = ch;
          uint32_t clip_ix = slot;
-@@ -1373,6 +1535,11 @@ static uint32_t text_shape_impl(
+@@ -1373,6 +1533,11 @@ static uint32_t text_shape_impl(
      return em.n - start;
  }
  
