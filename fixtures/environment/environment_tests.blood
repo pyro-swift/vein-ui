@@ -862,3 +862,94 @@ test "explicit opaque palette surface covers viewport and leaves HUD and overlay
     assert_surface_packet(shell,t.environment(),240.0,140.0)
     confirm(mut t,6u64)
 }
+
+test "owned typography lowers distinct sizes faces and alignment to actual runs" {
+    let t=vein_ui_engine.Tree.open(56u64,400.0,220.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let shell=ui.Window.headless(ui.tokens.Theme.Dark)
+    t.commit_nodes(0u64,[
+        vein_ui_engine.Node {key:"small",kind:.Text {label:"A"},layout:ui.Box.fixed(100.0,40.0),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(12.0),face:.Light,align:.Left})},
+        vein_ui_engine.Node {key:"legacy",kind:.Text {label:"BB"},layout:ui.Box.fixed(100.0,40.0)},
+        vein_ui_engine.Node {key:"medium",kind:.Text {label:"CCC"},layout:ui.Box.fixed(100.0,40.0),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(22.0),face:.Semibold,align:.Center})},
+        vein_ui_engine.Node {key:"big",kind:.Button {label:"DDDD",action:10u64},layout:ui.Box.fixed(100.0,40.0),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(28.0),face:.Bold,align:.Right})}
+    ],mut shell,ui.OutlineText {})?
+    let fence=1u64
+    for scale in [1.0f32,1.25,2.0] {
+      for backing in [1.0f32,1.25,2.0] {
+        if scale!=t.environment().font_scale || backing!=t.environment().backing_scale {
+            assert t.set_environment(vein_ui_engine.Environment {font_scale:scale,backing_scale:backing,..t.environment()})
+            let _=t.step_frame(mut shell,ui.OutlineText {})
+        }
+        let found=0u64
+        for run in shell.core.fb.runs {
+            let len=run.byte_len
+            if len>=1u32 && len<=4u32 {
+                let ix=len.to_u64()-1u64
+                let pts=[12.0f32,13.0,22.0,28.0]
+                let face=[ui.FACE_LIGHT,ui.FACE_REGULAR,ui.FACE_SEMIBOLD,ui.FACE_BOLD]
+                assert run.size_milli==(pts[ix]*scale*16.0).to_u16()
+                assert run.face==face[ix]
+                assert run.align&3u8==[0u8,0u8,1u8,2u8][ix]
+                found+=1u64
+            }
+        }
+        assert found==4u64
+        confirm(mut t,fence)
+        fence+=1u64
+      }
+    }
+}
+
+test "typography changes intrinsic measure not fixed boxes and revokes old presentation" {
+    let t=vein_ui_engine.Tree.open(61u64,400.0,220.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let shell=ui.FakeShell {}
+    let hug=vein_ui_engine.group_id("hug")
+    let fixed=vein_ui_engine.group_id("fixed")
+    let size=12.0f32
+    let prev_w=0.0f32
+    let prev_h=0.0f32
+    for rev in [0u64,1u64] {
+        t.commit_nodes(rev,[
+            vein_ui_engine.Node {key:"hug",kind:.Text {label:"MMMM"},layout:ui.Box.hug(),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(size)})},
+            vein_ui_engine.Node {key:"fixed",kind:.Text {label:"MMMM"},layout:ui.Box.fixed(110.0,55.0),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(size)})}
+        ],mut shell,ui.OutlineText {})?
+        assert t.pixel_rect(hug) is .None
+        confirm(mut t,rev+1u64)
+        let .Some(a)=t.rect_of(hug) else {assert false;return}
+        let .Some(b)=t.rect_of(fixed) else {assert false;return}
+        assert b.w==110.0 && b.h==55.0
+        if rev==0u64 {prev_w=a.w;prev_h=a.h}
+        else {assert a.w>prev_w*2.0 && a.h>prev_h*2.0}
+        size=28.0
+    }
+}
+
+test "invalid typography and unsupported node reject atomically" {
+    let t=vein_ui_engine.Tree.open(64u64,400.0,220.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let shell=ui.FakeShell {}
+    t.commit_nodes(0u64,[vein_ui_engine.Node {key:"keep",kind:.Button {label:"Keep",action:1u64},layout:ui.Box.fixed(80.0,30.0)}],mut shell,ui.OutlineText {})?
+    confirm(mut t,1u64)
+    let keep=vein_ui_engine.group_id("keep")
+    let .Some(old)=t.control(keep) else {assert false;return}
+    for pt in [0.0f32,-1.0,129.0,0.0/0.0] {
+        let rejected=try {
+            t.commit_nodes(1u64,[vein_ui_engine.Node {key:"bad",kind:.Text {label:"bad"},typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(pt)})}],mut shell,ui.OutlineText {})?
+            false
+        } catch {vein_ui_engine.KeyError.Invalid=>true,_=>false}
+        assert rejected && t.revision()==1u64
+        let .Some(current)=t.control(keep) else {assert false;return}
+        assert current.stamp==old.stamp && current.target.owner==old.target.owner
+    }
+    for field in [false,true] {
+        let kind=if field {vein_ui_engine.NodeKind.Field {label:"Editable",value:"x"}} else {vein_ui_engine.NodeKind.Rect}
+        let rejected=try {
+            t.commit_nodes(1u64,[vein_ui_engine.Node {key:"bad",kind:move kind,typography:.Some(vein_ui_engine.NodeTypography {})}],mut shell,ui.OutlineText {})?
+            false
+        } catch {vein_ui_engine.KeyError.Invalid=>true,_=>false}
+        assert rejected && t.revision()==1u64
+        let .Some(current)=t.control(keep) else {assert false;return}
+        assert current.stamp==old.stamp && current.target.owner==old.target.owner
+    }
+}
