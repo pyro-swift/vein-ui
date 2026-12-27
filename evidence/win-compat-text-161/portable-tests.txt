@@ -1,0 +1,8 @@
+TEST Windows compatibility cache (final)
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+CHECK Windows compatibility methods (final)
+ok: check
+TEST shared CJK splice
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+TEST shared exact stamp and malformed ranges
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
