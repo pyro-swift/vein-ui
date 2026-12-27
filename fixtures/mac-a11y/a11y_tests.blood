@@ -472,3 +472,417 @@ test "regression: modal portal occludes wide base semantic node extending past v
     assert snap.node(wide_btn) is .None
     assert snap.node(modal_ok) is .Some(_)
 }
+
+priv extern service A11yReceiptTestSeam {
+    fn test_inject(
+        host: u64,
+        host_handle: u64,
+        device_gen: u64,
+        layer_gen: u64,
+        window_id: u64,
+        stamp_rev: u64,
+        submit_serial: u64,
+        status: u32,
+        presented_ns: u64,
+    ) -> u64 = "blood_mac_receipt_test_inject"
+}
+
+fn bgra_luma(pixels: [u8], i: u64) -> u64 {
+    let b = pixels[i].to_u64()
+    let g = pixels[i + 1u64].to_u64()
+    let r = pixels[i + 2u64].to_u64()
+    (b * 114u64 + g * 587u64 + r * 299u64) / 1000u64
+}
+
+fn assert_theme_bg(theme: ui.tokens.Theme, bg_luma: u64) {
+    if theme is .Dark {
+        assert bg_luma < 48u64
+    } else {
+        assert bg_luma > 200u64
+    }
+}
+
+fn is_contrast_ink(theme: ui.tokens.Theme, bg_luma: u64, px_luma: u64) -> bool {
+    if theme is .Dark {
+        px_luma > bg_luma && px_luma - bg_luma >= 80u64 && px_luma >= 120u64
+    } else {
+        bg_luma > px_luma && bg_luma - px_luma >= 80u64 && px_luma <= 140u64
+    }
+}
+
+fn clamp_px(v: f32, limit: u64) -> u64 {
+    if v <= 0.0 { return 0u64 }
+    let u = v.to_u64()
+    if u > limit { limit } else { u }
+}
+
+fn count_ink_box(
+    pixels: [u8],
+    pw: u64,
+    ph: u64,
+    lx0: f32,
+    ly0: f32,
+    lx1: f32,
+    ly1: f32,
+    sx: f32,
+    sy: f32,
+    theme: ui.tokens.Theme,
+    bg_luma: u64,
+) -> u64 {
+    let x0 = clamp_px(lx0 * sx, pw)
+    let y0 = clamp_px(ly0 * sy, ph)
+    let x1 = clamp_px(lx1 * sx, pw)
+    let y1 = clamp_px(ly1 * sy, ph)
+    let ink = 0u64
+    if x0 >= x1 || y0 >= y1 { return 0u64 }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y * pw + x) * 4u64
+            let px_luma = bgra_luma(pixels, i)
+            if is_contrast_ink(theme, bg_luma, px_luma) { ink += 1u64 }
+        }
+    }
+    ink
+}
+
+fn commit_session(mut s: vein_host_mac.MacSession, rev: u64, move nodes: Vec<vein_ui_engine.Node>) -> bool {
+    try {
+        s.commit_nodes(rev, move nodes)?
+        true
+    } catch { _ => false }
+}
+
+test "headless accessibility submissions paint static labels without promoting a receipt" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        for theme in [ui.tokens.Theme.Dark, ui.tokens.Theme.Light] {
+            for measured in [false, true] {
+                let .Some(s) = vein_host_mac.MacSession.open(
+                    200.0, 80.0, "AX label ink", theme, ui.SurfaceMode.Headless {}, 64u64,
+                ) else { assert false; return }
+                defer vein_host_mac.MacSession.close(move s)
+                let env_theme = if theme is .Light {
+                    vein_ui_engine.ThemeMode.Light
+                } else {
+                    vein_ui_engine.ThemeMode.Dark
+                }
+                assert s.set_environment(vein_ui_engine.Environment { theme: env_theme, ..s.environment() })
+                s.commit_nodes(0u64, [
+                    vein_ui_engine.Node {
+                        key: "panel"
+                        kind: .Column
+                        layout: ui.Box { w: .Fill, h: .Fill }
+                        paint: vein_ui_engine.NodePaint { fill_role: .Some(.Background) }
+                        children: [
+                            vein_ui_engine.Node { key: "title", kind: .Text { label: "活动 Activity" }, layout: ui.Box.fixed(180.0, 30.0) },
+                            vein_ui_engine.Node { key: "value", kind: .Text { label: "42 MiB" }, layout: ui.Box.fixed(180.0, 30.0) },
+                        ]
+                    }
+                ])?
+                let armed = if measured { s.step_and_present_coretext_a11y() } else { s.step_and_present_a11y() }
+                assert !armed && !s.has_presented() && s.last_outcome() is .Unknown { .. }
+                assert s.frame_text_len() > 0u64
+                let dims = s.read_pixels_size()
+                let w = dims.w.to_u64()
+                let h = dims.h.to_u64()
+                assert w >= 200u64 && h >= 80u64
+                let count = w * h * 4u64
+                let pixels = std.buf.filled<u8>(count, 0u8)
+                assert s.read_pixels(mut std.buf.slice_mut<u8>(mut pixels, 0u64, count)) == count
+                let view = pixels.view_of()
+                // Sample background from the empty bottom-right corner outside pixel loops.
+                let bg = count - 4u64
+                let bg_luma = bgra_luma(view, bg)
+                assert_theme_bg(theme, bg_luma)
+                let sx = w.to_f32() / 200.0
+                let sy = h.to_f32() / 80.0
+
+                let .Some(rt) = s.logical_rect_of(vein_ui_engine.node_id("panel", "title")) else { assert false; return }
+                let w_cjk = s.measure_text("活动", 13.0, ui.FACE_REGULAR, "")
+                let w_prefix = s.measure_text("活动 ", 13.0, ui.FACE_REGULAR, "")
+                let w_total = s.measure_text("活动 Activity", 13.0, ui.FACE_REGULAR, "")
+                assert w_cjk > 8.0 && w_prefix > w_cjk && w_total > w_prefix + 10.0
+
+                // Verify CJK "活动" and Latin "Activity" sub-regions independently, plus empty tail.
+                let cjk_ink = count_ink_box(view, w, h, rt.x, rt.y, rt.x + w_cjk + 1.0, rt.y + rt.h, sx, sy, theme, bg_luma)
+                let latin_ink = count_ink_box(view, w, h, rt.x + w_prefix - 1.0, rt.y, rt.x + w_total + 2.0, rt.y + rt.h, sx, sy, theme, bg_luma)
+                let tail_ink = count_ink_box(view, w, h, rt.x + w_total + 12.0, rt.y, rt.x + rt.w, rt.y + rt.h, sx, sy, theme, bg_luma)
+                assert cjk_ink > 8u64 && latin_ink > 8u64 && tail_ink == 0u64
+
+                let .Some(rv) = s.logical_rect_of(vein_ui_engine.node_id("panel", "value")) else { assert false; return }
+                let val_ink = count_ink_box(view, w, h, rv.x, rv.y, rv.x + rv.w, rv.y + rv.h, sx, sy, theme, bg_luma)
+                assert val_ink > 8u64
+            }
+        }
+    }
+}
+
+test "headless #161 textless frame clears prepared text and leaves zero stale ink" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        let .Some(s) = vein_host_mac.MacSession.open(
+            240.0, 120.0, "AX textless", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {}, 64u64,
+        ) else { assert false; return }
+        defer vein_host_mac.MacSession.close(move s)
+
+        assert commit_session(mut s, 0u64, [
+            vein_ui_engine.Node {
+                key: "panel"
+                kind: .Column
+                layout: ui.Box { w: .Fill, h: .Fill }
+                paint: vein_ui_engine.NodePaint { fill_role: .Some(.Background) }
+                children: [
+                    vein_ui_engine.Node { key: "title", kind: .Text { label: "活动 Activity" }, layout: ui.Box.fixed(200.0, 30.0) },
+                ]
+            }
+        ])
+        assert !s.step_and_present_offscreen() && s.last_outcome() is .Unknown { .. }
+        assert s.frame_text_len() > 0u64
+
+        // Commit a textless Rect-only frame: frame_text must clear and no stale glyph ink may appear.
+        assert commit_session(mut s, s.revision(), [
+            vein_ui_engine.Node {
+                key: "panel"
+                kind: .Column
+                layout: ui.Box { w: .Fill, h: .Fill }
+                paint: vein_ui_engine.NodePaint { fill_role: .Some(.Background) }
+                children: [
+                    vein_ui_engine.Node { key: "box", kind: .Rect, layout: ui.Box.fixed(200.0, 60.0) },
+                ]
+            }
+        ])
+        assert !s.step_and_present_offscreen() && s.last_outcome() is .Unknown { .. }
+        assert s.frame_text_len() == 0u64
+        assert s.render_offscreen_snapshot()
+        assert s.frame_text_len() == 0u64
+
+        let dims = s.read_pixels_size()
+        let w = dims.w.to_u64()
+        let h = dims.h.to_u64()
+        let count = w * h * 4u64
+        let pixels = std.buf.filled<u8>(count, 0u8)
+        assert s.read_pixels(mut std.buf.slice_mut<u8>(mut pixels, 0u64, count)) == count
+        let view = pixels.view_of()
+        let bg = count - 4u64
+        let bg_luma = bgra_luma(view, bg)
+        assert_theme_bg(.Dark, bg_luma)
+        let stale_ink = count_ink_box(view, w, h, 0.0, 0.0, 240.0, 120.0, w.to_f32() / 240.0, h.to_f32() / 120.0, .Dark, bg_luma)
+        assert stale_ink == 0u64
+    }
+}
+
+test "headless #161 search/ghost updates, pause/resume, and odd/fractional backing resize" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        let .Some(s) = vein_host_mac.MacSession.open(
+            320.0, 160.0, "AX #161 headless resize", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {}, 64u64,
+        ) else { assert false; return }
+        defer vein_host_mac.MacSession.close(move s)
+
+        let search_id = vein_ui_engine.node_id("panel", "search")
+        let ghost_id = vein_ui_engine.node_id("panel", "ghost")
+        let status_id = vein_ui_engine.node_id("panel", "status")
+
+        assert commit_session(mut s, 0u64, [
+            vein_ui_engine.Node {
+                key: "panel"
+                kind: .Column
+                layout: ui.Box { w: .Fill, h: .Fill, gap: 6.0 }
+                paint: vein_ui_engine.NodePaint { fill_role: .Some(.Background) }
+                children: [
+                    vein_ui_engine.Node { key: "status", kind: .Text { label: "CPU 42 MiB" }, layout: ui.Box.fixed(220.0, 26.0) },
+                    vein_ui_engine.Node { key: "search", kind: .Field { label: "Search", value: "" }, layout: ui.Box.fixed(220.0, 32.0) },
+                    vein_ui_engine.Node { key: "ghost", kind: .Field { label: "Filter", value: "active" }, layout: ui.Box.fixed(220.0, 32.0) },
+                ]
+            }
+        ])
+        assert !s.step_and_present_offscreen() && s.last_outcome() is .Unknown { .. }
+        assert s.frame_text_len() > 0u64
+
+        // Update search-edit declaration and ghost field value, verify updated prepared text & ink.
+        assert commit_session(mut s, s.revision(), [
+            vein_ui_engine.Node {
+                key: "panel"
+                kind: .Column
+                layout: ui.Box { w: .Fill, h: .Fill, gap: 6.0 }
+                paint: vein_ui_engine.NodePaint { fill_role: .Some(.Background) }
+                children: [
+                    vein_ui_engine.Node { key: "status", kind: .Text { label: "CPU 42 MiB" }, layout: ui.Box.fixed(220.0, 26.0) },
+                    vein_ui_engine.Node { key: "search", kind: .Field { label: "Search", value: "内存" }, layout: ui.Box.fixed(220.0, 32.0) },
+                    vein_ui_engine.Node { key: "ghost", kind: .Field { label: "Filter", value: "" }, layout: ui.Box.fixed(220.0, 32.0) },
+                ]
+            }
+        ])
+        assert !s.step_and_present_offscreen() && s.last_outcome() is .Unknown { .. }
+        assert s.render_offscreen_snapshot()
+
+        let dims1 = s.read_pixels_size()
+        let w1 = dims1.w.to_u64()
+        let h1 = dims1.h.to_u64()
+        let c1 = w1 * h1 * 4u64
+        let px1 = std.buf.filled<u8>(c1, 0u8)
+        assert s.read_pixels(mut std.buf.slice_mut<u8>(mut px1, 0u64, c1)) == c1
+        let v1 = px1.view_of()
+        let bg1 = c1 - 4u64
+        let bg_luma1 = bgra_luma(v1, bg1)
+        assert_theme_bg(.Dark, bg_luma1)
+        let sx1 = w1.to_f32() / 320.0
+        let sy1 = h1.to_f32() / 160.0
+        for nid in [status_id, search_id, ghost_id] {
+            let .Some(r) = s.logical_rect_of(nid) else { assert false; return }
+            assert count_ink_box(v1, w1, h1, r.x, r.y, r.x + r.w, r.y + r.h, sx1, sy1, .Dark, bg_luma1) > 8u64
+        }
+
+        // Pause (visible=false): presentation & offscreen snapshot refuse and a11y environment reports hidden.
+        let prev_env = s.environment()
+        assert s.set_environment(vein_ui_engine.Environment { visible: false, ..prev_env })
+        assert !s.environment_a11y().visible
+        assert !s.step_and_present_offscreen()
+        assert !s.render_offscreen_snapshot()
+        assert s.semantic_snapshot() is .Err(.NotPresented)
+
+        // Resume (visible=true) + odd/fractional backing resize (213x97 @ 1.25x, then 1.5x).
+        assert s.set_environment(vein_ui_engine.Environment {
+            visible: true
+            backing_scale: 1.25
+            font_scale: 1.25
+            ..prev_env
+        })
+        s.set_logical_size(213u32, 97u32)
+        assert !s.step_and_present_offscreen() && s.last_outcome() is .Unknown { .. }
+        assert s.render_offscreen_snapshot()
+
+        assert s.set_environment(vein_ui_engine.Environment {
+            visible: true
+            backing_scale: 1.5
+            font_scale: 1.0
+            ..prev_env
+        })
+        assert !s.step_and_present_offscreen() && s.last_outcome() is .Unknown { .. }
+        assert s.render_offscreen_snapshot()
+
+        let dims2 = s.read_pixels_size()
+        let w2 = dims2.w.to_u64()
+        let h2 = dims2.h.to_u64()
+        assert w2 >= 213u64 && h2 >= 97u64
+        let c2 = w2 * h2 * 4u64
+        let px2 = std.buf.filled<u8>(c2, 0u8)
+        assert s.read_pixels(mut std.buf.slice_mut<u8>(mut px2, 0u64, c2)) == c2
+        let v2 = px2.view_of()
+        let bg2 = c2 - 4u64
+        let bg_luma2 = bgra_luma(v2, bg2)
+        assert_theme_bg(.Dark, bg_luma2)
+        let sx2 = w2.to_f32() / 213.0
+        let sy2 = h2.to_f32() / 97.0
+        let .Some(rs2) = s.logical_rect_of(status_id) else { assert false; return }
+        assert count_ink_box(v2, w2, h2, rs2.x, rs2.y, rs2.x + rs2.w, rs2.y + rs2.h, sx2, sy2, .Dark, bg_luma2) > 8u64
+    }
+}
+
+test "offscreen #161 live field/ghost edit, focus/IME Escape cancel & commit, and stale/retired packet refusal" {
+    provide { ui.WindowHost, ui.MacReceiptHost, A11yReceiptTestSeam } {
+        let caps = ui.host_capabilities()
+        if caps.is_empty() { return }
+        let .Some(s) = vein_host_mac.MacSession.open(
+            280.0, 160.0, "AX #161 Guard", ui.tokens.Theme.Light,
+            ui.SurfaceMode.OverlayHud { start_hidden: false, ignores_mouse: true }, 64u64,
+        ) else { assert false; return }
+        let handle = s.host_handle()
+        let wid = s.window_id()
+        let search_id = vein_ui_engine.node_id("panel", "search")
+        let ghost_id = vein_ui_engine.node_id("panel", "ghost")
+        assert s.set_environment(vein_ui_engine.Environment { theme: .Light, ..s.environment() })
+
+        assert commit_session(mut s, 0u64, [
+            vein_ui_engine.Node {
+                key: "panel"
+                kind: .Column
+                layout: ui.Box { w: .Fill, h: .Fill, gap: 6.0 }
+                paint: vein_ui_engine.NodePaint { fill_role: .Some(.Background) }
+                children: [
+                    vein_ui_engine.Node { key: "title", kind: .Text { label: "活动 Activity" }, layout: ui.Box.fixed(220.0, 26.0) },
+                    vein_ui_engine.Node { key: "search", kind: .Field { label: "Search", value: "abc" }, layout: ui.Box.fixed(220.0, 32.0) },
+                    vein_ui_engine.Node { key: "ghost", kind: .Field { label: "Filter", value: "" }, layout: ui.Box.fixed(220.0, 32.0) },
+                ]
+            }
+        ])
+        assert s.step_and_present()
+        let .Some(p1) = s.pending_receipt() else { vein_host_mac.MacSession.close(move s); assert false; return }
+        // Armed frame must refuse offscreen snapshot until receipt settles.
+        assert !s.render_offscreen_snapshot()
+        assert A11yReceiptTestSeam.test_inject(handle, p1.host_handle, p1.device_gen, p1.layer_gen, wid, p1.stamp.rev, p1.submit_serial, ui.MAC_RECEIPT_DISPLAYED, 10000000u64) == 1u64
+        assert s.poll_receipts() is .Promoted { .. }
+        assert s.render_offscreen_snapshot()
+        let stamp1 = s.presented_stamp()
+
+        // Focus search field, confirm, test Escape IME cancel then Commit on confirmed stamp.
+        s.input(.Focus { id: search_id })
+        assert s.step_and_present()
+        let .Some(p2) = s.pending_receipt() else { vein_host_mac.MacSession.close(move s); assert false; return }
+        assert A11yReceiptTestSeam.test_inject(handle, p2.host_handle, p2.device_gen, p2.layer_gen, wid, p2.stamp.rev, p2.submit_serial, ui.MAC_RECEIPT_DISPLAYED, 20000000u64) == 1u64
+        assert s.poll_receipts() is .Promoted { .. }
+        let stamp2 = s.presented_stamp()
+
+        // Stale stamp1 preedit must be refused.
+        assert s.apply_preedit(stamp1, "x", 1u32, 1u32) == .Rejected { reason: .StaleEpoch }
+        assert s.apply_preedit(stamp2, "にほん", 3u32, 6u32) is .Delivered { .. }
+        assert s.is_composing()
+        assert s.route_text_key(stamp2, .Escape, ui.Mods {}) is .Delivered { .. }
+        assert !s.is_composing() && s.value_of(search_id) == .Some("abc")
+        assert s.apply_commit(stamp2, "中文", true) is .Delivered { .. }
+        assert s.value_of(search_id) == .Some("abc中文")
+
+        // Edit ghost field via Control Pick + FieldChange.
+        s.input(.Focus { id: ghost_id })
+        assert s.step_and_present()
+        let .Some(p3) = s.pending_receipt() else { vein_host_mac.MacSession.close(move s); assert false; return }
+        assert A11yReceiptTestSeam.test_inject(handle, p3.host_handle, p3.device_gen, p3.layer_gen, wid, p3.stamp.rev, p3.submit_serial, ui.MAC_RECEIPT_DISPLAYED, 30000000u64) == 1u64
+        assert s.poll_receipts() is .Promoted { .. }
+        let .Some(g_pick) = s.control(ghost_id) else { vein_host_mac.MacSession.close(move s); assert false; return }
+        let .Some(g_route) = s.field_route(ghost_id) else { vein_host_mac.MacSession.close(move s); assert false; return }
+        assert s.edit_field(g_pick, ui.FieldChange {
+            operation: .Type
+            selection: ui.FieldSelection { anchor: 0u64, caret: 0u64 }
+            text: "active"
+            basis: .Some(g_route.text_rev)
+        })
+        assert s.value_of(ghost_id) == .Some("active")
+        assert s.render_offscreen_snapshot()
+
+        // Pause/resume on a confirmed session must refuse snapshot & expose .Hidden, then resume cleanly.
+        let env_before_pause = s.environment()
+        assert s.set_environment(vein_ui_engine.Environment { visible: false, ..env_before_pause })
+        assert !s.render_offscreen_snapshot()
+        assert s.semantic_snapshot() is .Err(.Hidden)
+        assert s.set_environment(vein_ui_engine.Environment { visible: true, ..env_before_pause })
+        assert s.semantic_snapshot() is .Ok(_)
+        assert s.step_and_present()
+        let .Some(p4) = s.pending_receipt() else { vein_host_mac.MacSession.close(move s); assert false; return }
+        assert A11yReceiptTestSeam.test_inject(handle, p4.host_handle, p4.device_gen, p4.layer_gen, wid, p4.stamp.rev, p4.submit_serial, ui.MAC_RECEIPT_DISPLAYED, 40000000u64) == 1u64
+        assert s.poll_receipts() is .Promoted { .. }
+        assert s.render_offscreen_snapshot()
+
+        // Read offscreen pixels in Light theme and verify spliced search & ghost text ink.
+        let dims = s.read_pixels_size()
+        let w = dims.w.to_u64()
+        let h = dims.h.to_u64()
+        let count = w * h * 4u64
+        let px = std.buf.filled<u8>(count, 0u8)
+        assert s.read_pixels(mut std.buf.slice_mut<u8>(mut px, 0u64, count)) == count
+        let view = px.view_of()
+        let bg = count - 4u64
+        let bg_luma = bgra_luma(view, bg)
+        assert_theme_bg(.Light, bg_luma)
+        let sx = w.to_f32() / 280.0
+        let sy = h.to_f32() / 160.0
+        for fid in [search_id, ghost_id] {
+            let .Some(r) = s.logical_rect_of(fid) else { vein_host_mac.MacSession.close(move s); assert false; return }
+            assert count_ink_box(view, w, h, r.x, r.y, r.x + r.w, r.y + r.h, sx, sy, .Light, bg_luma) > 8u64
+        }
+
+        // Adopt rotates layer_gen and must immediately clear stale frame_text and refuse stale receipt.
+        let s2 = vein_host_mac.MacSession.adopt(
+            move s, ui.tokens.Theme.Light, ui.SurfaceMode.OverlayHud { start_hidden: false, ignores_mouse: true },
+        )
+        assert s2.frame_text_len() == 0u64
+        assert !s2.render_offscreen_snapshot()
+        vein_host_mac.MacSession.close(move s2)
+    }
+}

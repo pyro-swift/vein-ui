@@ -9,5 +9,6 @@ Package {
         Dep { name: "vein_ui_engine" },
         Dep { name: "vein_host_mac", allow_ffi: true },
     ]
+    ffi: Ffi { symbols: ["blood_mac_receipt_test_inject"] }
     test_deps: [Dep { name: "verify" }]
 }
