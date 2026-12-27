@@ -1,0 +1,74 @@
+namespace vein_polyline_native_witness
+
+struct Backend {
+    window:ui.Window
+    packet:ui.engine.FrameBuffers=ui.engine.FrameBuffers.empty()
+    declaration:Vec<u8>=[]
+    dropped:u64=0u64
+}
+impl ui.engine.Backend for Backend {
+    fn present(mut s:Backend,decl:ui.engine.Decl,shown:ui.engine.Shown,out:ui.engine.Projected,kind:ui.engine.FrameKind) {
+        s.declaration.clear();s.declaration.push_bytes(decl.bytes.view_of())
+        s.packet.ensure_for(decl,shown)
+        ui.engine.encode_gpu(decl,shown,ui.tokens.Theme.Dark,mut s.packet)
+        s.dropped=0u64
+        for rec in decl.canvases {s.dropped+=rec.dropped.to_u64()}
+        ui.engine.Backend.present(mut s.window,decl,shown,out,kind)
+    }
+    fn access(mut s:Backend,a:ui.engine.Access) {}
+    fn fullscreen(mut s:Backend) {}
+    fn projects_paint()->bool {false}
+}
+fn absent(i:u64)->bool {i==17u64 || i==47u64}
+fn pt(i:u64)->ui.canvas.Pt {ui.canvas.Pt.new(2.0+i.to_f32()*4.0,if i%2u64==0u64 {8.0} else {24.0})}
+fn draw(_s:u64,mut v:ui.View<u64>) {
+    let bg=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(0x000000u32,1.0))})
+    v.col("charts",ui.Box {w:.Fixed(960.0),h:.Fixed(192.0),style:bg}) {mut v=>
+        for row in 0u64..6u64 {
+            v.row("row-${row}",ui.Box.fixed(960.0,32.0)) {mut v=>
+                for col in 0u64..4u64 {
+                    let i=row*4u64+col
+                    if i<21u64 {
+                        v.canvas_static("chart-${i}",ui.Size {w:240.0,h:32.0}) {mut c=>
+                            c.set_clip(c.bounds)
+                            let style=ui.canvas.StrokeStyle {ink:ui.Color.from_rgb(0xffffffu32,1.0),width:2.0,caps:ui.CAP_ROUND}
+                            for j in 0u64..59u64 {if !absent(j)&&!absent(j+1u64) {c.line(pt(j),pt(j+1u64),style)}}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+fn run()->u8 needs {ui.WindowHost,std.sys.Stdio,std.sys.Env} {
+    let args=std.os.args()
+    if args.len()!=1u64 {return 2u8}
+    let b=Backend {window:ui.Window.open(960.0,192.0,"Isolated polyline witness",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {scale:.Scale1x})}
+    if !b.window.is_open() || b.window.window_display().is_some() {return 3u8}
+    defer b.window.close()
+    let w=ui.Scene.open<u64>(128u64,960.0,192.0);w.prefer(.Instant)
+    let kind=w.step_with(0u64,mut b,ui.OutlineText {},draw)
+    if b.packet.strokes.len()!=1155u64 || b.dropped!=0u64 {return 4u8}
+    try {std.sys.Stdio.write_out("PACKET strokes=1155 dropped=0 bytes=73920 physical_display=0\n")?}catch{_=>return 4u8}
+    if b.window.flush_offscreen(b.declaration.view_of(),kind,false)==0u64 {return 5u8}
+    let px=b.window.pixel_size()
+    if px.w!=960u32 || px.h!=192u32 || b.window.window_display().is_some() {return 6u8}
+    let n=960u64*192u64*4u64
+    let pixels=std.buf.filled<u8>(n,0u8)
+    if b.window.read_pixels(mut std.buf.slice_mut<u8>(mut pixels,0u64,n))!=n {return 7u8}
+    let marks=0u64;let gaps=0u64
+    for i in 0u64..21u64 {
+        let rx=(i%4u64)*240u64;let ry=(i/4u64)*32u64
+        for j in 0u64..59u64 {
+            let x=rx+4u64+j*4u64;let y=ry+16u64
+            let off=(y*960u64+x)*4u64
+            let bright=pixels[off]>80u8 && pixels[off+1u64]>80u8 && pixels[off+2u64]>80u8
+            if absent(j)||absent(j+1u64) {if bright {return 8u8};gaps+=1u64}
+            else {if !bright {return 9u8};marks+=1u64}
+        }
+    }
+    if marks!=1155u64 || gaps!=84u64 || !b.window.screenshot(args[0u64]) {return 10u8}
+    try {std.sys.Stdio.write_out("NATIVE marks=${marks} gaps=${gaps} width=960 height=192 readback_bytes=${n} physical_display=0\n")?}catch{_=>return 10u8}
+    0u8
+}
+pub fn main()->u8 {provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv} {run()}}
