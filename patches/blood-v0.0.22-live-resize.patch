@@ -1,5 +1,5 @@
 diff --git a/pkg/ui/window/shell.blood b/pkg/ui/window/shell.blood
-index 70194b3..0556a79 100644
+index 70194b3..b173c17 100644
 --- a/pkg/ui/window/shell.blood
 +++ b/pkg/ui/window/shell.blood
 @@ -340,6 +340,8 @@ priv struct LiveRelayoutBox {
@@ -11,7 +11,7 @@ index 70194b3..0556a79 100644
  }
  
  /// Whether a synchronous live-resize frame should keep the host display link active.
-@@ -388,6 +390,41 @@ pub fn live_relayout_dispatch(target_host: u64, modal_ev: ui.engine.HostEvent, b
+@@ -388,6 +390,42 @@ pub fn live_relayout_dispatch(target_host: u64, modal_ev: ui.engine.HostEvent, b
      handled
  }
  
@@ -43,6 +43,7 @@ index 70194b3..0556a79 100644
 +    st.routing.displayed.inputs.clear()
 +    st.routing.displayed.keys.clear()
 +    st.routing.displayed.occluded.clear()
++    st.routing.pointer_frame.block = .None
 +    st.routing.pointer_frozen = false
 +    st.routing.pointer_routes.rows.clear()
 +    st.routing.pointer_routes.fields.clear()
@@ -53,7 +54,7 @@ index 70194b3..0556a79 100644
  priv fn live_relayout_apply(mut st: LiveRelayoutBox, target_host: u64, modal_ev: ui.engine.HostEvent) -> u64 needs { ui.WindowHost } {
      if target_host != st.sh.core.host_handle() || target_host == 0u64 || st.decl.len() == 0u64 {
          return 0u64
-@@ -396,9 +433,18 @@ priv fn live_relayout_apply(mut st: LiveRelayoutBox, target_host: u64, modal_ev:
+@@ -396,9 +434,18 @@ priv fn live_relayout_apply(mut st: LiveRelayoutBox, target_host: u64, modal_ev:
      let kind: ui.engine.FrameKind = if modal_ev.kind == ui.engine.EV_RESIZE {
          let rw = ui.nonneg_f32(modal_ev.a.to_f32() / 16.0)
          let rh = ui.nonneg_f32(modal_ev.b.to_f32() / 16.0)
@@ -72,7 +73,7 @@ index 70194b3..0556a79 100644
              st.vw = rw
              st.vh = rh
              ui.engine.FrameKind.Relayout
-@@ -462,15 +508,18 @@ priv fn live_relayout_apply(mut st: LiveRelayoutBox, target_host: u64, modal_ev:
+@@ -462,15 +509,18 @@ priv fn live_relayout_apply(mut st: LiveRelayoutBox, target_host: u64, modal_ev:
      st.frames = st.frames + 1u64
      let animating = st.motion.busy(st.shown_ns) || st.eph.scroll_busy(st.shown_ns) || st.decl.drifting()
      let active = live_relayout_active(animating, st.has_later, st.wake_timers)
@@ -94,7 +95,7 @@ index 70194b3..0556a79 100644
          && w.slab.v.decl.surfaces.len() == 0u64 && w.slab.shown.surfaces.len() == 0u64
          && w.input_pending_leave is .None
  }
-@@ -539,6 +588,8 @@ pub fn Window.poll_window<Msg>(
+@@ -539,6 +589,8 @@ pub fn Window.poll_window<Msg>(
          has_later,
          wake_timers,
          fullscreen: w.fullscreen,
@@ -103,7 +104,7 @@ index 70194b3..0556a79 100644
      })
      std.hot.box_put<Vec<LiveRelayoutBox>>(box_id, move boxes)
  
-@@ -559,6 +610,8 @@ pub fn Window.poll_window<Msg>(
+@@ -559,6 +611,8 @@ pub fn Window.poll_window<Msg>(
      if !drop_box {
          std.hot.box_put<Vec<LiveRelayoutBox>>(box_id, move boxes)
      }
@@ -112,7 +113,7 @@ index 70194b3..0556a79 100644
      if move parked is .Some(done) {
          let LiveRelayoutBox {
              sh: out_sh,
-@@ -586,6 +639,8 @@ pub fn Window.poll_window<Msg>(
+@@ -586,6 +640,8 @@ pub fn Window.poll_window<Msg>(
              has_later: _,
              wake_timers: _,
              fullscreen: out_fs,
@@ -121,7 +122,7 @@ index 70194b3..0556a79 100644
          } = move done
          sh = move out_sh
          if drop_box { sh.live_box = 0u64 }
-@@ -610,6 +665,10 @@ pub fn Window.poll_window<Msg>(
+@@ -610,6 +666,10 @@ pub fn Window.poll_window<Msg>(
          w.shown_ns = out_shown_ns
          w.frames = out_frames
          w.fullscreen = out_fs
@@ -132,7 +133,7 @@ index 70194b3..0556a79 100644
      } else {
          // The slot is always refilled before poll_live returns; this branch only satisfies
          // the linear place check if a foreign callback consumed it.
-@@ -683,6 +742,8 @@ priv fn make_spare_live_box() -> LiveRelayoutBox {
+@@ -683,6 +743,8 @@ priv fn make_spare_live_box() -> LiveRelayoutBox {
          has_later: false,
          wake_timers: false,
          fullscreen: false,
@@ -141,7 +142,7 @@ index 70194b3..0556a79 100644
      }
  }
  
-@@ -757,6 +818,8 @@ pub fn LiveRelayoutPool.park<Msg>(
+@@ -757,6 +819,8 @@ pub fn LiveRelayoutPool.park<Msg>(
          has_later: _,
          wake_timers: _,
          fullscreen: _,
@@ -150,7 +151,7 @@ index 70194b3..0556a79 100644
      } = move spare
      let entry = LiveRelayoutBox {
          sh: move sh,
-@@ -784,6 +847,8 @@ pub fn LiveRelayoutPool.park<Msg>(
+@@ -784,6 +848,8 @@ pub fn LiveRelayoutPool.park<Msg>(
          has_later,
          wake_timers,
          fullscreen: w.fullscreen,
@@ -159,7 +160,7 @@ index 70194b3..0556a79 100644
      }
      sh = move sp_sh
      w.slab.v.decl = move sp_decl
-@@ -813,6 +878,8 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
+@@ -813,6 +879,8 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
      let boxes: Vec<LiveRelayoutBox> = std.hot.box_take<Vec<LiveRelayoutBox>>(p.box_id)
      let parked = pop_live_box(mut boxes)
      std.hot.box_put<Vec<LiveRelayoutBox>>(p.box_id, move boxes)
@@ -168,7 +169,7 @@ index 70194b3..0556a79 100644
      if move parked is .Some(done) {
          p.spares.push(LiveRelayoutBox {
              sh: move sh,
-@@ -840,6 +907,8 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
+@@ -840,6 +908,8 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
              has_later: false,
              wake_timers: false,
              fullscreen: false,
@@ -177,7 +178,7 @@ index 70194b3..0556a79 100644
          })
          let LiveRelayoutBox {
              sh: out_sh,
-@@ -867,6 +936,8 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
+@@ -867,6 +937,8 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
              has_later: _,
              wake_timers: _,
              fullscreen: out_fs,
@@ -186,7 +187,7 @@ index 70194b3..0556a79 100644
          } = move done
          sh = move out_sh
          w.slab.v.decl = move out_decl
-@@ -890,6 +961,10 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
+@@ -890,6 +962,10 @@ pub fn LiveRelayoutPool.unpark_last<Msg>(mut p: ui.LiveRelayoutPool, mut sh: ui.
          w.shown_ns = out_shown_ns
          w.frames = out_frames
          w.fullscreen = out_fs

@@ -220,3 +220,14 @@ test "NativeBackingLedger does not mutate gauge bytes or alloc_count on cross-do
     assert l.gpu_gauge().drawable_surface_bytes == half_plus_one
     let _ = tok0
 }
+
+test "reopening a backing ledger never reauthorizes a released token" {
+    let .Ok(first) = vein_ui_engine.NativeBackingLedger.open(1u64, 2u64, 3u64, true) else { assert false; return }
+    let .Some(old) = first.begin_alloc(.GpuUploadedImage, 16u64) else { assert false; return }
+    assert first.end_release(old) && first.is_closed_balanced()
+    let .Ok(next) = vein_ui_engine.NativeBackingLedger.open(1u64, 2u64, 3u64, true) else { assert false; return }
+    let .Some(live) = next.begin_alloc(.GpuUploadedImage, 16u64) else { assert false; return }
+    assert !next.end_release(old)
+    assert next.gpu_gauge().uploaded_image_bytes == 16u64
+    assert next.end_release(live)
+}

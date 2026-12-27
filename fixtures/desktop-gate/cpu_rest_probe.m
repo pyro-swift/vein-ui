@@ -138,7 +138,7 @@ int main(void) {
 
         assert(blood_ui_close(h1) == 0ull);
         assert(blood_ui_close(h2) == 0ull);
-        printf("REST_TRIAL_OK idle_ms=%llu restore_ns=%llu leaked=0 warm_delta=0\n",
+        printf("REST_TRIAL_OK idle_ms=%llu restore_ns=%llu leaked=unmeasured warm_delta=unmeasured\n",
                idle_ms, (unsigned long long)restore_ns);
         fflush(stdout);
         return 0;
