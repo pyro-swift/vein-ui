@@ -95,8 +95,13 @@ Disabled controls and selected semantic options keep their declared base;
 for application-owned expanded or selected rows, omit the hover color if
 that state should take precedence. Children with opaque fills can obscure
 the parent fill; use transparent base fills where parent chrome is intended.
-A passive area without an admitted descendant control does not synthesize
-hover just because its rectangle contains the pointer.
+A row that is already a confirmed FocusRegion can use the same paint for
+its entire area, including empty trailing cells and noninteractive text.
+It needs no additional owner, action or keyboard stop. The portable fixture
+routes pointer movement through that row's existing owner, checks the actual
+paint packet and clears hover outside its clip without changing focus.
+A wholly passive area without an admitted control does not synthesize hover
+just because its rectangle contains the pointer.
 
 `NodePaint.focus_ring = .Some(FocusRingPaint { color, width, offset })`
 configures an existing Button, Field, or explicit FocusRegion. Width is

@@ -227,7 +227,7 @@ pub fn KeyedList.commit_with<S: ui.engine.Backend,T: ui.engine.TextSystem>(
     bind_list(mut l, t, group_id(LIST_KEY))
 }
 
-priv fn mount_collection(l: KeyedList, mut nodes: Vec<Node>, path: Vec<str>, depth: u64, parent: ui.Id) -> Option<ui.Id> {
+priv fn mount_collection(move list: Node, mut nodes: Vec<Node>, path: Vec<str>, depth: u64, parent: ui.Id) -> Option<ui.Id> {
     for n in mut nodes {
         if n.key != path[depth] { continue }
         // A conditional/portal ancestor needs a different mounting policy.
@@ -235,10 +235,10 @@ priv fn mount_collection(l: KeyedList, mut nodes: Vec<Node>, path: Vec<str>, dep
         if !(n.kind is .Row | .Column | .Stack | .Scroll) { return .None }
         let id = if depth == 0u64 { group_id(n.key) } else { parent.child(n.key) }
         if depth + 1u64 == path.len() {
-            n.children.push(l.node())
+            n.children.push(move list)
             return .Some(id.child(LIST_KEY))
         }
-        return mount_collection(l, mut n.children, path, depth + 1u64, id)
+        return mount_collection(move list, mut n.children, path, depth + 1u64, id)
     }
     .None
 }
@@ -251,7 +251,72 @@ pub fn KeyedList.commit_under<S: ui.engine.Backend,T: ui.engine.TextSystem>(
     mut shell: S, text: T
 ) fails { KeyError } {
     if path.len() == 0u64 || path.len() > 32u64 { fail KeyError.Invalid }
-    let .Some(id) = mount_collection(l, mut roots, path, 0u64, ui.Id.none()) else { fail KeyError.Invalid }
+    let .Some(id) = mount_collection(l.node(), mut roots, path, 0u64, ui.Id.none()) else { fail KeyError.Invalid }
+    t.commit_nodes(t.revision(), move roots, mut shell, text)?
+    bind_list(mut l, t, id)
+}
+
+// A section header, including its pinned copy, must remain non-actionable.
+priv fn decorative_cells(nodes: Vec<Node>, depth: u64, mut budget: u64) -> bool {
+    if depth > MAX_DEPTH { return false }
+    for n in nodes {
+        if budget == 0u64 || n.kind is .Button {..} | .Field {..} | .Scroll | .VirtualList {..} | .Portal {..} || n.focus_region is .Some(_) { return false }
+        budget -= 1u64
+        if !decorative_cells(n.children, depth + 1u64, mut budget) || !decorative_cells(n.wide_children, depth + 1u64, mut budget) { return false }
+    }
+    true
+}
+priv fn custom_list_row(l: KeyedList, r: ListRecord, sticky: bool, move children: Vec<Node>) -> Node fails { KeyError } {
+    if r.header {
+        let budget = MAX_NODES
+        if !decorative_cells(children, 1u64, mut budget) { fail KeyError.Invalid }
+    } else {
+        // The existing deferred focus/activate route has one fixed identity.
+        // Do not let a consumer's row builder silently redirect its token.
+        let found = false
+        for c in children {
+            if c.key != "label" { continue }
+            if !(c.kind is .Button {action,..} && action == r.key) || found { fail KeyError.Invalid }
+            found = true
+        }
+        if !found { fail KeyError.Invalid }
+    }
+    Node {
+        key: if sticky { sticky_key(r.key) } else { row_key(r.key) },
+        kind: .Row, layout: ui.Box { w: .Fixed(l.width), h: .Hug, min_h: MIN_ROW, max_h: MAX_ROW },
+        children: move children
+    }
+}
+
+/// Build only the bounded realized cell subtrees, once per visible record and
+/// pinned header. The callback is not retained; the exact owned nodes pass
+/// the same Tree validation and receipt gate as the default two-cell list.
+/// Empty path appends a root list; otherwise mount under an ordinary parent.
+pub fn KeyedList.commit_cells<S: ui.engine.Backend,T: ui.engine.TextSystem>(
+    mut l: KeyedList, mut t: Tree, move roots: Vec<Node>, path: Vec<str>,
+    compose: |ListRecord, f32, bool, bool| -> Vec<Node> from {compose},
+    mut shell: S, text: T
+) fails { KeyError } {
+    if path.len() > 32u64 { fail KeyError.Invalid }
+    let at = l.list.shown()
+    let rows: Vec<Node> = []
+    for i in at.first..at.end {
+        let r = l.records[i]
+        rows.push(custom_list_row(l, r, false, compose(r, l.width, l.selected == .Some(r.key), false))?)
+    }
+    if at.sticky is .Some(st) {
+        let r = l.records[st.row]
+        rows.push(custom_list_row(l, r, true, compose(r, l.width, false, true))?)
+    }
+    let list = Node { key: LIST_KEY, kind: .VirtualList { at },
+        layout: ui.Box.fixed(l.width, l.view), children: move rows,
+        semantics: if l.semantic_label.is_none() { .None } else { .Some(ui.CompositeSem { role: .ListBox, label: l.semantic_label }) } }
+    let id = group_id(LIST_KEY)
+    if path.is_empty() { roots.push(move list) }
+    else {
+        let .Some(mounted) = mount_collection(move list, mut roots, path, 0u64, ui.Id.none()) else { fail KeyError.Invalid }
+        id = mounted
+    }
     t.commit_nodes(t.revision(), move roots, mut shell, text)?
     bind_list(mut l, t, id)
 }
