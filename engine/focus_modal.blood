@@ -210,6 +210,34 @@ fn Tree.scope_tab_step(mut t: Tree, stamp: ui.authority.Stamp, reverse: bool) ->
     .Some(t.request_focus(stamp,target))
 }
 
+/// Resolve an unhandled plain arrow from a real focused descendant Button to
+/// its nearest confirmed composite scope. Editable fields never participate.
+fn Tree.scope_arrow_target(t: Tree, key: ui.KeyIn, stamp: ui.authority.Stamp) -> Option<ui.Id> {
+    if !(key is .Up | .Down | .Left | .Right) || t.model.tab_scopes.len()==0u64 || check_focus_epoch(t,stamp) is .Some(_) { return .None }
+    if t.prepared_stamp() is .Some(pending) && pending!=stamp { return .None }
+    let snap=t.snapshots.confirmed
+    let id=t.focused()
+    let .Some(ci)=snap.index.get_cloned(id.bits) else {return .None}
+    let child=snap.nodes[ci]
+    if !(child.kind is .Button) || t.value_of(id) is .Some(_) || t.field_route(id) is .Some(_) { return .None }
+    let .Ok(pick)=t.validate_focus_target(id) else {return .None}
+    if child.owner!=.Some(pick.target.owner) {return .None}
+    let i=ci
+    while i>0u64 {
+        i-=1u64
+        let n=snap.nodes[i]
+        if !n.tab_scope || n.overlay!=child.overlay || ci>=n.node_end.to_u64() {continue}
+        // A nearer scope that lost authority cannot fall through to its parent.
+        let .Ok(scope_pick)=t.validate_focus_target(n.id) else {return .None}
+        if n.owner!=.Some(scope_pick.target.owner) {return .None}
+        for bind in t.scene.slab.v.decl.keys {
+            if bind.owner==n.id && bind.key==key && bind.mods==(ui.Mods {}) {return .Some(n.id)}
+        }
+        return .None
+    }
+    .None
+}
+
 /// Advances keyboard focus by one step (`Tab` when `reverse == false`, `Shift-Tab` when
 /// `reverse == true`) against `expected_stamp`, trapped inside any active modal scope.
 pub fn Tree.focus_step(mut t: Tree, expected_stamp: ui.authority.Stamp, reverse: bool) -> FocusResult {

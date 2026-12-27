@@ -1374,12 +1374,27 @@ pub fn Tree.input(mut t: Tree, ev: ui.Input) {
         t.scene.input_with(mut t.model, .Preedit { text: "" }, draw_model, deliver)
         return
     }
+    let before_focus=t.focused()
+    let before_rev=t.model.rev
+    let before_action=t.model.delivered
     t.model.navigate = ui.Id.none()
     t.scene.input_with(mut t.model, ev, draw_model, deliver)
     let destination = t.model.navigate
     t.model.navigate = ui.Id.none()
     if !destination.is_none() && t.scene.control(destination) is .Some(_) {
         t.scene.input_with(mut t.model, .Focus { id: destination }, draw_model, deliver)
+    }
+    // Let the actual focused child and all ordinary bindings consume first.
+    // A bare arrow that did nothing may resume the enclosing composite's
+    // existing key route; activate focus through the same confirmed owner gate.
+    if ev is .Key {key,mods} && mods==(ui.Mods {}) && !t.scene.key_handled &&
+        t.focused()==before_focus && t.model.rev==before_rev && t.model.delivered==before_action {
+        let stamp=t.presented_stamp()
+        if t.scope_arrow_target(key,stamp) is .Some(scope) {
+            if t.request_focus(stamp,scope) is .Focused {id,..} && id==scope {
+                t.input(.Key {key,mods})
+            }
+        }
     }
     t.sync_capture_liveness()
 }
