@@ -13,6 +13,15 @@ pub struct MacResourceStats {
     recoveries: u64
     explicit_errors: u64
     warm_heap_allocs_delta: u64
+    residency: vein_ui_engine.ResidencyStats = vein_ui_engine.ResidencyStats {}
+    transient_active: u64 = 0u64
+    transient_reclaimed: u64 = 0u64
+}
+
+@derive(Copy, Eq)
+priv struct UploadedBackingBinding {
+    slot: u32
+    tok: vein_ui_engine.NativeBackingToken
 }
 
 /// Bridges `MacSession` (`Window` + `Tree` + `#27` `MacReceiptHost`) to Vein's portable
@@ -28,6 +37,11 @@ pub struct MacResourceBridge {
     adopts: u64 = 0u64
     explicit_errors: u64 = 0u64
     warm_heap_allocs_delta: u64 = 0u64
+    residency: vein_ui_engine.ResidencyStateMachine = vein_ui_engine.ResidencyStateMachine {}
+    transient_leases: Vec<vein_ui_engine.ResourceLease> = []
+    transient_reclaimed: u64 = 0u64
+    backing_ledger: vein_ui_engine.NativeBackingLedger = vein_ui_engine.NativeBackingLedger.disabled()
+    uploaded_tokens: Vec<UploadedBackingBinding> = []
 }
 
 pub fn MacSession.backing_request(s: MacSession) -> Option<vein_ui_engine.BackingRequest> {
@@ -62,11 +76,53 @@ pub fn MacSession.encodes_count(s: MacSession) -> u64 {
     s.window.core.presented
 }
 
+pub fn MacSession.commit_keyed_list(
+    mut s: MacSession,
+    mut l: vein_ui_engine.KeyedList,
+    move before: Vec<vein_ui_engine.Node>,
+    move after: Vec<vein_ui_engine.Node>,
+) -> bool needs { ui.WindowHost } {
+    let ct = MacCoreTextSystem.capture(s.window, s.tree)
+    try {
+        l.commit_with(mut s.tree, move before, move after, mut s.window, ct)?
+        true
+    } catch { _ => false }
+}
+
+pub fn MacSession.set_window_origin(s: MacSession, x: f32, y: f32) -> bool needs { ui.WindowHost } {
+    if s.closed || s.host_handle == 0u64 || !s.window.is_open() { return false }
+    ui.WindowHost.set_panel_origin(s.host_handle, x, y) == 1u64
+}
+
+pub fn MacSession.bring_to_front(mut s: MacSession) needs { ui.WindowHost } {
+    if !s.closed && s.window.is_open() {
+        s.window.set_visible(true)
+    }
+}
+
 pub fn MacResourceBridge.open_for(
     s: MacSession,
     max_textures: u64,
     max_flights: u64,
     max_uses: u64,
+) -> MacResourceBridge {
+    MacResourceBridge.open_for_with_residency(
+        s,
+        max_textures,
+        max_flights,
+        max_uses,
+        vein_ui_engine.ResidencyConfig {},
+        0u64,
+    )
+}
+
+pub fn MacResourceBridge.open_for_with_residency(
+    s: MacSession,
+    max_textures: u64,
+    max_flights: u64,
+    max_uses: u64,
+    config: vein_ui_engine.ResidencyConfig,
+    now_ns: u64,
 ) -> MacResourceBridge {
     let pool = vein_ui_engine.ResourcePool.new(
         max_textures,
@@ -81,7 +137,13 @@ pub fn MacResourceBridge.open_for(
         s.device_gen,
         s.layer_gen,
     )
-    MacResourceBridge { pool, lifecycle }
+    let residency = vein_ui_engine.ResidencyStateMachine.new(config, now_ns)
+    MacResourceBridge {
+        pool
+        lifecycle
+        residency
+        transient_leases: Vec.with_capacity<vein_ui_engine.ResourceLease>(max_textures)
+    }
 }
 
 pub fn MacResourceBridge.stats(br: MacResourceBridge) -> MacResourceStats {
@@ -97,7 +159,119 @@ pub fn MacResourceBridge.stats(br: MacResourceBridge) -> MacResourceStats {
         recoveries: br.lifecycle.recovery_count
         explicit_errors: br.explicit_errors
         warm_heap_allocs_delta: br.warm_heap_allocs_delta
+        residency: br.residency.stats
+        transient_active: br.transient_leases.len()
+        transient_reclaimed: br.transient_reclaimed
     }
+}
+
+pub fn MacResourceBridge.enable_backing_gauge(
+    mut br: MacResourceBridge,
+    s: MacSession,
+    enabled: bool,
+) -> bool {
+    let cap = br.pool.stats().max_textures + 16u64
+    let owner = if s.window_id != 0u64 { s.window_id } else { 1u64 }
+    let .Ok(ledger) = vein_ui_engine.NativeBackingLedger.open(
+        owner,
+        s.device_gen,
+        s.layer_gen,
+        enabled,
+        cap,
+    ) else { return false }
+    br.backing_ledger = move ledger
+    if enabled {
+        br.uploaded_tokens = Vec.with_capacity<UploadedBackingBinding>(br.pool.stats().max_textures)
+    } else {
+        br.uploaded_tokens = []
+    }
+    true
+}
+
+pub fn MacResourceBridge.record_backing_alloc(
+    mut br: MacResourceBridge,
+    domain: vein_ui_engine.NativeBackingDomain,
+    bytes: u64,
+) -> Option<vein_ui_engine.NativeBackingToken> {
+    br.backing_ledger.begin_alloc(domain, bytes)
+}
+
+pub fn MacResourceBridge.record_backing_release(
+    mut br: MacResourceBridge,
+    tok: vein_ui_engine.NativeBackingToken,
+) -> bool {
+    br.backing_ledger.end_release(tok)
+}
+
+pub fn MacResourceBridge.record_os_memory(
+    mut br: MacResourceBridge,
+    snap: vein_ui_engine.ProcessMemorySnapshot,
+) {
+    br.backing_ledger.record_os_snapshot(snap)
+}
+
+pub fn MacResourceBridge.observe_backing(
+    mut br: MacResourceBridge,
+    phase: vein_ui_engine.GaugePhase,
+) -> Option<vein_ui_engine.NativeBackingRecord> {
+    match br.backing_ledger.observe(phase) {
+        .Ok(rec) => .Some(rec)
+        .Err(_) => .None
+    }
+}
+
+priv fn MacResourceBridge.track_slot_alloc(mut br: MacResourceBridge, slot: u32, w: u64, h: u64) {
+    if br.backing_ledger.is_enabled() {
+        if br.backing_ledger.begin_alloc(.GpuUploadedImage, w * h * 4u64) is .Some(tok) {
+            br.uploaded_tokens.push(UploadedBackingBinding { slot, tok })
+        }
+    }
+}
+
+priv fn MacResourceBridge.release_slot_token(mut br: MacResourceBridge, slot: u32) {
+    for ti in 0u64..br.transient_leases.len() {
+        if br.transient_leases[ti].slot == slot {
+            let _ = try { let _ = br.transient_leases.remove(ti)?; true } catch { _ => false }
+            break
+        }
+    }
+    if br.backing_ledger.is_enabled() {
+        for i in 0u64..br.uploaded_tokens.len() {
+            if br.uploaded_tokens[i].slot == slot {
+                let tok = br.uploaded_tokens[i].tok
+                let _ = try { let _ = br.uploaded_tokens.remove(i)?; true } catch { _ => false }
+                let _ = br.backing_ledger.end_release(tok)
+                break
+            }
+        }
+    }
+}
+
+pub fn MacResourceBridge.set_residency_config(
+    mut br: MacResourceBridge,
+    config: vein_ui_engine.ResidencyConfig,
+) {
+    br.residency.set_config(config)
+}
+
+pub fn MacResourceBridge.note_activity(mut br: MacResourceBridge, now_ns: u64) {
+    br.residency.note_activity(now_ns)
+}
+
+/// True when any Metal command buffer, `#27` receipt, or pending host submit is still in flight.
+pub fn MacResourceBridge.is_gpu_busy(
+    br: MacResourceBridge,
+    s: MacSession,
+) -> bool needs { ui.WindowHost } {
+    if br.pool.stats().in_flight_count > 0u64 { return true }
+    if s.pending_receipt() is .Some(_) { return true }
+    if !s.closed && s.window.is_open() {
+        if s.window.has_pending_submit() { return true }
+        if s.host_handle != 0u64 && ui.WindowHost.gpu_fence(s.host_handle, 0u64) != 0u64 {
+            return true
+        }
+    }
+    false
 }
 
 pub fn MacResourceBridge.lifecycle(br: MacResourceBridge) -> vein_ui_engine.SurfaceLifecycle {
@@ -183,12 +357,69 @@ pub fn MacResourceBridge.upload_image(
     }
     br.metal_uploads += 1u64
     match br.pool.acquire(img.raw, .Image, w.to_u32(), h.to_u32()) {
-        .Ok(lease) => .Ok(lease)
+        .Ok(lease) => {
+            br.track_slot_alloc(lease.slot, w, h)
+            .Ok(lease)
+        }
         .Err(e) => {
             s.window.release_image(img)
             .Err(br.record_err(e))
         }
     }
+}
+
+/// Uploads a transient/evictable RGBA8 image texture registered for `#141` fence-safe trim
+/// (visible-idle threshold, active 30s soft-trim, or hidden target reclamation).
+pub fn MacResourceBridge.upload_transient_image(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+    rgba: [u8],
+    w: u64,
+    h: u64,
+) -> Result<vein_ui_engine.ResourceLease, vein_ui_engine.RecoveryError> needs { ui.WindowHost } {
+    let lease = br.upload_image(mut s, rgba, w, h)?
+    br.transient_leases.push(lease)
+    .Ok(lease)
+}
+
+/// Fence-safely retires and reclaims evictable transient textures if no Metal command buffer or
+/// `#27` submission is in flight and no resize is active.
+pub fn MacResourceBridge.retire_transient_leases(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+) -> u64 needs { ui.WindowHost } {
+    if br.transient_leases.len() == 0u64 { return 0u64 }
+    if br.is_gpu_busy(s) || (br.lifecycle.state is .Resizing) { return 0u64 }
+    let i: u64 = br.transient_leases.len()
+    while i > 0u64 {
+        i -= 1u64
+        let lease = br.transient_leases[i]
+        let _ = try { let _ = br.transient_leases.remove(i)?; true } catch { _ => false }
+        let _ = br.pool.retire(lease)
+    }
+    let freed = br.reclaim_retired(mut s)
+    br.transient_reclaimed += freed
+    freed
+}
+
+/// Evaluates the `#141` rest/residency policy (`30s` active soft-trim, configurable visible-idle
+/// threshold, and hidden reclamation), deferring strictly whenever Metal commands or resizes are busy.
+pub fn MacResourceBridge.tick_residency(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+    now_ns: u64,
+) -> vein_ui_engine.ResidencyTrimAction needs { ui.WindowHost } {
+    let resizing = (br.lifecycle.state is .Resizing) || (s.tree.backing_request() is .Some(_))
+    let gpu_busy = br.is_gpu_busy(s)
+    let action = br.residency.evaluate_tick(now_ns, resizing, gpu_busy)
+    match action {
+        .SoftTrim | .VisibleIdleTrim | .HiddenReclaim => {
+            let _ = br.reclaim_retired(mut s)
+            let _ = br.retire_transient_leases(mut s)
+        }
+        .None | .DeferredBusy => ()
+    }
+    action
 }
 
 /// Uploads a fresh Metal image generation and retires `old_lease` without calling
@@ -218,7 +449,10 @@ pub fn MacResourceBridge.replace_image(
     }
     br.metal_uploads += 1u64
     let new_lease = match br.pool.acquire(img.raw, .Image, w.to_u32(), h.to_u32()) {
-        .Ok(l) => l
+        .Ok(l) => {
+            br.track_slot_alloc(l.slot, w, h)
+            l
+        }
         .Err(e) => {
             s.window.release_image(img)
             return .Err(br.record_err(e))
@@ -256,6 +490,7 @@ pub fn MacResourceBridge.reclaim_retired(
         if !s.closed && s.window.is_open() {
             s.window.release_image(ui.ImageId { raw: dead.slot })
         }
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
         released += 1u64
     }
@@ -362,7 +597,11 @@ pub fn MacResourceBridge.begin_resize(
     let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
     for dead in dead_list {
         s.window.release_image(ui.ImageId { raw: dead.slot })
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
+    }
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(s.device_gen, s.layer_gen)
     }
     .Ok(())
 }
@@ -388,6 +627,14 @@ pub fn MacResourceBridge.suspend(
     mut br: MacResourceBridge,
     mut s: MacSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    br.suspend_at(mut s, 0u64)
+}
+
+pub fn MacResourceBridge.suspend_at(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+    now_ns: u64,
+) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     s.window.set_visible(false)
     let env = vein_ui_engine.Environment { visible: false, ..s.tree.environment() }
@@ -398,9 +645,12 @@ pub fn MacResourceBridge.suspend(
     let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
     for dead in dead_list {
         s.window.release_image(ui.ImageId { raw: dead.slot })
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
     br.lifecycle.suspend()
+    br.residency.note_hidden(now_ns)
+    let _ = br.tick_residency(mut s, now_ns)
     .Ok(())
 }
 
@@ -408,6 +658,14 @@ pub fn MacResourceBridge.suspend(
 pub fn MacResourceBridge.resume(
     mut br: MacResourceBridge,
     mut s: MacSession,
+) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    br.resume_at(mut s, 0u64)
+}
+
+pub fn MacResourceBridge.resume_at(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+    now_ns: u64,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
     if br.simulated_loss { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
@@ -418,7 +676,10 @@ pub fn MacResourceBridge.resume(
         return .Err(br.record_err(.SurfaceUnavailable))
     }
     match br.lifecycle.resume(s.host_handle, s.device_gen, s.layer_gen) {
-        .Ok(()) => .Ok(())
+        .Ok(()) => {
+            br.residency.note_restored(now_ns)
+            .Ok(())
+        }
         .Err(e) => .Err(br.record_err(e))
     }
 }
@@ -443,7 +704,11 @@ pub fn MacResourceBridge.adopt_surface(
     let dead_list = br.pool.invalidate_for_recovery(adopted.device_gen, adopted.layer_gen, false)
     for dead in dead_list {
         adopted.window.release_image(ui.ImageId { raw: dead.slot })
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
+    }
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(adopted.device_gen, adopted.layer_gen)
     }
     match br.lifecycle.complete_recreate(adopted.host_handle, adopted.device_gen, adopted.layer_gen) {
         .Ok(()) => (move adopted, .Ok(()))
@@ -473,6 +738,7 @@ pub fn MacResourceBridge.recreate_window(
         if window.is_open() {
             window.release_image(ui.ImageId { raw: dead.slot })
         }
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
     if window.is_open() { window.close() }
@@ -494,6 +760,9 @@ pub fn MacResourceBridge.recreate_window(
     }
     tree.prepare_surface_recovery()
     let _ = br.pool.invalidate_for_recovery(ident.device_gen, ident.layer_gen, true)
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(ident.device_gen, ident.layer_gen)
+    }
     match br.lifecycle.complete_recreate(new_handle, ident.device_gen, ident.layer_gen) {
         .Ok(()) => ()
         .Err(.SurfaceUnavailable) => {
@@ -533,6 +802,7 @@ pub fn MacResourceBridge.simulate_device_loss(
         if !s.closed && s.window.is_open() {
             s.window.release_image(ui.ImageId { raw: dead.slot })
         }
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
 }
@@ -559,6 +829,7 @@ pub fn MacResourceBridge.recover_from_device_loss(
         if window.is_open() {
             window.release_image(ui.ImageId { raw: dead.slot })
         }
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
     if window.is_open() { window.close() }
@@ -578,6 +849,9 @@ pub fn MacResourceBridge.recover_from_device_loss(
     }
     tree.prepare_surface_recovery()
     let _ = br.pool.invalidate_for_recovery(ident.device_gen, ident.layer_gen, true)
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(ident.device_gen, ident.layer_gen)
+    }
     match br.lifecycle.recover_device(new_handle, ident.device_gen, ident.layer_gen) {
         .Ok(()) => ()
         .Err(.SurfaceUnavailable) => {
@@ -613,7 +887,9 @@ pub fn MacResourceBridge.teardown(
         if !s.closed && s.window.is_open() {
             s.window.release_image(ui.ImageId { raw: dead.slot })
         }
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
+    br.transient_leases.clear()
     br.lifecycle.mark_closed()
 }

@@ -139,3 +139,84 @@ test "unbound window attribution is provisional until first submitted stamp; hos
     assert vein_ui_engine.ResourceGaugeLedger.open(pool, reused_host_other_window) is .Err(.StaleHandle)
     assert ledger.observe(pool, foreign_host, .Idle) is .Err(.StaleHandle)
 }
+
+test "native backing ledger separates CPU CGContext/CGImage, Metal categories, and OS domains without double counting" {
+    let .Ok(ledger) = vein_ui_engine.NativeBackingLedger.open(101u64, 10u64, 100u64, true, 32u64) else {
+        assert false
+        return
+    }
+    let .Some(ctx_tok) = ledger.begin_alloc(.CpuContext, 1920u64 * 1360u64 * 4u64) else { assert false; return }
+    let .Some(img_tok) = ledger.begin_alloc(.CpuImage, 1920u64 * 1360u64 * 4u64) else { assert false; return }
+    let .Some(ios_tok) = ledger.begin_alloc(.GpuDrawableSurface, 1920u64 * 1360u64 * 4u64 * 3u64) else { assert false; return }
+    let .Some(atlas_tok) = ledger.begin_alloc(.GpuGlyphAtlas, 2048u64 * 2048u64) else { assert false; return }
+    let .Some(stage_tok) = ledger.begin_alloc(.GpuStagingBuffer, 256u64 * 1024u64 * 3u64) else { assert false; return }
+    let .Some(rt_tok) = ledger.begin_alloc(.GpuRenderTarget, 1920u64 * 1360u64 * 4u64) else { assert false; return }
+    let .Some(up_tok) = ledger.begin_alloc(.GpuUploadedImage, 64u64 * 64u64 * 4u64) else { assert false; return }
+
+    ledger.record_os_snapshot(vein_ui_engine.ProcessMemorySnapshot {
+        rss_bytes: .Some(110_000_000u64)
+        phys_footprint_bytes: .Some(216_000_000u64)
+        gpu_uma_dirty_bytes: .Some(22_000_000u64)
+        gpu_uma_clean_bytes: .Some(4_000_000u64)
+        gpu_uma_reclaimable_bytes: .Some(1_500_000u64)
+    })
+
+    let .Ok(live) = ledger.observe(.Live) else { assert false; return }
+    assert live.accounting_valid && !live.closed_balanced && live.active_tokens == 7u64
+    assert live.cpu.context_bytes == 10_444_800u64 && live.cpu.image_bytes == 10_444_800u64
+    assert live.gpu.drawable_surface_bytes == 31_334_400u64
+    assert live.gpu.glyph_atlas_bytes == 4_194_304u64
+    assert live.gpu.staging_buffer_bytes == 786_432u64
+    assert live.gpu.render_target_bytes == 10_444_800u64
+    assert live.gpu.uploaded_image_bytes == 16_384u64
+    assert live.os.rss_bytes == .Some(110_000_000u64)
+    assert live.os.phys_footprint_bytes == .Some(216_000_000u64)
+    assert live.os.gpu_uma_dirty_bytes == .Some(22_000_000u64)
+
+    // Release all owned backings cleanly -> closed balanced.
+    assert ledger.end_release(ctx_tok)
+    assert ledger.end_release(img_tok)
+    assert ledger.end_release(ios_tok)
+    assert ledger.end_release(atlas_tok)
+    assert ledger.end_release(stage_tok)
+    assert ledger.end_release(rt_tok)
+    assert ledger.end_release(up_tok)
+    let .Ok(closed) = ledger.observe(.Closed) else { assert false; return }
+    assert closed.accounting_valid && closed.closed_balanced && closed.active_tokens == 0u64
+    assert closed.cpu.alloc_count == 2u64 && closed.cpu.release_count == 2u64
+    assert closed.gpu.alloc_count == 5u64 && closed.gpu.release_count == 5u64
+
+    // Duplicate/stale/wrong-size release fails closed and flags accounting invalid.
+    assert !ledger.end_release(ctx_tok)
+    assert !ledger.accounting_valid()
+}
+
+test "disabled native backing ledger performs zero allocations and zero tracking overhead" {
+    let before = std.perf.heap_allocs()
+    let .Ok(disabled) = vein_ui_engine.NativeBackingLedger.open(1u64, 1u64, 1u64, false, 64u64) else {
+        assert false
+        return
+    }
+    assert !disabled.is_enabled()
+    assert disabled.begin_alloc(.CpuContext, 4096u64) is .None
+    assert disabled.begin_alloc(.GpuGlyphAtlas, 4096u64) is .None
+    disabled.record_os_snapshot(vein_ui_engine.ProcessMemorySnapshot { rss_bytes: .Some(1234u64) })
+    let .Ok(rec) = disabled.observe(.Closed) else { assert false; return }
+    assert std.perf.heap_allocs() == before
+    assert rec.closed_balanced && rec.os.rss_bytes is .None
+}
+
+test "NativeBackingLedger does not mutate gauge bytes or alloc_count on cross-domain u64 overflow" {
+    let .Ok(l) = vein_ui_engine.NativeBackingLedger.open(99u64, 1u64, 1u64, true) else { assert false; return }
+    let half_plus_one = (std.u64.MAX / 2u64) + 1u64
+    let .Some(tok0) = l.begin_alloc(.GpuDrawableSurface, half_plus_one) else { assert false; return }
+    assert l.gpu_gauge().drawable_surface_bytes == half_plus_one
+    assert l.gpu_gauge().alloc_count == 1u64
+
+    assert l.begin_alloc(.GpuGlyphAtlas, half_plus_one) is .None
+    assert !l.accounting_valid()
+    assert l.gpu_gauge().glyph_atlas_bytes == 0u64
+    assert l.gpu_gauge().alloc_count == 1u64
+    assert l.gpu_gauge().drawable_surface_bytes == half_plus_one
+    let _ = tok0
+}

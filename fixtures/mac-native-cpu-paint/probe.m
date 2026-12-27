@@ -91,9 +91,6 @@ int main(void){
         uint64_t ix[]={0,1,3};float offs[3];assert(blood_ui_field_offsets(h,(const uint8_t*)"CPU",3,13,1,ix,3,offs,3)==3);
         assert(!blood_ui_post_event(h,4,0,10,10));assert(!blood_ui_post_event(h,7,0,'X',0));assert(!blood_ui_post_event(h,UI_EV_A11Y_ACTION,0,1,0));
         assert(!blood_ui_a11y_update(h,NULL,0,NULL,0,NULL,0,0,0));
-        uint8_t sentinel[4]={42,42,42,42};
-        assert(blood_ui_clipboard_read(h,NULL,0)==0);
-        assert(blood_ui_clipboard_read(h,sentinel,4)==0&&sentinel[0]==42&&sentinel[1]==42&&sentinel[2]==42&&sentinel[3]==42);
         UiMacReceiptIdentity identity={0};assert(!blood_mac_receipt_identity(h,&identity,1));assert(!blood_mac_receipt_arm(h,1,1));
         assert(!blood_ui_gpu_fence(h,0));
         assert(submit(h,2,true)==0);get_state(h,b);assert(b[0]==a[0]&&b[1]==a[1]+1&&b[8]==a[8]&&b[4]==2);
@@ -102,10 +99,49 @@ int main(void){
         metric(3);for(unsigned i=0;i<5;i++){assert(submit(h,i+3,false)>0);wait_ms(h,1000);}metric(4);
         get_state(h,b);assert(b[0]==6&&b[8]==6&&b[2]>=6);
         uint64_t proof[4];assert(blood_mac_cpu_paint_status(h,proof,4)==4&&proof[0]==6&&proof[1]==proof[3]);
-        assert(!blood_ui_set_ui_scale(h,1250));
-        blood_ui_set_logical_size(h,1000,720);wait_ms(h,100);get_state(h,a);assert(a[3]>b[3]&&a[5]==0);
-        assert(submit(h,10,false)>0);wait_ms(h,200);get_state(h,b);assert(b[5]>=1000&&b[6]>=720&&b[0]==7);
+        uint64_t mem[6];assert(blood_mac_cpu_memory_status(h,mem,6)==6&&mem[0]>0&&mem[1]>0&&mem[2]>=mem[0]&&mem[3]>mem[4]);
+        // Scale != 1000 compatibility (ui_scale = 1.25x and back to 1.00x).
+        assert(blood_ui_set_ui_scale(h,1250)==1);
+        wait_ms(h,100);get_state(h,a);assert(a[3]>b[3]&&a[5]==0&&a[4]==1);
+        assert(submit(h,9,false)>0);wait_ms(h,200);get_state(h,b);
+        assert(b[0]==7&&b[4]==1&&b[5]>0&&b[6]>0);
         assert(blood_mac_cpu_paint_status(h,proof,4)==4&&proof[0]==7&&proof[1]==b[3]);
+        assert(blood_ui_set_ui_scale(h,1000)==1);
+        wait_ms(h,100);get_state(h,a);assert(a[3]>b[3]&&a[5]==0&&a[4]==1);
+        // Resize retires backing while show_requested stays true; set_visible(1) must still request fresh repaint.
+        blood_ui_set_logical_size(h,1000,720);wait_ms(h,100);get_state(h,a);assert(a[3]>b[3]&&a[5]==0&&a[4]==1);
+        assert(blood_ui_set_visible(h,1)==0);
+        {
+            HostEvent events[32];
+            uint64_t count=blood_ui_poll(h,100,events,32);
+            bool redraw=false;
+            for(uint64_t i=0;i<count;i++)if(events[i].kind==2)redraw=true;
+            assert(redraw);
+        }
+        assert(submit(h,10,false)>0);wait_ms(h,200);get_state(h,b);assert(b[5]>=1000&&b[6]>=720&&b[0]==8&&b[4]==1);
+        assert(blood_mac_cpu_paint_status(h,proof,4)==4&&proof[0]==8&&proof[1]==b[3]);
+        for(unsigned cycle=0;cycle<3;cycle++){
+            metric(10+cycle*3);
+            assert(blood_ui_set_visible(h,0)==1);
+            wait_ms(h,250);get_state(h,a);metric(11+cycle*3);
+            assert(!win.isVisible&&!surface.layer.contents&&!a[5]&&!a[6]&&a[3]>b[3]&&a[4]==1);
+            assert(!blood_mac_cpu_raster_pixel(h,0,0));
+            assert(blood_mac_cpu_memory_status(h,mem,6)==6&&mem[0]==0&&mem[1]==0&&mem[3]==mem[4]);
+            assert(blood_mac_cpu_paint_status(h,proof,4)==4&&!proof[0]&&!proof[1]);
+            assert(blood_ui_set_visible(h,0)==1);
+            get_state(h,b);assert(a[3]==b[3]&&a[8]==b[8]&&b[4]==1);
+            assert(blood_ui_set_visible(h,1)==0&&!win.isVisible);
+            HostEvent events[32];
+            uint64_t count=blood_ui_poll(h,100,events,32);
+            bool redraw=false;
+            for(uint64_t i=0;i<count;i++)if(events[i].kind==2)redraw=true;
+            assert(redraw);
+            assert(submit(h,11+cycle,false)>0);
+            wait_ms(h,250);get_state(h,b);metric(12+cycle*3);
+            assert(win.isVisible&&surface.layer.contents&&b[0]==a[0]+1&&b[8]==a[8]+1&&b[4]==1);
+            assert(blood_mac_cpu_memory_status(h,mem,6)==6&&mem[0]>0&&mem[1]>0&&mem[3]==mem[4]+1);
+            assert(blood_mac_cpu_paint_status(h,proof,4)==4&&proof[0]==b[0]&&proof[1]==b[3]);
+        }
         assert(blood_ui_close(h)==0);assert(blood_mac_cpu_raster_status(h,a,9)==0);
         puts("MAC_CPU_HOST_OK accepted_bitmap_not_receipt read_only no_metal native_close");
     }

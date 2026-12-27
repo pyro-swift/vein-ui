@@ -1634,12 +1634,534 @@ priv fn run_soak(soak_seconds: u64) -> u8 needs { ui.WindowHost, ui.MacReceiptHo
     }
 }
 
+priv fn rest_drain_peer(
+    mut peer: vein_host_mac.MacSession,
+    mut ev: [ui.engine.HostEvent; 32],
+) needs { ui.WindowHost, ui.MacReceiptHost } {
+    let n = peer.poll_events(0u64, mut ev)
+    for i in 0u64..n {
+        if ev[i].kind == ui.engine.EV_RESIZE { let _ = peer.sync_backing() }
+    }
+}
+
+priv fn rest_pump_confirmed(
+    mut br: vein_host_mac.MacResourceBridge,
+    mut s: vein_host_mac.MacSession,
+    mut ev: [ui.engine.HostEvent; 32],
+) -> Option<vein_ui_engine.FrameReceipt> needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Clock } {
+    let deadline = std.perf.now_ns() + 2_000_000_000u64
+    while std.perf.now_ns() < deadline {
+        match br.poll_and_settle(mut s) {
+            .Ok(.Promoted { receipt }) => return .Some(receipt)
+            .Ok(_) => ()
+            .Err(_) => return .None
+        }
+        let n = s.poll_events(16u64, mut ev)
+        for i in 0u64..n {
+            if ev[i].kind == ui.engine.EV_QUIT { return .None }
+            if !s.route_host_event(ev[i]) { return .None }
+            if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
+        }
+        if n > 0u64 {
+            std.time.sleep(std.time.millis(2))
+        }
+    }
+    .None
+}
+
+priv fn rest_pump_confirmed_two(
+    mut br: vein_host_mac.MacResourceBridge,
+    mut s: vein_host_mac.MacSession,
+    mut peer: vein_host_mac.MacSession,
+    mut ev: [ui.engine.HostEvent; 32],
+) -> Option<vein_ui_engine.FrameReceipt> needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Clock } {
+    let deadline = std.perf.now_ns() + 2_000_000_000u64
+    while std.perf.now_ns() < deadline {
+        match br.poll_and_settle(mut s) {
+            .Ok(.Promoted { receipt }) => return .Some(receipt)
+            .Ok(_) => ()
+            .Err(_) => return .None
+        }
+        rest_drain_peer(mut peer, mut ev)
+        let n = s.poll_events(16u64, mut ev)
+        for i in 0u64..n {
+            if ev[i].kind == ui.engine.EV_QUIT { return .None }
+            if !s.route_host_event(ev[i]) { return .None }
+            if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
+        }
+        if n > 0u64 {
+            std.time.sleep(std.time.millis(2))
+        }
+    }
+    .None
+}
+
+priv fn rest_warmup_session(
+    mut br: vein_host_mac.MacResourceBridge,
+    mut s: vein_host_mac.MacSession,
+    mut l: vein_ui_engine.KeyedList,
+    filter_text: str,
+    chart: ChartSummary,
+    epoch: u64,
+    leases: [vein_ui_engine.ResourceLease],
+    slot: u32,
+    mut ev: [ui.engine.HostEvent; 32],
+) -> Option<vein_ui_engine.FrameReceipt> needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Clock, std.sys.Stdio } {
+    let _ = s.sync_backing()
+    let last_reason: str = "init"
+    for attempt in 0u64..64u64 {
+        for _d in 0u64..2u64 {
+            let n = s.poll_events(8u64, mut ev)
+            for i in 0u64..n {
+                let _ = s.route_host_event(ev[i])
+                if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
+            }
+        }
+        if s.pending_receipt() is .Some(_) {
+            if rest_pump_confirmed(mut br, mut s, mut ev) is .Some(rec) {
+                return .Some(rec)
+            }
+        }
+        if s.backing_request() is .Some(_) { let _ = s.sync_backing() }
+        let before = inspector_before_nodes(filter_text.clone(), .KeyAsc, .All, chart, l.selection(), epoch + attempt, LIST_WIDTH, .Some(slot))
+        if !s.commit_keyed_list(mut l, move before, []) {
+            log_out("REST_WARMUP_FAIL kind=s1 reason=commit_failed attempt=$attempt")
+            return .None
+        }
+        match br.step_and_present_with(mut s, leases) {
+            .Ok(_) => {
+                if rest_pump_confirmed(mut br, mut s, mut ev) is .Some(rec) {
+                    return .Some(rec)
+                }
+                last_reason = "pump_drop_or_timeout"
+                let pumps = if attempt >= 8u64 { 6u64 } else { 2u64 }
+                for _d in 0u64..pumps {
+                    let n = s.poll_events(16u64, mut ev)
+                    for i in 0u64..n {
+                        let _ = s.route_host_event(ev[i])
+                        if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
+                    }
+                }
+            }
+            .Err(.BlockedOnResize) => {
+                last_reason = "blocked_on_resize"
+                let _ = s.sync_backing()
+                let _ = s.poll_events(16u64, mut ev)
+            }
+            .Err(.PresentFailed) => {
+                last_reason = "present_failed"
+                let _ = s.poll_events(16u64, mut ev)
+            }
+            .Err(_) => {
+                log_out("REST_WARMUP_FAIL kind=s1 reason=step_err attempt=$attempt")
+                return .None
+            }
+        }
+    }
+    let st = s.stats()
+    log_out("REST_WARMUP_FAIL kind=s1 reason=$last_reason armed=${st.armed} prom=${st.promoted} drop=${st.dropped} zt=${st.rejected_zero_time} stale=${st.rejected_stale} unk=${st.unknown} exhausted=64")
+    .None
+}
+
+priv fn rest_warmup_session_two(
+    mut br: vein_host_mac.MacResourceBridge,
+    mut s: vein_host_mac.MacSession,
+    mut peer: vein_host_mac.MacSession,
+    mut l: vein_ui_engine.KeyedList,
+    filter_text: str,
+    chart: ChartSummary,
+    epoch: u64,
+    leases: [vein_ui_engine.ResourceLease],
+    slot: u32,
+    mut ev: [ui.engine.HostEvent; 32],
+) -> Option<vein_ui_engine.FrameReceipt> needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Clock, std.sys.Stdio } {
+    let _ = s.sync_backing()
+    let last_reason: str = "init"
+    for attempt in 0u64..64u64 {
+        for _d in 0u64..2u64 {
+            rest_drain_peer(mut peer, mut ev)
+            let n = s.poll_events(8u64, mut ev)
+            for i in 0u64..n {
+                let _ = s.route_host_event(ev[i])
+                if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
+            }
+        }
+        if s.pending_receipt() is .Some(_) {
+            if rest_pump_confirmed_two(mut br, mut s, mut peer, mut ev) is .Some(rec) {
+                return .Some(rec)
+            }
+        }
+        if s.backing_request() is .Some(_) { let _ = s.sync_backing() }
+        let before = inspector_before_nodes(filter_text.clone(), .KeyAsc, .All, chart, l.selection(), epoch + attempt, LIST_WIDTH, .Some(slot))
+        if !s.commit_keyed_list(mut l, move before, []) {
+            log_out("REST_WARMUP_FAIL kind=s1_two reason=commit_failed attempt=$attempt")
+            return .None
+        }
+        match br.step_and_present_with(mut s, leases) {
+            .Ok(_) => {
+                if rest_pump_confirmed_two(mut br, mut s, mut peer, mut ev) is .Some(rec) {
+                    return .Some(rec)
+                }
+                last_reason = "pump_drop_or_timeout"
+                let pumps = if attempt >= 8u64 { 6u64 } else { 2u64 }
+                for _d in 0u64..pumps {
+                    rest_drain_peer(mut peer, mut ev)
+                    let n = s.poll_events(16u64, mut ev)
+                    for i in 0u64..n {
+                        let _ = s.route_host_event(ev[i])
+                        if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
+                    }
+                }
+            }
+            .Err(.BlockedOnResize) => {
+                last_reason = "blocked_on_resize"
+                let _ = s.sync_backing()
+                rest_drain_peer(mut peer, mut ev)
+                let _ = s.poll_events(16u64, mut ev)
+            }
+            .Err(.PresentFailed) => {
+                last_reason = "present_failed"
+                rest_drain_peer(mut peer, mut ev)
+                let _ = s.poll_events(16u64, mut ev)
+            }
+            .Err(_) => {
+                log_out("REST_WARMUP_FAIL kind=s1_two reason=step_err attempt=$attempt")
+                return .None
+            }
+        }
+    }
+    let st = s.stats()
+    log_out("REST_WARMUP_FAIL kind=s1_two reason=$last_reason armed=${st.armed} prom=${st.promoted} drop=${st.dropped} zt=${st.rejected_zero_time} stale=${st.rejected_stale} unk=${st.unknown} exhausted=64")
+    .None
+}
+
+priv fn rest_warmup_secondary(
+    mut br: vein_host_mac.MacResourceBridge,
+    mut s: vein_host_mac.MacSession,
+    mut peer: vein_host_mac.MacSession,
+    slot: u32,
+    label: str,
+    leases: [vein_ui_engine.ResourceLease],
+    mut ev: [ui.engine.HostEvent; 32],
+) -> Option<vein_ui_engine.FrameReceipt> needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Clock, std.sys.Stdio } {
+    let _ = s.sync_backing()
+    let last_reason: str = "init"
+    for attempt in 0u64..64u64 {
+        for _d in 0u64..2u64 {
+            rest_drain_peer(mut peer, mut ev)
+            let n = s.poll_events(8u64, mut ev)
+            for i in 0u64..n {
+                let _ = s.route_host_event(ev[i])
+                if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
+            }
+        }
+        if s.pending_receipt() is .Some(_) {
+            if rest_pump_confirmed_two(mut br, mut s, mut peer, mut ev) is .Some(rec) {
+                return .Some(rec)
+            }
+        }
+        if s.backing_request() is .Some(_) { let _ = s.sync_backing() }
+        let nodes: Vec<vein_ui_engine.Node> = [
+            vein_ui_engine.Node {
+                key: "sec_col"
+                kind: .Column
+                layout: ui.Box { w: .Fill, h: .Fill, gap: 6.0 }
+                children: [
+                    vein_ui_engine.Node {
+                        key: "sec_txt"
+                        kind: .Text { label: "${label}_${attempt}" }
+                        layout: ui.Box { w: .Fill, h: .Fixed { pt: 22.0 } }
+                    },
+                    vein_ui_engine.Node {
+                        key: "sec_img"
+                        kind: .Raster { slot }
+                        layout: ui.Box.fixed(48.0, 48.0)
+                    },
+                ]
+            }
+        ]
+        try { s.commit_nodes(s.revision(), move nodes)? } catch { _ => return .None }
+        match br.step_and_present_with(mut s, leases) {
+            .Ok(_) => {
+                if rest_pump_confirmed_two(mut br, mut s, mut peer, mut ev) is .Some(rec) {
+                    return .Some(rec)
+                }
+                last_reason = "pump_drop_or_timeout"
+                let pumps = if attempt >= 8u64 { 6u64 } else { 2u64 }
+                for _d in 0u64..pumps {
+                    rest_drain_peer(mut peer, mut ev)
+                    let n = s.poll_events(16u64, mut ev)
+                    for i in 0u64..n {
+                        let _ = s.route_host_event(ev[i])
+                        if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
+                    }
+                }
+            }
+            .Err(.BlockedOnResize) => {
+                last_reason = "blocked_on_resize"
+                let _ = s.sync_backing()
+                rest_drain_peer(mut peer, mut ev)
+                let _ = s.poll_events(16u64, mut ev)
+            }
+            .Err(.PresentFailed) => {
+                last_reason = "present_failed"
+                rest_drain_peer(mut peer, mut ev)
+                let _ = s.poll_events(16u64, mut ev)
+            }
+            .Err(_) => {
+                log_out("REST_WARMUP_FAIL kind=s2 reason=step_err attempt=$attempt")
+                return .None
+            }
+        }
+    }
+    let st = s.stats()
+    log_out("REST_WARMUP_FAIL kind=s2 reason=$last_reason armed=${st.armed} prom=${st.promoted} drop=${st.dropped} zt=${st.rejected_zero_time} stale=${st.rejected_stale} unk=${st.unknown} exhausted=64")
+    .None
+}
+
+priv fn run_rest_trial(idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Stdio, std.sys.Clock } fails { vein_ui_engine.KeyError } {
+    let base = seeded_records(RECORD_COUNT)
+    let chart0 = compute_chart(base, .None)
+    let l = vein_ui_engine.KeyedList.open(to_list_records(base), LIST_WIDTH, LIST_VIEW_H, LIST_OVERSCAN)?
+    let .Some(s1) = vein_host_mac.MacSession.open(
+        480.0, 460.0, "Vein #141 Rest Primary", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {}, 128u64,
+    ) else {
+        vein_ui_engine.KeyedList.close(move l)
+        return 2u8
+    }
+    let cfg = vein_ui_engine.ResidencyConfig {
+        visible_idle_threshold_ns: if idle_ms > 0u64 { .Some(idle_ms * 1_000_000u64) } else { .None }
+        ..vein_ui_engine.ResidencyConfig {}
+    }
+    let t_start = std.perf.now_ns()
+    let br1 = vein_host_mac.MacResourceBridge.open_for_with_residency(s1, 16u64, 4u64, 16u64, cfg, t_start)
+    let _ = br1.enable_backing_gauge(s1, true)
+    let ev = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 32]
+
+    let pin_px = rgba_checker(64u64, 64u64, 59u8, 130u8, 246u8, 24u8, 32u8, 48u8)
+    let cache_px = rgba_checker(512u64, 512u64, 100u8, 160u8, 220u8, 20u8, 28u8, 40u8)
+    let .Ok(pinned_1) = br1.upload_image(mut s1, pin_px.view_of(), 64u64, 64u64) else {
+        br1.teardown(mut s1)
+        vein_host_mac.MacSession.close(move s1)
+        vein_ui_engine.KeyedList.close(move l)
+        return 4u8
+    }
+    for _ti in 0u64..4u64 {
+        let .Ok(_) = br1.upload_transient_image(mut s1, cache_px.view_of(), 512u64, 512u64) else {
+            br1.teardown(mut s1)
+            vein_host_mac.MacSession.close(move s1)
+            vein_ui_engine.KeyedList.close(move l)
+            return 5u8
+        }
+    }
+
+    // Warm up primary window first before opening secondary window so s2's inbox cannot starve s1.
+    for _m in 0u64..4u64 {
+        let _ = s1.poll_events(16u64, mut ev)
+    }
+    if rest_warmup_session(mut br1, mut s1, mut l, "", chart0, 1u64, [pinned_1], pinned_1.slot, mut ev) is .None {
+        br1.teardown(mut s1)
+        vein_host_mac.MacSession.close(move s1)
+        vein_ui_engine.KeyedList.close(move l)
+        return 7u8
+    }
+
+    let .Some(s2) = vein_host_mac.MacSession.open(
+        320.0, 240.0, "Vein #141 Rest Secondary", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {}, 64u64,
+    ) else {
+        br1.teardown(mut s1)
+        vein_host_mac.MacSession.close(move s1)
+        vein_ui_engine.KeyedList.close(move l)
+        return 3u8
+    }
+    let br2 = vein_host_mac.MacResourceBridge.open_for(s2, 8u64, 4u64, 8u64)
+    let .Ok(pinned_2) = br2.upload_image(mut s2, pin_px.view_of(), 64u64, 64u64) else {
+        br1.teardown(mut s1); br2.teardown(mut s2)
+        vein_host_mac.MacSession.close(move s1); vein_host_mac.MacSession.close(move s2)
+        vein_ui_engine.KeyedList.close(move l)
+        return 6u8
+    }
+    let _ = br2.upload_transient_image(mut s2, pin_px.view_of(), 64u64, 64u64)
+    if rest_warmup_secondary(mut br2, mut s2, mut s1, pinned_2.slot, "win2_keep", [pinned_2], mut ev) is .None {
+        br1.teardown(mut s1); br2.teardown(mut s2)
+        vein_host_mac.MacSession.close(move s1); vein_host_mac.MacSession.close(move s2)
+        vein_ui_engine.KeyedList.close(move l)
+        return 8u8
+    }
+
+    let field_id = vein_ui_engine.group_id("header").child("controls").child("filter_field")
+    s1.input(.Focus { id: field_id })
+    if s1.control(field_id) is .Some(fp) && s1.field_route(field_id) is .Some(fr) {
+        let _ = s1.edit_field(fp, ui.FieldChange {
+            operation: .Paste
+            selection: ui.FieldSelection { anchor: 0u64, caret: 0u64 }
+            text: "rest_keep"
+            basis: .Some(fr.text_rev)
+        })
+    }
+    let _ = l.select(4242u64)
+    let _ = l.scroll_delta(160.0)
+    let sel0 = l.selection()
+    let scroll0 = l.offset()
+    let focus0 = s1.focused()
+    let field0 = s1.value_of(field_id)
+
+    let ch1 = ChartSummary { selected_bucket: .Some(base[4241u64].bucket), ..chart0 }
+    let rc: u8 = 0u8
+    let b1 = inspector_before_nodes(field0 ?? "", .KeyAsc, .All, ch1, sel0, 2u64, LIST_WIDTH, .Some(pinned_1.slot))
+    if !s1.commit_keyed_list(mut l, move b1, []) { rc = 9u8 }
+
+    // 1. Busy Metal command buffer fence safety check: in-flight submission defers trim.
+    if rc == 0u8 && !(br1.step_and_present_with(mut s1, [pinned_1]) is .Ok(_)) { rc = 10u8 }
+    if rc == 0u8 {
+        let busy_act = br1.tick_residency(mut s1, t_start + 35_000_000_000u64)
+        if !(busy_act is .DeferredBusy) || br1.stats().transient_active != 4u64 { rc = 11u8 }
+    }
+    if rc == 0u8 && rest_pump_confirmed_two(mut br1, mut s1, mut s2, mut ev) is .None {
+        if rest_warmup_session_two(mut br1, mut s1, mut s2, mut l, field0 ?? "", ch1, 50u64, [pinned_1], pinned_1.slot, mut ev) is .None {
+            rc = 12u8
+        }
+    }
+
+    // 2. Resize/DPI transition safety check: BlockedOnResize defers trim, finish_resize re-arms.
+    if rc == 0u8 && !(br1.begin_resize(mut s1, 520u32, 480u32) is .Ok(_)) { rc = 13u8 }
+    if rc == 0u8 {
+        let resize_act = br1.tick_residency(mut s1, t_start + 35_000_000_000u64)
+        if !(resize_act is .DeferredBusy) { rc = 14u8 }
+    }
+    if rc == 0u8 {
+        for _d in 0u64..4u64 {
+            rest_drain_peer(mut s2, mut ev)
+            let n = s1.poll_events(16u64, mut ev)
+            for i in 0u64..n { let _ = s1.route_host_event(ev[i]) }
+        }
+        if !(br1.finish_resize(mut s1) is .Ok(_)) { rc = 15u8 }
+    }
+    if rc == 0u8 && rest_warmup_session_two(mut br1, mut s1, mut s2, mut l, field0 ?? "", ch1, 100u64, [pinned_1], pinned_1.slot, mut ev) is .None {
+        rc = 16u8
+    }
+
+    let restore_ns: u64 = 0u64
+    if rc == 0u8 {
+        // Drain any stray events and mark active baseline.
+        let now0 = std.perf.now_ns()
+        br1.note_activity(now0)
+        let st_active = br1.stats()
+        log_out("REST_PHASE phase=active idle_ms=$idle_ms transient_active=${st_active.transient_active} transient_reclaimed=${st_active.transient_reclaimed} deferred_busy=${st_active.residency.deferred_busy_trims} rss_bytes=${std.perf.rss_bytes() ?? 0u64}")
+
+        // 3. Visible-idle dwell phase (matched wall-clock across baseline vs 2s vs 10s).
+        let t_dwell0 = std.perf.now_ns()
+        let dwell_ns = dwell_ms * 1_000_000u64
+        while std.perf.now_ns() - t_dwell0 < dwell_ns {
+            rest_drain_peer(mut s2, mut ev)
+            let n1 = s1.poll_events(80u64, mut ev)
+            for i in 0u64..n1 {
+                if ev[i].kind == ui.engine.EV_RESIZE { let _ = s1.sync_backing() }
+            }
+            let _ = br1.tick_residency(mut s1, std.perf.now_ns())
+        }
+        let st_idle = br1.stats()
+        let keep_idle = (s1.focused() == focus0) && (s1.value_of(field_id) == field0) && (l.selection() == sel0) && (l.offset() == scroll0)
+        if !keep_idle { rc = 17u8 }
+        else {
+            log_out("REST_PHASE phase=visible_idle idle_ms=$idle_ms visible_idle_trims=${st_idle.residency.visible_idle_trims} soft_trims=${st_idle.residency.soft_trims} transient_active=${st_idle.transient_active} transient_reclaimed=${st_idle.transient_reclaimed} preserved=1 rss_bytes=${std.perf.rss_bytes() ?? 0u64}")
+            // Allow parent footprint sampler to complete before mutating surfaces/Metal command queues.
+            let t_idle_settle = std.perf.now_ns()
+            while std.perf.now_ns() - t_idle_settle < 1_100_000_000u64 {
+                rest_drain_peer(mut s2, mut ev)
+                let _ = s1.poll_events(50u64, mut ev)
+            }
+        }
+    }
+
+    // 4. Hidden phase: bring W2 front first so the app retains an active key window, then suspend W1.
+    if rc == 0u8 {
+        s2.bring_to_front()
+        let _ = s2.poll_events(16u64, mut ev)
+        let _ = s1.poll_events(0u64, mut ev)
+        let enc_w1_before = s1.encodes_count()
+        if !(br1.suspend_at(mut s1, std.perf.now_ns()) is .Ok(_)) {
+            rc = 18u8
+        } else {
+            let _ = s2.poll_events(16u64, mut ev)
+            let _ = s1.poll_events(0u64, mut ev)
+            if rest_warmup_secondary(mut br2, mut s2, mut s1, pinned_2.slot, "win2_still_live", [pinned_2], mut ev) is .None {
+                rc = 19u8
+            } else {
+                let t_hid_arm = std.perf.now_ns()
+                while std.perf.now_ns() - t_hid_arm < 200_000_000u64 {
+                    rest_drain_peer(mut s2, mut ev)
+                    let _ = s1.poll_events(50u64, mut ev)
+                    let _ = br1.tick_residency(mut s1, std.perf.now_ns())
+                }
+                let st_hid = br1.stats()
+                log_out("REST_PHASE phase=hidden idle_ms=$idle_ms hidden_reclaims=${st_hid.residency.hidden_reclaims} transient_active=${st_hid.transient_active} transient_reclaimed=${st_hid.transient_reclaimed} rss_bytes=${std.perf.rss_bytes() ?? 0u64}")
+                let t_hid0 = std.perf.now_ns()
+                let hidden_ns = hidden_ms * 1_000_000u64
+                while std.perf.now_ns() - t_hid0 < hidden_ns {
+                    rest_drain_peer(mut s2, mut ev)
+                    let _ = s1.poll_events(80u64, mut ev)
+                    let _ = br1.tick_residency(mut s1, std.perf.now_ns())
+                }
+                if s1.encodes_count() != enc_w1_before {
+                    rc = 20u8
+                }
+            }
+        }
+    }
+
+    // 5. Restore phase: measure restore-to-#27 latency and verify focus/selection/field/scroll preservation.
+    if rc == 0u8 {
+        let t_res0 = std.perf.now_ns()
+        if !(br1.resume_at(mut s1, t_res0) is .Ok(_)) {
+            rc = 21u8
+        } else if rest_warmup_session_two(mut br1, mut s1, mut s2, mut l, field0 ?? "", ch1, 200u64, [pinned_1], pinned_1.slot, mut ev) is .None {
+            rc = 22u8
+        } else {
+            restore_ns = std.perf.now_ns() - t_res0
+            let keep_restored = (s1.focused() == focus0) && (s1.value_of(field_id) == field0) && (l.selection() == sel0) && (l.offset() == scroll0)
+            if !keep_restored {
+                rc = 23u8
+            } else {
+                let st_res = br1.stats()
+                log_out("REST_PHASE phase=restored idle_ms=$idle_ms restore_ns=$restore_ns restores=${st_res.residency.restores} preserved=1 rss_bytes=${std.perf.rss_bytes() ?? 0u64}")
+                let t_res_settle = std.perf.now_ns()
+                while std.perf.now_ns() - t_res_settle < 1_100_000_000u64 {
+                    rest_drain_peer(mut s2, mut ev)
+                    let _ = s1.poll_events(50u64, mut ev)
+                }
+            }
+        }
+    }
+
+    // 6. Teardown & zero-leak check.
+    br1.teardown(mut s1)
+    br2.teardown(mut s2)
+    let f1 = br1.stats()
+    let f2 = br2.stats()
+    let leaks = f1.pool.active_count + f1.pool.retired_pending_count + f1.pool.in_flight_count
+        + f2.pool.active_count + f2.pool.retired_pending_count + f2.pool.in_flight_count
+        + (if f1.pool.allocated_total == f1.pool.reclaimed_total && f1.metal_uploads == f1.reclaimed_gpu_textures { 0u64 } else { 1u64 })
+        + (if f2.pool.allocated_total == f2.pool.reclaimed_total && f2.metal_uploads == f2.reclaimed_gpu_textures { 0u64 } else { 1u64 })
+    let warm_delta = f1.warm_heap_allocs_delta + f2.warm_heap_allocs_delta
+    vein_host_mac.MacSession.close(move s1)
+    vein_host_mac.MacSession.close(move s2)
+    vein_ui_engine.KeyedList.close(move l)
+    if rc != 0u8 { return rc }
+    if leaks != 0u64 || warm_delta != 0u64 { return 24u8 }
+    log_out("REST_TRIAL_OK idle_ms=$idle_ms restore_ns=$restore_ns leaked=0 warm_delta=0")
+    0u8
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, ui.MacReceiptHost, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.Clock.Live } {
         let mode = std.sys.Env.var_non_empty("VEIN_GATE_MODE") ?? "cycles"
         let soak_s = parse_u64_or(std.sys.Env.var_non_empty("VEIN_GATE_SOAK_SECONDS") ?? "", 15u64)
         let idle_s = parse_u64_or(std.sys.Env.var_non_empty("VEIN_GATE_IDLE_SECONDS") ?? "", 4u64)
         let live_s = parse_u64_or(std.sys.Env.var_non_empty("VEIN_GATE_LIVE_SECONDS") ?? "", 3u64)
+        let rest_idle_ms = parse_u64_or(std.sys.Env.var_non_empty("VEIN_REST_IDLE_MS") ?? "", 0u64)
+        let rest_dwell_ms = parse_u64_or(std.sys.Env.var_non_empty("VEIN_REST_DWELL_MS") ?? "", 10500u64)
+        let rest_hidden_ms = parse_u64_or(std.sys.Env.var_non_empty("VEIN_REST_HIDDEN_MS") ?? "", 1500u64)
         try {
             if mode == "bench" {
                 run_benchmark_suite()?
@@ -1649,6 +2171,8 @@ pub fn main() -> u8 {
                 run_live_probe(live_s)
             } else if mode == "soak" {
                 run_soak(soak_s)?
+            } else if mode == "rest_trial" {
+                run_rest_trial(rest_idle_ms, rest_dwell_ms, rest_hidden_ms)?
             } else {
                 run_100_window_cycles()?
             }
