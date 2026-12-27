@@ -1464,3 +1464,12 @@ pub fn Tree.pending_single_line_spans(t: Tree, p: Permit) -> Option<Vec<(str,ui.
     if !pending_line_spans(p.nodes,t.model.environment.font_scale,mut out) { return .None }
     .Some(out)
 }
+
+/// Re-measure the same committed, bounded single-line declaration after host
+/// environment/geometry changes. Unqualified editing/wrapping remains outside this lane.
+pub fn Tree.current_single_line_spans(t: Tree) -> Option<Vec<(str,ui.Font)>> {
+    if t.pending_backing is .Some(_) { return .None }
+    let out: Vec<(str,ui.Font)> = []
+    if !pending_line_spans(t.model.nodes,t.model.environment.font_scale,mut out) { return .None }
+    .Some(out)
+}
