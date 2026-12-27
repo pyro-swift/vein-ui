@@ -20,7 +20,8 @@ def block(a):
     return s[start:i]
 parts=["#define PIXEL_CAP (16u*1024u*1024u)","typedef struct UiCpu UiCpu;",
        block("typedef struct Bitmap")+" Bitmap;",block("struct UiCpu {")+";",
-       block("static void dispose("),block("bool ui_cpu_resize("),block("bool ui_cpu_paint(")]
+       block("static void dispose("),block("bool ui_cpu_resize("),block("void ui_cpu_refuse("),block("bool ui_cpu_paint("),
+       block("uint64_t ui_cpu_paint_witness(")]
 pathlib.Path("resize_impl.inc").write_text("\n".join(parts))
 PY
 "${CC:-cc}" -std=c11 -O1 -Wall -Wextra -Werror -I "$work" "$root/fixtures/win-cpu-shell/resize_portable.c" -lm -o "$work/test"

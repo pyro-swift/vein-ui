@@ -25,7 +25,16 @@ priv fn run()->u8 needs {ui.WindowHost,Native,std.sys.Stdio} {
     let h=r.window_handle(.Main)
     let status=Native.status(h)
     let blocked=Native.action_blocked(h)
-    std.sys.Stdio.eprintln("CPU_RUNNER_FIXTURE host=${h>0u64} status=${status} updates=${s.n} input_blocked=${blocked}")
-    if h>0u64 && status==2u64 && s.n>0u64 && blocked==1u64 {0u8} else {3u8}
+    let .Some(ix)=r.find_slot(.Main) else {return 4u8}
+    let slot=r.take_slot(ix)
+    let routes=if move slot is .Some(lw) {
+        lw.sh.set_logical_size(281u32,201u32)
+        let n=lw.session.scene.pointer_routes_len()
+        r.restore_slot(ix,move lw)
+        n
+    } else {return 5u8}
+    let retired=Native.status(h)
+    std.sys.Stdio.eprintln("CPU_RUNNER_FIXTURE host=${h>0u64} status=${status} updates=${s.n} input_blocked=${blocked} retired=${retired} routes=${routes}")
+    if h>0u64 && status==2u64 && s.n>0u64 && blocked==1u64 && retired==6u64 && routes==0u64 {0u8} else {3u8}
 }
 pub fn main()->u8 needs {std.sys.Stdio} {provide {ui.WindowHost,Native} {run()}}

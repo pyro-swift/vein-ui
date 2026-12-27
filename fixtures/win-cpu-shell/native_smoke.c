@@ -173,6 +173,27 @@ int main(int argc,char **argv){
         REQUIRE(InvalidateRect(h,NULL,FALSE));(void)UpdateWindow(h);
         REQUIRE(ui_win_cpu_host_status(host)==UI_CPU_PAINT_ACCEPTED&&ui_win_cpu_host_paints(host)>paints);
         REQUIRE(blood_ui_win_cpu_paint_witness(host,witness,5)==5&&witness[0]==2&&witness[1]>old_seq&&witness[2]>old_geo);
+        REQUIRE(submit(host,&q,&r,text,UI_PRESENT_OFFSCREEN)>0);
+        REQUIRE(blood_ui_read_pixels(host,before,n)==0); // larger backing after resize
+        uint64_t size=blood_ui_read_pixels(host,NULL,0);
+        uint64_t bytes=(size>>32)*(size&0xffffffffu)*4;
+        REQUIRE(bytes>n&&bytes<=67108864);
+        free(after);after=malloc((size_t)bytes);REQUIRE(after);
+        REQUIRE(blood_ui_read_pixels(host,after,bytes)==bytes);
+        REQUIRE(submit(host,&q,&r,text,0)>0);
+        (void)UpdateWindow(h);
+        REQUIRE(blood_ui_win_cpu_paint_witness(host,witness,5)==5&&witness[0]==UI_CPU_PAINT_ACCEPTED);
+        old_seq=witness[1];
+        ShowWindow(h,SW_HIDE);
+        REQUIRE(!blood_ui_read_pixels(host,after,bytes));
+        ShowWindow(h,SW_SHOWNOACTIVATE);
+        REQUIRE(IsWindowVisible(h));
+        REQUIRE(blood_ui_win_cpu_paint_witness(host,witness,5)==5&&witness[0]==UI_CPU_HOST_MISMATCH&&!witness[1]);
+        REQUIRE(submit(host,&q,&r,text,0)>0);
+        (void)UpdateWindow(h);
+        REQUIRE(blood_ui_win_cpu_paint_witness(host,witness,5)==5&&witness[0]==UI_CPU_PAINT_ACCEPTED&&witness[1]>old_seq);
+        SendMessageW(h,WM_SIZE,SIZE_RESTORED,MAKELPARAM(0,200));
+        REQUIRE(blood_ui_win_cpu_paint_witness(host,witness,5)==5&&witness[0]==UI_CPU_HOST_MISMATCH&&!witness[1]);
         fprintf(stderr,"CPU_WITNESS_CURRENT_GEOMETRY_OK\n");
     }
     fprintf(stderr,"CPU_SHELL_OK partial_glyph_refused=1 atomic=1 fence=0 visible=%d paints=%llu no_display_authority=1 read_only_ingress=1 reserved_face_refused=1\n",visible,(unsigned long long)ui_win_cpu_host_paints(host));rc=0;
