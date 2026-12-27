@@ -54,8 +54,19 @@ int main(void) {
     CHECK(ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==2&&cpu.last==UI_CPU_PAINT_ACCEPTED);
     client.right=9;client.bottom=7; /* HWND changed before the resize callback */
     CHECK(ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==2&&cpu.front_sequence==0&&cpu.last==UI_CPU_HOST_MISMATCH);
+    free(cpu.front.dib);
+    cpu.front=(Bitmap){.dib=malloc(8*6*4),.w=8,.h=6};
+    CHECK(cpu.front.dib);*cpu.front.dib=0xff775533u;
+    cpu.sequence++;cpu.front_sequence=cpu.sequence;cpu.last=UI_CPU_PACKET_ACCEPTED;
+    client.right=8;client.bottom=6;
+    CHECK(ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==3&&cpu.last==UI_CPU_PAINT_ACCEPTED);
+    client.right=0;client.bottom=0; /* zero client, native WM_SIZE can be skipped */
+    CHECK(!ui_cpu_paint(&cpu,(void*)1)&&cpu.front_sequence==0&&cpu.last==UI_CPU_HOST_MISMATCH);
+    CHECK(!cpu.front.dib&&!cpu.offscreen.dib);
+    client.right=8;client.bottom=6; /* restore same size without callback */
+    CHECK(!ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==3&&cpu.last==UI_CPU_HOST_MISMATCH);
     client.right=0;client.bottom=0;
     CHECK(!ui_cpu_resize(&cpu,0,0,1)&&!cpu.front.dib&&!cpu.offscreen.dib);
-    CHECK(!ui_cpu_paint(&cpu,(void*)1)&&stretches==5);
+    CHECK(!ui_cpu_paint(&cpu,(void*)1)&&stretches==6);
     puts("CPU_RESIZE_PORTABLE_OK visual_fallback=1 stale_authority=0 invalid_released=1");
 }

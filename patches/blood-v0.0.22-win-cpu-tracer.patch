@@ -85,10 +85,10 @@ index 0000000..1bfed05
 +#endif
 diff --git a/pkg/ui/win/cpu_win.c b/pkg/ui/win/cpu_win.c
 new file mode 100644
-index 0000000..aa51536
+index 0000000..70e237a
 --- /dev/null
 +++ b/pkg/ui/win/cpu_win.c
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,330 @@
 +/* Test-only CPU packet adapter for the existing Windows shell.
 + * No HWND creation, DXGI, DComp, device or queue here.
 + * Bounded subset; strict rejection is atomic and never represents display authority. */
@@ -385,11 +385,16 @@ index 0000000..aa51536
 +UiCpuResult ui_cpu_status(const UiCpu *cpu){return cpu?cpu->last:UI_CPU_NOT_SELECTED;}
 +uint64_t ui_cpu_paints(const UiCpu *cpu){return cpu?cpu->paint_count:0;}
 +bool ui_cpu_paint(UiCpu *cpu,void *paint_dc){
-+    if(!cpu||!paint_dc||!cpu->hwnd||!cpu->front.dib)return false;
++    if(!cpu||!paint_dc||!cpu->hwnd)return false;
 +    RECT r;
 +    if(cpu->w<=0||cpu->h<=0||!GetClientRect(cpu->hwnd,&r)||r.left||r.top||
 +       r.right<=0||r.bottom<=0||r.right>8192||r.bottom>8192||
-+       (uint64_t)r.right*(uint64_t)r.bottom>PIXEL_CAP)return false;
++       (uint64_t)r.right*(uint64_t)r.bottom>PIXEL_CAP){
++        // Invalid actual geometry may never produce a WM_SIZE callback.
++        dispose(&cpu->front);dispose(&cpu->offscreen);
++        cpu->front_sequence=0;cpu->last=UI_CPU_HOST_MISMATCH;return false;
++    }
++    if(!cpu->front.dib)return false;
 +    bool current=cpu->front_sequence&&r.right==cpu->w&&r.bottom==cpu->h&&
 +        cpu->front.w==cpu->w&&cpu->front.h==cpu->h;
 +    if(!current){
