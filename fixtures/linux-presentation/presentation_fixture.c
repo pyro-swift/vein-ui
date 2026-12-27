@@ -101,6 +101,21 @@ static bool pump(App *a,int timeout_ms) {
     if(n<0&&errno!=EINTR)return false;
     return !(p.revents&(POLLERR|POLLHUP|POLLNVAL));
 }
+/* Same existing event pump, one absolute deadline per phase. This counts
+ * pump calls (not kernel wakeups); no new periodic timer or thread. */
+static bool idle_wait(App *a,uint64_t deadline,unsigned *calls) {
+    while(!a->closed){
+        uint64_t now=mono();if(!now)return false;if(now>=deadline)return true;
+        (*calls)++;
+        if(!pump(a,(int)((deadline-now+999999u)/1000000u)))return false;
+    }
+    return false;
+}
+static uint64_t process_cpu_ns(void) {
+    struct timespec t;
+    return clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&t)==0?
+        (uint64_t)t.tv_sec*1000000000ull+(uint64_t)t.tv_nsec:0;
+}
 static bool init_frame(App *a,unsigned i,uint32_t color,bool cpu_packet,bool gauge) {
 #ifndef VEIN125_CPU_PACKET
     (void)gauge;
@@ -154,8 +169,8 @@ int main(int argc,char **argv) {
     if(argc!=2&&!gauge)return 2;
     const char *mode=argv[1];
     bool cpu_packet=false;
-    bool idle=!strcmp(mode,"cpu-packet-idle-control")||!strcmp(mode,"cpu-packet-idle-reclaim");
-    bool trim=!strcmp(mode,"cpu-packet-idle-reclaim");
+    IdleTiming timing=idle_timing(mode);
+    bool idle=timing.horizon_s!=0,trim=timing.trim;
 #ifdef VEIN125_CPU_PACKET
     cpu_packet=!strcmp(mode,"cpu-packet")||idle;
 #endif
@@ -165,7 +180,8 @@ int main(int argc,char **argv) {
     int rc=1;unsigned count=0;
     uint64_t expected_mapped=0,before_disconnect=0;
     uint64_t idle_before=0,idle_after=0,idle_reclaimed=0,reclaimed_at_wake=0;
-    unsigned restored=0,old_receipts=0;
+    unsigned restored=0,old_receipts=0,idle_pumps=0;
+    uint64_t idle_start=0,threshold_elapsed=0,idle_elapsed=0,idle_cpu=0,wake_elapsed=0,end_idle_bytes=0,eligible_at_threshold=0;
     WcSlot saved[WC_SLOT_COUNT]={0};
 #ifdef VEIN125_CPU_PACKET
     uint64_t expected_scratch_peak=0,scratch_before_disconnect=0,scratch_owner=0;
@@ -236,12 +252,10 @@ int main(int argc,char **argv) {
     if(idle){
         /* One deadline on the existing event pump. No draws, commits or new timer
          * while waiting. The compositor may legitimately retain current buffers. */
-        deadline=mono()+2000000000ull;
-        while(!a.closed&&mono()<deadline){
-            uint64_t now=mono();if(now>=deadline)break;
-            if(!pump(&a,(int)((deadline-now+999999u)/1000000u)))goto out;
-        }
-        if(a.closed)goto out;
+        idle_start=mono();uint64_t cpu_start=process_cpu_ns();
+        if(!idle_start||!cpu_start||
+           !idle_wait(&a,idle_start+(uint64_t)timing.threshold_s*1000000000ull,&idle_pumps))goto out;
+        threshold_elapsed=mono()-idle_start;
         idle_before=a.mapping_gauge.mapped_bytes;
         for(unsigned i=0;i<count;i++) saved[i]=a.owner.slots[i];
         old_receipts=count;
@@ -251,6 +265,7 @@ int main(int argc,char **argv) {
             if(!idle_reclaim_admissible(wc_on_thread(o),o->closing,o->poisoned,o->transaction,
                 o->active!=NULL,f->owner==o,f->pixels!=NULL,f->buffer!=NULL,f->r.submitted,
                 f->r.buffer_released,f->prepared,f->feedback!=NULL,f->frame!=NULL))continue;
+            eligible_at_threshold+=f->size;
             if(reusable==WC_SLOT_COUNT)reusable=i;
             if(trim){
                 uint64_t before=a.mapping_gauge.mapped_bytes, size=f->size, released=a.mapping_gauge.released;
@@ -261,9 +276,24 @@ int main(int argc,char **argv) {
         }
         idle_after=a.mapping_gauge.mapped_bytes;
         if(idle_before!=expected_mapped||idle_after+idle_reclaimed!=idle_before)goto out;
+        if(!idle_wait(&a,idle_start+(uint64_t)timing.horizon_s*1000000000ull,&idle_pumps))goto out;
+        uint64_t wake_start=mono(),cpu_end=process_cpu_ns();
+        if(!wake_start||cpu_end<cpu_start)goto out;
+        idle_elapsed=wake_start-idle_start;idle_cpu=cpu_end-cpu_start;
+        end_idle_bytes=a.mapping_gauge.mapped_bytes;
+        /* A release after the trim deadline is still a valid wake-time reuse,
+         * never retroactive evidence of earlier reclaim. */
+        for(unsigned i=0;i<count;i++){
+            WcOwner *o=&a.owner;WcSlot *f=&o->slots[i];
+            if(!f->pixels)continue;
+            saved[i]=*f;
+            if(reusable==WC_SLOT_COUNT&&idle_reclaim_admissible(wc_on_thread(o),o->closing,o->poisoned,o->transaction,
+                o->active!=NULL,f->owner==o,true,f->buffer!=NULL,f->r.submitted,
+                f->r.buffer_released,f->prepared,f->feedback!=NULL,f->frame!=NULL))reusable=i;
+        }
         if(reusable<WC_SLOT_COUNT){
             WcSlot *f=&a.owner.slots[reusable];
-            if(!trim){
+            if(f->pixels){
                 uint64_t before=a.mapping_gauge.mapped_bytes,size=f->size,released=a.mapping_gauge.released;
                 if(!wc_reclaim(&a.owner,f)||!a.mapping_gauge.valid||
                     a.mapping_gauge.mapped_bytes!=before-size||a.mapping_gauge.released!=released+1u)goto out;
@@ -281,7 +311,7 @@ int main(int argc,char **argv) {
                 if(!pump(&a,20))goto out;
             if(!wc_finish(&a.owner,mono()>=deadline)||f->r.status!=DISPLAYED||!f->raw_presented||
                 !key_equal(f->r.key,k)||!a.mapping_gauge.valid)goto out;
-            restored=1;
+            restored=1;wake_elapsed=mono()-wake_start;
         }
     }
     rc=0;
@@ -319,9 +349,12 @@ out:
         bool balanced=wc_mapping_gauge_balanced(g);
         if(!balanced||g->acquired!=count+restored||g->released!=count+restored||
             (!idle&&g->peak_mapped_bytes!=expected_mapped))rc=1;
-        if(idle)fprintf(stderr,"IDLE_RECLAIM_JSON {\"trim\":%s,\"before_bytes\":%llu,\"after_bytes\":%llu,\"reclaimed_bytes\":%llu,\"reclaimed_at_wake_bytes\":%llu,\"restored\":%u}\n",
+        if(idle)fprintf(stderr,"IDLE_RECLAIM_JSON {\"trim\":%s,\"before_bytes\":%llu,\"after_bytes\":%llu,\"reclaimed_bytes\":%llu,\"reclaimed_at_wake_bytes\":%llu,\"restored\":%u,\"threshold_s\":%u,\"horizon_s\":%u,\"threshold_elapsed_ns\":%llu,\"idle_elapsed_ns\":%llu,\"idle_cpu_ns\":%llu,\"idle_pump_calls\":%u,\"wake_to_receipt_ns\":%llu,\"end_idle_bytes\":%llu,\"eligible_at_threshold_bytes\":%llu}\n",
             trim?"true":"false",(unsigned long long)idle_before,(unsigned long long)idle_after,
-            (unsigned long long)idle_reclaimed,(unsigned long long)reclaimed_at_wake,restored);
+            (unsigned long long)idle_reclaimed,(unsigned long long)reclaimed_at_wake,restored,
+            timing.threshold_s,timing.horizon_s,(unsigned long long)threshold_elapsed,
+            (unsigned long long)idle_elapsed,(unsigned long long)idle_cpu,idle_pumps,
+            (unsigned long long)wake_elapsed,(unsigned long long)end_idle_bytes,(unsigned long long)eligible_at_threshold);
         fprintf(stderr,"MAPPING_GAUGE_JSON {\"owner\":%llu,\"before_disconnect_bytes\":%llu,\"mapped_bytes\":%llu,"
                        "\"peak_mapped_bytes\":%llu,\"acquired\":%llu,\"released\":%llu,\"valid\":%s,\"closed\":%s,\"balanced\":%s}\n",
                 (unsigned long long)g->owner.window,(unsigned long long)before_disconnect,(unsigned long long)g->mapped_bytes,
