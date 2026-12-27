@@ -84,3 +84,31 @@ geometry, actions, keyed reorder and resize, field edit, invalid input rejection
 and legacy compatibility. It does **not** qualify real display receipts,
 pixels, native IME/accessibility, or hardware. See #6/#7/#13/#27 and subsequent
 framework tickets for those independent gates.
+
+## Exact interaction paint (#177, first portable slice)
+
+`NodePaint.hover_bg` is an optional direct linear SDR color with straight
+alpha. It replaces the fill only while an existing, admitted control in the
+node's own subtree is hovered, independent of keyboard focus. It adds no hit
+route or keyboard stop. Direct hover and `hover_role` are mutually exclusive.
+Disabled controls and selected semantic options keep their declared base;
+for application-owned expanded or selected rows, omit the hover color if
+that state should take precedence. Children with opaque fills can obscure
+the parent fill; use transparent base fills where parent chrome is intended.
+A passive area without an admitted descendant control does not synthesize
+hover just because its rectangle contains the pointer.
+
+`NodePaint.focus_ring = .Some(FocusRingPaint { color, width, offset })`
+configures an existing Button, Field, or explicit FocusRegion. Width is
+0.5–8 logical points; offset is 0–16 points from the control to the inner
+edge. The default is unchanged (1.5 points, 2-point gap, theme ink at 80%).
+Both the body and outline inherit the normal clip, stacking and corner
+geometry. No alternate paint or input route is introduced.
+
+The portable identity replay exercises the actual common GPU packet: straight
+alpha is premultiplied once, the custom ring has the configured geometry and
+ancestor clip, hover and focus remain distinct, and malformed declarations,
+unconfirmed/stale/foreign stamps, disabled and replaced owners fail closed.
+This does not qualify physical host display, native input, browser pointer
+focus overlay parity or assistive technology. A passive whole-row hover hit
+without a current descendant control remains outside this slice.

@@ -72,12 +72,21 @@ pub enum NodeKind {
 }
 
 @derive(Copy)
+pub struct FocusRingPaint {
+    color: ui.Color
+    width: f32 = 1.5
+    offset: f32 = 2.0
+}
+@derive(Copy)
 pub struct NodePaint {
     bg: Option<ui.Color> = .None
     color: Option<ui.Color> = .None
     fill_role: Option<PaletteRole> = .None
     ink_role: Option<PaletteRole> = .None
     hover_role: Option<PaletteRole> = .None
+    /// Exact hover on a confirmed control within this node's subtree.
+    hover_bg: Option<ui.Color> = .None
+    focus_ring: Option<FocusRingPaint> = .None
     radius: f32 = 0.0
     animate: bool = false
     clip_children: bool = false
@@ -291,10 +300,17 @@ priv fn palette_nodes(nodes: Vec<Node>, parent: ui.Id, env: Environment, mut col
 
 priv fn draw_node_nav(n: Node, space: WidthSpace, mut names: Vec<NamedWidth>, env: Environment, mut v: ui.View<Message>, nav: Nav) {
     let pad = if n.logical_pad is .Some(p) { p.physical(env.direction) } else { n.layout.pad }
+    let enabled = !(n.kind is .Button {enabled:false,..}) && !(n.focus_region is .Some(f) && !f.enabled)
+    let exact_hover = enabled && !(n.semantics is .Some(sem) && sem.selected) && n.paint.hover_bg is .Some(_)
+    let focus_anchor = enabled && (n.focus_region is .Some(_) || n.paint.focus_ring is .Some(_))
     let desired = ui.Style {
-        bg: role_color(n.paint.fill_role, env, n.paint.bg), color: role_color(n.paint.ink_role, env, n.paint.color), hover_bg: role_color(n.paint.hover_role, env, .None), radius: n.paint.radius,
+        bg: role_color(n.paint.fill_role, env, n.paint.bg), color: role_color(n.paint.ink_role, env, n.paint.color), hover_bg: if exact_hover { n.paint.hover_bg } else { role_color(n.paint.hover_role, env, .None) }, radius: n.paint.radius,
+        hover_subtree: exact_hover,
         animate: n.paint.animate, clip_children: n.paint.clip_children, pad,
-        focus_for: if n.focus_region is .Some(f) && f.enabled { v.scope_id().child(n.key) } else { ui.Id.none() },
+        focus_for: if focus_anchor { v.scope_id().child(n.key) } else { ui.Id.none() },
+        focus_ring_color: if n.paint.focus_ring is .Some(r) { .Some(r.color) } else { .None },
+        focus_ring_width: if n.paint.focus_ring is .Some(r) { r.width } else { 1.5 },
+        focus_ring_offset: if n.paint.focus_ring is .Some(r) { r.offset } else { 2.0 },
         mirror_inline: env.direction == .Rtl,
         font: if n.typography is .Some(t) { t.font(env.font_scale) } else { ui.Font { scale: env.font_scale } }, gradient: n.paint.gradient,
         shadow_blur: if n.paint.shadow is .Some(sh) { sh.blur } else { 0.0 },
@@ -644,6 +660,14 @@ priv fn validate_node(n: Node, parent: ui.Id, depth: u64, mut budget: DeclBudget
         (n.paint.color is .Some(_) && n.paint.ink_role is .Some(_)) { fail KeyError.Invalid }
     validate_color(n.paint.bg)?
     validate_color(n.paint.color)?
+    validate_color(n.paint.hover_bg)?
+    if n.paint.hover_bg is .Some(_) && (n.paint.hover_role is .Some(_) || n.kind is .Portal {..} | .Canvas {..} | .Raster {..} | .Text {..} | .Rect) { fail KeyError.Invalid }
+    if n.paint.focus_ring is .Some(r) {
+        if !(n.kind is .Button {..} | .Field {..}) && n.focus_region is .None { fail KeyError.Invalid }
+        validate_color(.Some(r.color))?
+        if !std.f32.is_finite(r.width) || r.width < 0.5 || r.width > 8.0 ||
+            !std.f32.is_finite(r.offset) || r.offset < 0.0 || r.offset > 16.0 { fail KeyError.Invalid }
+    }
     if n.focus_region is .Some(r) {
         if !(n.kind is .Row | .Column | .Stack | .Grid { .. }) || r.previous==0u64 || r.next==0u64 || r.previous==r.next { fail KeyError.Invalid }
         if r.left==.Some(0u64) || r.right==.Some(0u64) { fail KeyError.Invalid }
