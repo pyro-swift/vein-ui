@@ -102,3 +102,25 @@ Scene, owner registry, hit tree, or arbitrary style-ID mutation API through
 Vein. Run `scripts/environment.sh /path/to/blood-pin` for the fresh portable
 fixture gate. No claim of real Windows/macOS/Linux display, renderer scale,
 native accessibility, font quality, or OS environment monitoring.
+
+### Owned node typography
+
+`Node.typography` opts a Text or Button leaf into a bounded logical point size
+(4–128 pt; omitted size is 13 pt), one built-in `NodeFace` and a physical
+left/center/right `ui.TextAlign`. Alignment is inside the text rectangle, not
+the parent's Box alignment or an RTL layout override. The environment
+accessibility font scale is applied once before existing Blood measurement and
+TextRun encoding; backing scale is independent. An absent typography value
+preserves the previous body-font behavior, including host style defaults.
+Fixed boxes stay fixed; Hug uses the already-selected TextSystem, so callers
+requiring accurate native glyph widths must select host text metrics rather
+than assuming OutlineText matches a rasterizer. No length-based measurement is
+introduced.
+
+Other node kinds, including editable fields until caret/IME qualification, and
+invalid sizes reject before a new declaration is admitted. This API does not
+claim native pixel parity, custom font registration, italic, letter spacing,
+line-height controls, rich spans, or paragraph layout. Backend-specific run
+and text budgets still apply (notably the optional Windows CPU lane's
+single-line, 128-run limit). Do not translate a successful portable encoder
+packet into a backend display receipt.
