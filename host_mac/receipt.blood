@@ -44,6 +44,7 @@ pub struct MacReceiptStats {
 pub linear struct MacSession {
     priv window: ui.Window
     priv tree: vein_ui_engine.Tree
+    priv frame_text: Vec<u8> = []
     priv host_handle: u64
     priv window_id: u64
     priv device_gen: u64
@@ -173,14 +174,14 @@ pub fn MacSession.adopt(
     let MacSession {
         window, tree, host_handle, window_id, device_gen, layer_gen,
         pending, last_finalized_serial, last_confirmed, last_outcome, closed, stats,
-        logical_w, logical_h, pointer_x, pointer_y
+        logical_w, logical_h, pointer_x, pointer_y, frame_text
     } = move s
     if closed || host_handle == 0u64 {
         return MacSession {
             window: move window, tree: move tree, host_handle, window_id,
             device_gen, layer_gen, pending, last_finalized_serial,
             last_confirmed, last_outcome, closed, stats,
-            logical_w, logical_h, pointer_x, pointer_y
+            logical_w, logical_h, pointer_x, pointer_y, frame_text: move frame_text
         }
     }
     let detached = window.detach()
@@ -202,6 +203,7 @@ pub fn MacSession.adopt(
         logical_h
         pointer_x
         pointer_y
+        frame_text: move frame_text
     }
     if !out.window.is_open() {
         out.closed = true
@@ -278,12 +280,12 @@ priv fn MacSession.step_and_present_with(mut s: MacSession, offscreen: bool) -> 
     if kind is .Idle && !s.window.has_pending_submit() { return false }
     if s.pending is .Some(_) { return false }
     let .Some(stamp) = s.tree.prepared_stamp() else { return false }
+    if !s.tree.resolve_prepared_frame_text(stamp,s.window.core.fb,mut s.frame_text) { return false }
     if s.device_gen == 0u64 || s.layer_gen == 0u64 {
-        let empty: [u8; 0] = []
         let _ = if offscreen {
-            s.window.flush_offscreen(empty, kind, false)
+            s.window.flush_offscreen(s.frame_text.view_of(), kind, false)
         } else {
-            s.window.flush(empty, kind, s.tree.wants_frame_now())
+            s.window.flush(s.frame_text.view_of(), kind, s.tree.wants_frame_now())
         }
         let rec = vein_ui_engine.FrameReceipt {
             host_handle: s.host_handle
@@ -322,11 +324,10 @@ priv fn MacSession.step_and_present_with(mut s: MacSession, offscreen: bool) -> 
         submit_serial: serial
     })
     s.stats.armed += 1u64
-    let empty: [u8; 0] = []
     let _ = if offscreen {
-        s.window.flush_offscreen(empty, kind, false)
+        s.window.flush_offscreen(s.frame_text.view_of(), kind, false)
     } else {
-        s.window.flush(empty, kind, s.tree.wants_frame_now())
+        s.window.flush(s.frame_text.view_of(), kind, s.tree.wants_frame_now())
     }
     true
 }
