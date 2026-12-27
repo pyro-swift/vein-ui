@@ -25,15 +25,15 @@
      UiCpuSurface *cpu; // explicit diagnostic CPU-only window; never coexists with metal
      bool               headless;
      bool               custom_headless;
-@@ -279,6 +289,8 @@
- 
+@@ -280,6 +290,8 @@
  #define BORROW_SHELL(var, host) \
      MacShell *var __attribute__((cleanup(shell_borrow_cleanup))) = borrow_shell(host)
-+
-+#include "cpu_local_host.inc"
  
++#include "cpu_local_host.inc"
++
  static bool mac_live_enter(uint64_t host) {
      BORROW_SHELL(s, host);
+     return s && ui_shell_core_live_enter(&s->core);
 @@ -730,9 +742,10 @@
  static void sync_metal_scale(MacShell *s) {
      if (!s) return;
@@ -95,11 +95,10 @@
              have = true;
              tabbed = s->tabbed;
              inbox_push(s, (HostEvent){ .kind = UI_EV_FOCUS, .t_ns = shell_now_ns(s) });
-@@ -2054,6 +2072,18 @@
-         }
+@@ -2055,6 +2073,18 @@
      }
      if (have) sync_close_menu_item(tabbed);
-+}
+ }
 +- (void)windowWillMiniaturize:(NSNotification *)n {
 +    (void)n;BORROW_SHELL(s,self.shellHandle);cpu_local_host_revoke(s);
 +}
@@ -111,9 +110,10 @@
 +}
 +- (void)windowDidDeminiaturize:(NSNotification *)n {
 +    (void)n;BORROW_SHELL(s,self.shellHandle);cpu_local_host_revoke(s);
- }
++}
  - (BOOL)windowShouldClose:(NSWindow *)sender {
      (void)sender;
+     bool live = false;
 @@ -2062,6 +2092,7 @@
      {
          BORROW_SHELL(s, self.shellHandle);
@@ -130,7 +130,67 @@
              win = s->window;
              resync = s->tabbed || g_close_menu_tabbed || g_close_menu_desired;
              inbox_push_quit(s);
-@@ -2590,6 +2622,7 @@
+@@ -2320,7 +2352,7 @@
+     printf("%s: n=%u min=%llu us p50=%llu us p99=%llu us max=%llu us\n", label, n, mn, p50, p99, mx);
+ }
+ 
+-uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t title_len, uint64_t kind) {
++static uint64_t mac_open_impl(uint64_t w,uint64_t h,const uint8_t *title,uint64_t title_len,uint64_t kind,uint64_t fixture_window) {
+     MacShell *s = calloc(1, sizeof(MacShell));
+     if (!s) return 0;
+     if (pthread_mutex_init(&s->mu, NULL) != 0) { free(s); return 0; }
+@@ -2383,12 +2415,24 @@
+     }
+ 
+     const char *cpu_mode=getenv("BLOOD_UI_MAC_CPU_RASTER");
+-    if(cpu_mode&&strcmp(cpu_mode,"1")==0){
++    bool cpu_selected=cpu_mode&&strcmp(cpu_mode,"1")==0;
++    CpuLocalOpenMode local_mode=cpu_local_open_mode(cpu_selected,
++        kind==(UI_WINDOW_STANDARD|UI_WINDOW_START_HIDDEN)&&!s->headless&&!s->tabbed&&[NSThread isMainThread],
++        s->no_key,fixture_window);
++    if(local_mode==CPU_LOCAL_OPEN_REFUSE){
++        pthread_cond_destroy(&s->cv);pthread_mutex_destroy(&s->a11y_mu);pthread_mutex_destroy(&s->mu);free(s);return 0;
++    }
++    if(cpu_selected){
+         if(s->headless||base_kind!=UI_WINDOW_STANDARD||s->tabbed||![NSThread isMainThread]||!(s->cpu=calloc(1,sizeof *s->cpu))){
+             pthread_cond_destroy(&s->cv);pthread_mutex_destroy(&s->a11y_mu);pthread_mutex_destroy(&s->mu);free(s);return 0;
+         }
+         s->cpu->generation=1;
+-        s->no_key=true; // leave window chrome usable; reject content actions at the inbox/live/AX boundary.
++        // Stock CPU stays non-key. Only the private, hidden synthetic constructor is keyable.
++        s->no_key=local_mode!=CPU_LOCAL_OPEN_FIXTURE;
++        if(local_mode==CPU_LOCAL_OPEN_FIXTURE&&!(s->cpu_local=calloc(1,sizeof *s->cpu_local))){
++            ui_cpu_destroy(s->cpu);pthread_cond_destroy(&s->cv);pthread_mutex_destroy(&s->a11y_mu);
++            pthread_mutex_destroy(&s->mu);free(s);return 0;
++        }
+     }
+ 
+     uint64_t handle = alloc_shell_slot(s);
+@@ -2396,9 +2440,10 @@
+         pthread_cond_destroy(&s->cv);
+         pthread_mutex_destroy(&s->a11y_mu);
+         pthread_mutex_destroy(&s->mu);
+-        ui_cpu_destroy(s->cpu);free(s);
++        free(s->cpu_local);ui_cpu_destroy(s->cpu);free(s);
+         return 0;
+     }
++    if(s->cpu_local)s->cpu_local->authority=cpu_local_open(handle,fixture_window);
+ 
+     if (s->headless) {
+         @autoreleasepool {
+@@ -2586,10 +2631,19 @@
+     return handle;
+ }
+ 
++uint64_t blood_ui_open(uint64_t w,uint64_t h,const uint8_t *title,uint64_t title_len,uint64_t kind) {
++    return mac_open_impl(w,h,title,title_len,kind,0);
++}
++uint64_t blood_mac_cpu_local_open(uint64_t w,uint64_t h,const uint8_t *title,uint64_t title_len,uint64_t fixture_window) {
++    if(!fixture_window||![NSThread isMainThread])return 0;
++    return mac_open_impl(w,h,title,title_len,UI_WINDOW_STANDARD|UI_WINDOW_START_HIDDEN,fixture_window);
++}
++
+ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
      BORROW_SHELL(s, host);
      if (!s) return 0;
      if(s->cpu){
@@ -138,7 +198,7 @@
          s->cpu->show_requested=visible!=0;
          if(visible&&!s->cpu->image)return 0; // do not reveal an empty or refused first frame
      }
-@@ -3016,7 +3049,9 @@
+@@ -3016,7 +3070,9 @@
                      double inv_ui = (dst->ui_scale > 0.0f) ? (1.0 / (double)dst->ui_scale) : 1.0;
                      bool has_sibling = shell_has_sibling_above_metal(dst);
                      bool overlay_active = dst->overlay_metal_view && !dst->overlay_metal_view.isHidden;
@@ -149,7 +209,7 @@
                          if (t == NSEventTypeMouseMoved) {
                              dst->left_drag_owner = 0u;
                              dst->left_drag_sibling = nil;
-@@ -3511,7 +3546,7 @@
+@@ -3511,7 +3567,7 @@
  #endif
  
  // Every slice is lent for this call only: ui_metal_render_frame copies them, and keeps no pointer.
@@ -158,7 +218,7 @@
      uint64_t host,
      const QuadInst *quads, uint64_t quad_count,
      const TriInst *tris, uint64_t tri_count,
-@@ -3522,23 +3557,44 @@
+@@ -3522,23 +3578,44 @@
      const ImageInst *images, uint64_t image_count,
      const ClipRect *clips, uint64_t clip_count,
      uint64_t flags,
@@ -206,10 +266,12 @@
          if(s->cpu->show_requested&&!s->window.isVisible)(void)blood_ui_set_visible(host,1);
          uint64_t end=shell_now_ns(s);
          return end>begin?MAX((end-begin)/1000u,1u):1u;
-@@ -3670,6 +3726,59 @@
+@@ -3668,7 +3745,52 @@
+         if (s->metal_n < BENCH_MAX) s->metal_us[s->metal_n++] = mus;
+     }
      return mus;
- }
- 
++}
++
 +uint64_t blood_ui_present_frame(
 +    uint64_t host,const QuadInst *quads,uint64_t quad_count,const TriInst *tris,uint64_t tri_count,
 +    const IconRun *icons,uint64_t icon_count,const TextRun *runs,uint64_t run_count,
@@ -218,14 +280,6 @@
 +    uint64_t flags,uint64_t sidebar_w_milli) {
 +    return present_frame_impl(host,quads,quad_count,tris,tri_count,icons,icon_count,runs,run_count,
 +        text_bytes,text_len,strokes,stroke_count,images,image_count,clips,clip_count,flags,sidebar_w_milli,NULL,0,NULL);
-+}
-+uint64_t blood_mac_cpu_local_enable(uint64_t host,uint64_t window) {
-+    BORROW_SHELL(s,host);
-+    if(!s||!s->cpu||s->metal||!s->window||s->headless||s->is_panel||s->no_key||s->cpu_local||
-+        !window||![NSThread isMainThread]||shell_has_sibling_above_metal(s))return 0;
-+    CpuLocalHost*l=calloc(1,sizeof *l);if(!l)return 0;
-+    l->authority=cpu_local_open(host,window);s->cpu_local=l;
-+    return 1;
 +}
 +uint64_t blood_mac_cpu_local_present(uint64_t host,CpuLocalStamp stamp,uint64_t observation,
 +    const QuadInst *quads,uint64_t quad_count,const TextRun *runs,uint64_t run_count,
@@ -252,7 +306,7 @@
 +    l->registered_event=CFRetain((__bridge CFTypeRef)e);
 +    l->last_registered_uptime=ts;
 +    return 1;
-+}
+ }
 +uint64_t blood_mac_cpu_local_take(uint64_t host,const CpuLocalFrame *live) {
 +    BORROW_SHELL(s,host);
 +    if(!s||!s->cpu_local||!live||![NSThread isMainThread]||!cpu_local_host_sync(s))return 0;
@@ -262,11 +316,10 @@
 +    if(!cpu_local_host_backing(s,l->event.frame)){cpu_local_host_revoke(s);return 0;}
 +    return cpu_local_dispatch(&l->authority,l->event,*live)?l->action:0;
 +}
-+
+ 
  // Read-only status. A paint callback and accepted bitmap are not a displayed receipt.
  // out: accepted, refused, paint_callbacks, geometry_generation, last_result, pixel_w, pixel_h, no_metal, installed
- uint64_t blood_mac_cpu_raster_status(uint64_t host,uint64_t*out,uint64_t cap){
-@@ -4474,6 +4583,7 @@
+@@ -4474,6 +4596,7 @@
  uint64_t blood_ui_hide_to_app(uint64_t host, int32_t target_pid) {
      BORROW_SHELL(s, host);
      if (!s) return 0u;
@@ -274,7 +327,7 @@
      ui_shell_core_set_visible(&s->core, false);
      if (s->headless || !s->window) return 1u;
      @autoreleasepool {
-@@ -5069,6 +5179,7 @@
+@@ -5069,6 +5192,7 @@
      s->a11y = NULL;
      pthread_mutex_unlock(&s->a11y_mu);
      ui_metal_destroy(s->metal);
@@ -282,7 +335,7 @@
      ui_cpu_destroy(s->cpu);s->cpu=NULL;
      s->metal = NULL;
      free(s->overlay_hits_heap);
-@@ -5086,6 +5197,7 @@
+@@ -5086,6 +5210,7 @@
          BORROW_SHELL(s, host);
          if (!s) return 0uLL;
          wrong_thread = (!s->headless && ![NSThread isMainThread]);
@@ -290,7 +343,7 @@
      }
      if (wrong_thread) {
          // detach_appkit and Carbon hotkey teardown are main-thread-only;
-@@ -5100,7 +5212,7 @@
+@@ -5100,7 +5225,7 @@
      if (host == 0uLL || tl_live_poll.active || tl_live_poll.in_callback) return 0uLL;
      BORROW_SHELL(s, host);
      if (!s) return 0uLL;

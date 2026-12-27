@@ -36,3 +36,22 @@ Fresh exact stage, strict Objective-C source and native fixture link
 exited 0; final private binary SHA256
 `e57d4a089b0a26129024a7183e8e10a223cb4ce602297550aea033dfd707ee9c`.
 No launch, no actual AppKit delivery or identity-preservation claim.
+
+## Constructor contradiction correction (compile-only)
+
+The [exact failed native attempt](../mac-cpu-local-keyboard-4a95205/README.md)
+is retained unchanged. The prior CPU constructor forced non-key status,
+so its private enable could never admit the host. The replacement is a
+distinct private hidden standard CPU fixture constructor with one owned
+local authority allocated before reveal. The stock/public constructor
+still always forces non-key status for CPU windows and cannot be
+converted after creation. Pure constructor decision tests cover stock,
+private, non-CPU, wrong visibility/type and no-key conditions. Native
+fixture source adds a sequential hidden stock negative (no reveal or
+input), then closes it before opening the private visible fixture.
+Exact updated patch SHA256
+`8f3d5c7af2caed098be47dbe14e5d15977c3b9429d75c290979d92e25166db3e`.
+Fresh verified pinned stage and strict native compile/link exited 0;
+new private binary SHA256
+`7c34febe54451e23d0fbdf34e00fc6e3b65e39993d58e682e75ff1ff3bc32e07`.
+No native launch after the failed original attempt.

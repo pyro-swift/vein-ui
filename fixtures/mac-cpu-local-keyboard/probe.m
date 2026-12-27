@@ -39,11 +39,18 @@ int main(void){
     @autoreleasepool {
         assert(setenv("BLOOD_UI_MAC_CPU_RASTER","1",1)==0);
         const char*title="Vein private CPU local keyboard fixture";
-        uint64_t h=blood_ui_open(960,680,(const uint8_t*)title,strlen(title),UI_WINDOW_STANDARD|UI_WINDOW_START_HIDDEN);
-        assert(h);
+        assert(!blood_mac_cpu_local_open(960,680,(const uint8_t*)title,strlen(title),0));
+        // Stock CPU negative: one hidden shell, never reveal or interact; close before the fixture.
+        uint64_t stock=blood_ui_open(960,680,(const uint8_t*)title,strlen(title),UI_WINDOW_STANDARD|UI_WINDOW_START_HIDDEN);
+        assert(stock);
+        CpuLocalFrame stock_key={0};
+        assert(!draw(stock,1,1,0,false,&stock_key)&&!stock_key.serial);
+        assert(!blood_mac_cpu_local_take(stock,&stock_key));
+        assert(blood_ui_close(stock)==0);
+        assert(!blood_mac_cpu_local_take(stock,&stock_key));
+        uint64_t h=blood_mac_cpu_local_open(960,680,(const uint8_t*)title,strlen(title),77);
+        assert(h&&h!=stock);
         NSWindow*win=(__bridge NSWindow*)blood_mac_nswindow(h);assert(win);
-        assert(blood_mac_cpu_local_enable(h,77)==1);
-        assert(!blood_mac_cpu_local_enable(h,77));
         assert(!blood_ui_post_event(h,7,0,'X',0)); // raw injection remains blocked
         QuadInst q=quad(0,false);
         assert(blood_ui_present_frame(h,&q,1,NULL,0,NULL,0,NULL,0,NULL,0,NULL,0,NULL,0,NULL,0,2,0)>0);

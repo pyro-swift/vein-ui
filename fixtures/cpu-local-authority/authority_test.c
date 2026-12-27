@@ -18,6 +18,12 @@ static void accept(CpuLocalAuthority *a,CpuLocalFrame f) {
     assert(cpu_local_paint(a,f,true));
 }
 int main(void) {
+    assert(cpu_local_open_mode(true,true,false,0)==CPU_LOCAL_OPEN_STOCK);
+    assert(cpu_local_open_mode(false,true,false,0)==CPU_LOCAL_OPEN_STOCK);
+    assert(cpu_local_open_mode(true,true,false,22)==CPU_LOCAL_OPEN_FIXTURE);
+    assert(cpu_local_open_mode(false,true,false,22)==CPU_LOCAL_OPEN_REFUSE);
+    assert(cpu_local_open_mode(true,false,false,22)==CPU_LOCAL_OPEN_REFUSE);
+    assert(cpu_local_open_mode(true,true,true,22)==CPU_LOCAL_OPEN_REFUSE);
     CpuLocalAuthority a=owner();
     CpuLocalFrame f=frame(1,1,1,1);
     CpuLocalEvent old={0},fresh={0};

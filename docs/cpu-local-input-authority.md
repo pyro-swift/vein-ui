@@ -136,9 +136,13 @@ remain separate explicit qualification gates.
 
 ### Implemented private Mac diagnostic
 
-The staged `mac-cpu-local-keyboard` patch adds a private C-only opt-in
-on an existing CPU-only standard, keyable MacShell; no Blood package
-exports it. A single explicit local-present call carries the supplied
+The staged `mac-cpu-local-keyboard` patch adds a separate private C-only
+constructor for a hidden standard CPU-only synthetic fixture; it reuses
+the existing MacShell constructor path but allocates the local owner
+before reveal and makes only that private fixture keyable. Stock CPU
+construction always forces non-key status and has no local owner;
+there is no API to convert an already created stock host. No Blood
+package exports the private constructor. A single explicit local-present call carries the supplied
 Scene-shaped stamp and observation with the actual quad/text packet
 through the existing renderer. Before rendering, it reserves an
 independent attempt and expected native accepted-backing serial.
@@ -172,7 +176,9 @@ the slot once with the caller's retained exact local frame. Raw
 WindowHost input still filters all content; no scene hit-test or
 general key/IME/clipboard/AX route changes.
 
-The fixture creates one owned window and posts synthetic key events
+The fixture first opens/closes one hidden stock CPU shell without revealing
+it or delivering input, verifying refusal of the private path. It then
+creates one separate owned visible synthetic window and posts synthetic key events
 only to its process-local AppKit queue for its own window number.
 It changes a fabricated page/bitmap via the private returned action,
 tests unregistered and duplicate exact event objects, old private-slot
@@ -197,7 +203,8 @@ bash scripts/mac-cpu-local-keyboard-build.sh <Blood-v0.0.22-directory>
 The build script stages exact upstream Git objects and verifies the
 existing patch stack plus the exact new shell preimage and four
 after-image hashes. It never executes the output. Native launch
-requires independent source review and separate authorization.
+requires independent source review and separate authorization, including
+the sequential hidden stock negative control and visible fixture.
 
 ## Portable verification
 

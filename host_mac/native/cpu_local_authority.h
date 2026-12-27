@@ -19,6 +19,12 @@ typedef struct {
     uint64_t serial, backing_serial, observation;
 } CpuLocalFrame;
 
+typedef enum { CPU_LOCAL_OPEN_REFUSE, CPU_LOCAL_OPEN_STOCK, CPU_LOCAL_OPEN_FIXTURE } CpuLocalOpenMode;
+static inline CpuLocalOpenMode cpu_local_open_mode(bool cpu_selected,bool hidden_standard,
+                                                   bool no_key,uint64_t fixture_window) {
+    if(!fixture_window)return CPU_LOCAL_OPEN_STOCK;
+    return cpu_selected&&hidden_standard&&!no_key?CPU_LOCAL_OPEN_FIXTURE:CPU_LOCAL_OPEN_REFUSE;
+}
 typedef enum { CPU_LOCAL_UNSUPPORTED, CPU_LOCAL_POINTER, CPU_LOCAL_SCROLL, CPU_LOCAL_KEY } CpuLocalKind;
 typedef struct { CpuLocalFrame frame; uint64_t sequence; CpuLocalKind kind; } CpuLocalEvent;
 typedef struct {
