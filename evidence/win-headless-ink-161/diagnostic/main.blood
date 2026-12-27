@@ -1,0 +1,60 @@
+namespace vein_161_headless
+fn out(msg:str) needs {std.sys.Stdio} {
+    try { let _=std.sys.Stdio.write_out(msg)?; let _=std.sys.Stdio.write_out("\n")? } catch {_=>{}}
+}
+fn commit_label(mut s:vein_host_win.WinSession,label:str)->bool {
+    try {
+        s.commit_nodes(s.revision(),[vein_ui_engine.Node {key:"panel",kind:.Column,layout:ui.Box {w:.Fill,h:.Fill},children:[
+            vein_ui_engine.Node {key:"label",kind:.Text {label:label.clone()},layout:ui.Box.fixed(200.0,32.0),paint:vein_ui_engine.NodePaint {bg:.Some(ui.Color.from_rgb(0x000000u32,1.0)),color:.Some(ui.Color.from_rgb(0xffffffu32,1.0))}}
+        ]}])?
+        true
+    } catch {_=>false}
+}
+fn run()->u8 needs {ui.WindowHost,ui.WinReceiptHost,std.sys.Stdio,std.sys.Env} {
+    let .Some(s)=vein_host_win.WinSession.open(240.0,120.0,"Isolated Vein #161",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {scale:.Scale1x},64u64) else {return 2u8}
+    defer vein_host_win.WinSession.close(move s)
+    let .Some(ad)=s.adapter_desc() else {return 3u8}
+    if !ad.is_warp {return 4u8}
+    out("RENDERER_WARP=1")
+    let .Some(fm)=s.font_metrics(13.0,ui.FACE_REGULAR) else {return 5u8}
+    if !fm.valid() || s.measure_text("中文日本語",13.0,ui.FACE_REGULAR,"")<=0.0 {return 6u8}
+    if !commit_label(mut s," ") || !s.step_and_present_headless_dwrite() {return 7u8}
+    let psz=s.read_pixels_size()
+    if psz.w!=240u32 || psz.h!=120u32 {return 8u8}
+    let n=psz.byte_len()
+    let blank=std.buf.filled<u8>(n,0u8)
+    if s.read_pixels(mut std.buf.slice_mut<u8>(mut blank,0u64,n))!=n {return 9u8}
+    let .Some(rect)=s.logical_rect_of(vein_ui_engine.node_id("panel","label")) else {return 10u8}
+    out("BLANK_READBACK_BYTES=${n} RECT=${rect.x},${rect.y},${rect.w},${rect.h}")
+    for i in 0u64..2u64 {
+        let label=if i==0u64 {"CPU Usage"} else {"中文日本語"}
+        if !commit_label(mut s,label) || !s.step_and_present_headless_dwrite() {return 11u8+i.to_u8()}
+        if s.has_presented() {return 13u8}
+        if !s.render_offscreen_snapshot() || s.has_presented() {return 14u8}
+        let px=std.buf.filled<u8>(n,0u8)
+        if s.read_pixels(mut std.buf.slice_mut<u8>(mut px,0u64,n))!=n {return 15u8}
+        let changed=0u64
+        let outside=0u64
+        let brighter=0u64
+        for y in 0u64..120u64 {
+            for x in 0u64..240u64 {
+                let off=(y*240u64+x)*4u64
+                if px[off]!=blank[off] || px[off+1u64]!=blank[off+1u64] || px[off+2u64]!=blank[off+2u64] {
+                    changed+=1u64
+                    if x.to_f32()<rect.x || x.to_f32()>=rect.x+rect.w || y.to_f32()<rect.y || y.to_f32()>=rect.y+rect.h {outside+=1u64}
+                    if px[off].to_u64()+px[off+1u64].to_u64()+px[off+2u64].to_u64()>blank[off].to_u64()+blank[off+1u64].to_u64()+blank[off+2u64].to_u64() {brighter+=1u64}
+                }
+            }
+        }
+        out("NATIVE_READBACK case=${i} bytes=${n} changed_rgb=${changed} brighter=${brighter} outside=${outside} displayed=0")
+        if changed<10u64 || brighter<10u64 || outside!=0u64 {return 16u8+i.to_u8()}
+        let name=if i==0u64 {"VEIN_LATIN_PNG"} else {"VEIN_CJK_PNG"}
+        let .Some(path)=std.sys.Env.var_non_empty(name) else {return 18u8}
+        if !s.screenshot(path) {return 19u8}
+    }
+    out("WIN_161_HEADLESS_INK_OK")
+    0u8
+}
+pub fn main()->u8 {
+    provide {ui.WindowHost,ui.WinReceiptHost,std.sys.SystemStdio,std.sys.SystemEnv} {run()}
+}

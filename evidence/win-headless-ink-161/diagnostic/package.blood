@@ -1,0 +1,7 @@
+Package {
+ name: "vein_161_headless"
+ version: "0.1.0"
+ entry: "vein_161_headless.main"
+ caps: [.Stdio, .Env]
+ deps: [Dep {name:"ui",allow_ffi:true},Dep {name:"ui.tokens"},Dep {name:"ui.authority"},Dep {name:"vein_ui_engine"},Dep {name:"vein_host_win",allow_ffi:true}]
+}
