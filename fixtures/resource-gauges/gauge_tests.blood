@@ -205,3 +205,18 @@ test "disabled native backing ledger performs zero allocations and zero tracking
     assert std.perf.heap_allocs() == before
     assert rec.closed_balanced && rec.os.rss_bytes is .None
 }
+
+test "NativeBackingLedger does not mutate gauge bytes or alloc_count on cross-domain u64 overflow" {
+    let .Ok(l) = vein_ui_engine.NativeBackingLedger.open(99u64, 1u64, 1u64, true) else { assert false; return }
+    let half_plus_one = (std.u64.MAX / 2u64) + 1u64
+    let .Some(tok0) = l.begin_alloc(.GpuDrawableSurface, half_plus_one) else { assert false; return }
+    assert l.gpu_gauge().drawable_surface_bytes == half_plus_one
+    assert l.gpu_gauge().alloc_count == 1u64
+
+    assert l.begin_alloc(.GpuGlyphAtlas, half_plus_one) is .None
+    assert !l.accounting_valid()
+    assert l.gpu_gauge().glyph_atlas_bytes == 0u64
+    assert l.gpu_gauge().alloc_count == 1u64
+    assert l.gpu_gauge().drawable_surface_bytes == half_plus_one
+    let _ = tok0
+}

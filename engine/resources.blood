@@ -1293,6 +1293,12 @@ pub struct GpuBackingGauge {
 }
 
 @budget(max_heap_allocs: 0)
+pub fn CpuBackingGauge.cpu_backing_total(c: CpuBackingGauge) -> Option<u64> {
+    if c.context_bytes > std.u64.MAX - c.image_bytes { return .None }
+    .Some(c.context_bytes + c.image_bytes)
+}
+
+@budget(max_heap_allocs: 0)
 pub fn GpuBackingGauge.gpu_backing_total(g: GpuBackingGauge) -> Option<u64> {
     if g.drawable_surface_bytes > std.u64.MAX - g.glyph_atlas_bytes { return .None }
     let s1 = g.drawable_surface_bytes + g.glyph_atlas_bytes
@@ -1403,10 +1409,23 @@ pub fn NativeBackingLedger.update_generations(mut l: NativeBackingLedger, device
 }
 
 priv fn NativeBackingLedger.apply_delta(mut l: NativeBackingLedger, domain: NativeBackingDomain, bytes: u64, add: bool) -> bool {
+    if add {
+        match domain {
+            .CpuContext | .CpuImage => {
+                if l.cpu.alloc_count == std.u64.MAX { return false }
+                let .Some(tot) = l.cpu.cpu_backing_total() else { return false }
+                if tot > std.u64.MAX - bytes { return false }
+            }
+            .GpuDrawableSurface | .GpuGlyphAtlas | .GpuIconAtlas | .GpuStagingBuffer | .GpuRenderTarget | .GpuUploadedImage => {
+                if l.gpu.alloc_count == std.u64.MAX { return false }
+                let .Some(tot) = l.gpu.gpu_backing_total() else { return false }
+                if tot > std.u64.MAX - bytes { return false }
+            }
+        }
+    }
     match domain {
         .CpuContext => {
             if add {
-                if l.cpu.context_bytes > std.u64.MAX - bytes { return false }
                 l.cpu.context_bytes += bytes
                 if l.cpu.context_bytes > l.cpu.peak_context_bytes {
                     l.cpu.peak_context_bytes = l.cpu.context_bytes
@@ -1420,7 +1439,6 @@ priv fn NativeBackingLedger.apply_delta(mut l: NativeBackingLedger, domain: Nati
         }
         .CpuImage => {
             if add {
-                if l.cpu.image_bytes > std.u64.MAX - bytes { return false }
                 l.cpu.image_bytes += bytes
                 if l.cpu.image_bytes > l.cpu.peak_image_bytes {
                     l.cpu.peak_image_bytes = l.cpu.image_bytes
@@ -1434,7 +1452,6 @@ priv fn NativeBackingLedger.apply_delta(mut l: NativeBackingLedger, domain: Nati
         }
         .GpuDrawableSurface => {
             if add {
-                if l.gpu.drawable_surface_bytes > std.u64.MAX - bytes { return false }
                 l.gpu.drawable_surface_bytes += bytes
                 l.gpu.alloc_count += 1u64
             } else {
@@ -1445,7 +1462,6 @@ priv fn NativeBackingLedger.apply_delta(mut l: NativeBackingLedger, domain: Nati
         }
         .GpuGlyphAtlas => {
             if add {
-                if l.gpu.glyph_atlas_bytes > std.u64.MAX - bytes { return false }
                 l.gpu.glyph_atlas_bytes += bytes
                 l.gpu.alloc_count += 1u64
             } else {
@@ -1456,7 +1472,6 @@ priv fn NativeBackingLedger.apply_delta(mut l: NativeBackingLedger, domain: Nati
         }
         .GpuIconAtlas => {
             if add {
-                if l.gpu.icon_atlas_bytes > std.u64.MAX - bytes { return false }
                 l.gpu.icon_atlas_bytes += bytes
                 l.gpu.alloc_count += 1u64
             } else {
@@ -1467,7 +1482,6 @@ priv fn NativeBackingLedger.apply_delta(mut l: NativeBackingLedger, domain: Nati
         }
         .GpuStagingBuffer => {
             if add {
-                if l.gpu.staging_buffer_bytes > std.u64.MAX - bytes { return false }
                 l.gpu.staging_buffer_bytes += bytes
                 l.gpu.alloc_count += 1u64
             } else {
@@ -1478,7 +1492,6 @@ priv fn NativeBackingLedger.apply_delta(mut l: NativeBackingLedger, domain: Nati
         }
         .GpuRenderTarget => {
             if add {
-                if l.gpu.render_target_bytes > std.u64.MAX - bytes { return false }
                 l.gpu.render_target_bytes += bytes
                 l.gpu.alloc_count += 1u64
             } else {
@@ -1489,7 +1502,6 @@ priv fn NativeBackingLedger.apply_delta(mut l: NativeBackingLedger, domain: Nati
         }
         .GpuUploadedImage => {
             if add {
-                if l.gpu.uploaded_image_bytes > std.u64.MAX - bytes { return false }
                 l.gpu.uploaded_image_bytes += bytes
                 l.gpu.alloc_count += 1u64
             } else {
@@ -1504,8 +1516,6 @@ priv fn NativeBackingLedger.apply_delta(mut l: NativeBackingLedger, domain: Nati
             if tot > l.gpu.peak_total_bytes {
                 l.gpu.peak_total_bytes = tot
             }
-        } else {
-            return false
         }
     }
     true

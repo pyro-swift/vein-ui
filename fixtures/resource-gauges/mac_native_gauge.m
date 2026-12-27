@@ -209,7 +209,8 @@ static void run_headless_pair_trial(unsigned trial_idx, bool enabled) {
     assert(ledger_release(&ledger, tok_stage, DOM_GPU_STAGING, 256ull * 1024ull * 3ull));
     assert(ledger_release(&ledger, tok_atlas_color, DOM_GPU_ATLAS, 1024ull * 1024ull * 4ull));
     assert(ledger_release(&ledger, tok_atlas_mono, DOM_GPU_ATLAS, 2048ull * 2048ull));
-    assert(ledger_balanced(&ledger));
+    bool balanced = ledger_balanced(&ledger);
+    assert(balanced);
 
     // Negative check on duplicate release when enabled.
     if (enabled) {
@@ -229,7 +230,7 @@ static void run_headless_pair_trial(unsigned trial_idx, bool enabled) {
            (unsigned long long)ledger.peak_bytes[DOM_CPU_CTX], (unsigned long long)ledger.peak_bytes[DOM_CPU_IMG],
            (unsigned long long)ledger.peak_bytes[DOM_GPU_ATLAS], (unsigned long long)ledger.peak_bytes[DOM_GPU_STAGING],
            (unsigned long long)ledger.peak_bytes[DOM_GPU_TARGET], (unsigned long long)ledger.peak_bytes[DOM_GPU_UPLOADED],
-           enabled ? 1u : 1u);
+           balanced ? 1u : 0u);
 }
 
 static void run_onscreen_probe(void) {

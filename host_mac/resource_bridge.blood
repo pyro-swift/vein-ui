@@ -760,6 +760,9 @@ pub fn MacResourceBridge.recreate_window(
     }
     tree.prepare_surface_recovery()
     let _ = br.pool.invalidate_for_recovery(ident.device_gen, ident.layer_gen, true)
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(ident.device_gen, ident.layer_gen)
+    }
     match br.lifecycle.complete_recreate(new_handle, ident.device_gen, ident.layer_gen) {
         .Ok(()) => ()
         .Err(.SurfaceUnavailable) => {
@@ -846,6 +849,9 @@ pub fn MacResourceBridge.recover_from_device_loss(
     }
     tree.prepare_surface_recovery()
     let _ = br.pool.invalidate_for_recovery(ident.device_gen, ident.layer_gen, true)
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(ident.device_gen, ident.layer_gen)
+    }
     match br.lifecycle.recover_device(new_handle, ident.device_gen, ident.layer_gen) {
         .Ok(()) => ()
         .Err(.SurfaceUnavailable) => {
