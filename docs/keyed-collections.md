@@ -106,7 +106,7 @@ The engine keeps the canonical keyed Row wrapper. A selectable record
 must expose its primary direct child as Button `"label"` with an action
 equal to its stable record key, so a deferred request cannot silently
 retarget. Section headers and their pinned copies cannot contain Button,
-Field or FocusRegion descendants. Put sortable headers in ordinary
+Field, FocusRegion, Scroll, VirtualList or Portal descendants. Put sortable headers in ordinary
 consumer-owned nodes outside the virtual list. Empty parent path appends
 the list at the root; a nonempty ordinary container path supports a
 consumer-owned sequential FocusRegion around the list.

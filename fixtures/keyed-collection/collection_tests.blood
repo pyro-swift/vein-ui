@@ -504,11 +504,13 @@ test "composed keyed cells mount under one ordinary keyboard scope without extra
     assert t.focused()==vein_ui_engine.group_id("done")
 }
 
-fn bad_stock_cells(r:vein_ui_engine.ListRecord,w:f32,selected:bool,sticky:bool,header:bool)->Vec<vein_ui_engine.Node> {
+fn bad_stock_cells(r:vein_ui_engine.ListRecord,w:f32,selected:bool,sticky:bool,mode:u64)->Vec<vein_ui_engine.Node> {
     let cells=stock_cells(r,w,selected,sticky,100.0)
-    if header && r.header {
+    if mode==2u64 && r.header {
+        cells[2u64].kind=.Scroll
+    } else if mode==1u64 && r.header {
         cells[2u64].children[0u64].kind=.Button {label:"Wrong header action",action:909u64}
-    } else if !header && !r.header {
+    } else if mode==0u64 && !r.header {
         cells[0u64].kind=.Button {label:"Wrong row action",action:999999u64}
     }
     move cells
@@ -524,9 +526,9 @@ test "malformed composed row tokens and actionable sticky subtrees refuse atomic
     let old=t.control(vein_ui_engine.list_action_id(2u64))
     let revision=t.revision()
     let present=sh.presented
-    for header in [false,true] {
+    for mode in [0u64,1u64,2u64] {
         let rejected=try {
-            l.commit_cells(mut t,[],[],|r,w,selected,sticky|bad_stock_cells(r,w,selected,sticky,header),mut sh,ui.OutlineText {})?
+            l.commit_cells(mut t,[],[],|r,w,selected,sticky|bad_stock_cells(r,w,selected,sticky,mode),mut sh,ui.OutlineText {})?
             false
         } catch {vein_ui_engine.KeyError.Invalid=>true,_=>false}
         assert rejected && t.revision()==revision && sh.presented==present

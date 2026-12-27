@@ -260,7 +260,7 @@ pub fn KeyedList.commit_under<S: ui.engine.Backend,T: ui.engine.TextSystem>(
 priv fn decorative_cells(nodes: Vec<Node>, depth: u64, mut budget: u64) -> bool {
     if depth > MAX_DEPTH { return false }
     for n in nodes {
-        if budget == 0u64 || n.kind is .Button {..} | .Field {..} || n.focus_region is .Some(_) { return false }
+        if budget == 0u64 || n.kind is .Button {..} | .Field {..} | .Scroll | .VirtualList {..} | .Portal {..} || n.focus_region is .Some(_) { return false }
         budget -= 1u64
         if !decorative_cells(n.children, depth + 1u64, mut budget) || !decorative_cells(n.wide_children, depth + 1u64, mut budget) { return false }
     }
