@@ -1,0 +1,1 @@
+Package { name:"runner_cpu_owned", entry:"runner_cpu_owned.main", caps:[.Stdio], deps:[Dep {name:"ui",allow_ffi:true}, Dep {name:"ui.app",allow_ffi:true}], ffi:Ffi {symbols:["fixture_cpu_status","fixture_cpu_action_blocked"],windows:Link {c_sources:["native.c"]}} }

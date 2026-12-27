@@ -1,0 +1,13 @@
+{
+  "source": "bf2c82f516004ca02fb7fd2c985f6baebaebf3aa",
+  "binary_sha256": "1cd08c9fcbaac1737b36b2c1990d245c3ccb07969a9fde4d0923ccefd8fd7fb0",
+  "exit": 0,
+  "forced": false,
+  "foreground_owned": false,
+  "reaped": true,
+  "numeric_lines": [
+    "CPU_RUNNER_FIXTURE host=true status=2 updates=1 input_blocked=1"
+  ],
+  "other_stderr_lines": 0,
+  "stdout_bytes": 0
+}
