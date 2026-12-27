@@ -13,12 +13,22 @@ pub struct WinResourceStats {
     recoveries: u64
     explicit_errors: u64
     warm_heap_allocs_delta: u64
+    residency: vein_ui_engine.ResidencyStats = vein_ui_engine.ResidencyStats {}
+    transient_active: u64 = 0u64
+    transient_reclaimed: u64 = 0u64
+}
+
+@derive(Copy, Eq)
+priv struct UploadedBackingBinding {
+    slot: u32
+    tok: vein_ui_engine.NativeBackingToken
 }
 
 /// Bridges `WinSession` (`Window` + `Tree` + `WinReceiptHost`) to Vein's portable
 /// `ResourcePool` and `SurfaceLifecycle` (`#17` Win), guaranteeing retire-after-in-flight
 /// D3D12 texture release, explicit typed recovery errors, `DXGI_ERROR_DEVICE_REMOVED` /
-/// `DEVICE_RESET` recovery, and zero leaked leases.
+/// `DEVICE_RESET` recovery, `#140` native backing gauges, `#142` fence-safe residency
+/// scheduling, and zero leaked leases.
 pub struct WinResourceBridge {
     pool: vein_ui_engine.ResourcePool
     lifecycle: vein_ui_engine.SurfaceLifecycle
@@ -29,6 +39,11 @@ pub struct WinResourceBridge {
     adopts: u64 = 0u64
     explicit_errors: u64 = 0u64
     warm_heap_allocs_delta: u64 = 0u64
+    residency: vein_ui_engine.ResidencyStateMachine = vein_ui_engine.ResidencyStateMachine {}
+    transient_leases: Vec<vein_ui_engine.ResourceLease> = []
+    transient_reclaimed: u64 = 0u64
+    backing_ledger: vein_ui_engine.NativeBackingLedger = vein_ui_engine.NativeBackingLedger.disabled()
+    uploaded_tokens: Vec<UploadedBackingBinding> = []
 }
 
 pub fn WinSession.backing_request(s: WinSession) -> Option<vein_ui_engine.BackingRequest> {
@@ -69,6 +84,24 @@ pub fn WinResourceBridge.open_for(
     max_flights: u64,
     max_uses: u64,
 ) -> WinResourceBridge {
+    WinResourceBridge.open_for_with_residency(
+        s,
+        max_textures,
+        max_flights,
+        max_uses,
+        vein_ui_engine.ResidencyConfig {},
+        0u64,
+    )
+}
+
+pub fn WinResourceBridge.open_for_with_residency(
+    s: WinSession,
+    max_textures: u64,
+    max_flights: u64,
+    max_uses: u64,
+    config: vein_ui_engine.ResidencyConfig,
+    now_ns: u64,
+) -> WinResourceBridge {
     let pool = vein_ui_engine.ResourcePool.new(
         max_textures,
         max_flights,
@@ -82,7 +115,13 @@ pub fn WinResourceBridge.open_for(
         s.device_gen,
         s.layer_gen,
     )
-    WinResourceBridge { pool, lifecycle }
+    let residency = vein_ui_engine.ResidencyStateMachine.new(config, now_ns)
+    WinResourceBridge {
+        pool
+        lifecycle
+        residency
+        transient_leases: Vec.with_capacity<vein_ui_engine.ResourceLease>(max_textures)
+    }
 }
 
 pub fn WinResourceBridge.stats(br: WinResourceBridge) -> WinResourceStats {
@@ -98,7 +137,121 @@ pub fn WinResourceBridge.stats(br: WinResourceBridge) -> WinResourceStats {
         recoveries: br.lifecycle.recovery_count
         explicit_errors: br.explicit_errors
         warm_heap_allocs_delta: br.warm_heap_allocs_delta
+        residency: br.residency.stats
+        transient_active: br.transient_leases.len()
+        transient_reclaimed: br.transient_reclaimed
     }
+}
+
+pub fn WinResourceBridge.enable_backing_gauge(
+    mut br: WinResourceBridge,
+    s: WinSession,
+    enabled: bool,
+) -> bool {
+    if !br.backing_ledger.is_closed_balanced() { return false }
+    let cap = br.pool.stats().max_textures + 16u64
+    let owner = if s.window_id != 0u64 { s.window_id } else { 1u64 }
+    let .Ok(ledger) = vein_ui_engine.NativeBackingLedger.open(
+        owner,
+        s.device_gen,
+        s.layer_gen,
+        enabled,
+        cap,
+    ) else { return false }
+    br.backing_ledger = move ledger
+    if enabled {
+        br.uploaded_tokens = Vec.with_capacity<UploadedBackingBinding>(br.pool.stats().max_textures)
+    } else {
+        br.uploaded_tokens = []
+    }
+    true
+}
+
+pub fn WinResourceBridge.record_backing_alloc(
+    mut br: WinResourceBridge,
+    domain: vein_ui_engine.NativeBackingDomain,
+    bytes: u64,
+) -> Option<vein_ui_engine.NativeBackingToken> {
+    br.backing_ledger.begin_alloc(domain, bytes)
+}
+
+pub fn WinResourceBridge.record_backing_release(
+    mut br: WinResourceBridge,
+    tok: vein_ui_engine.NativeBackingToken,
+) -> bool {
+    br.backing_ledger.end_release(tok)
+}
+
+pub fn WinResourceBridge.record_os_memory(
+    mut br: WinResourceBridge,
+    snap: vein_ui_engine.ProcessMemorySnapshot,
+) {
+    br.backing_ledger.record_os_snapshot(snap)
+}
+
+pub fn WinResourceBridge.observe_backing(
+    mut br: WinResourceBridge,
+    phase: vein_ui_engine.GaugePhase,
+) -> Option<vein_ui_engine.NativeBackingRecord> {
+    match br.backing_ledger.observe(phase) {
+        .Ok(rec) => .Some(rec)
+        .Err(_) => .None
+    }
+}
+
+priv fn WinResourceBridge.track_slot_alloc(mut br: WinResourceBridge, slot: u32, w: u64, h: u64) {
+    if !br.backing_ledger.is_enabled() { return }
+    let opt_tok = br.backing_ledger.begin_alloc(.GpuUploadedImage, w * h * 4u64)
+    match opt_tok {
+        .Some(tok) => br.uploaded_tokens.push(UploadedBackingBinding { slot, tok })
+        .None => ()
+    }
+}
+
+priv fn WinResourceBridge.release_slot_token(mut br: WinResourceBridge, slot: u32) {
+    for ti in 0u64..br.transient_leases.len() {
+        if br.transient_leases[ti].slot == slot {
+            let _ = try { let _ = br.transient_leases.remove(ti)?; true } catch { _ => false }
+            break
+        }
+    }
+    if br.backing_ledger.is_enabled() {
+        for i in 0u64..br.uploaded_tokens.len() {
+            if br.uploaded_tokens[i].slot == slot {
+                let tok = br.uploaded_tokens[i].tok
+                let _ = try { let _ = br.uploaded_tokens.remove(i)?; true } catch { _ => false }
+                let _ = br.backing_ledger.end_release(tok)
+                break
+            }
+        }
+    }
+}
+
+pub fn WinResourceBridge.set_residency_config(
+    mut br: WinResourceBridge,
+    config: vein_ui_engine.ResidencyConfig,
+) {
+    br.residency.set_config(config)
+}
+
+pub fn WinResourceBridge.note_activity(mut br: WinResourceBridge, now_ns: u64) {
+    br.residency.note_activity(now_ns)
+}
+
+/// True when any D3D12 command list / fence, DXGI `#27` receipt, or pending host submit is in flight.
+pub fn WinResourceBridge.is_gpu_busy(
+    br: WinResourceBridge,
+    s: WinSession,
+) -> bool needs { ui.WindowHost } {
+    if br.pool.stats().in_flight_count > 0u64 { return true }
+    if s.pending_receipt() is .Some(_) { return true }
+    if !s.closed && s.window.is_open() {
+        if s.window.has_pending_submit() { return true }
+        if s.host_handle != 0u64 && ui.WindowHost.gpu_fence(s.host_handle, 0u64) != 0u64 {
+            return true
+        }
+    }
+    false
 }
 
 pub fn WinResourceBridge.lifecycle(br: WinResourceBridge) -> vein_ui_engine.SurfaceLifecycle {
@@ -183,7 +336,11 @@ pub fn WinResourceBridge.sync_session(
         let dead_list = br.pool.invalidate_for_recovery(0u64, 0u64, true)
         for dead in dead_list {
             s.window.release_image(ui.ImageId { raw: dead.slot })
+            br.release_slot_token(dead.slot)
             br.reclaimed_gpu_textures += 1u64
+        }
+        if br.backing_ledger.is_enabled() {
+            br.backing_ledger.update_generations(0u64, 0u64)
         }
         return
     }
@@ -194,10 +351,14 @@ pub fn WinResourceBridge.sync_session(
         let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, true)
         for dead in dead_list {
             s.window.release_image(ui.ImageId { raw: dead.slot })
+            br.release_slot_token(dead.slot)
             br.reclaimed_gpu_textures += 1u64
         }
         br.lifecycle.device_gen = s.device_gen
         br.lifecycle.layer_gen = s.layer_gen
+        if br.backing_ledger.is_enabled() {
+            br.backing_ledger.update_generations(s.device_gen, s.layer_gen)
+        }
         if s.layer_gen == 0u64 { br.lifecycle.state = .Suspended }
         return
     }
@@ -206,9 +367,13 @@ pub fn WinResourceBridge.sync_session(
     let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
     for dead in dead_list {
         s.window.release_image(ui.ImageId { raw: dead.slot })
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
     br.lifecycle.layer_gen = s.layer_gen
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(s.device_gen, s.layer_gen)
+    }
 }
 
 pub fn WinResourceBridge.upload_image(
@@ -231,13 +396,74 @@ pub fn WinResourceBridge.upload_image(
         return .Err(br.record_err(.CapacityExhausted))
     }
     br.d3d12_uploads += 1u64
-    match br.pool.acquire(img.raw, .Image, w.to_u32(), h.to_u32()) {
-        .Ok(lease) => .Ok(lease)
+    let acq = br.pool.acquire(img.raw, .Image, w.to_u32(), h.to_u32())
+    let lease = match acq {
+        .Ok(l) => l
         .Err(e) => {
             s.window.release_image(img)
-            .Err(br.record_err(e))
+            return .Err(br.record_err(e))
         }
     }
+    br.track_slot_alloc(lease.slot, w, h)
+    .Ok(lease)
+}
+
+/// Uploads a transient/evictable RGBA8 image texture registered for `#142` fence-safe trim
+/// (visible-idle threshold, active 30s soft-trim, or hidden target reclamation).
+pub fn WinResourceBridge.upload_transient_image(
+    mut br: WinResourceBridge,
+    mut s: WinSession,
+    rgba: [u8],
+    w: u64,
+    h: u64,
+) -> Result<vein_ui_engine.ResourceLease, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.WinReceiptHost } {
+    let up = br.upload_image(mut s, rgba, w, h)
+    let lease = match up {
+        .Ok(l) => l
+        .Err(e) => return .Err(e)
+    }
+    br.transient_leases.push(lease)
+    .Ok(lease)
+}
+
+/// Fence-safely retires and reclaims evictable transient textures if no D3D12 command list,
+/// `#27` submission, or resize is active.
+pub fn WinResourceBridge.retire_transient_leases(
+    mut br: WinResourceBridge,
+    mut s: WinSession,
+) -> u64 needs { ui.WindowHost } {
+    if br.transient_leases.len() == 0u64 { return 0u64 }
+    if br.is_gpu_busy(s) || (br.lifecycle.state is .Resizing) { return 0u64 }
+    let i: u64 = br.transient_leases.len()
+    while i > 0u64 {
+        i -= 1u64
+        let lease = br.transient_leases[i]
+        let _ = try { let _ = br.transient_leases.remove(i)?; true } catch { _ => false }
+        let _ = br.pool.retire(lease)
+    }
+    let freed = br.reclaim_retired(mut s)
+    br.transient_reclaimed += freed
+    freed
+}
+
+/// Evaluates the `#142` rest/residency policy (`30s` active soft-trim, configurable visible-idle
+/// threshold, and hidden reclamation), deferring strictly whenever D3D12 fences or resizes are busy.
+pub fn WinResourceBridge.tick_residency(
+    mut br: WinResourceBridge,
+    mut s: WinSession,
+    now_ns: u64,
+) -> vein_ui_engine.ResidencyTrimAction needs { ui.WindowHost } {
+    let resizing = (br.lifecycle.state is .Resizing) || (s.tree.backing_request() is .Some(_))
+    let gpu_busy = br.is_gpu_busy(s)
+    let action = br.residency.evaluate_tick(now_ns, resizing, gpu_busy)
+    match action {
+        .SoftTrim | .VisibleIdleTrim | .HiddenReclaim => {
+            let _ = br.reclaim_retired(mut s)
+            let _ = br.retire_transient_leases(mut s)
+        }
+        .None | .DeferredBusy => ()
+    }
+    action
 }
 
 pub fn WinResourceBridge.replace_image(
@@ -265,13 +491,15 @@ pub fn WinResourceBridge.replace_image(
         return .Err(br.record_err(.CapacityExhausted))
     }
     br.d3d12_uploads += 1u64
-    let new_lease = match br.pool.acquire(img.raw, .Image, w.to_u32(), h.to_u32()) {
+    let acq = br.pool.acquire(img.raw, .Image, w.to_u32(), h.to_u32())
+    let new_lease = match acq {
         .Ok(l) => l
         .Err(e) => {
             s.window.release_image(img)
             return .Err(br.record_err(e))
         }
     }
+    br.track_slot_alloc(new_lease.slot, w, h)
     match br.pool.retire(old_lease) {
         .Ok(()) => .Ok(new_lease)
         .Err(e) => .Err(br.record_err(e))
@@ -301,6 +529,7 @@ pub fn WinResourceBridge.reclaim_retired(
         if !s.closed && s.window.is_open() {
             s.window.release_image(ui.ImageId { raw: dead.slot })
         }
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
         released += 1u64
     }
@@ -403,7 +632,11 @@ pub fn WinResourceBridge.begin_resize(
     let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
     for dead in dead_list {
         s.window.release_image(ui.ImageId { raw: dead.slot })
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
+    }
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(s.device_gen, s.layer_gen)
     }
     .Ok(())
 }
@@ -420,7 +653,11 @@ pub fn WinResourceBridge.finish_resize(
         let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
         for dead in dead_list {
             s.window.release_image(ui.ImageId { raw: dead.slot })
+            br.release_slot_token(dead.slot)
             br.reclaimed_gpu_textures += 1u64
+        }
+        if br.backing_ledger.is_enabled() {
+            br.backing_ledger.update_generations(s.device_gen, s.layer_gen)
         }
     }
     match br.lifecycle.complete_resize(s.layer_gen) {
@@ -433,6 +670,14 @@ pub fn WinResourceBridge.suspend(
     mut br: WinResourceBridge,
     mut s: WinSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.WinReceiptHost } {
+    br.suspend_at(mut s, 0u64)
+}
+
+pub fn WinResourceBridge.suspend_at(
+    mut br: WinResourceBridge,
+    mut s: WinSession,
+    now_ns: u64,
+) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.WinReceiptHost } {
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     s.window.set_visible(false)
     let env = vein_ui_engine.Environment { visible: false, ..s.tree.environment() }
@@ -443,9 +688,12 @@ pub fn WinResourceBridge.suspend(
     let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
     for dead in dead_list {
         s.window.release_image(ui.ImageId { raw: dead.slot })
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
     br.lifecycle.suspend()
+    br.residency.note_hidden(now_ns)
+    let _ = br.tick_residency(mut s, now_ns)
     .Ok(())
 }
 
@@ -453,16 +701,30 @@ pub fn WinResourceBridge.resume(
     mut br: WinResourceBridge,
     mut s: WinSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.WinReceiptHost } {
+    br.resume_at(mut s, 0u64)
+}
+
+pub fn WinResourceBridge.resume_at(
+    mut br: WinResourceBridge,
+    mut s: WinSession,
+    now_ns: u64,
+) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.WinReceiptHost } {
     if br.simulated_loss { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     s.window.set_visible(true)
     s.sync_identity()
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(s.device_gen, s.layer_gen)
+    }
     let env = vein_ui_engine.Environment { visible: true, ..s.tree.environment() }
     if !s.tree.set_environment(env) {
         return .Err(br.record_err(.SurfaceUnavailable))
     }
     match br.lifecycle.resume(s.host_handle, s.device_gen, s.layer_gen) {
-        .Ok(()) => .Ok(())
+        .Ok(()) => {
+            br.residency.note_restored(now_ns)
+            .Ok(())
+        }
         .Err(e) => .Err(br.record_err(e))
     }
 }
@@ -486,7 +748,11 @@ pub fn WinResourceBridge.adopt_surface(
     let dead_list = br.pool.invalidate_for_recovery(adopted.device_gen, adopted.layer_gen, false)
     for dead in dead_list {
         adopted.window.release_image(ui.ImageId { raw: dead.slot })
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
+    }
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(adopted.device_gen, adopted.layer_gen)
     }
     match br.lifecycle.complete_recreate(adopted.host_handle, adopted.device_gen, adopted.layer_gen) {
         .Ok(()) => (move adopted, .Ok(()))
@@ -511,6 +777,7 @@ pub fn WinResourceBridge.trigger_real_device_removed(
     let dead_list = br.pool.invalidate_for_recovery(0u64, 0u64, true)
     for dead in dead_list {
         s.window.release_image(ui.ImageId { raw: dead.slot })
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
     if ui.WinReceiptHost.trigger_device_removed(s.host_handle, 0u64) != 1u64 {
@@ -518,6 +785,9 @@ pub fn WinResourceBridge.trigger_real_device_removed(
     }
     s.sync_identity()
     let _ = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, true)
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(s.device_gen, s.layer_gen)
+    }
     match br.lifecycle.recover_device(s.host_handle, s.device_gen, s.layer_gen) {
         .Ok(()) => .Ok(())
         .Err(.SurfaceUnavailable) => {
@@ -549,6 +819,7 @@ pub fn WinResourceBridge.recreate_window(
         if window.is_open() {
             window.release_image(ui.ImageId { raw: dead.slot })
         }
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
     if window.is_open() { window.close() }
@@ -571,6 +842,9 @@ pub fn WinResourceBridge.recreate_window(
     tree.prepare_surface_recovery()
     tree.revoke_presentation_authority()
     let _ = br.pool.invalidate_for_recovery(ident.device_gen, ident.layer_gen, true)
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(ident.device_gen, ident.layer_gen)
+    }
     match br.lifecycle.complete_recreate(new_handle, ident.device_gen, ident.layer_gen) {
         .Ok(()) => ()
         .Err(.SurfaceUnavailable) => {
@@ -610,6 +884,7 @@ pub fn WinResourceBridge.simulate_device_loss(
         if !s.closed && s.window.is_open() {
             s.window.release_image(ui.ImageId { raw: dead.slot })
         }
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
 }
@@ -635,6 +910,7 @@ pub fn WinResourceBridge.recover_from_device_loss(
         if window.is_open() {
             window.release_image(ui.ImageId { raw: dead.slot })
         }
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
     if window.is_open() { window.close() }
@@ -655,6 +931,9 @@ pub fn WinResourceBridge.recover_from_device_loss(
     tree.prepare_surface_recovery()
     tree.revoke_presentation_authority()
     let _ = br.pool.invalidate_for_recovery(ident.device_gen, ident.layer_gen, true)
+    if br.backing_ledger.is_enabled() {
+        br.backing_ledger.update_generations(ident.device_gen, ident.layer_gen)
+    }
     match br.lifecycle.recover_device(new_handle, ident.device_gen, ident.layer_gen) {
         .Ok(()) => ()
         .Err(.SurfaceUnavailable) => {
@@ -689,8 +968,10 @@ pub fn WinResourceBridge.teardown(
         if !s.closed && s.window.is_open() {
             s.window.release_image(ui.ImageId { raw: dead.slot })
         }
+        br.release_slot_token(dead.slot)
         br.reclaimed_gpu_textures += 1u64
     }
+    br.transient_leases.clear()
     br.lifecycle.mark_closed()
 }
 

@@ -1,0 +1,160 @@
+diff --git a/pkg/ui/win/d3d12_win.c b/pkg/ui/win/d3d12_win.c
+index 3132162..254e030 100644
+--- a/pkg/ui/win/d3d12_win.c
++++ b/pkg/ui/win/d3d12_win.c
+@@ -648,6 +648,11 @@ struct UiGpu {
+     ImageInst                  *imgs;
+     uint32_t                    prev_clip_count;
+     uint32_t                    icon_run_prefix;
++
++    // Fence-safe residency trim & backing telemetry (#140, #142).
++    uint64_t                    residency_trim_count;
++    uint64_t                    residency_reclaimed_bytes;
++    uint64_t                    residency_deferred_busy;
+ };
+ 
+ #define STRICT_CLOSE_CAP 16u
+@@ -3164,4 +3169,95 @@ uint64_t ui_gpu_debug_error_count(const UiGpu *g) {
+     ID3D12InfoQueue_ClearStoredMessages(iq);
+     COM_RELEASE(iq);
+     return bad;
++}
++
++uint64_t ui_gpu_trim_residency(UiGpu *g, bool hidden) {
++    if (!g || g->device_lost || !g->shared || !g->shared->device || !g->fence ||
++        g->dev_gen != g->shared->generation) {
++        return 0uLL;
++    }
++    if (ID3D12Device_GetDeviceRemovedReason(g->shared->device) != S_OK) {
++        return 0uLL;
++    }
++    if (strict_active(g)) {
++        UiWinRetireStatus st = strict_observe(g);
++        if (st == UI_WIN_RETIRE_PENDING || st == UI_WIN_RETIRE_RESERVED ||
++            st == UI_WIN_RETIRE_EXECUTED || st == UI_WIN_RETIRE_RETRY) {
++            g->residency_deferred_busy++;
++            return 2uLL;
++        }
++        if (st == UI_WIN_RETIRE_UNFENCED || st == UI_WIN_RETIRE_REMOVED) {
++            return 0uLL;
++        }
++    } else {
++        uint64_t done = ID3D12Fence_GetCompletedValue(g->fence);
++        if (done == UINT64_MAX) return 0uLL;
++        bool busy = (done < g->fence_next);
++        if (!busy) {
++            AcquireSRWLockShared(&g->receipt_lock);
++            if (g->armed_receipt.active) busy = true;
++            for (uint32_t i = 0u; !busy && i < UI_WIN_RECEIPT_INFLIGHT_CAP; i++) {
++                if (g->receipt_inflight[i].used) busy = true;
++            }
++            ReleaseSRWLockShared(&g->receipt_lock);
++        }
++        if (busy) {
++            g->residency_deferred_busy++;
++            return 2uLL;
++        }
++    }
++    uint64_t freed = 0uLL;
++    if (g->readback_buf) {
++        freed += g->readback_cap;
++        COM_RELEASE(g->readback_buf);
++        g->readback_cap = 0uLL;
++    }
++    if (hidden && g->headless && g->target_tex) {
++        freed += (uint64_t)g->px_w * (uint64_t)g->px_h * 4uLL;
++        COM_RELEASE(g->target_tex);
++        g->px_w = 0u;
++        g->px_h = 0u;
++    }
++    g->residency_trim_count++;
++    g->residency_reclaimed_bytes += freed;
++    return 1uLL;
++}
++
++uint64_t ui_gpu_memory_status(UiGpu *g, uint64_t *out, uint64_t cap) {
++    if (!g || !out || cap < 8uLL) return 0uLL;
++    uint64_t target_b = 0uLL;
++    if (g->headless) {
++        if (g->target_tex) target_b = (uint64_t)g->px_w * (uint64_t)g->px_h * 4uLL;
++    } else if (g->swapchain && g->sc_bufs[0]) {
++        target_b = (uint64_t)g->px_w * (uint64_t)g->px_h * 4uLL * (uint64_t)SWAPCHAIN_BUFFERS;
++    }
++    uint64_t atlas_b = g->atlas_tex ? ((uint64_t)UI_ATLAS_DIM * (uint64_t)UI_ATLAS_DIM) : 0uLL;
++    uint64_t stage_b = (g->ring_buf ? g->ring_slot_bytes * (uint64_t)RING_COUNT : 0uLL)
++                     + (g->atlas_upload ? ((uint64_t)UI_ATLAS_DIM * (uint64_t)UI_ATLAS_DIM) : 0uLL)
++                     + g->readback_cap;
++    uint64_t img_b = 0uLL;
++    for (uint32_t i = 0u; i < MAX_IMAGES; i++) {
++        if (g->images[i].tex) img_b += (uint64_t)g->images[i].w * (uint64_t)g->images[i].h * 4uLL;
++    }
++    for (uint32_t i = 0u; i < UI_MAX_EXTERNAL; i++) {
++        if (g->externals[i].tex) img_b += (uint64_t)g->externals[i].w * (uint64_t)g->externals[i].h * 4uLL;
++    }
++    out[0] = target_b;
++    out[1] = atlas_b;
++    out[2] = stage_b;
++    out[3] = img_b;
++    out[4] = g->residency_trim_count;
++    out[5] = g->residency_reclaimed_bytes;
++    out[6] = g->residency_deferred_busy;
++    out[7] = ui_gpu_pending_fence(g, 0uLL);
++    return 8uLL;
++}
++
++uint64_t ui_gpu_test_fence_pending(UiGpu *g, bool pending) {
++    if (!g || !g->fence) return 0uLL;
++    if (pending) {
++        return ++g->fence_next;
++    }
++    wait_gpu_idle(g);
++    return 0uLL;
+ }
+\ No newline at end of file
+diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
+index 5633245..7310e52 100644
+--- a/pkg/ui/win/shell_win.c
++++ b/pkg/ui/win/shell_win.c
+@@ -2721,6 +2721,7 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
+     s->hidden = want_hidden;
+     if (want_hidden) {
+         ShowWindow(s->hwnd, SW_HIDE);
++        if (s->gpu) (void)ui_gpu_trim_residency(s->gpu, true);
+     } else {
+         ShowWindow(s->hwnd, s->no_key ? SW_SHOWNOACTIVATE : SW_SHOW);
+         UpdateWindow(s->hwnd);
+@@ -4262,6 +4263,18 @@ uint64_t blood_ui_win_trigger_device_removed(uint64_t host, uint64_t mode) {
+     return ok ? 1uLL : 0uLL;
+ }
+ 
++uint64_t blood_ui_win_trim_residency(uint64_t host, uint64_t mode) {
++    BORROW_SHELL(s, host);
++    if (!s || s->retirement_shell || !s->gpu) return 0uLL;
++    return ui_gpu_trim_residency(s->gpu, mode >= 2uLL);
++}
++
++uint64_t blood_ui_win_memory_status(uint64_t host, uint64_t *out, uint64_t cap) {
++    BORROW_SHELL(s, host);
++    if (!s || s->retirement_shell || !s->gpu) return 0uLL;
++    return ui_gpu_memory_status(s->gpu, out, cap);
++}
++
+ // Explicit single-STA Blood diagnostic lane. Stock build stubs below are
+ // fail-closed. No ordinary WindowHost or display receipt route can select it.
+ #ifdef UI_WIN_RETIREMENT_SHELL_TEST
+diff --git a/pkg/ui/win/ui_win.h b/pkg/ui/win/ui_win.h
+index 014f97d..f94141a 100644
+--- a/pkg/ui/win/ui_win.h
++++ b/pkg/ui/win/ui_win.h
+@@ -278,6 +278,11 @@ uint64_t blood_ui_win_receipt_test_inject(
+ );
+ uint64_t blood_ui_win_adapter_info(uint64_t host, uint8_t *desc_utf8, uint64_t desc_cap, UiWinAdapterInfo *out, uint64_t out_len);
+ uint64_t blood_ui_win_trigger_device_removed(uint64_t host, uint64_t mode);
++uint64_t ui_gpu_trim_residency(UiGpu *g, bool hidden);
++uint64_t ui_gpu_memory_status(UiGpu *g, uint64_t *out, uint64_t cap);
++uint64_t ui_gpu_test_fence_pending(UiGpu *g, bool pending);
++uint64_t blood_ui_win_trim_residency(uint64_t host, uint64_t mode);
++uint64_t blood_ui_win_memory_status(uint64_t host, uint64_t *out, uint64_t cap);
+ 
+ 
+ // -----------------------------------------------------------------------------

@@ -1,0 +1,250 @@
+namespace vein_win_host
+
+fn make_residency_nodes(slot: u32, val: str, title: str) -> Vec<vein_ui_engine.Node> {
+    [
+        vein_ui_engine.Node {
+            key: "panel"
+            kind: .Column
+            layout: ui.Box { w: .Fill, h: .Fill, gap: 6.0 }
+            children: [
+                vein_ui_engine.Node {
+                    key: "title"
+                    kind: .Text { label: title.clone() }
+                    layout: ui.Box { w: .Fill, h: .Fixed { pt: 24.0 } }
+                },
+                vein_ui_engine.Node {
+                    key: "texture"
+                    kind: .Raster { slot }
+                    layout: ui.Box.fixed(48.0, 48.0)
+                },
+                vein_ui_engine.Node {
+                    key: "note"
+                    kind: .Field { label: "Note", value: val.clone() }
+                    layout: ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }
+                },
+            ]
+        }
+    ]
+}
+
+test "portable #142 ResidencyStateMachine enforces fence-safe defer, 30s soft trim, 2s/10s idle, and hidden reclaim" {
+    let cfg = vein_ui_engine.ResidencyConfig {
+        soft_trim_ns: vein_ui_engine.DEFAULT_SOFT_TRIM_NS
+        visible_idle_threshold_ns: .Some(vein_ui_engine.IDLE_THRESHOLD_2S_NS)
+        reclaim_hidden_targets: true
+        shrink_hidden_drawable_1x1: false
+        purge_cold_glyph_staging: false
+    }
+    assert !cfg.shrink_hidden_drawable_1x1 && !cfg.purge_cold_glyph_staging
+    let r = vein_ui_engine.ResidencyStateMachine.new(cfg, 1_000_000_000u64)
+
+    // Before 2s threshold: no trim.
+    assert r.evaluate_tick(2_500_000_000u64, false, false) is .None
+    // At >=2s visible idle while GPU or resize is busy: must defer without trimming.
+    assert r.evaluate_tick(3_500_000_000u64, false, true) is .DeferredBusy
+    assert r.evaluate_tick(3_600_000_000u64, true, false) is .DeferredBusy
+    assert r.stats.deferred_busy_trims == 2u64
+    assert r.stats.visible_idle_trims == 0u64
+
+    // Once idle and not resizing: fires VisibleIdleTrim exactly once per idle spell.
+    assert r.evaluate_tick(3_700_000_000u64, false, false) is .VisibleIdleTrim
+    assert r.stats.visible_idle_trims == 1u64
+    assert r.evaluate_tick(4_000_000_000u64, false, false) is .None
+
+    // Activity re-arms idle timer; 30s soft-trim fires even after idle trim.
+    r.note_activity(4_000_000_000u64)
+    r.set_config(vein_ui_engine.ResidencyConfig {
+        visible_idle_threshold_ns: .Some(vein_ui_engine.IDLE_THRESHOLD_10S_NS)
+        ..cfg
+    })
+    assert r.evaluate_tick(13_999_999_999u64, false, false) is .None
+    assert r.evaluate_tick(14_000_000_000u64, false, false) is .VisibleIdleTrim
+    assert r.evaluate_tick(45_000_000_000u64, false, false) is .SoftTrim
+
+    // Hidden reclaim defers when GPU busy, then fires once when idle, and resets on restore.
+    r.note_hidden(46_000_000_000u64)
+    assert r.evaluate_tick(46_000_000_000u64, false, true) is .DeferredBusy
+    assert r.evaluate_tick(46_100_000_000u64, false, false) is .HiddenReclaim
+    assert r.evaluate_tick(46_200_000_000u64, false, false) is .None
+    r.note_restored(47_000_000_000u64)
+    assert r.stats.restores == 1u64 && r.stats.hidden_reclaims == 1u64 && r.stats.soft_trims == 1u64
+}
+
+test "portable #140 NativeBackingLedger tracks Windows D3D12 + CPU domains and rejects double release" {
+    let .Ok(ledger) = vein_ui_engine.NativeBackingLedger.open(7u64, 1u64, 2u64, true, 16u64) else {
+        assert false
+        return
+    }
+    let .Some(rt) = ledger.begin_alloc(.GpuRenderTarget, 1280u64 * 720u64 * 4u64) else { assert false; return }
+    let .Some(atlas) = ledger.begin_alloc(.GpuGlyphAtlas, 2048u64 * 2048u64) else { assert false; return }
+    let .Some(stg) = ledger.begin_alloc(.GpuStagingBuffer, 4_000_000u64) else { assert false; return }
+    let .Some(dib) = ledger.begin_alloc(.CpuContext, 1280u64 * 720u64 * 4u64) else { assert false; return }
+
+    // OS WorkingSet / PrivateBytes remain disjoint from D3D12 / CPU backing gauges.
+    ledger.record_os_snapshot(vein_ui_engine.ProcessMemorySnapshot {
+        rss_bytes: .Some(96_000_000u64)
+        phys_footprint_bytes: .Some(74_000_000u64)
+        gpu_uma_dirty_bytes: .Some(18_000_000u64)
+    })
+    let .Ok(live) = ledger.observe(.Live) else { assert false; return }
+    assert live.accounting_valid && !live.closed_balanced
+    assert live.gpu.render_target_bytes == 3_686_400u64
+    assert live.gpu.glyph_atlas_bytes == 4_194_304u64
+    assert live.gpu.staging_buffer_bytes == 4_000_000u64
+    assert live.cpu.context_bytes == 3_686_400u64
+
+    assert ledger.end_release(stg)
+    assert ledger.end_release(rt)
+    assert ledger.end_release(atlas)
+    assert ledger.end_release(dib)
+    let .Ok(closed) = ledger.observe(.Closed) else { assert false; return }
+    assert closed.accounting_valid && closed.closed_balanced
+
+    // Duplicate release fails closed and marks accounting invalid.
+    assert !ledger.end_release(stg)
+    assert !ledger.accounting_valid()
+}
+
+test "WinResourceBridge #140/#142 backing gauges, fence-safe transient trim, suspend/resume, and device-loss recovery" {
+    provide { ui.WindowHost, ui.WinReceiptHost } {
+        if ui.host_capabilities().is_empty() { return }
+        // Headless surfaces have layer_gen == 0 and reject upload_transient_image cleanly.
+        let .Some(sh) = vein_host_win.WinSession.open(
+            160.0, 120.0, "WinResidency Headless", ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Headless { scale: .Scale1x }, 64u64,
+        ) else { assert false; return }
+        let brh = vein_host_win.WinResourceBridge.open_for(sh, 4u64, 2u64, 8u64)
+        assert brh.enable_backing_gauge(sh, true)
+        let hpx = std.buf.filled<u8>(4u64 * 4u64 * 4u64, 0x11u8)
+        assert brh.upload_transient_image(mut sh, hpx.view_of(), 4u64, 4u64) is .Err(.SurfaceUnavailable)
+        let .Some(h_rec) = brh.observe_backing(.Live) else { assert false; return }
+        assert h_rec.gpu.uploaded_image_bytes == 0u64
+        brh.teardown(mut sh)
+        vein_host_win.WinSession.close(move sh)
+
+        let .Some(s0) = vein_host_win.WinSession.open(
+            320.0, 220.0, "WinResidency", ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Standard {}, 64u64,
+        ) else { assert false; return }
+        assert s0.device_gen() > 0u64 && s0.layer_gen() > 0u64
+
+        let ev = [vein_host_win.empty_win_host_event(); 32]
+        for _init: u64 in 0u64..4u64 {
+            let n = s0.poll_events(16u64, mut ev)
+            for i: u64 in 0u64..n {
+                let _ = s0.route_host_event(ev[i])
+                if ev[i].kind == ui.engine.EV_RESIZE { let _ = s0.sync_backing() }
+            }
+        }
+        if s0.backing_request() is .Some(_) { let _ = s0.sync_backing() }
+
+        let cfg = vein_ui_engine.ResidencyConfig {
+            soft_trim_ns: vein_ui_engine.DEFAULT_SOFT_TRIM_NS
+            visible_idle_threshold_ns: .Some(vein_ui_engine.IDLE_THRESHOLD_2S_NS)
+            reclaim_hidden_targets: true
+            shrink_hidden_drawable_1x1: false
+            purge_cold_glyph_staging: false
+        }
+        let br = vein_host_win.WinResourceBridge.open_for_with_residency(s0, 8u64, 4u64, 16u64, cfg, 1_000_000_000u64)
+        assert br.enable_backing_gauge(s0, true)
+
+        let note_id = vein_ui_engine.node_id("panel", "note")
+        let px = std.buf.filled<u8>(16u64 * 16u64 * 4u64, 0xAAu8)
+        let .Ok(tr_lease) = br.upload_transient_image(mut s0, px.view_of(), 16u64, 16u64) else {
+            assert false
+            vein_host_win.WinSession.close(move s0)
+            return
+        }
+        let .Some(rt_tok) = br.record_backing_alloc(.GpuRenderTarget, 320u64 * 220u64 * 4u64) else { assert false; return }
+        br.record_os_memory(vein_ui_engine.ProcessMemorySnapshot {
+            rss_bytes: .Some(42_000_000u64)
+            phys_footprint_bytes: .Some(28_000_000u64)
+        })
+        let .Some(live_rec) = br.observe_backing(.Live) else { assert false; return }
+        assert live_rec.accounting_valid
+        assert live_rec.gpu.uploaded_image_bytes == 1024u64
+        assert live_rec.gpu.render_target_bytes == 320u64 * 220u64 * 4u64
+
+        // Commit node state that must survive suspend/hidden reclaim and device removal.
+        // Pump Win32 events + real DXGI/D3D12 receipts with bounded warmup retries if initial
+        // DComp map settles as .Unknown/.Dropped, leaving pending_onscreen and pending clear.
+        let settled_ok = false
+        for attempt: u64 in 0u64..10u64 {
+            for _d: u64 in 0u64..3u64 {
+                let n = s0.poll_events(16u64, mut ev)
+                for i: u64 in 0u64..n {
+                    let _ = s0.route_host_event(ev[i])
+                    if ev[i].kind == ui.engine.EV_RESIZE { let _ = s0.sync_backing() }
+                }
+            }
+            if s0.backing_request() is .Some(_) { let _ = s0.sync_backing() }
+            let committed = try {
+                s0.commit_nodes(s0.revision(), make_residency_nodes(tr_lease.slot, "win-residency-kept", "Residency ${attempt}"))?
+                true
+            } catch { _ => false }
+            if !committed || !s0.step_and_present() {
+                assert false
+                break
+            }
+            for _tick: u64 in 0u64..180u64 {
+                let out = s0.poll_receipts()
+                if out is .Promoted { .. } | .DisplayedInputHeld { .. } {
+                    settled_ok = true
+                    break
+                }
+                if out is .Dropped { .. } | .Unknown { .. } | .RejectedZeroTime {
+                    break
+                }
+                let n = s0.poll_events(16u64, mut ev)
+                for i: u64 in 0u64..n {
+                    if !s0.route_host_event(ev[i]) { break }
+                    if ev[i].kind == ui.engine.EV_RESIZE { let _ = s0.sync_backing() }
+                }
+            }
+            if settled_ok { break }
+            if s0.pending_receipt() is .Some(_) { break }
+        }
+        assert settled_ok && s0.pending_receipt() is .None
+        if s0.backing_request() is .Some(_) { let _ = s0.sync_backing() }
+        let fence_spin: u64 = 0u64
+        while br.is_gpu_busy(s0) && fence_spin < 200u64 {
+            ui.WindowHost.wait(1u64)
+            fence_spin += 1u64
+        }
+        assert !br.is_gpu_busy(s0)
+        assert s0.backing_request() is .None
+
+        // Simulated resize state forces .DeferredBusy on tick_residency.
+        br.lifecycle.begin_resize()
+        assert br.tick_residency(mut s0, 5_000_000_000u64) is .DeferredBusy
+        assert br.stats().transient_active == 1u64
+        assert br.lifecycle.complete_resize(s0.layer_gen()) is .Ok(())
+
+        // Once resize completes and GPU is idle, tick_residency performs VisibleIdleTrim.
+        assert br.tick_residency(mut s0, 5_500_000_000u64) is .VisibleIdleTrim
+        assert br.stats().transient_active == 0u64
+        assert br.stats().transient_reclaimed == 1u64
+
+        // Upload another transient image and reclaim via suspend_at (hidden).
+        let .Ok(tr2) = br.upload_transient_image(mut s0, px.view_of(), 16u64, 16u64) else { assert false; return }
+        let _ = tr2
+        assert br.suspend_at(mut s0, 6_000_000_000u64) is .Ok(())
+        assert br.stats().transient_active == 0u64
+        assert br.stats().transient_reclaimed == 2u64
+        assert br.record_backing_release(rt_tok)
+
+        // Real D3D12 device-removed recovery preserves logical field value.
+        let dgen0 = s0.device_gen()
+        assert br.trigger_real_device_removed(mut s0) is .Ok(())
+        assert s0.device_gen() > dgen0
+        assert s0.value_of(note_id) == .Some("win-residency-kept")
+
+        br.teardown(mut s0)
+        let .Some(closed_rec) = br.observe_backing(.Closed) else { assert false; return }
+        assert closed_rec.accounting_valid && closed_rec.closed_balanced
+        let st = br.stats()
+        assert st.pool.active_count == 0u64 && st.pool.retired_pending_count == 0u64
+        assert st.reclaimed_gpu_textures == st.d3d12_uploads
+        vein_host_win.WinSession.close(move s0)
+    }
+}
