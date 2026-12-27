@@ -521,6 +521,36 @@ test "prepared Tree text copy is exact stamp and ordinary encoded UTF8" {
     let n=run.byte_len.to_u64()
     assert off+n<=raw.len() && n==4u64
     assert raw[off]==86u8 && raw[off+1u64]==69u8 && raw[off+2u64]==73u8 && raw[off+3u64]==78u8
+    assert tree.resolve_prepared_frame_text(stamp,shell.core.fb,mut raw)
+    assert raw[off]==86u8 && raw[off+3u64]==78u8
+    // Optional encoded splice starts with the declaration payload and may
+    // address bytes above its end. Exercise the real encoder's packet shape.
+    shell.core.fb.text.push_bytes(raw.view_of())
+    shell.core.fb.text.push_bytes(b"extra")
+    let last=run
+    last.byte_off=raw.len().to_u32()
+    last.byte_len=5u32
+    shell.core.fb.runs.push(last)
+    assert tree.resolve_prepared_frame_text(stamp,shell.core.fb,mut raw)
+    assert raw[last.byte_off.to_u64()]==101u8
+    assert !tree.resolve_prepared_frame_text(ui.authority.Stamp {window:stamp.window+1u64,rev:stamp.rev},shell.core.fb,mut raw)
+    assert !tree.resolve_prepared_frame_text(ui.authority.Stamp {window:stamp.window,rev:stamp.rev+1u64},shell.core.fb,mut raw)
+    let original=shell.core.fb.text[off]
+    shell.core.fb.text[off]=0u8
+    assert !tree.resolve_prepared_frame_text(stamp,shell.core.fb,mut raw)
+    shell.core.fb.text[off]=original
+    let invalid=last
+    invalid.byte_off=4294967295u32
+    invalid.byte_len=5u32
+    shell.core.fb.runs.push(invalid)
+    let saved=raw.len()
+    assert !tree.resolve_prepared_frame_text(stamp,shell.core.fb,mut raw)
+    assert raw.len()==saved
+    shell.core.fb.runs.clear()
+    shell.core.fb.text.clear()
+    assert tree.resolve_prepared_frame_text(stamp,shell.core.fb,mut raw)
+    assert raw.len()==0u64
+    assert tree.copy_prepared_text(stamp,mut raw)
     let before=raw.len()
     assert !tree.copy_prepared_text(ui.authority.Stamp {window:stamp.window,rev:stamp.rev+1u64},mut raw)
     assert raw.len()==before
@@ -529,4 +559,41 @@ test "prepared Tree text copy is exact stamp and ordinary encoded UTF8" {
     ]
     let image_ok=try {tree.commit_nodes(tree.revision(),move image,mut shell,ui.OutlineText {})?;true} catch {_=>false}
     assert image_ok && shell.core.fb.images.len()>0u64
+}
+
+test "prepared text resolver preserves real static and field encoder payload" {
+    let t=vein_ui_engine.Tree.open(16u64,320.0,160.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let shell=ui.Window.headless(ui.tokens.Theme.Dark)
+    let nodes: Vec<vein_ui_engine.Node>=[
+        vein_ui_engine.Node {key:"panel",kind:.Column,children:[
+            vein_ui_engine.Node {key:"title",kind:.Text{label:"CPU · 内存"},layout:ui.Box.fixed(140.0,26.0)}
+            vein_ui_engine.Node {key:"field",kind:.Field{label:"Search",value:"abc"},layout:ui.Box.fixed(140.0,30.0)}
+        ]}
+    ]
+    t.commit_nodes(t.revision(),move nodes,mut shell,ui.OutlineText {})?
+    let .Some(initial)=t.prepared_stamp() else {assert false;return}
+    assert t.submit_present(ui.authority.Submission{stamp:initial,device_gen:1u64,fence:1u64})
+    assert t.confirm_with_receipt(make_receipt(initial,1u64,1u64,1u64,.Confirmed{presented_ns:1u64}))
+    t.input(.Focus { id:vein_ui_engine.node_id("panel","field") })
+    let _=t.step_frame(mut shell,ui.OutlineText {})
+    let .Some(focused)=t.prepared_stamp() else {assert false;return}
+    assert t.submit_present(ui.authority.Submission{stamp:focused,device_gen:1u64,fence:2u64})
+    assert t.confirm_with_receipt(make_receipt(focused,1u64,1u64,2u64,.Confirmed{presented_ns:2u64}))
+    assert t.apply_preedit(focused,"中",3u32,3u32) is .Delivered {..}
+    let _=t.step_frame(mut shell,ui.OutlineText {})
+    let .Some(stamp)=t.prepared_stamp() else {assert false;return}
+    let raw: Vec<u8>=[]
+    assert shell.core.fb.text.len()>0u64 && shell.core.fb.runs.len()>1u64
+    assert t.resolve_prepared_frame_text(stamp,shell.core.fb,mut raw)
+    assert raw.len()==shell.core.fb.text.len()
+    for i in 0u64..raw.len() {assert raw[i]==shell.core.fb.text[i]}
+    let decl: Vec<u8>=[]
+    assert t.copy_prepared_text(stamp,mut decl)
+    assert raw.len()>decl.len()
+    let had_spliced_run=false
+    for run in shell.core.fb.runs {
+        if run.byte_off.to_u64()+run.byte_len.to_u64()>decl.len() {had_spliced_run=true}
+    }
+    assert had_spliced_run
 }
