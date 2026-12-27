@@ -18,3 +18,17 @@ SHA256 of exact staged files:
 - Staging log: aea97d4e9620481d64bc997cf9bc831dae9be643ea24a1b840fe4861b008d23d
 
 Scope: opt-in measured first declaration, bounded printable ASCII fixed-height Text and Button; legacy default unchanged. The native API does not attest face provenance or glyph coverage; this witness is the known Latin specimen and system face only. No claim of arbitrary font/CJK, custom registry, Field/IME, paragraph/inline, interactive relayout, other backends, physical display, or complete product typography parity.
+
+## Single-line wrap admission correction
+
+Reviewed source 100f54f5f41099f52681e98287e7820d38d38c48 (tree 988b917c4a973348db9fb4f543b8870e8a6196f2). Pinned native renderer selects wrapping above `RUN_WRAP_HEIGHT_RATIO` (2.2× point size). Both Text and Button now require a fixed height at most that limit using a conservative 1/16pt floor, reject a larger minimum height, and reject explicit leaf flow overrides. No blanket renderer or legacy layout change.
+
+Portable red: 1/2 passed before correction, tall narrow Text incorrectly admitted. Green: 2/2 passed, including valid typed fixed-height labels, tall narrow Text/Button, Hug Button, wrapping Text, CJK, field and foreign/stale permits. Native fixture typecheck passed. WSL rerun on the unchanged verified toolchain and exact staged correction: 1/1 passed, exit 0. Both tall narrow Text and Button refused before commit without touching revision, the prior logical rect or pending receipt; existing valid native width and actual raster ink assertions still passed. Previous evidence above remains the historical run.
+
+Final staged SHA256:
+- engine/identity.blood: 2f089f31730a82d8dd1ef7349c98dc66cd8abfda1c2c2ae1ffb8b836019a1248
+- host_linux/ime_clipboard.blood: d7a18f061f134ef495f411d01ec04c655ccc0d757232b610eeb0153bee797fd0
+- fixtures/linux-host/host_tests.blood: 0e2b2cc1a2ec2a6bce5ce16c7908a02c4298f9c6ef0933b1a54273d81a64d75f
+- Native corrected rerun log: 5a936ed1cb1c3225467947d2fd901078a0089449ce6264eddfd80c35dc3f0ec6 (same 1/1 receipt text).
+
+Scope remains fixed-height ASCII Text/Button first commit, not arbitrary interactive relayout or paragraph support.
