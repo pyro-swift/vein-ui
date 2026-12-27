@@ -192,13 +192,13 @@ priv fn WinSession.step_and_present_dwrite_with(
     if kind is .Idle && !s.window.has_pending_submit() { return false }
     if s.pending is .Some(_) { return false }
     let .Some(stamp) = s.tree.prepared_stamp() else { return false }
+    if !s.resolve_frame_text(stamp) { return false }
     if s.device_gen == 0u64 || s.layer_gen == 0u64 {
         if !offscreen { s.tree.disable_presentation_input() }
-        let empty: [u8; 0] = []
         let _ = if offscreen {
-            s.window.flush_offscreen(empty, kind, false)
+            s.window.flush_offscreen(s.frame_text.bytes.view_of(), kind, false)
         } else {
-            s.window.flush(empty, kind, s.tree.wants_frame_now())
+            s.window.flush(s.frame_text.bytes.view_of(), kind, s.tree.wants_frame_now())
         }
         let rec = vein_ui_engine.FrameReceipt {
             host_handle: s.host_handle
@@ -239,11 +239,10 @@ priv fn WinSession.step_and_present_dwrite_with(
         onscreen: !offscreen
     })
     s.stats.armed += 1u64
-    let empty: [u8; 0] = []
     let _ = if offscreen {
-        s.window.flush_offscreen(empty, kind, false)
+        s.window.flush_offscreen(s.frame_text.bytes.view_of(), kind, false)
     } else {
-        s.window.flush(empty, kind, s.tree.wants_frame_now())
+        s.window.flush(s.frame_text.bytes.view_of(), kind, s.tree.wants_frame_now())
     }
     true
 }
@@ -260,13 +259,13 @@ pub fn WinSession.step_and_present_dwrite_offscreen(mut s: WinSession) -> bool n
 
 /// Steps `Tree` using live DirectWrite metrics on a headless surface without swapchain receipts.
 pub fn WinSession.step_and_present_headless_dwrite(mut s: WinSession) -> bool needs { ui.WindowHost } {
-    if s.closed || !s.window.is_open() { return false }
+    if s.closed || !s.window.is_open() || s.pending is .Some(_) { return false }
     let dw = WinDirectWriteTextSystem.capture(s.window, s.tree)
     let kind = s.tree.step_frame(mut s.window, dw)
     if kind is .Idle && !s.window.has_pending_submit() { return false }
-    let empty: [u8; 0] = []
-    let _ = s.window.flush_offscreen(empty, kind, false)
-    true
+    let .Some(stamp) = s.tree.prepared_stamp() else { return false }
+    if !s.resolve_frame_text(stamp) { return false }
+    s.window.flush_offscreen(s.frame_text.bytes.view_of(), kind, false) > 0u64
 }
 
 pub fn WinSession.ime_cursor_rect(s: WinSession) -> Option<vein_ui_engine.ImeCandidateRect> {

@@ -111,6 +111,7 @@ pub linear struct WinSession {
     priv composition_sequence: u64 = 0u64
     priv composition_generation: u64 = 0u64
     priv held_focus_owner: Option<ui.authority.Owner> = .None
+    priv frame_text: WinFrameText = WinFrameText {}
 }
 
 pub fn WinSession.open(
@@ -231,7 +232,7 @@ pub fn WinSession.adopt(
     let WinSession {
         window, tree, host_handle, window_id, device_gen, layer_gen,
         pending, last_finalized_serial, last_confirmed, last_outcome, closed, stats,
-        logical_w, logical_h, pointer_x, pointer_y, input_generation, last_input_sequence, capture_sequence, capture_generation, composition_sequence, composition_generation, held_focus_owner
+        logical_w, logical_h, pointer_x, pointer_y, input_generation, last_input_sequence, capture_sequence, capture_generation, composition_sequence, composition_generation, held_focus_owner, frame_text: _
     } = move s
     if closed || host_handle == 0u64 {
         return WinSession {
@@ -365,6 +366,7 @@ fn WinSession.sync_identity(mut s: WinSession) needs { ui.WinReceiptHost } {
             s.device_gen = 0u64
             s.layer_gen = 0u64
             s.retire_pending_as_dropped()
+            s.frame_text.invalidate()
             s.revoke_native_input()
         }
         return
@@ -373,8 +375,14 @@ fn WinSession.sync_identity(mut s: WinSession) needs { ui.WinReceiptHost } {
         s.device_gen = ident.device_gen
         s.layer_gen = ident.layer_gen
         s.retire_pending_as_dropped()
+        s.frame_text.invalidate()
         s.revoke_native_input()
     }
+}
+
+// Bind only the exact Tree declaration and encoded frame, before native receipt arm.
+fn WinSession.resolve_frame_text(mut s: WinSession, stamp: ui.authority.Stamp) -> bool {
+    s.frame_text.resolve(s.tree,stamp,s.window.core.fb,s.window.core.presented)
 }
 
 priv fn WinSession.step_and_present_with(mut s: WinSession, offscreen: bool) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {
@@ -384,13 +392,13 @@ priv fn WinSession.step_and_present_with(mut s: WinSession, offscreen: bool) -> 
     if kind is .Idle && !s.window.has_pending_submit() { return false }
     if s.pending is .Some(_) { return false }
     let .Some(stamp) = s.tree.prepared_stamp() else { return false }
+    if !s.resolve_frame_text(stamp) { return false }
     if s.device_gen == 0u64 || s.layer_gen == 0u64 {
         if !offscreen { s.tree.disable_presentation_input() }
-        let empty: [u8; 0] = []
         let _ = if offscreen {
-            s.window.flush_offscreen(empty, kind, false)
+            s.window.flush_offscreen(s.frame_text.bytes.view_of(), kind, false)
         } else {
-            s.window.flush(empty, kind, s.tree.wants_frame_now())
+            s.window.flush(s.frame_text.bytes.view_of(), kind, s.tree.wants_frame_now())
         }
         let rec = vein_ui_engine.FrameReceipt {
             host_handle: s.host_handle
@@ -431,11 +439,10 @@ priv fn WinSession.step_and_present_with(mut s: WinSession, offscreen: bool) -> 
         onscreen: !offscreen
     })
     s.stats.armed += 1u64
-    let empty: [u8; 0] = []
     let _ = if offscreen {
-        s.window.flush_offscreen(empty, kind, false)
+        s.window.flush_offscreen(s.frame_text.bytes.view_of(), kind, false)
     } else {
-        s.window.flush(empty, kind, s.tree.wants_frame_now())
+        s.window.flush(s.frame_text.bytes.view_of(), kind, s.tree.wants_frame_now())
     }
     true
 }
@@ -450,12 +457,12 @@ pub fn WinSession.step_and_present_offscreen(mut s: WinSession) -> bool needs { 
 
 /// Flushes one headless/offscreen frame without expecting a windowed swapchain receipt (`--headless`).
 pub fn WinSession.step_and_present_headless(mut s: WinSession) -> bool needs { ui.WindowHost } {
-    if s.closed || !s.window.is_open() { return false }
+    if s.closed || !s.window.is_open() || s.pending is .Some(_) { return false }
     let kind = s.tree.step_frame(mut s.window, ui.OutlineText {})
     if kind is .Idle && !s.window.has_pending_submit() { return false }
-    let empty: [u8; 0] = []
-    let _ = s.window.flush_offscreen(empty, kind, false)
-    true
+    let .Some(stamp) = s.tree.prepared_stamp() else { return false }
+    if !s.resolve_frame_text(stamp) { return false }
+    s.window.flush_offscreen(s.frame_text.bytes.view_of(), kind, false) > 0u64
 }
 
 pub fn WinSession.read_pixels_size(s: WinSession) -> ui.PixelSize needs { ui.WindowHost } {
@@ -479,9 +486,19 @@ pub fn WinSession.screenshot(s: WinSession, path: str) -> bool needs { ui.Window
 /// preparing the GPU offscreen target for `screenshot` / `read_pixels`.
 pub fn WinSession.render_offscreen_snapshot(mut s: WinSession) -> bool needs { ui.WindowHost } {
     if s.closed || !s.window.is_open() { return false }
-    let empty: [u8; 0] = []
-    let _ = s.window.flush_offscreen(empty, .Paint, false)
-    true
+    // Do not interfere with an armed native frame. A new prepared packet can be
+    // resolved directly; after submit clears prepared, require the same
+    // confirmed retained packet and its exact encode serial.
+    if s.pending is .Some(_) { return false }
+    if s.tree.prepared_stamp() is .Some(stamp) {
+        if !s.resolve_frame_text(stamp) { return false }
+    } else {
+        let .Some(rec) = s.last_confirmed else { return false }
+        if !rec.is_confirmed() || !s.tree.has_presented() || !s.tree.display_current() ||
+            rec.host_handle != s.host_handle || rec.device_gen != s.device_gen || rec.layer_gen != s.layer_gen ||
+            rec.stamp != s.tree.presented_stamp() || !s.frame_text.matches(rec.stamp,s.window.core.presented) { return false }
+    }
+    s.window.flush_offscreen(s.frame_text.bytes.view_of(), .Paint, false) > 0u64
 }
 
 pub fn WinSession.ui_scale(s: WinSession) -> f32 needs { ui.WindowHost } {
@@ -522,6 +539,7 @@ priv fn WinSession.validate_record(mut s: WinSession, rec: ui.WinReceiptRecord) 
         s.device_gen = ident.device_gen
         s.layer_gen = ident.layer_gen
         s.retire_pending_as_dropped()
+        s.frame_text.invalidate()
         s.revoke_native_input()
     }
     if rec.device_gen != ident.device_gen || rec.layer_gen != ident.layer_gen {

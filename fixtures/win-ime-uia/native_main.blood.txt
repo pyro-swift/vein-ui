@@ -223,8 +223,7 @@ priv fn run_nvda_live_window() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, s
 
     let shot_path = std.sys.Env.var_non_empty("VEIN_WIN_NVDA_SCREENSHOT") ?? ""
     if code == 0u8 && shot_path.len > 0u64 {
-        let _ = s.render_offscreen_snapshot()
-        let _ = s.screenshot(shot_path)
+        if !s.render_offscreen_snapshot() || !s.screenshot(shot_path) { code = 95u8 }
     }
 
     log_line("NVDA_LIVE_READY hwnd_syncs=${bridge.sync_count()}")
@@ -537,8 +536,7 @@ priv fn run_native_win_ime_uia() -> u8 needs { ui.WindowHost, ui.WinReceiptHost,
                 if code == 0u8 && s.invoke_semantic_action(stamp1, agree_id, .None, .Press) != .Err(.Stale) { code = 76u8 }
                 let shot_path = std.sys.Env.var_non_empty("VEIN_WIN_IME_UIA_SCREENSHOT") ?? ""
                 if code == 0u8 && shot_path.len > 0u64 {
-                    let _ = s.render_offscreen_snapshot()
-                    let _ = s.screenshot(shot_path)
+                    if !s.render_offscreen_snapshot() || !s.screenshot(shot_path) { code = 95u8 }
                 }
             } else { code = 77u8 }
         }
