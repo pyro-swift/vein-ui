@@ -150,9 +150,18 @@ promote it. Native close permanently seals the owner, adoption refuses,
 resize/scale/focus/occlusion/hide/minimize/refusal revoke immediately.
 
 The existing AppKit event poll loop matches the event's own window,
-accepts only unmodified nonrepeat left/right arrow keyDown events for
-the explicitly opted-in visible key window of the active app, and
-stamps one bounded private slot with the current exact local key.
+accepts only the explicit fixture-registered retained synthetic NSEvent
+object for unmodified nonrepeat left/right arrow keyDown on the opted-in
+key window of the active app. The window must be visible, not minimized,
+and report `NSWindowOcclusionStateVisible`. The fixture registers a single
+exact event object before posting it and the host consumes its retained
+identity once; unregistered real or synthetic keys cannot enter the
+private slot. Pointer identity is intentionally strict: if AppKit copies
+the object, the event is refused, with no event-number fallback. A
+strictly increasing registration timestamp prevents re-registering a
+previously consumed object. Revocation releases the retained event and
+clears the slot. Only a matched event is stamped with the current exact
+local key.
 AppKit events already queued before a paint cannot acquire a fresh
 identity just because they are dequeued later: the event's system-start
 timestamp must be strictly after the successful paint activation's
@@ -166,7 +175,8 @@ general key/IME/clipboard/AX route changes.
 The fixture creates one owned window and posts synthetic key events
 only to its process-local AppKit queue for its own window number.
 It changes a fabricated page/bitmap via the private returned action,
-tests old private-slot and old AppKit-queue events, refusal and hide/
+tests unregistered and duplicate exact event objects, old private-slot
+and old AppKit-queue events, refusal and hide/
 close, and never inspects another window or real process data.
 Its supplied stamp/observation are fixture model identity, not a
 real Blood Runner Scene receipt. The fixture has not executed;

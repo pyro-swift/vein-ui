@@ -11,17 +11,19 @@ static void poll_owned(uint64_t h,unsigned loops) {
             events[j].kind==10u||events[j].kind==UI_EV_BLUR||events[j].kind==UI_EV_FOCUS);
     }
 }
-static void post_arrow(NSWindow *win,unsigned short key,double ts){
+static NSEvent* post_arrow(uint64_t h,NSWindow *win,unsigned short key,double ts,bool register_event){
     assert(win&&win.isKeyWindow&&win.isVisible&&!win.isMiniaturized);
     NSEvent *e=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
         timestamp:ts windowNumber:win.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@""
         isARepeat:NO keyCode:key];
     assert(e&&e.window==win);
+    if(register_event)assert(blood_mac_cpu_local_register_key(h,(__bridge const void*)e)==1);
     [NSApp postEvent:e atStart:NO]; // app-local queue only, never global event injection
+    return e;
 }
-static void post_fresh(NSWindow*win,unsigned short key){
+static NSEvent* post_fresh(uint64_t h,NSWindow*win,unsigned short key,bool register_event){
     struct timespec t={.tv_nsec=2000000};nanosleep(&t,NULL);
-    post_arrow(win,key,NSProcessInfo.processInfo.systemUptime);
+    return post_arrow(h,win,key,NSProcessInfo.processInfo.systemUptime,register_event);
 }
 static QuadInst quad(unsigned page,bool refuse){
     QuadInst q={0};q.rect=(blood_f32x4){10,30,100,50};
@@ -46,32 +48,38 @@ int main(void){
         QuadInst q=quad(0,false);
         assert(blood_ui_present_frame(h,&q,1,NULL,0,NULL,0,NULL,0,NULL,0,NULL,0,NULL,0,NULL,0,2,0)>0);
         poll_owned(h,50);
-        assert(win.isKeyWindow&&win.isVisible&&NSApp.isActive);
+        assert(win.isKeyWindow&&win.isVisible&&NSApp.isActive&&
+            (win.occlusionState&NSWindowOcclusionStateVisible)!=0);
         CpuLocalFrame first={0},second={0},third={0},fourth={0},failed={0},fifth={0};
         assert(draw(h,1,1,0,false,&first)>0&&first.backing_serial>0&&first.serial>0);
-        post_fresh(win,124);poll_owned(h,10);
+        post_fresh(h,win,124,false);poll_owned(h,10);
+        assert(!blood_mac_cpu_local_take(h,&first)); // exact own window, unregistered event is refused
+        NSEvent*registered=post_fresh(h,win,124,true);
+        [NSApp postEvent:registered atStart:NO]; // duplicate exact object, at most one route
+        poll_owned(h,10);
         unsigned page=0;
         assert(blood_mac_cpu_local_take(h,&first)==2);page++;
         assert(!blood_mac_cpu_local_take(h,&first)); // consume once
+        assert(!blood_mac_cpu_local_register_key(h,(__bridge const void*)registered)); // no replay registration
         assert(draw(h,2,2,page,false,&second)>0&&second.backing_serial>first.backing_serial);
         uint64_t pixel=blood_mac_cpu_raster_pixel(h,40,80);
         assert(((pixel>>16)&255)>220); // page changed actual retained bitmap blue -> green
-        post_fresh(win,123);poll_owned(h,10);
+        post_fresh(h,win,123,true);poll_owned(h,10);
         assert(draw(h,3,3,page,false,&third)>0);
         assert(!blood_mac_cpu_local_take(h,&third)); // old native queued key revoked by refresh
-        post_fresh(win,123); // app-local event not yet dequeued
+        post_fresh(h,win,123,true); // app-local event not yet dequeued
         assert(draw(h,4,4,page,false,&fourth)>0);
         poll_owned(h,10);
-        assert(!blood_mac_cpu_local_take(h,&fourth)); // timestamp before backing activation
-        post_fresh(win,123);poll_owned(h,10);
+        assert(!blood_mac_cpu_local_take(h,&fourth)); // registration revoked before dequeue; timestamp fence also rejects
+        post_fresh(h,win,123,true);poll_owned(h,10);
         assert(!draw(h,5,5,page,true,&failed)&&failed.serial==0);
         assert(!blood_mac_cpu_local_take(h,&fourth)); // refusal revokes
         assert(draw(h,6,6,page,false,&fifth)>0);
-        post_fresh(win,123);poll_owned(h,10);
+        post_fresh(h,win,123,true);poll_owned(h,10);
         assert(blood_mac_cpu_local_take(h,&fifth)==1);page--;
         assert(!blood_mac_cpu_local_take(h,&fifth)&&page==0);
         CpuLocalFrame sixth={0};assert(draw(h,7,7,page,false,&sixth)>0);
-        post_fresh(win,124);poll_owned(h,10);
+        post_fresh(h,win,124,true);poll_owned(h,10);
         assert(blood_ui_set_visible(h,0)==1);
         assert(!blood_mac_cpu_local_take(h,&sixth));
         assert(blood_ui_close(h)==0);

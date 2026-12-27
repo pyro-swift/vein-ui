@@ -22,3 +22,17 @@ NKTM process action or performance claim. The source fixture uses only
 one own NSWindow and process-local synthetic NSEvent posts. Its actual
 delivery, timestamp domain comparison, visibility and pixel assertions
 await independent review followed by a separate bounded native run.
+
+## Independent-review correction (compile-only)
+
+Require actual AppKit visible occlusion state, and register/retain
+one exact fixture-owned NSEvent object before posting (no identity
+fallback for AppKit copies). Unregistered arrows cannot enter the
+private slot; a consumed object cannot be registered again. Revoke
+and close release the ticket. The fixture includes unregistered
+and duplicate exact event negatives. Final new patch SHA256
+`66a1421a00c8a471c85673c5d0382070909df387a1e1e961f5df1adee570157c`.
+Fresh exact stage, strict Objective-C source and native fixture link
+exited 0; final private binary SHA256
+`e57d4a089b0a26129024a7183e8e10a223cb4ce602297550aea033dfd707ee9c`.
+No launch, no actual AppKit delivery or identity-preservation claim.

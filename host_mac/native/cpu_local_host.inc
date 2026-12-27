@@ -5,10 +5,14 @@ static uint64_t cpu_local_bits(double value) {
     uint64_t out=0; _Static_assert(sizeof out==sizeof value,"binary64");
     memcpy(&out,&value,sizeof out);return out;
 }
+static void cpu_local_host_clear_ticket(CpuLocalHost *l) {
+    if(l->registered_event){CFRelease(l->registered_event);l->registered_event=NULL;}
+}
 static void cpu_local_host_revoke(MacShell *s) {
     if(!s||!s->cpu_local||![NSThread isMainThread])return;
     cpu_local_revoke(&s->cpu_local->authority);
     s->cpu_local->queued=false;
+    cpu_local_host_clear_ticket(s->cpu_local);
 }
 static void cpu_local_host_close(MacShell *s) {
     if(!s||!s->cpu_local||![NSThread isMainThread])return;
@@ -37,7 +41,8 @@ static bool cpu_local_host_sync(MacShell *s) {
         if(g.generation==UINT64_MAX){cpu_local_close(&l->authority);return false;}
         g.generation++;
     }
-    bool visible=s->window.isVisible&&!s->window.isMiniaturized;
+    bool visible=s->window.isVisible&&!s->window.isMiniaturized&&
+        (s->window.occlusionState&NSWindowOcclusionStateVisible)!=0;
     bool focused=s->window.isKeyWindow&&NSApp.isActive;
     if(l->authority.visible!=visible||l->authority.focused!=focused)cpu_local_host_revoke(s);
     return cpu_local_surface(&l->authority,g,visible,focused);
@@ -66,7 +71,7 @@ static void cpu_local_host_painted(MacShell *s) {
 }
 static bool cpu_local_host_key(MacShell *s,NSEvent *e) {
     if(!s||!s->cpu_local||![NSThread isMainThread]||e.type!=NSEventTypeKeyDown)return false;
-    // Diagnostic only: unmodified physical arrow keys, no repeat/text/IME/chords.
+    // Diagnostic only: registered synthetic arrow keys, no repeat/text/IME/chords.
     uint64_t action=e.keyCode==123?1:e.keyCode==124?2:0;
     NSEventModifierFlags prohibited=NSEventModifierFlagCommand|NSEventModifierFlagControl|
         NSEventModifierFlagOption|NSEventModifierFlagShift;
@@ -75,6 +80,9 @@ static bool cpu_local_host_key(MacShell *s,NSEvent *e) {
     double now=NSProcessInfo.processInfo.systemUptime;
     if(e.window!=s->window||!cpu_local_host_sync(s)||!l->authority.has_active)return true;
     if(!cpu_local_host_backing(s,l->authority.active)){cpu_local_host_revoke(s);return true;}
+    // AppKit may copy a posted event. No identity fallback: such a run fails closed.
+    if(l->registered_event!=(__bridge CFTypeRef)e)return true;
+    cpu_local_host_clear_ticket(l); // exact object is consumed even if a later predicate refuses
     if(l->queued||!isfinite(e.timestamp)||
        !isfinite(now)||e.timestamp<=l->paint_uptime||e.timestamp>now)return true;
     if(cpu_local_enqueue(&l->authority,CPU_LOCAL_KEY,&l->event)){
