@@ -115,15 +115,17 @@ pub fn Tree.focus_order(t: Tree) -> Vec<ui.Id> {
     let snap = t.snapshots.confirmed
     for pass in 0u64..2u64 {
         let want_overlay = pass == 1u64
+        let scope_end=0u64
         for i in 0u64..snap.nodes.len() {
             let n = snap.nodes[i]
-            if n.overlay != want_overlay { continue }
+            if n.overlay != want_overlay || i<scope_end { continue }
             if (!(n.kind is ui.engine.Kind.Button) && !n.focus_region) || n.disabled { continue }
             let (visible, unclipped) = focus_node_visible_unclipped(n)
             if !visible || !unclipped { continue }
             if snapshot_is_modal_occluded(snap, i) { continue }
             if (if n.focus_region { t.validate_focus_target(n.id) is .Ok(_) } else { t.control(n.id) is .Some(_) }) {
                 out.push(n.id)
+                if n.tab_scope { scope_end=n.node_end.to_u64() }
             }
         }
     }
@@ -179,6 +181,33 @@ pub fn Tree.request_focus(mut t: Tree, expected_stamp: ui.authority.Stamp, id: u
     } else {
         .Rejected { reason: .Occluded }
     }
+}
+
+/// The default path remains Blood's native sequential traversal. Only a
+/// confirmed live composite scope opts into this filtered sequence.
+fn Tree.scope_tab_step(mut t: Tree, stamp: ui.authority.Stamp, reverse: bool) -> Option<FocusResult> {
+    let snap=t.snapshots.confirmed
+    let active=false
+    for n in snap.nodes { if n.tab_scope && t.validate_focus_target(n.id) is .Ok(_) { active=true;break } }
+    if !active { return .None }
+    if check_focus_epoch(t,stamp) is .Some(reason) { return .Some(.Rejected {reason}) }
+    let order=t.focus_order()
+    if order.len()==0u64 { return .Some(.Rejected {reason:.NotFocusable}) }
+    let focus=t.focused()
+    let ix=snap.index.get_cloned(focus.bits)
+    let at:Option<u64>=.None
+    for i in 0u64..order.len() {
+        if order[i]==focus { at=.Some(i);break }
+        if ix is .Some(ci) && snap.index.get_cloned(order[i].bits) is .Some(si) {
+            let n=snap.nodes[si]
+            if n.tab_scope && n.overlay==snap.nodes[ci].overlay && ci>si && ci<n.node_end.to_u64() { at=.Some(i);break }
+        }
+    }
+    let target=if at is .Some(i) {
+        if reverse { order[if i==0u64 {order.len()-1u64} else {i-1u64}] }
+        else { order[if i+1u64==order.len() {0u64} else {i+1u64}] }
+    } else { order[if reverse {order.len()-1u64} else {0u64}] }
+    .Some(t.request_focus(stamp,target))
 }
 
 /// Advances keyboard focus by one step (`Tab` when `reverse == false`, `Shift-Tab` when
