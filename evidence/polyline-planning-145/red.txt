@@ -1,0 +1,23 @@
+query-v2 test scope=workspace
+refused request: [load] rejected unbound_name: vein_ui_engine.SpatialPolyline (fixtures/spatial-paint/polyline_tests.blood) at fixtures/spatial-paint/polyline_tests.blood:5:17
+ --> fixtures/spatial-paint/polyline_tests.blood:5:17
+  |
+5 | fn path(n:u64)->vein_ui_engine.SpatialPolyline {
+[load] rejected unbound_name: vein_ui_engine.SpatialPolyline (fixtures/spatial-paint/polyline_tests.blood) at fixtures/spatial-paint/polyline_tests.blood:10:22
+  --> fixtures/spatial-paint/polyline_tests.blood:10:22
+   |
+10 | fn refused(paths:Vec<vein_ui_engine.SpatialPolyline>,legacy:u64)->bool {
+[load] rejected unbound_name: vein_ui_engine.project_polylines (fixtures/spatial-paint/polyline_tests.blood) at fixtures/spatial-paint/polyline_tests.blood:16:14
+  --> fixtures/spatial-paint/polyline_tests.blood:16:14
+   |
+16 |     let plan=vein_ui_engine.project_polylines([vein_ui_engine.SpatialPolyline {points:pts,ink:ink()},vein_ui_engine.SpatialPolyline {points:[.None,.None],ink:ink()},vein_ui_engine.SpatialPolyline {points:[],ink:ink()}],5u64)?
+[load] rejected unbound_name: vein_ui_engine.SpatialPolyline (fixtures/spatial-paint/polyline_tests.blood) at fixtures/spatial-paint/polyline_tests.blood:29:19
+  --> fixtures/spatial-paint/polyline_tests.blood:29:19
+   |
+29 |     let paths:Vec<vein_ui_engine.SpatialPolyline>=[]
+[load] rejected unbound_name: vein_ui_engine.SpatialPolyline (fixtures/spatial-paint/polyline_tests.blood) at fixtures/spatial-paint/polyline_tests.blood:44:19
+  --> fixtures/spatial-paint/polyline_tests.blood:44:19
+   |
+44 |     let paths:Vec<vein_ui_engine.SpatialPolyline>=[]
+
+listed=0 picked=0 executed=0 passed=0 failed=0 skipped=0 refused=1
