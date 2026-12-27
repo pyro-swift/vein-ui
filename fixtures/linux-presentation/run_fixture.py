@@ -15,6 +15,21 @@ SOURCE = Path(__file__).resolve().parent
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
+def check_scratch_gauge(rows, gauge, mapping):
+    # Requested CPU scratch bytes are a disjoint category, not a mapping
+    # total or proof that the allocator/OS returned resident pages.
+    expected = max(row["width"] * row["height"] * 4 for row in rows)
+    fields = {"owner", "before_disconnect_bytes", "bytes", "peak_bytes", "acquired", "released", "valid", "balanced"}
+    assert isinstance(gauge, dict) and set(gauge) == fields
+    assert gauge["valid"] is True and gauge["balanced"] is True
+    assert all(type(gauge[key]) is int for key in fields - {"valid", "balanced"})
+    assert all(row["surface"] == gauge["owner"] for row in rows)
+    assert gauge["owner"] == mapping["owner"]
+    assert gauge["before_disconnect_bytes"] == gauge["bytes"] == 0
+    assert gauge["peak_bytes"] == expected
+    assert gauge["acquired"] == gauge["released"] == len(rows)
+
+
 def check_report(result, cpu_packet=False, mapping_gauge=False):
     modes = {m["mode"]: m for m in result["modes"]}
     expected = {"presented", "no-feedback", "destroy"}
@@ -49,6 +64,10 @@ def check_report(result, cpu_packet=False, mapping_gauge=False):
             assert gauge["owner"] == rows[0]["surface"] and gauge["mapped_bytes"] == 0
             assert gauge["before_disconnect_bytes"] == gauge["peak_mapped_bytes"] == expected_bytes
             assert gauge["acquired"] == gauge["released"] == len(rows)
+            if mode["mode"] == "cpu-packet":
+                check_scratch_gauge(rows, mode.get("scratch_gauge"), gauge)
+            else:
+                assert "scratch_gauge" not in mode
     assert result["weston_exit"] == 0 and result["socket_removed"] and result["owned_process_group_gone"]
 
 def stage_cpu_core(source, out):
@@ -130,7 +149,7 @@ def main():
     sp.run(common + cpu_flags + ["-pthread", "-O2", "-I", str(out), str(SOURCE / "presentation_fixture.c")] +
            generated + flags + cpu_libs + ["-o", str(binary)], check=True)
     metadata = {"binary_sha256": sha(binary), "protocol_sha256": {p.name: sha(p) for p in xmls},
-                "source_sha256": {p.name: sha(p) for p in (SOURCE/"receipt125.h",SOURCE/"receipt_test.c",SOURCE/"presentation_fixture.c",SOURCE/"content_admission_test.c", SOURCE/"mapping_gauge_test.c", SOURCE/"run_fixture.py")}}
+                "source_sha256": {p.name: sha(p) for p in (SOURCE/"receipt125.h",SOURCE/"receipt_test.c",SOURCE/"presentation_fixture.c",SOURCE/"content_admission_test.c", SOURCE/"mapping_gauge_test.c", SOURCE/"scratch_receipt_test.py", SOURCE/"run_fixture.py")}}
     native = SOURCE.parents[1]/"host_linux/native"
     metadata["content_owner_sha256"] = {name: sha(native/name) for name in ("wayland_content_commit.h","wayland_content_admission.h","wayland_content_receipt.h","wayland_mapping_gauge.h")}
     if cpu_packet:
@@ -173,6 +192,13 @@ def main():
                         row["mapping_gauge"]=json.loads(tags[0]) if len(tags)==1 else None
                     except json.JSONDecodeError:
                         row["mapping_gauge"]=None
+                    prefix="CPU_SCRATCH_GAUGE_JSON "
+                    tags=[line[len(prefix):] for line in cp.stderr.splitlines() if line.startswith(prefix)]
+                    if mode=="cpu-packet" or tags:
+                        try:
+                            row["scratch_gauge"]=json.loads(tags[0]) if len(tags)==1 else None
+                        except json.JSONDecodeError:
+                            row["scratch_gauge"]=None
                 result["modes"].append(row)
     finally:
         if weston is not None:

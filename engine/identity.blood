@@ -435,7 +435,10 @@ priv fn draw_portal(n: Node, spec: OverlaySpec, env: Environment, mut v: ui.View
 }
 
 priv fn draw_model(m: Model, mut v: ui.View<Message>) {
-    v.stack(ROOT_KEY, ui.Box.fill()) { mut v =>
+    let root_style = if m.environment.surface_background == .Opaque {
+        v.style(ui.Style { bg: .Some(m.environment.color(.Background)) })
+    } else { ui.StyleId.none() }
+    v.stack(ROOT_KEY, ui.Box { style: root_style, ..ui.Box.fill() }) { mut v =>
         let content_style = if m.environment.direction == .Rtl { v.style(ui.Style { mirror_inline: true }) } else { ui.StyleId.none() }
         v.col(CONTENT_KEY, ui.Box { style: content_style, ..ui.Box.fill() }) { mut v =>
             let names: Vec<NamedWidth> = []
@@ -873,12 +876,17 @@ priv fn Tree.apply_environment(mut t: Tree, env: Environment, force: bool) -> bo
     t.env_pending = true
     t.env_stamp = .None
     t.scene.prefer(if env.visible { env.motion } else { .Instant })
-    if env.direction != old.direction || env.font_scale != old.font_scale {
+    // Rebuild only when the surface paint policy itself changes: repaint_palette
+    // cannot remove an existing background. Keep the same root and child IDs.
+    if env.direction != old.direction || env.font_scale != old.font_scale || env.surface_background != old.surface_background {
         t.scene.invalidate()
     } else {
         let colors = std.Map.new<u64, ui.PalettePaint>()
         if env.theme != old.theme || env.contrast != old.contrast {
             palette_nodes(t.model.nodes, ui.key(ROOT_KEY).child(CONTENT_KEY), env, mut colors)
+            if env.surface_background == .Opaque {
+                colors.insert(ui.key(ROOT_KEY).bits, ui.PalettePaint { bg: .Some(env.color(.Background)) })
+            }
         }
         t.scene.repaint_palette(colors)
     }
