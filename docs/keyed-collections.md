@@ -90,3 +90,33 @@ measure count, logical commits and FakeShell frames, timings, cumulative
 allocation bytes/count and child peak RSS. No tuning against invented target.
 These figures describe this local pinned logical fixture, not GPU, real
 hardware, OS input-to-present latency or native resource budgets.
+
+### Consumer-owned visible cells (#144)
+
+`KeyedList.commit_cells(tree, roots, parent_path, compose, backend, text)`
+uses the same bounded list, keyed anchor, selection, measurement and exact
+deferred route as the default two-cell fixture. The one-shot `compose`
+function receives the current `ListRecord`, logical list width, selected
+flag and sticky flag and returns owned child Nodes. It runs once per
+realized slot (including any pinned section header), never for all records
+and is not retained by the engine. A caller chooses column widths,
+nested cell layouts, labels, and any supplementary actions.
+
+The engine keeps the canonical keyed Row wrapper. A selectable record
+must expose its primary direct child as Button `"label"` with an action
+equal to its stable record key, so a deferred request cannot silently
+retarget. Section headers and their pinned copies cannot contain Button,
+Field or FocusRegion descendants. Put sortable headers in ordinary
+consumer-owned nodes outside the virtual list. Empty parent path appends
+the list at the root; a nonempty ordinary container path supports a
+consumer-owned sequential FocusRegion around the list.
+
+The pinned portable fixture uses 100,000 independent warehouse bins and
+three columns, including a nested cell. It verifies <=32 realized slots,
+bounded projected hits/runs/quads, shared sticky column geometry, selection
+and exact requests through dropped-frame rejection and resize, nested
+single-tab-stop traversal, and atomic refusal of forged primary actions
+and actionable header subtrees. This proves generic composition with
+ordinary engine APIs; exact native grid/tree-grid semantic roles, physical
+accessibility, actual on-screen scroll/resize latency, and the full #144
+five-column consumer/gauge qualification remain separate.
