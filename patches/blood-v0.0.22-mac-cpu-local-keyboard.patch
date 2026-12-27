@@ -95,10 +95,11 @@
              have = true;
              tabbed = s->tabbed;
              inbox_push(s, (HostEvent){ .kind = UI_EV_FOCUS, .t_ns = shell_now_ns(s) });
-@@ -2055,6 +2073,18 @@
+@@ -2054,7 +2072,19 @@
+         }
      }
      if (have) sync_close_menu_item(tabbed);
- }
++}
 +- (void)windowWillMiniaturize:(NSNotification *)n {
 +    (void)n;BORROW_SHELL(s,self.shellHandle);cpu_local_host_revoke(s);
 +}
@@ -107,7 +108,7 @@
 +}
 +- (void)windowDidMiniaturize:(NSNotification *)n {
 +    (void)n;BORROW_SHELL(s,self.shellHandle);cpu_local_host_revoke(s);
-+}
+ }
 +- (void)windowDidDeminiaturize:(NSNotification *)n {
 +    (void)n;BORROW_SHELL(s,self.shellHandle);cpu_local_host_revoke(s);
 +}
@@ -266,12 +267,10 @@
          if(s->cpu->show_requested&&!s->window.isVisible)(void)blood_ui_set_visible(host,1);
          uint64_t end=shell_now_ns(s);
          return end>begin?MAX((end-begin)/1000u,1u):1u;
-@@ -3668,7 +3745,52 @@
-         if (s->metal_n < BENCH_MAX) s->metal_us[s->metal_n++] = mus;
-     }
+@@ -3670,6 +3747,61 @@
      return mus;
-+}
-+
+ }
+ 
 +uint64_t blood_ui_present_frame(
 +    uint64_t host,const QuadInst *quads,uint64_t quad_count,const TriInst *tris,uint64_t tri_count,
 +    const IconRun *icons,uint64_t icon_count,const TextRun *runs,uint64_t run_count,
@@ -288,6 +287,16 @@
 +    *accepted=(CpuLocalFrame){0};
 +    return present_frame_impl(host,quads,quad_count,NULL,0,NULL,0,runs,run_count,text,text_len,
 +        NULL,0,NULL,0,NULL,0,2,0,&stamp,observation,accepted);
++}
++uint64_t blood_mac_cpu_local_visibility(uint64_t host) {
++    BORROW_SHELL(s,host);
++    if(!s||!s->cpu_local||!s->cpu||!s->window||![NSThread isMainThread])return 0;
++    return (s->cpu->show_requested?CPU_LOCAL_VIS_REQUESTED:0u)|
++        (s->window.isVisible?CPU_LOCAL_VIS_VISIBLE:0u)|
++        (s->window.isKeyWindow?CPU_LOCAL_VIS_KEY:0u)|
++        (NSApp.isActive?CPU_LOCAL_VIS_ACTIVE:0u)|
++        ((s->window.occlusionState&NSWindowOcclusionStateVisible)?CPU_LOCAL_VIS_OCCLUSION:0u)|
++        (!s->window.isMiniaturized?CPU_LOCAL_VIS_NOT_MINI:0u);
 +}
 +uint64_t blood_mac_cpu_local_register_key(uint64_t host,const void *fixture_event) {
 +    BORROW_SHELL(s,host);
@@ -306,7 +315,7 @@
 +    l->registered_event=CFRetain((__bridge CFTypeRef)e);
 +    l->last_registered_uptime=ts;
 +    return 1;
- }
++}
 +uint64_t blood_mac_cpu_local_take(uint64_t host,const CpuLocalFrame *live) {
 +    BORROW_SHELL(s,host);
 +    if(!s||!s->cpu_local||!live||![NSThread isMainThread]||!cpu_local_host_sync(s))return 0;
@@ -316,10 +325,11 @@
 +    if(!cpu_local_host_backing(s,l->event.frame)){cpu_local_host_revoke(s);return 0;}
 +    return cpu_local_dispatch(&l->authority,l->event,*live)?l->action:0;
 +}
- 
++
  // Read-only status. A paint callback and accepted bitmap are not a displayed receipt.
  // out: accepted, refused, paint_callbacks, geometry_generation, last_result, pixel_w, pixel_h, no_metal, installed
-@@ -4474,6 +4596,7 @@
+ uint64_t blood_mac_cpu_raster_status(uint64_t host,uint64_t*out,uint64_t cap){
+@@ -4474,6 +4606,7 @@
  uint64_t blood_ui_hide_to_app(uint64_t host, int32_t target_pid) {
      BORROW_SHELL(s, host);
      if (!s) return 0u;
@@ -327,7 +337,7 @@
      ui_shell_core_set_visible(&s->core, false);
      if (s->headless || !s->window) return 1u;
      @autoreleasepool {
-@@ -5069,6 +5192,7 @@
+@@ -5069,6 +5202,7 @@
      s->a11y = NULL;
      pthread_mutex_unlock(&s->a11y_mu);
      ui_metal_destroy(s->metal);
@@ -335,7 +345,7 @@
      ui_cpu_destroy(s->cpu);s->cpu=NULL;
      s->metal = NULL;
      free(s->overlay_hits_heap);
-@@ -5086,6 +5210,7 @@
+@@ -5086,6 +5220,7 @@
          BORROW_SHELL(s, host);
          if (!s) return 0uLL;
          wrong_thread = (!s->headless && ![NSThread isMainThread]);
@@ -343,7 +353,7 @@
      }
      if (wrong_thread) {
          // detach_appkit and Carbon hotkey teardown are main-thread-only;
-@@ -5100,7 +5225,7 @@
+@@ -5100,7 +5235,7 @@
      if (host == 0uLL || tl_live_poll.active || tl_live_poll.in_callback) return 0uLL;
      BORROW_SHELL(s, host);
      if (!s) return 0uLL;

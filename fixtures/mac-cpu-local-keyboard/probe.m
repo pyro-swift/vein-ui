@@ -11,6 +11,18 @@ static void poll_owned(uint64_t h,unsigned loops) {
             events[j].kind==10u||events[j].kind==UI_EV_BLUR||events[j].kind==UI_EV_FOCUS);
     }
 }
+static uint64_t wait_visible(uint64_t h) {
+    struct timespec t;assert(clock_gettime(CLOCK_MONOTONIC,&t)==0);
+    uint64_t deadline=(uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec+2000000000u;
+    uint64_t flags;
+    do {
+        poll_owned(h,1);
+        flags=blood_mac_cpu_local_visibility(h);
+        if(flags==CPU_LOCAL_VIS_READY)break;
+        assert(clock_gettime(CLOCK_MONOTONIC,&t)==0);
+    }while((uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec<deadline);
+    return flags;
+}
 static NSEvent* post_arrow(uint64_t h,NSWindow *win,unsigned short key,double ts,bool register_event){
     assert(win&&win.isKeyWindow&&win.isVisible&&!win.isMiniaturized);
     NSEvent *e=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
@@ -52,11 +64,19 @@ int main(void){
         assert(h&&h!=stock);
         NSWindow*win=(__bridge NSWindow*)blood_mac_nswindow(h);assert(win);
         assert(!blood_ui_post_event(h,7,0,'X',0)); // raw injection remains blocked
+        assert(!(blood_mac_cpu_local_visibility(h)&(CPU_LOCAL_VIS_REQUESTED|CPU_LOCAL_VIS_VISIBLE)));
+        // Pre-image reveal request returns false but records show_requested.
+        assert(!blood_ui_set_visible(h,1));
+        assert((blood_mac_cpu_local_visibility(h)&(CPU_LOCAL_VIS_REQUESTED|CPU_LOCAL_VIS_VISIBLE))==CPU_LOCAL_VIS_REQUESTED);
         QuadInst q=quad(0,false);
         assert(blood_ui_present_frame(h,&q,1,NULL,0,NULL,0,NULL,0,NULL,0,NULL,0,NULL,0,NULL,0,2,0)>0);
-        poll_owned(h,50);
-        assert(win.isKeyWindow&&win.isVisible&&NSApp.isActive&&
-            (win.occlusionState&NSWindowOcclusionStateVisible)!=0);
+        uint64_t visibility=wait_visible(h);
+        fprintf(stderr,"CPU_LOCAL_VISIBILITY flags=%llu expected=%u\n",
+            (unsigned long long)visibility,CPU_LOCAL_VIS_READY);
+        if(visibility!=CPU_LOCAL_VIS_READY){
+            assert(blood_ui_close(h)==0&&!blood_mac_cpu_local_visibility(h));
+            return 42; // bounded, explicit native visibility blocker, no input attempted
+        }
         CpuLocalFrame first={0},second={0},third={0},fourth={0},failed={0},fifth={0};
         assert(draw(h,1,1,0,false,&first)>0&&first.backing_serial>0&&first.serial>0);
         post_fresh(h,win,124,false);poll_owned(h,10);

@@ -55,3 +55,21 @@ Fresh verified pinned stage and strict native compile/link exited 0;
 new private binary SHA256
 `7c34febe54451e23d0fbdf34e00fc6e3b65e39993d58e682e75ff1ff3bc32e07`.
 No native launch after the failed original attempt.
+
+## Explicit reveal correction (compile-only)
+
+The [second exact failed native attempt](../mac-cpu-local-keyboard-886ebfb/README.md)
+is retained unchanged. Its dedicated constructor passed but the
+fixture did not request reveal before the ordinary initial CPU paint,
+so the hidden host had no show-requested flag. The corrected fixture
+now calls its own pre-image `blood_ui_set_visible(h,1)`, asserts the
+native request bit and still-hidden state, paints and waits at most
+two seconds for all six numeric actual readiness flags. Missing
+readiness closes the owned host and exits 42 without attempting input.
+It does not weaken focus, visibility, occlusion or exact-event gates.
+Final patch SHA256
+`2db1668d27eacdcd8eb403ecc1493c98a1679a6cf91dcbb394924e8d32c6ea72`.
+Fresh pinned stage, strict Objective-C source and fixture link exit 0;
+binary SHA256
+`d44d3cb442e1557cf01b5f9e8073d365a3dbe037003e2bff2a91cf33edd7d2a0`.
+No native launch after the second failed attempt.

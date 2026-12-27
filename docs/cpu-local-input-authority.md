@@ -205,6 +205,13 @@ existing patch stack plus the exact new shell preimage and four
 after-image hashes. It never executes the output. Native launch
 requires independent source review and separate authorization, including
 the sequential hidden stock negative control and visible fixture.
+The corrected fixture requests visibility explicitly before the first
+ordinary paint, verifies the private show-requested flag while the
+window is still hidden, and waits at most two seconds for the six
+numeric own-window component flags: requested (1), visible (2),
+key (4), application active (8), occlusion visible (16), and not
+miniaturized (32). A non-ready mask closes the private host and exits
+42 without attempting input. No predicate has been weakened.
 
 ## Portable verification
 
