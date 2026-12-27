@@ -1,6 +1,9 @@
 # Diagnostic only: portable pinned source + isolated CPU patch. No install or global environment.
 param([string]$Pin=(Join-Path $env:USERPROFILE "vein-pin"),[switch]$ConfirmOwnedWindow,[switch]$StageOnly,[switch]$CompileOnly)
 $ErrorActionPreference="Stop"
+if($ConfirmOwnedWindow -and (Get-Process -Id $PID).SessionId -eq 0){
+    throw "Owned window confirmation requires an interactive desktop session; no scheduled-task fallback"
+}
 $Repo=(Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Pin=(Resolve-Path $Pin).Path;$Source="0d07ddcf89721ce27cff19f8a346029fc0f28937"
 $Src=Join-Path $Pin "source"
@@ -52,3 +55,4 @@ if(!$p.WaitForExit(20000)){$p.Kill();$p.WaitForExit();throw "owned fixture timeo
 Get-Content -LiteralPath "$Out\native.txt"
 if($p.ExitCode -ne 0){throw "fixture exit $($p.ExitCode)"}
 if(!(Get-Content -LiteralPath "$Out\native.txt" | Where-Object {$_ -match '^CPU_SHELL_OK partial_glyph_refused=1 atomic=1 fence=0 visible='})){throw "missing exact receipt"}
+if($ConfirmOwnedWindow -and !(Get-Content -LiteralPath "$Out\native.txt" | Where-Object {$_ -match '^CPU_WITNESS_CURRENT_GEOMETRY_OK scale_125=1 zero_size_restore=1$'})){throw "missing geometry witness"}

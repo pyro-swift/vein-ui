@@ -37,18 +37,26 @@ static int StretchDIBits(HDC dc,int x,int y,int w,int h,int sx,int sy,int srcw,i
 #include "resize_impl.inc"
 int main(void) {
     UiCpu cpu={.hwnd=(HWND)1,.w=8,.h=6,.scale=1,.last=UI_CPU_PACKET_ACCEPTED,.geometry=1,.sequence=1,.front_sequence=1};
-    cpu.front=(Bitmap){.dib=malloc(8*6*4),.w=8,.h=6};
-    cpu.offscreen=(Bitmap){.dib=malloc(8*6*4),.w=8,.h=6};
+    cpu.front=(Bitmap){.dib=malloc(8*6*4),.w=8,.h=6,.scale=1};
+    cpu.offscreen=(Bitmap){.dib=malloc(8*6*4),.w=8,.h=6,.scale=1};
     CHECK(cpu.front.dib&&cpu.offscreen.dib);
     *cpu.front.dib=0xff775533u;
-    CHECK(ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==1&&cpu.last==UI_CPU_PAINT_ACCEPTED);
     uint64_t witness[5];
-    for(int i=0;i<2;i++){
-        CHECK(ui_cpu_paint_witness(&cpu,witness,5)==5&&witness[0]==UI_CPU_PAINT_ACCEPTED);
-        visible=i!=0;iconic=i==1;
-        CHECK(ui_cpu_paint_witness(&cpu,witness,5)==5&&witness[0]==UI_CPU_HOST_MISMATCH);
+    /* Both PACKET_ACCEPTED and PAINT_ACCEPTED demote on scale/visibility/rect mismatch. */
+    CHECK(ui_cpu_paint_witness(&cpu,1.25f,witness,5)==5&&witness[0]==UI_CPU_HOST_MISMATCH&&!witness[1]);
+    cpu.front_sequence=++cpu.sequence;cpu.last=UI_CPU_PACKET_ACCEPTED;
+    CHECK(ui_cpu_paint_witness(&cpu,1,witness,5)==5&&witness[0]==UI_CPU_PACKET_ACCEPTED);
+    visible=false;
+    CHECK(ui_cpu_paint_witness(&cpu,1,witness,5)==5&&witness[0]==UI_CPU_HOST_MISMATCH&&!witness[1]);
+    visible=true;cpu.front_sequence=++cpu.sequence;cpu.last=UI_CPU_PACKET_ACCEPTED;
+    CHECK(ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==1&&cpu.last==UI_CPU_PAINT_ACCEPTED);
+    for(int i=0;i<3;i++){
+        CHECK(ui_cpu_paint_witness(&cpu,1,witness,5)==5&&witness[0]==UI_CPU_PAINT_ACCEPTED);
+        visible=(i!=0);iconic=(i==1);
+        float check_scale=(i==2)?1.25f:1.0f;
+        CHECK(ui_cpu_paint_witness(&cpu,check_scale,witness,5)==5&&witness[0]==UI_CPU_HOST_MISMATCH);
         visible=true;iconic=false;
-        CHECK(ui_cpu_paint_witness(&cpu,witness,5)==5&&witness[0]==UI_CPU_HOST_MISMATCH&&!witness[1]);
+        CHECK(ui_cpu_paint_witness(&cpu,1,witness,5)==5&&witness[0]==UI_CPU_HOST_MISMATCH&&!witness[1]);
         cpu.front_sequence=++cpu.sequence;cpu.last=UI_CPU_PACKET_ACCEPTED;
         CHECK(ui_cpu_paint(&cpu,(void*)1)&&cpu.last==UI_CPU_PAINT_ACCEPTED);
     }
@@ -62,26 +70,36 @@ int main(void) {
     CHECK(ui_cpu_resize(&cpu,8,6,1)&&ui_cpu_paint(&cpu,(void*)1));
     CHECK(cpu.paint_count==initial&&cpu.last==UI_CPU_HOST_MISMATCH); /* same size is still stale */
     free(cpu.front.dib);
-    cpu.front=(Bitmap){.dib=malloc(8*6*4),.w=8,.h=6};
+    cpu.front=(Bitmap){.dib=malloc(8*6*4),.w=8,.h=6,.scale=1};
     CHECK(cpu.front.dib);*cpu.front.dib=0xff775533u;
     cpu.sequence++;cpu.front_sequence=cpu.sequence;cpu.last=UI_CPU_PACKET_ACCEPTED;
     CHECK(ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==initial+1&&cpu.last==UI_CPU_PAINT_ACCEPTED);
     client.right=9;client.bottom=7; /* HWND changed before the resize callback */
     CHECK(ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==initial+1&&cpu.front_sequence==0&&cpu.last==UI_CPU_HOST_MISMATCH);
     free(cpu.front.dib);
-    cpu.front=(Bitmap){.dib=malloc(8*6*4),.w=8,.h=6};
+    cpu.front=(Bitmap){.dib=malloc(8*6*4),.w=8,.h=6,.scale=1};
     CHECK(cpu.front.dib);*cpu.front.dib=0xff775533u;
     cpu.sequence++;cpu.front_sequence=cpu.sequence;cpu.last=UI_CPU_PACKET_ACCEPTED;
     client.right=8;client.bottom=6;
     CHECK(ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==initial+2&&cpu.last==UI_CPU_PAINT_ACCEPTED);
+    /* Hide discards front.dib so WM_PAINT on restore never blits stale pre-hide pixels. */
+    ui_cpu_hide(&cpu);
+    CHECK(!cpu.front.dib&&!cpu.offscreen.dib&&!cpu.front_sequence&&cpu.last==UI_CPU_HOST_MISMATCH);
+    const unsigned stretches_before_restore=stretches;
+    CHECK(!ui_cpu_paint(&cpu,(void*)1)&&stretches==stretches_before_restore&&cpu.paint_count==initial+2);
+    cpu.front=(Bitmap){.dib=malloc(8*6*4),.w=8,.h=6,.scale=1};
+    CHECK(cpu.front.dib);*cpu.front.dib=0xff775533u;
+    cpu.sequence++;cpu.front_sequence=cpu.sequence;cpu.last=UI_CPU_PACKET_ACCEPTED;
+    CHECK(ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==initial+3&&cpu.last==UI_CPU_PAINT_ACCEPTED);
     client.right=0;client.bottom=0; /* zero client, native WM_SIZE can be skipped */
     CHECK(!ui_cpu_paint(&cpu,(void*)1)&&cpu.front_sequence==0&&cpu.last==UI_CPU_HOST_MISMATCH);
     CHECK(!cpu.front.dib&&!cpu.offscreen.dib);
     client.right=8;client.bottom=6; /* restore same size without callback */
-    CHECK(!ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==initial+2&&cpu.last==UI_CPU_HOST_MISMATCH);
+    CHECK(!ui_cpu_paint(&cpu,(void*)1)&&cpu.paint_count==initial+3&&cpu.last==UI_CPU_HOST_MISMATCH);
     client.right=0;client.bottom=0;
     CHECK(!ui_cpu_resize(&cpu,0,0,1)&&!cpu.front.dib&&!cpu.offscreen.dib);
-    CHECK(!ui_cpu_paint(&cpu,(void*)1)&&stretches==8);
+    CHECK(cpu.w==8&&cpu.h==6);
+    CHECK(!ui_cpu_paint(&cpu,(void*)1)&&stretches==stretches_before_restore+1);
     // WM_SIZE rounds logical extents. Recover the exact client for odd backings.
     client.right=561;client.bottom=401;
     CHECK(ui_cpu_resize(&cpu,281,201,2));
@@ -89,6 +107,10 @@ int main(void) {
     client.right=562;client.bottom=402;
     const uint64_t epoch=cpu.geometry;
     CHECK(ui_cpu_resize(&cpu,281,201,2)&&cpu.w==562&&cpu.h==402&&cpu.geometry>epoch);
+    client.right=563;client.bottom=403;
+    CHECK(ui_cpu_resize(&cpu,281,201,2)&&cpu.w==562&&cpu.h==402);
+    client.right=1;client.bottom=1;
+    CHECK(ui_cpu_resize(&cpu,1,1,3)&&cpu.w==1&&cpu.h==1);
     client.right=351;client.bottom=251;
     CHECK(ui_cpu_resize(&cpu,281,201,1.25f)&&cpu.w==351&&cpu.h==251);
     client.right=352;client.bottom=252;
@@ -96,8 +118,8 @@ int main(void) {
     client.right=8192;client.bottom=600;
     CHECK(ui_cpu_resize(&cpu,6554,480,1.25f)&&cpu.w==8192&&cpu.h==600);
     client.right=8193;
-    CHECK(!ui_cpu_resize(&cpu,6554,480,1.25f));
+    CHECK(!ui_cpu_resize(&cpu,6554,480,1.25f)&&cpu.w==8192&&cpu.h==600&&cpu.last==UI_CPU_HOST_MISMATCH);
     client.right=8192;client.bottom=3000;
-    CHECK(!ui_cpu_resize(&cpu,6554,2400,1.25f));
+    CHECK(!ui_cpu_resize(&cpu,6554,2400,1.25f)&&cpu.w==8192&&cpu.h==600&&cpu.last==UI_CPU_HOST_MISMATCH);
     puts("CPU_RESIZE_PORTABLE_OK visual_fallback=1 stale_authority=0 invalid_released=1");
 }
