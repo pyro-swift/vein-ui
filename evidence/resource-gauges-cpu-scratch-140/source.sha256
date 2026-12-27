@@ -1,0 +1,5 @@
+68dff512a8242944be3916367a39caf7113c88f77a38eab18b9c3a254592daf2  fixtures/linux-presentation/cpu_packet.h
+bb16414b93ec6cb988de54a8a20fa306d55845581d4e1a2f65eafdcb6d4dcd24  fixtures/linux-presentation/cpu_packet_test.c
+08feaf58103f4fb07021785bc908fbf0a43487ffbfbbc9b242f5a37364c630c8  scripts/wayland-cpu-scratch-gauge.sh
+4d07f63cab8a5593cba6031b474f97ee16643ddde62e3735946967ee096b2276  patches/blood-v0.0.22-win-cpu-tracer.patch
+1e4eaaf97350ab255a72a23325cb55f0fde89b24bdd37e7fdb08d5d98da52d14  patches/blood-v0.0.22-win-cpu-tracer.after.sha256
