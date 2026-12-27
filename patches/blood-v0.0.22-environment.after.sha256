@@ -1,3 +1,5 @@
-edf6412054ac7b733f888eb833081a58b3b72de91e34931f36fc249f8c69bd08  pkg/ui/step.blood
-55af80a168b86f3597db6ecdefd54f7d8a9c10b7e797239371ed40a8976ea372  pkg/ui/slab/slab.blood
+e8555c1e2d740dcc6f5b7e541aed0b2c423734508b52fa01afca1e628067f74a  pkg/ui/gpu/encode.blood
+8b2c8accb13d67bc15d61351f29f3a81f8c4532f625cfd5a91f3eda46183050c  pkg/ui/routing/projection.blood
 b70e19fd6de5b2b17244134d45f9771464dc2c0bb55cc635e4a0314cb9e0d3cb  pkg/ui/slab/layout.blood
+49c6588c9147ace2d35d0564c1bc1e93d4048b934a8e0435fd6c97ac76c5601f  pkg/ui/slab/slab.blood
+edf6412054ac7b733f888eb833081a58b3b72de91e34931f36fc249f8c69bd08  pkg/ui/step.blood

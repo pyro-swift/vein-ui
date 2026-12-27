@@ -1,6 +1,185 @@
+diff --git a/pkg/ui/gpu/encode.blood b/pkg/ui/gpu/encode.blood
+index 43e9639..d326513 100644
+--- a/pkg/ui/gpu/encode.blood
++++ b/pkg/ui/gpu/encode.blood
+@@ -58,7 +58,9 @@ fn resolve_ink_color(st: ui.Style, state: u8 = 0u8) -> Option<ui.Color> {
+ /// and steps unstyled buttons across `ui.Theme` `bg` / `surface` / `border`.
+ @budget(max_heap_allocs: 0)
+ fn resolve_quad_fill(st: ui.Style, is_button: bool, state: u8, theme: ui.tokens.Theme) -> ui.Color {
+-    match pick_state_color(st.bg, st.hover_bg, st.pressed_bg, state) {
++    // Exact subtree hover does not imply focus/press coloration.
++    let fill_state = if st.hover_subtree { state & ui.engine.HOVER } else { state }
++    match pick_state_color(st.bg, st.hover_bg, st.pressed_bg, fill_state) {
+         .Some(fc) => fc
+         .None => if !is_button {
+             ui.Color.clear()
+@@ -480,7 +482,9 @@ fn touches_clip(at: ui.Rect, clip: ui.Rect, pad: f32) -> bool {
+         && at.x - pad < clip.x + clip.w && at.x + at.w + pad > clip.x
+ }
+ 
+-const FOCUS_OUTSET: f32 = 3.5
++@inline
++@budget(max_heap_allocs: 0)
++priv fn ring_outset(st: ui.Style) -> f32 { st.focus_ring_width + st.focus_ring_offset }
+ 
+ /// Metal's quad_vs pads by 1.5 pt, or 2.4 blur radii + |dy| + 2 pt
+ /// for a shadow. Leave room for the border and the outset focus ring too.
+@@ -488,7 +492,7 @@ const FOCUS_OUTSET: f32 = 3.5
+ @budget(max_heap_allocs: 0)
+ fn quad_reach(st: ui.Style, focus: bool) -> f32 {
+     let pad: f32 = 1.5
+-    if focus { pad += FOCUS_OUTSET }
++    if focus { pad += ring_outset(st) }
+     if st.shadow_alpha > 0.0 && st.shadow_blur > 0.0 {
+         let dy = st.shadow_dy.abs()
+         let shadow = st.shadow_blur * 2.5 + std.num.max<f32>(dy, dy.to_f16().to_f32()) + 2.0
+@@ -851,7 +855,7 @@ pub enum SurfaceBody { Absent, Present }
+ /// `f16`-quantized drop shadow reach, used by both encoding and layout contrast inspection.
+ @budget(max_heap_allocs: 0)
+ pub fn surface_reach(st: ui.Style, at: ui.Rect, alpha: f32, focus: FocusRing, body: SurfaceBody) -> ui.Rect {
+-    let reach = if focus is .On { at.inset(-FOCUS_OUTSET) } else { at }
++    let reach = if focus is .On { at.inset(-ring_outset(st)) } else { at }
+     let is_glass = is_glass_style(st)
+     if body is .Present && !st.vibrancy && (st.gradient is .Some(_) || !is_glass) {
+         if has_visible_shadow(st, alpha) {
+@@ -913,13 +917,13 @@ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_
+     let flags: u32 = (if eff_squircle { ui.engine.QUAD_SQUIRCLE } else { 0u32 })
+         | quad_band_flags(mut bands, overlay, reach, clip, alpha > 0.0)
+     if draw_focus {
+-        // Leave two points of the surface between the control and its
+-        // 1.5 pt ring. Both contours have the same corner centers.
+-        let inset = FOCUS_OUTSET
++        // Both contours have the same corner centers; the ring's inner
++        // edge is separated from the control by the declared offset.
++        let inset = ring_outset(shown.style[i])
+         let base_ink = theme_palette(theme).text
+-        let ink = ui.Color { a: 0.80, ..base_ink }
++        let ink = if shown.style[i].focus_ring_color is .Some(c) { c } else { ui.Color { a: 0.80, ..base_ink } }
+         let fq = ui.engine.quad(at.inset(-inset), clip, ui.engine.QUAD_RECT, flags, eff_radius + inset,
+-            1.5, clear, ink, 0.0, 0.0, 0.0, alpha)
++            shown.style[i].focus_ring_width, clear, ink, 0.0, 0.0, 0.0, alpha)
+         let fq2 = if asym {
+             fq.with_radii(eff_radii[0u64] + inset, eff_radii[1u64] + inset, eff_radii[2u64] + inset, eff_radii[3u64] + inset)
+         } else { fq }
+diff --git a/pkg/ui/routing/projection.blood b/pkg/ui/routing/projection.blood
+index 58c190a..85e9d6e 100644
+--- a/pkg/ui/routing/projection.blood
++++ b/pkg/ui/routing/projection.blood
+@@ -331,10 +331,16 @@ priv fn resolve_hover_node(decl: ui.engine.Decl, eph: ui.engine.Ephemera, st: ui
+     base_op: f32, p_alpha: f32, show_focus: bool, mut hover_ix: u64, mut press_ix: u64) -> (u8, f32, bool) {
+     let inh = st.inherit_hover
+     let has_hop = st.hover_opacity is .Some(_) || st.pressed_opacity is .Some(_)
+-    let has_fx = inh || has_hop
++    let has_fx = inh || has_hop || st.hover_subtree
+     let node_state = eph.state(decl.id[i])
+     let eff_op = base_op
+     if has_fx {
++        if st.hover_subtree {
++            if hover_ix == std.u64.MAX { hover_ix = resolve_id_ix(decl, eph.hover, limit) }
++            let end = std.num.min<u64>(decl.end[i].to_u64(), limit)
++            let hovered = hover_ix >= i && hover_ix < end && !(has_any_disabled(decl) && is_disabled_node(decl, i))
++            node_state = (node_state & (255u8 ^ ui.engine.HOVER)) | (if hovered { ui.engine.HOVER } else { 0u8 })
++        }
+         if inh {
+             if hover_ix == std.u64.MAX { hover_ix = resolve_id_ix(decl, eph.hover, limit) }
+             if press_ix == std.u64.MAX { press_ix = resolve_id_ix(decl, eph.press, limit) }
+diff --git a/pkg/ui/slab/layout.blood b/pkg/ui/slab/layout.blood
+index ce17ae9..aa0fd4b 100644
+--- a/pkg/ui/slab/layout.blood
++++ b/pkg/ui/slab/layout.blood
+@@ -1123,6 +1123,21 @@ priv fn flow_line_cross(decl: Decl, heights: Vec<ui.Sizing>, laid: Laid, parent:
+     (next, if align == .Baseline { up + down } else { tall }, up)
+ }
+ 
++/// Mirror physical inline placement after the ordinary allocator has chosen
++/// widths and lines/tracks. Descendants are still visited in logical preorder.
++@budget(max_heap_allocs: 0)
++priv fn mirror_inline_children(decl: ui.engine.Decl, i: u64, x0: f32, room: f32, mut laid: ui.engine.Laid) {
++    if !decl.style_of(i).mirror_inline { return }
++    let end = decl.end[i].to_u64()
++    loop (j: u64 = i + 1u64) {
++        if j >= end { break () }
++        let r = laid.target[j]
++        let x = x0.to_f64() + room.to_f64() - (r.x.to_f64() - x0.to_f64()) - r.w.to_f64()
++        laid.target[j].x = x.to_f32()
++        continue(decl.end[j].to_u64())
++    }
++}
++
+ /// Pass 1 down: node `i` has its width; text narrower than its line wraps (the second probe),
+ /// and each child gets its width and x.
+ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Sizing>, heights: Vec<ui.Sizing>, i: u64, t: T, mut laid: ui.engine.Laid) needs { HostTextOps } {
+@@ -1147,6 +1162,7 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
+         ui.engine.Kind.Row { align: _ } => {
+             if flow_row(decl, i) {
+                 place_weighted_stack(decl, widths, i, inner_w, x0, true, mut laid)
++                mirror_inline_children(decl, i, x0, inner_w, mut laid)
+                 return
+             }
+             let fixed_total: f32 = 0.0
+@@ -1235,10 +1251,12 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
+                     }
+                 }
+             }
++            mirror_inline_children(decl, i, x0, inner_w, mut laid)
+         }
+         ui.engine.Kind.Grid { at, cols } => {
+             if i < decl.grid_plans.len() && decl.grid_plans[i] is .Some(plan) {
+                 place_planned_width(decl, widths, i, at.to_u64(), plan, inner_w, x0, mut laid)
++                mirror_inline_children(decl, i, x0, inner_w, mut laid)
+                 return
+             }
+             let a = at.to_u64()
+@@ -1276,14 +1294,17 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
+                     }
+                 }
+             }
++            mirror_inline_children(decl, i, x0, inner_w, mut laid)
+         }
+         ui.engine.Kind.Col { align } => {
+             let room = if unnarrowed && px > 0.0 { more(inner_w, widest(decl, i, laid)) } else { inner_w }
+             stretch_w(decl, widths, i, x0, room, align, mut laid)
++            mirror_inline_children(decl, i, x0, room, mut laid)
+         }
+         ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } | ui.engine.Kind.Stack => {
+             let room = if unnarrowed && px > 0.0 { more(inner_w, widest(decl, i, laid)) } else { inner_w }
+             stretch_w(decl, widths, i, x0, room, ui.Align.Start, mut laid)
++            mirror_inline_children(decl, i, x0, room, mut laid)
+         }
+         ui.engine.Kind.Button => {
+             if !(heights[i] is ui.Sizing.Fixed { pt: _ }) && decl.text_len[i] != 0u32 && is_multiline_field(decl, i) {
+diff --git a/pkg/ui/slab/slab.blood b/pkg/ui/slab/slab.blood
+index d72ce5a..4cdf374 100644
+--- a/pkg/ui/slab/slab.blood
++++ b/pkg/ui/slab/slab.blood
+@@ -466,6 +466,8 @@ pub struct Style {
+     /// or presses inside the nearest interactive ancestor's subtree (or direct parent's subtree if
+     /// no ancestor is interactive). `FOCUS` is never inherited.
+     inherit_hover: bool = false
++    /// Exact hover fill on this owner's confirmed control subtree, independent of focus.
++    hover_subtree: bool = false
+     /// Presentation-only opacity window over the resolved presence opacity.
+     opacity_window: ui.OpacityWindow = ui.OpacityWindow {}
+     /// Local transition override, resolved via `ui.motion.Curve.resolve` (`Reduced` keeps fade and scroll lanes animated and snaps geometry; `Instant` snaps all). `.Inherit` uses the property default, `.Snap` lands immediately (and suppresses the node's own exit ghost), and `.Curve(spring)` uses an explicit spring and opts into FLIP/style motion; that exit curve applies to the node itself and is not inherited into descendant `Style.transition`.
+@@ -478,8 +480,13 @@ pub struct Style {
+     fade_exit: bool = false
+     /// Place direct children at their new positions on the same frame and skip child exit ghosts.
+     snap_children: bool = false
++    /// Reflect direct child layout positions along the allocated inline axis, preserving declaration order.
++    mirror_inline: bool = false
+     /// Draw keyboard focus around this shape instead of the larger action box.
+     focus_for: ui.Id = ui.NO_KEY
++    focus_ring_color: Option<ui.Color> = .None
++    focus_ring_width: f32 = 1.5
++    focus_ring_offset: f32 = 2.0
+     enter_dy: f32 = 0.0
+     vibrancy: bool = false
+     /// Clips descendants, local group marks, canvas strokes, and attached triangles to the
+diff --git a/pkg/ui/step.blood b/pkg/ui/step.blood
+index 21778e4..1a67a36 100644
 --- a/pkg/ui/step.blood
 +++ b/pkg/ui/step.blood
-@@ -180,6 +180,7 @@
+@@ -180,6 +180,7 @@ pub struct Scene<Msg> {
      sidecars: ui.engine.SidecarCaps = ui.engine.SidecarCaps {}
      /// True iff the pending `.Paint` came solely from updating hover.
      priv hover_only_paint: bool = false
@@ -8,7 +187,7 @@
      /// Pose generation of `slab.shown` (`0` before the first commit or after an external step).
      priv shown_pose_gen: u64 = 0u64
      /// Pose generation of `slab.prev` rotated from `slab.shown`.
-@@ -361,6 +362,89 @@
+@@ -361,6 +362,89 @@ pub fn Scene.invalidate<Msg>(mut w: ui.Scene<Msg>) {
      w.pending = w.pending.join(.Rebuild { cause: .Msg })
  }
  
@@ -98,7 +277,7 @@
  /// Internal to `pkg/ui` (bare `Vis.Public` only because `priv` is file-scoped in Blood):
  /// advances `trim_gen` when `Scene.trim` shrinks rotating sidecars.
  @budget(max_heap_allocs: 0)
-@@ -1030,6 +1114,7 @@
+@@ -1030,6 +1114,7 @@ fn step_begin<Msg, S: ui.engine.Backend>(mut w: ui.Scene<Msg>, mut shell: S) ->
          hover_only = false
      }
      w.slab.ran.clear()
@@ -106,7 +285,7 @@
      w.a11y.begin()
      let build = kind is ui.engine.FrameKind.Rebuild { cause: _ }
      let did_fullscreen = w.fullscreen
-@@ -1420,7 +1505,7 @@
+@@ -1420,7 +1505,7 @@ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem
              w.slab.swap_shown()
              w.prev_pose_gen = old_shown_gen
              ui.engine.commit(w.slab.v.decl, w.slab.laid, w.eph, w.slab.prev, mut w.motion, kind, w.now_ns, mut w.slab.shown)
@@ -115,77 +294,3 @@
              w.surfaces_dirty = ui.engine.surfaces_differ(w.slab.prev.surfaces.view_of(), w.slab.shown.surfaces.view_of())
              let focus_before = w.eph.focus
              let vis_before = w.slab.shown.focus_visible
---- a/pkg/ui/slab/slab.blood
-+++ b/pkg/ui/slab/slab.blood
-@@ -478,6 +478,8 @@
-     fade_exit: bool = false
-     /// Place direct children at their new positions on the same frame and skip child exit ghosts.
-     snap_children: bool = false
-+    /// Reflect direct child layout positions along the allocated inline axis, preserving declaration order.
-+    mirror_inline: bool = false
-     /// Draw keyboard focus around this shape instead of the larger action box.
-     focus_for: ui.Id = ui.NO_KEY
-     enter_dy: f32 = 0.0
---- a/pkg/ui/slab/layout.blood
-+++ b/pkg/ui/slab/layout.blood
-@@ -1123,6 +1123,21 @@
-     (next, if align == .Baseline { up + down } else { tall }, up)
- }
- 
-+/// Mirror physical inline placement after the ordinary allocator has chosen
-+/// widths and lines/tracks. Descendants are still visited in logical preorder.
-+@budget(max_heap_allocs: 0)
-+priv fn mirror_inline_children(decl: ui.engine.Decl, i: u64, x0: f32, room: f32, mut laid: ui.engine.Laid) {
-+    if !decl.style_of(i).mirror_inline { return }
-+    let end = decl.end[i].to_u64()
-+    loop (j: u64 = i + 1u64) {
-+        if j >= end { break () }
-+        let r = laid.target[j]
-+        let x = x0.to_f64() + room.to_f64() - (r.x.to_f64() - x0.to_f64()) - r.w.to_f64()
-+        laid.target[j].x = x.to_f32()
-+        continue(decl.end[j].to_u64())
-+    }
-+}
-+
- /// Pass 1 down: node `i` has its width; text narrower than its line wraps (the second probe),
- /// and each child gets its width and x.
- priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Sizing>, heights: Vec<ui.Sizing>, i: u64, t: T, mut laid: ui.engine.Laid) needs { HostTextOps } {
-@@ -1147,6 +1162,7 @@
-         ui.engine.Kind.Row { align: _ } => {
-             if flow_row(decl, i) {
-                 place_weighted_stack(decl, widths, i, inner_w, x0, true, mut laid)
-+                mirror_inline_children(decl, i, x0, inner_w, mut laid)
-                 return
-             }
-             let fixed_total: f32 = 0.0
-@@ -1235,10 +1251,12 @@
-                     }
-                 }
-             }
-+            mirror_inline_children(decl, i, x0, inner_w, mut laid)
-         }
-         ui.engine.Kind.Grid { at, cols } => {
-             if i < decl.grid_plans.len() && decl.grid_plans[i] is .Some(plan) {
-                 place_planned_width(decl, widths, i, at.to_u64(), plan, inner_w, x0, mut laid)
-+                mirror_inline_children(decl, i, x0, inner_w, mut laid)
-                 return
-             }
-             let a = at.to_u64()
-@@ -1276,14 +1294,17 @@
-                     }
-                 }
-             }
-+            mirror_inline_children(decl, i, x0, inner_w, mut laid)
-         }
-         ui.engine.Kind.Col { align } => {
-             let room = if unnarrowed && px > 0.0 { more(inner_w, widest(decl, i, laid)) } else { inner_w }
-             stretch_w(decl, widths, i, x0, room, align, mut laid)
-+            mirror_inline_children(decl, i, x0, room, mut laid)
-         }
-         ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } | ui.engine.Kind.Stack => {
-             let room = if unnarrowed && px > 0.0 { more(inner_w, widest(decl, i, laid)) } else { inner_w }
-             stretch_w(decl, widths, i, x0, room, ui.Align.Start, mut laid)
-+            mirror_inline_children(decl, i, x0, room, mut laid)
-         }
-         ui.engine.Kind.Button => {
-             if !(heights[i] is ui.Sizing.Fixed { pt: _ }) && decl.text_len[i] != 0u32 && is_multiline_field(decl, i) {

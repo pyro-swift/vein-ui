@@ -882,3 +882,148 @@ test "colliding ancestor keys cannot preserve a descendant path or bypass legacy
     t.dispatch(saved)
     assert t.take_action() == .Some(71u64)
 }
+
+struct ChromeWitness {
+    fb: ui.engine.FrameBuffers = ui.engine.FrameBuffers.empty()
+}
+impl ui.engine.Backend for ChromeWitness {
+    fn present(mut sh: ChromeWitness, decl: ui.engine.Decl, shown: ui.engine.Shown, out: ui.engine.Projected, kind: ui.engine.FrameKind) {
+        sh.fb.ensure_for(decl, shown)
+        ui.engine.encode_gpu(decl, shown, .Dark, mut sh.fb)
+    }
+    fn projects_paint() -> bool { false }
+    fn access(mut sh: ChromeWitness, a: ui.engine.Access) {}
+    fn fullscreen(mut sh: ChromeWitness) {}
+}
+fn chrome_nodes(enabled:bool) -> Vec<vein_ui_engine.Node> {
+    [vein_ui_engine.Node {key:"clip", kind:.Column, layout:ui.Box.fixed(100.0,50.0), paint:vein_ui_engine.NodePaint {clip_children:true}, children:[
+        vein_ui_engine.Node {key:"row", kind:.Row, layout:ui.Box.fixed(100.0,30.0),
+            focus_region:.Some(vein_ui_engine.FocusRegion {previous:11u64,next:12u64,enabled}),
+            paint:vein_ui_engine.NodePaint {bg:.Some(ui.Color.from_rgb(0x000000u32,1.0)),hover_bg:.Some(ui.Color.from_rgb(0xff0000u32,0.5)),
+                focus_ring:.Some(vein_ui_engine.FocusRingPaint {color:ui.Color.from_rgb(0x00ff00u32,0.5),width:2.0,offset:1.0})},
+            children:[vein_ui_engine.Node {key:"child",kind:.Button {label:"X",action:13u64,enabled},layout:ui.Box.fixed(40.0,30.0)}]}
+    ]}]
+}
+fn chrome_hover(sh:ChromeWitness)->bool {
+    for q in sh.fb.quads {
+        let f=std.simd.f16x4.to_array(q.fill)
+        let r=std.simd.f32x4.to_array(q.rect)
+        if r[2u64]==100.0 && f[0u64].to_f32()==0.5 && f[3u64].to_f32()==0.5 { return true }
+    }
+    false
+}
+fn chrome_ring(sh:ChromeWitness)->bool {
+    for q in sh.fb.quads {
+        let ink=std.simd.f16x4.to_array(q.second_ink)
+        let r=std.simd.f32x4.to_array(q.rect)
+        let b=std.simd.f16x4.to_array(q.border)
+        let c=std.simd.f32x4.to_array(q.clip)
+        if ink[1u64].to_f32()==0.5 && ink[3u64].to_f32()==0.5 &&
+            r[2u64]==106.0 && r[3u64]==36.0 && b[0u64].to_f32()==2.0 &&
+            c[2u64]==100.0 && c[3u64]==50.0 { return true }
+    }
+    false
+}
+test "confirmed descendant hover and configured region ring encode exact clipped premultiplied chrome" {
+    let t=vein_ui_engine.Tree.open(32,160.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let sh=ChromeWitness {}
+    let id=vein_ui_engine.group_id("clip").child("row")
+    t.commit_nodes(0u64,chrome_nodes(true),mut sh,ui.OutlineText {})?
+    assert !chrome_hover(sh) && !chrome_ring(sh)
+    confirm(mut t,1u64)
+    let .Some(r)=t.rect_of(id) else {assert false;return}
+    t.input(.Move {x:r.x+10.0,y:r.y+10.0})
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    assert chrome_hover(sh) && !chrome_ring(sh)
+    confirm(mut t,2u64)
+    t.input(.Move {x:140.0,y:70.0})
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    assert !chrome_hover(sh)
+    confirm(mut t,3u64)
+    assert t.request_focus(t.presented_stamp(),id) is .Focused {..}
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    assert chrome_ring(sh) && !chrome_hover(sh)
+    confirm(mut t,4u64)
+    t.commit_nodes(1u64,chrome_nodes(false),mut sh,ui.OutlineText {})?
+    assert !chrome_ring(sh) && !chrome_hover(sh)
+    confirm(mut t,5u64)
+    assert t.request_focus(t.presented_stamp(),id) is .Rejected {..}
+}
+
+test "custom chrome refuses unconfirmed, foreign, stale and retired region owners" {
+    let t=vein_ui_engine.Tree.open(32,160.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let other=vein_ui_engine.Tree.open(32,160.0,80.0)
+    defer vein_ui_engine.Tree.close(move other)
+    let sh=ChromeWitness {}
+    let other_shell=ui.FakeShell {}
+    let id=vein_ui_engine.group_id("clip").child("row")
+    t.commit_nodes(0u64,chrome_nodes(true),mut sh,ui.OutlineText {})?
+    other.commit_nodes(0u64,chrome_nodes(true),mut other_shell,ui.OutlineText {})?
+    confirm(mut other,1u64)
+    let .Some(prepared)=t.prepared_stamp() else {assert false;return}
+    assert t.route_input(prepared,.PointerMove {x:10.0,y:10.0}) is .Rejected {reason:.Unconfirmed}
+    assert t.request_focus(prepared,id) is .Rejected {reason:.Unconfirmed}
+    assert !chrome_hover(sh) && !chrome_ring(sh)
+    confirm(mut t,1u64)
+    assert t.route_input(other.presented_stamp(),.PointerMove {x:10.0,y:10.0}) is .Rejected {..}
+    assert t.request_focus(other.presented_stamp(),id) is .Rejected {..}
+    let stamp=t.presented_stamp()
+    assert t.route_input(stamp,.PointerMove {x:10.0,y:10.0}) is .Delivered {..}
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    assert chrome_hover(sh)
+    confirm(mut t,2u64)
+    let now=t.presented_stamp()
+    assert t.request_focus(now,id) is .Focused {..}
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    assert chrome_ring(sh)
+    confirm(mut t,3u64)
+    let .Some(pick)=t.control(id) else {assert false;return}
+    t.commit_nodes(1u64,[],mut sh,ui.OutlineText {})?
+    confirm(mut t,4u64)
+    t.commit_nodes(2u64,chrome_nodes(true),mut sh,ui.OutlineText {})?
+    let .Some(pending)=t.prepared_stamp() else {assert false;return}
+    assert t.route_input(pending,.PointerMove {x:10.0,y:10.0}) is .Rejected {reason:.Unconfirmed}
+    assert !chrome_hover(sh) && !chrome_ring(sh)
+    confirm(mut t,5u64)
+    assert !t.restore_focus(pick) && !chrome_ring(sh)
+    assert t.route_input(stamp,.PointerMove {x:10.0,y:10.0}) is .Rejected {reason:.StaleEpoch}
+    assert t.set_environment(vein_ui_engine.Environment {visible:false})
+    assert t.request_focus(t.presented_stamp(),id) is .Rejected {reason:.Unconfirmed}
+    assert t.route_input(t.presented_stamp(),.PointerMove {x:10.0,y:10.0}) is .Rejected {reason:.Unconfirmed}
+}
+test "custom hover and ring reject malformed paint without accepting a declaration" {
+    let t=vein_ui_engine.Tree.open(32,160.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let sh=ui.FakeShell {}
+    let nodes=chrome_nodes(true)
+    nodes[0u64].children[0u64].paint.focus_ring=.Some(vein_ui_engine.FocusRingPaint {color:ui.Color.from_rgb(0xffffffu32,1.0),width:9.0})
+    assert reject_nodes(mut t,move nodes,.Invalid,mut sh)
+    let bad=chrome_nodes(true)
+    bad[0u64].children[0u64].paint.hover_bg=.Some(ui.Color {r:1.1,g:0.0,b:0.0,a:1.0})
+    assert reject_nodes(mut t,move bad,.Invalid,mut sh)
+    assert t.revision()==0u64 && sh.presented==0u64
+}
+
+test "selected button retains its selected fill and exact focus ring is distinct" {
+    let t=vein_ui_engine.Tree.open(32,160.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let sh=ChromeWitness {}
+    let nodes:Vec<vein_ui_engine.Node>=[vein_ui_engine.Node {key:"clip",kind:.Column,layout:ui.Box.fixed(100.0,50.0),paint:vein_ui_engine.NodePaint {clip_children:true},children:[
+        vein_ui_engine.Node {key:"row",kind:.Button {label:"Selected",action:21u64},layout:ui.Box.fixed(100.0,30.0),
+            semantics:.Some(ui.CompositeSem {role:.Option,selected:true}),
+            paint:vein_ui_engine.NodePaint {bg:.Some(ui.Color.from_rgb(0x000000u32,1.0)),hover_bg:.Some(ui.Color.from_rgb(0xff0000u32,0.5)),
+                focus_ring:.Some(vein_ui_engine.FocusRingPaint {color:ui.Color.from_rgb(0x00ff00u32,0.5),width:2.0,offset:1.0})}}
+    ]}]
+    t.commit_nodes(0u64,move nodes,mut sh,ui.OutlineText {})?
+    confirm(mut t,1u64)
+    let id=vein_ui_engine.group_id("clip").child("row")
+    t.input(.Move {x:10.0,y:10.0})
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    assert !chrome_hover(sh)
+    confirm(mut t,2u64)
+    assert t.request_focus(t.presented_stamp(),id) is .Focused {..}
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    assert chrome_ring(sh) && !chrome_hover(sh)
+}
