@@ -99,7 +99,7 @@ function Apply-VerifiedPatch {
     Write-Host "Staged patch $PatchName cleanly."
 }
 
-foreach ($p in @("flow", "anchors", "planned-grid", "composite", "environment", "wheel-residual", "win-host", "win-present-witness", "win-uia-ime", "win-input-authority")) {
+foreach ($p in @("flow", "anchors", "planned-grid", "composite", "environment", "wheel-residual", "live-resize", "win-host", "win-present-witness", "win-uia-ime", "win-input-authority")) {
     Apply-VerifiedPatch -PatchName $p
 }
 

@@ -36,6 +36,7 @@ git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C 
 "$repo/scripts/stage-planned-grid.sh" "$out/ws" | tee "$out/planned-grid-patch.txt"
 "$repo/scripts/stage-composite-semantics.sh" "$out/ws" | tee "$out/composite-semantics-patch.txt"
 "$repo/scripts/stage-environment.sh" "$out/ws" | tee "$out/environment-patch.txt"
+"$repo/scripts/stage-live-resize.sh" "$out/ws" | tee "$out/live-resize-patch.txt"
 mkdir "$out/ws/fixtures"
 cp -R "$repo/fixtures/framework-exam" "$out/ws/fixtures/"
 cp -R "$repo/engine" "$out/ws/engine"
@@ -44,7 +45,7 @@ cat > "$out/ws/workspace.blood" <<'WORKSPACE'
 Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/abi", "pkg/verify", "engine", "fixtures/framework-exam"] }
 WORKSPACE
 # Freeze these exact sources before compiling the gate; recertify afterwards.
-(cd "$repo" && shasum -a 256 engine/*.blood fixtures/framework-exam/*.blood docs/framework-exam-budgets.md patches/blood-v0.0.22-flow* patches/blood-v0.0.22-anchors* patches/blood-v0.0.22-composite* patches/blood-v0.0.22-planned-grid* patches/blood-v0.0.22-environment* scripts/stage-constraint-flow.sh scripts/stage-overlay-anchors.sh scripts/stage-planned-grid.sh scripts/stage-composite-semantics.sh scripts/stage-environment.sh scripts/framework-exam.sh) | tee "$out/sources.sha256"
+(cd "$repo" && shasum -a 256 engine/*.blood fixtures/framework-exam/*.blood docs/framework-exam-budgets.md patches/blood-v0.0.22-flow* patches/blood-v0.0.22-anchors* patches/blood-v0.0.22-composite* patches/blood-v0.0.22-planned-grid* patches/blood-v0.0.22-environment* patches/blood-v0.0.22-live-resize* scripts/stage-constraint-flow.sh scripts/stage-overlay-anchors.sh scripts/stage-planned-grid.sh scripts/stage-composite-semantics.sh scripts/stage-environment.sh scripts/stage-live-resize.sh scripts/framework-exam.sh) | tee "$out/sources.sha256"
 git -C "$repo" rev-parse HEAD 'HEAD^{tree}' | tee "$out/git.txt"
 cd "$out/ws"
 "$blood" --db "$out/db" test fixtures/framework-exam/exam_tests.blood | tee "$out/tests.txt"
