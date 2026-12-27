@@ -583,3 +583,27 @@ test "strict accessibility render variants share arm and never project unconfirm
         assert legacy.has_presented() && legacy.stats().submitted == 0u64
     }
 }
+
+test "measured commit uses actual host width before layout and refuses unqualified labels" {
+    if std.os.target_os()!=0u8 { return }
+    provide { ui.WindowHost,ui.LinuxHost } {
+        let .Some(s)=vein_host_linux.LinuxSession.open_strict(400.0,220.0,"Measured line",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {},64u64) else { assert false; return }
+        defer vein_host_linux.LinuxSession.close(move s)
+        let narrow=s.measure_text("iiii",18.0,ui.FACE_REGULAR,"")
+        let wide=s.measure_text("WWWW",18.0,ui.FACE_REGULAR,"")
+        assert narrow>0.0 && wide>narrow
+        let p=s.prepare_nodes(0u64,[
+            vein_ui_engine.Node {key:"narrow",kind:.Text {label:"iiii"},layout:ui.Box {w:.Hug,h:.Fixed(30.0)},typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(18.0)})},
+            vein_ui_engine.Node {key:"wide",kind:.Text {label:"WWWW"},layout:ui.Box {w:.Hug,h:.Fixed(30.0)},typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(18.0)})}
+        ])?
+        assert s.accept_prepared_measured(move p)
+        let .Some(nr)=s.logical_rect_of(vein_ui_engine.group_id("narrow")) else { assert false; return }
+        let .Some(wr)=s.logical_rect_of(vein_ui_engine.group_id("wide")) else { assert false; return }
+        assert std.f32.abs(nr.w-narrow)<0.1 && std.f32.abs(wr.w-wide)<0.1
+        let p2=s.prepare_nodes(1u64,[vein_ui_engine.Node {key:"cjk",kind:.Text {label:"中文"},layout:ui.Box.fixed(100.0,30.0)}])?
+        assert !s.accept_prepared_measured(move p2) && s.revision()==1u64
+        assert s.step_and_present_offscreen()
+        assert s.poll_receipts() is .Submitted {receipt} && receipt.status is .Unknown
+        assert !s.has_presented()
+    }
+}

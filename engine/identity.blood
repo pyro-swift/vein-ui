@@ -1334,3 +1334,38 @@ pub fn Tree.dispatch(mut t: Tree, p: ui.authority.Pick) { if environment_ready(t
 pub fn Tree.take_action(mut t: Tree) -> Option<u64> { std.mem.replace(mut t.model.delivered, .None) }
 
 pub fn Tree.take_semantic_action(mut t: Tree) -> Option<SemanticAction> { std.mem.replace(mut t.model.semantic, .None) }
+
+/// First measured lane supports bounded Latin single-line labels, not fields,
+/// paragraph layout or unqualified fallback glyphs.
+priv fn pending_line_spans(nodes: Vec<Node>, scale: f32, mut out: Vec<(str,ui.Font)>) -> bool {
+    for n in nodes {
+        let label: Option<str> = match n.kind {
+            .Text { label } => {
+                if !(n.layout.h is .Fixed { .. }) { return false }
+                .Some(label.clone())
+            }
+            .Button { label, .. } => .Some(label.clone())
+            .Field { .. } => return false
+            _ => .None
+        }
+        if label is .Some(s) {
+            if s.len > 512u64 { return false }
+            for i in 0u64..s.len {
+                if s.byte(i) < 32u8 || s.byte(i) > 126u8 { return false }
+            }
+            let font = if n.typography is .Some(t) { t.font(scale) } else { ui.Font { scale } }
+            out.push((s,font))
+        }
+        if !pending_line_spans(n.children,scale,mut out) || !pending_line_spans(n.wide_children,scale,mut out) { return false }
+    }
+    true
+}
+
+/// Measures the exact validated next declaration, never the old prepared tree.
+/// A stale or foreign permit cannot produce a measurement request.
+pub fn Tree.pending_single_line_spans(t: Tree, p: Permit) -> Option<Vec<(str,ui.Font)>> {
+    if p.window != t.window || p.revision != t.model.rev || (t.pending_backing is .Some(_)) { return .None }
+    let out: Vec<(str,ui.Font)> = []
+    if !pending_line_spans(p.nodes,t.model.environment.font_scale,mut out) { return .None }
+    .Some(out)
+}
