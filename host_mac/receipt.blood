@@ -36,6 +36,52 @@ pub struct MacReceiptStats {
     rejected_closed: u64 = 0u64
 }
 
+// Session-owned bytes are valid for one exact Tree stamp and Window encode serial.
+// No presentation or input authority is conferred by this binding.
+struct MacFrameText {
+    bytes: Vec<u8> = []
+    stamp: Option<ui.authority.Stamp> = .None
+    encoded: u64 = 0u64
+}
+
+fn MacFrameText.invalidate(mut t: MacFrameText) {
+    t.bytes.clear()
+    t.stamp = .None
+    t.encoded = 0u64
+}
+
+fn MacFrameText.resolve(
+    mut t: MacFrameText,
+    tree: vein_ui_engine.Tree,
+    stamp: ui.authority.Stamp,
+    fb: ui.engine.FrameBuffers,
+    encoded: u64,
+) -> bool {
+    if encoded == 0u64 || !tree.resolve_prepared_frame_text(stamp, fb, mut t.bytes) {
+        t.invalidate()
+        return false
+    }
+    t.stamp = .Some(stamp)
+    t.encoded = encoded
+    true
+}
+
+fn MacFrameText.matches(t: MacFrameText, stamp: ui.authority.Stamp, encoded: u64) -> bool {
+    encoded != 0u64 && t.encoded == encoded && t.stamp == .Some(stamp)
+}
+
+fn snapshot_identity_matches(
+    observed: Option<ui.MacReceiptIdentity>,
+    host: u64,
+    device: u64,
+    layer: u64,
+    layerless_headless: bool,
+) -> bool {
+    if host == 0u64 || device == 0u64 || (layer == 0u64 && !layerless_headless) { return false }
+    let .Some(id) = observed else { return false }
+    id.host_handle == host && id.device_gen == device && id.layer_gen == layer
+}
+
 /// Host-owned native Mac window + Vein retained tree session.
 /// Consumers cannot invoke `Tree.confirm_present` directly; snapshot promotion occurs
 /// strictly when `MacReceiptHost` delivers a single-base-drawable `MTLDrawable` receipt
@@ -44,7 +90,7 @@ pub struct MacReceiptStats {
 pub linear struct MacSession {
     priv window: ui.Window
     priv tree: vein_ui_engine.Tree
-    priv frame_text: Vec<u8> = []
+    priv frame_text: MacFrameText = MacFrameText {}
     priv host_handle: u64
     priv window_id: u64
     priv device_gen: u64
@@ -129,6 +175,16 @@ pub fn MacSession.logical_rect_of(s: MacSession, id: ui.Id) -> Option<ui.Rect> {
 pub fn MacSession.focused(s: MacSession) -> ui.Id { s.tree.focused() }
 pub fn MacSession.control(s: MacSession, id: ui.Id) -> Option<ui.authority.Pick> { s.tree.control(id) }
 pub fn MacSession.take_action(mut s: MacSession) -> Option<u64> { s.tree.take_action() }
+pub fn MacSession.encoded_serial(s: MacSession) -> u64 { s.window.core.presented }
+pub fn MacSession.frame_text_len(s: MacSession) -> u64 { s.frame_text.bytes.len() }
+pub fn MacSession.read_pixels_size(s: MacSession) -> ui.PixelSize needs { ui.WindowHost } {
+    if s.closed || !s.window.is_open() { return ui.PixelSize { w: 0u32, h: 0u32 } }
+    s.window.pixel_size()
+}
+pub fn MacSession.read_pixels(s: MacSession, mut dst: [u8]) -> u64 needs { ui.WindowHost } {
+    if s.closed || !s.window.is_open() { return 0u64 }
+    ui.WindowHost.read_pixels(s.host_handle, mut dst)
+}
 
 pub fn MacSession.prepare_nodes(
     s: MacSession,
@@ -174,14 +230,14 @@ pub fn MacSession.adopt(
     let MacSession {
         window, tree, host_handle, window_id, device_gen, layer_gen,
         pending, last_finalized_serial, last_confirmed, last_outcome, closed, stats,
-        logical_w, logical_h, pointer_x, pointer_y, frame_text
+        logical_w, logical_h, pointer_x, pointer_y, frame_text: _
     } = move s
     if closed || host_handle == 0u64 {
         return MacSession {
             window: move window, tree: move tree, host_handle, window_id,
             device_gen, layer_gen, pending, last_finalized_serial,
             last_confirmed, last_outcome, closed, stats,
-            logical_w, logical_h, pointer_x, pointer_y, frame_text: move frame_text
+            logical_w, logical_h, pointer_x, pointer_y
         }
     }
     let detached = window.detach()
@@ -203,7 +259,6 @@ pub fn MacSession.adopt(
         logical_h
         pointer_x
         pointer_y
-        frame_text: move frame_text
     }
     if !out.window.is_open() {
         out.closed = true
@@ -261,31 +316,54 @@ priv fn MacSession.retire_pending_as_dropped(mut s: MacSession) {
 
 fn MacSession.sync_identity(mut s: MacSession) needs { ui.MacReceiptHost } {
     let .Some(ident) = query_identity(s.host_handle) else {
-        s.device_gen = 0u64
-        s.layer_gen = 0u64
-        s.retire_pending_as_dropped()
+        if s.device_gen != 0u64 || s.layer_gen != 0u64 {
+            s.device_gen = 0u64
+            s.layer_gen = 0u64
+            s.retire_pending_as_dropped()
+            s.frame_text.invalidate()
+        }
         return
     }
     if ident.device_gen != s.device_gen || ident.layer_gen != s.layer_gen {
         s.device_gen = ident.device_gen
         s.layer_gen = ident.layer_gen
         s.retire_pending_as_dropped()
+        s.frame_text.invalidate()
     }
+}
+
+// Bind only the exact Tree declaration and encoded frame, before native receipt arm.
+fn MacSession.resolve_frame_text(mut s: MacSession, stamp: ui.authority.Stamp) -> bool {
+    s.frame_text.resolve(s.tree, stamp, s.window.core.fb, s.window.core.presented)
 }
 
 priv fn MacSession.step_and_present_with(mut s: MacSession, offscreen: bool) -> bool needs { ui.WindowHost, ui.MacReceiptHost } {
     if s.closed || !s.window.is_open() { return false }
     s.sync_identity()
     let kind = s.tree.step_frame(mut s.window, ui.OutlineText {})
+    s.submit_prepared_frame(kind, offscreen)
+}
+
+// Resolve the payload before arming a receipt, including on the unknown-device path.
+// All Tree-backed submissions use the exact bytes of this prepared stamp.
+fn MacSession.submit_prepared_frame(
+    mut s: MacSession,
+    kind: ui.engine.FrameKind,
+    offscreen: bool,
+) -> bool needs { ui.WindowHost, ui.MacReceiptHost } {
     if kind is .Idle && !s.window.has_pending_submit() { return false }
     if s.pending is .Some(_) { return false }
     let .Some(stamp) = s.tree.prepared_stamp() else { return false }
-    if !s.tree.resolve_prepared_frame_text(stamp,s.window.core.fb,mut s.frame_text) { return false }
+    if !s.resolve_frame_text(stamp) { return false }
+    if !s.frame_text.matches(stamp, s.window.core.presented) {
+        s.frame_text.invalidate()
+        return false
+    }
     if s.device_gen == 0u64 || s.layer_gen == 0u64 {
         let _ = if offscreen {
-            s.window.flush_offscreen(s.frame_text.view_of(), kind, false)
+            s.window.flush_offscreen(s.frame_text.bytes.view_of(), kind, false)
         } else {
-            s.window.flush(s.frame_text.view_of(), kind, s.tree.wants_frame_now())
+            s.window.flush(s.frame_text.bytes.view_of(), kind, s.tree.wants_frame_now())
         }
         let rec = vein_ui_engine.FrameReceipt {
             host_handle: s.host_handle
@@ -314,7 +392,10 @@ priv fn MacSession.step_and_present_with(mut s: MacSession, offscreen: bool) -> 
         return false
     }
     let sub = ui.authority.Submission { stamp, device_gen: s.device_gen, fence: serial }
-    if !s.tree.submit_present(sub) { return false }
+    if !s.tree.submit_present(sub) {
+        s.frame_text.invalidate()
+        return false
+    }
     s.pending = .Some(PendingReceipt {
         host_handle: s.host_handle
         device_gen: s.device_gen
@@ -325,9 +406,9 @@ priv fn MacSession.step_and_present_with(mut s: MacSession, offscreen: bool) -> 
     })
     s.stats.armed += 1u64
     let _ = if offscreen {
-        s.window.flush_offscreen(s.frame_text.view_of(), kind, false)
+        s.window.flush_offscreen(s.frame_text.bytes.view_of(), kind, false)
     } else {
-        s.window.flush(s.frame_text.view_of(), kind, s.tree.wants_frame_now())
+        s.window.flush(s.frame_text.bytes.view_of(), kind, s.tree.wants_frame_now())
     }
     true
 }
@@ -338,6 +419,35 @@ pub fn MacSession.step_and_present(mut s: MacSession) -> bool needs { ui.WindowH
 
 pub fn MacSession.step_and_present_offscreen(mut s: MacSession) -> bool needs { ui.WindowHost, ui.MacReceiptHost } {
     s.step_and_present_with(true)
+}
+
+/// Renders the current retained frame buffers offscreen (`UI_PRESENT_OFFSCREEN`)
+/// without advancing `Tree` presentation stamps or arming drawable receipts,
+/// preparing the GPU offscreen target for `read_pixels`.
+pub fn MacSession.render_offscreen_snapshot(mut s: MacSession) -> bool needs { ui.WindowHost, ui.MacReceiptHost } {
+    if s.closed || !s.window.is_open() { return false }
+    // Do not interfere with an armed native frame. A new prepared packet can be
+    // resolved directly; after submit clears prepared, require the same
+    // confirmed retained packet and its exact encode serial.
+    if s.pending is .Some(_) { return false }
+    let prepared = s.tree.prepared_stamp()
+    if prepared is .Some(stamp) {
+        if !s.resolve_frame_text(stamp) { return false }
+    } else {
+        let .Some(rec) = s.last_confirmed else { return false }
+        if !rec.is_confirmed() || !s.tree.has_presented() || !s.tree.display_current() ||
+            rec.host_handle != s.host_handle || rec.device_gen != s.device_gen || rec.layer_gen != s.layer_gen ||
+            rec.stamp != s.tree.presented_stamp() || !s.frame_text.matches(rec.stamp, s.window.core.presented) { return false }
+    }
+    // A cached generation is not a native observation: the device or layer
+    // can retire between a displayed receipt and the snapshot call.
+    // Only an explicitly prepared headless target may have no swapchain layer.
+    let layerless = prepared.is_some() && (s.window.mode is ui.SurfaceMode.Headless)
+    if !snapshot_identity_matches(query_identity(s.host_handle), s.host_handle, s.device_gen, s.layer_gen, layerless) {
+        s.frame_text.invalidate()
+        return false
+    }
+    s.window.flush_offscreen(s.frame_text.bytes.view_of(), .Paint, false) > 0u64
 }
 
 priv fn MacSession.validate_record(mut s: MacSession, rec: ui.MacReceiptRecord) -> ReceiptOutcome needs { ui.MacReceiptHost } {
@@ -352,6 +462,7 @@ priv fn MacSession.validate_record(mut s: MacSession, rec: ui.MacReceiptRecord) 
         return s.last_outcome
     }
     let .Some(ident) = query_identity(s.host_handle) else {
+        s.sync_identity()
         s.stats.rejected_closed += 1u64
         s.last_outcome = .RejectedClosed
         return s.last_outcome
@@ -360,6 +471,7 @@ priv fn MacSession.validate_record(mut s: MacSession, rec: ui.MacReceiptRecord) 
         s.device_gen = ident.device_gen
         s.layer_gen = ident.layer_gen
         s.retire_pending_as_dropped()
+        s.frame_text.invalidate()
     }
     if rec.device_gen != ident.device_gen || rec.layer_gen != ident.layer_gen {
         s.stats.rejected_stale += 1u64
@@ -467,4 +579,87 @@ pub fn MacSession.poll_receipts(mut s: MacSession) -> ReceiptOutcome needs { ui.
     }
     if !(latest is .None) { s.last_outcome = latest }
     latest
+}
+
+test "MacFrameText snapshot text is tied to exact retained encode, not a fresh display claim" {
+    let tree = vein_ui_engine.Tree.open(16u64, 140.0, 80.0)
+    defer vein_ui_engine.Tree.close(move tree)
+    let shell = ui.Window.headless(ui.tokens.Theme.Dark)
+    let text = MacFrameText {}
+    tree.commit_nodes(tree.revision(), [vein_ui_engine.Node { key: "label", kind: .Text { label: "CPU · 内存" }, layout: ui.Box.fixed(130.0, 24.0) }], mut shell, ui.OutlineText {})?
+    let .Some(stamp) = tree.prepared_stamp() else { assert false; return }
+    let encoded = shell.core.presented
+    assert text.resolve(tree, stamp, shell.core.fb, encoded)
+    assert text.matches(stamp, encoded)
+    assert text.bytes.len() > 0u64
+    assert !text.matches(ui.authority.Stamp { window: stamp.window + 1u64, rev: stamp.rev }, encoded)
+    assert !text.matches(stamp, 0u64)
+    let sub = ui.authority.Submission { stamp, device_gen: 1u64, fence: 1u64 }
+    assert tree.submit_present(sub)
+    assert tree.confirm_present(sub, .Displayed)
+    assert tree.prepared_stamp().is_none() && text.matches(tree.presented_stamp(), encoded)
+    // A new retained packet may not reuse the old confirmed snapshot's bytes.
+    tree.commit_nodes(tree.revision(), [vein_ui_engine.Node { key: "label", kind: .Text { label: "Next" }, layout: ui.Box.fixed(130.0, 24.0) }], mut shell, ui.OutlineText {})?
+    assert shell.core.presented != encoded && !text.matches(stamp, shell.core.presented)
+    let .Some(next) = tree.prepared_stamp() else { assert false; return }
+    assert text.resolve(tree, next, shell.core.fb, shell.core.presented)
+    let bad = shell.core.fb.runs[0u64]
+    bad.byte_off = 4294967295u32
+    shell.core.fb.runs.push(bad)
+    assert !text.resolve(tree, next, shell.core.fb, shell.core.presented)
+    assert !text.matches(next, shell.core.presented) && text.bytes.len() == 0u64
+}
+
+test "MacFrameText preserves actual CJK field splice and clears on textless frame" {
+    let tree = vein_ui_engine.Tree.open(16u64, 320.0, 160.0)
+    defer vein_ui_engine.Tree.close(move tree)
+    let shell = ui.Window.headless(ui.tokens.Theme.Dark)
+    let text = MacFrameText {}
+    let nodes: Vec<vein_ui_engine.Node> = [
+        vein_ui_engine.Node { key: "panel", kind: .Column, children: [
+            vein_ui_engine.Node { key: "title", kind: .Text { label: "CPU · 内存" }, layout: ui.Box.fixed(140.0, 26.0) },
+            vein_ui_engine.Node { key: "field", kind: .Field { label: "Search", value: "abc" }, layout: ui.Box.fixed(140.0, 30.0) },
+        ] }
+    ]
+    tree.commit_nodes(tree.revision(), move nodes, mut shell, ui.OutlineText {})?
+    let .Some(initial) = tree.prepared_stamp() else { assert false; return }
+    let first = ui.authority.Submission { stamp: initial, device_gen: 1u64, fence: 1u64 }
+    assert tree.submit_present(first) && tree.confirm_present(first, .Displayed)
+    tree.input(.Focus { id: vein_ui_engine.node_id("panel", "field") })
+    let _ = tree.step_frame(mut shell, ui.OutlineText {})
+    let .Some(focused) = tree.prepared_stamp() else { assert false; return }
+    let next = ui.authority.Submission { stamp: focused, device_gen: 1u64, fence: 2u64 }
+    assert tree.submit_present(next) && tree.confirm_present(next, .Displayed)
+    assert tree.apply_preedit(focused, "中", 3u32, 3u32) is .Delivered { .. }
+    let _ = tree.step_frame(mut shell, ui.OutlineText {})
+    let .Some(stamp) = tree.prepared_stamp() else { assert false; return }
+    assert text.resolve(tree, stamp, shell.core.fb, shell.core.presented)
+    assert text.bytes.len() == shell.core.fb.text.len() && text.bytes.len() > 0u64
+    for i in 0u64..text.bytes.len() { assert text.bytes[i] == shell.core.fb.text[i] }
+    let decl: Vec<u8> = []
+    assert tree.copy_prepared_text(stamp, mut decl)
+    assert text.bytes.len() > decl.len()
+    let spliced = false
+    for run in shell.core.fb.runs { if run.byte_off.to_u64() + run.byte_len.to_u64() > decl.len() { spliced = true } }
+    assert spliced
+
+    // Textless frame must resolve to zero bytes (never retain prior frame or declaration text).
+    tree.commit_nodes(tree.revision(), [vein_ui_engine.Node { key: "box", kind: .Rect, layout: ui.Box.fixed(80.0, 20.0) }], mut shell, ui.OutlineText {})?
+    let .Some(rect_stamp) = tree.prepared_stamp() else { assert false; return }
+    assert text.resolve(tree, rect_stamp, shell.core.fb, shell.core.presented)
+    assert text.matches(rect_stamp, shell.core.presented) && text.bytes.len() == 0u64
+}
+
+test "MacFrameText live identity rejects unavailable and retired native generations" {
+    let id = ui.MacReceiptIdentity { host_handle: 7u64, device_gen: 11u64, layer_gen: 13u64 }
+    assert snapshot_identity_matches(.Some(id), 7u64, 11u64, 13u64, false)
+    assert !snapshot_identity_matches(.None, 7u64, 11u64, 13u64, false)
+    assert !snapshot_identity_matches(.Some(ui.MacReceiptIdentity { host_handle: 8u64, ..id }), 7u64, 11u64, 13u64, false)
+    assert !snapshot_identity_matches(.Some(ui.MacReceiptIdentity { device_gen: 12u64, ..id }), 7u64, 11u64, 13u64, false)
+    assert !snapshot_identity_matches(.Some(ui.MacReceiptIdentity { layer_gen: 14u64, ..id }), 7u64, 11u64, 13u64, false)
+    let layerless = ui.MacReceiptIdentity { layer_gen: 0u64, ..id }
+    assert !snapshot_identity_matches(.Some(layerless), 7u64, 11u64, 0u64, false)
+    assert snapshot_identity_matches(.Some(layerless), 7u64, 11u64, 0u64, true)
+    assert !snapshot_identity_matches(.Some(ui.MacReceiptIdentity { device_gen: 0u64, ..layerless }), 7u64, 0u64, 0u64, true)
+    assert !snapshot_identity_matches(.Some(id), 7u64, 11u64, 0u64, true)
 }

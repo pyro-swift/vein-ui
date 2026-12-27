@@ -140,52 +140,7 @@ priv fn MacSession.step_and_present_a11y_with(
     }
     // Defer native UiMacA11y update until the #27 MTLDrawable receipt promotes this frame.
     clear_staged_window_a11y(mut s.window)
-    if kind is .Idle && !s.window.has_pending_submit() { return false }
-    if s.pending is .Some(_) { return false }
-    let .Some(stamp) = s.tree.prepared_stamp() else { return false }
-    if s.device_gen == 0u64 || s.layer_gen == 0u64 {
-        let empty: [u8; 0] = []
-        let _ = s.window.flush(empty, kind, s.tree.wants_frame_now())
-        let rec = vein_ui_engine.FrameReceipt {
-            host_handle: s.host_handle
-            device_gen: s.device_gen
-            layer_gen: s.layer_gen
-            stamp
-            submit_serial: 0u64
-            status: .Unknown
-        }
-        s.stats.unknown += 1u64
-        s.last_outcome = .Unknown { receipt: rec }
-        return false
-    }
-    let serial = ui.MacReceiptHost.arm(s.host_handle, stamp.window, stamp.rev)
-    if serial == 0u64 {
-        let rec = vein_ui_engine.FrameReceipt {
-            host_handle: s.host_handle
-            device_gen: s.device_gen
-            layer_gen: s.layer_gen
-            stamp
-            submit_serial: 0u64
-            status: .Unknown
-        }
-        s.stats.unknown += 1u64
-        s.last_outcome = .Unknown { receipt: rec }
-        return false
-    }
-    let sub = ui.authority.Submission { stamp, device_gen: s.device_gen, fence: serial }
-    if !s.tree.submit_present(sub) { return false }
-    s.pending = .Some(PendingReceipt {
-        host_handle: s.host_handle
-        device_gen: s.device_gen
-        layer_gen: s.layer_gen
-        window_id: stamp.window
-        stamp
-        submit_serial: serial
-    })
-    s.stats.armed += 1u64
-    let empty: [u8; 0] = []
-    let _ = s.window.flush(empty, kind, s.tree.wants_frame_now())
-    true
+    s.submit_prepared_frame(kind, false)
 }
 
 /// Steps `Tree` and submits a `#27`-armed frame without flushing unconfirmed `a11y` nodes
