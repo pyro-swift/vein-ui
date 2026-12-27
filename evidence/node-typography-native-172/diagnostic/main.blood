@@ -1,0 +1,58 @@
+namespace vein_typography_native_witness
+struct Backend {window:ui.Window,declaration:Vec<u8>=[],packet:ui.engine.FrameBuffers=ui.engine.FrameBuffers.empty()}
+impl ui.engine.Backend for Backend {
+    fn present(mut s:Backend,decl:ui.engine.Decl,shown:ui.engine.Shown,out:ui.engine.Projected,kind:ui.engine.FrameKind) {
+        s.declaration.clear();s.declaration.push_bytes(decl.bytes.view_of())
+        s.packet.ensure_for(decl,shown);ui.engine.encode_gpu(decl,shown,ui.tokens.Theme.Dark,mut s.packet)
+        ui.engine.Backend.present(mut s.window,decl,shown,out,kind)
+    }
+    fn access(mut s:Backend,a:ui.engine.Access){ui.engine.Backend.access(mut s.window,a)}
+    fn fullscreen(mut s:Backend){}
+    fn projects_paint()->bool {false}
+}
+fn run()->u8 needs {ui.WindowHost,std.sys.Stdio,std.sys.Env} {
+    let args=std.os.args()
+    if args.len()!=3u64{return 2u8}
+    let backing=if args[1u64]=="2" {2.0f32}else{1.0f32}
+    let fs=if args[2u64]=="1.25" {1.25f32}else{1.0f32}
+    let surface=if backing==2.0 {ui.BackingScale.Retina2x}else{ui.BackingScale.Scale1x}
+    let b=Backend {window:ui.Window.open(400.0,480.0,"Typography witness",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {scale:surface})}
+    if !b.window.is_open() || b.window.window_display().is_some(){return 3u8}
+    defer b.window.close()
+    let t=vein_ui_engine.Tree.open(64u64,400.0,480.0)
+    defer vein_ui_engine.Tree.close(move t)
+    if !t.set_environment(vein_ui_engine.Environment {font_scale:fs,backing_scale:backing,surface_background:.Opaque}){return 4u8}
+    let texts=["HAMBURG","HAMBURG","HAMBURG","HAMBURG","HAMBURG","HAMBURG","AVill09","\u{4e2d}\u{6587}\u{65e5}\u{672c}"]
+    let size=[12.0f32,13.0,22.0,28.0,22.0,22.0,22.0,22.0]
+    let faces=[vein_ui_engine.NodeFace.Regular,.Regular,.Regular,.Regular,.Regular,.Regular,.Mono,.Bold]
+    let face_ids=[ui.FACE_REGULAR,ui.FACE_REGULAR,ui.FACE_REGULAR,ui.FACE_REGULAR,ui.FACE_REGULAR,ui.FACE_REGULAR,ui.FACE_MONO,ui.FACE_BOLD]
+    let align=[ui.TextAlign.Left,.Left,.Left,.Left,.Center,.Right,.Left,.Left]
+    let rows:Vec<vein_ui_engine.Node>=[]
+    for i in 0u64..8u64 {
+        rows.push(vein_ui_engine.Node {key:"line-${i}", kind:.Text {label:texts[i].clone()},layout:ui.Box.fixed(340.0,size[i]*fs*1.65),typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(size[i]),face:faces[i],align:align[i]}),paint:vein_ui_engine.NodePaint {color:.Some(ui.Color.from_rgb(0xffffffu32,1.0))}})
+    }
+    try {
+        t.commit_nodes(0u64,[vein_ui_engine.Node {key:"samples",kind:.Column,layout:ui.Box {w:.Fixed(400.0),h:.Fixed(480.0),gap:10.0,pad:ui.Insets.all(20.0)},paint:vein_ui_engine.NodePaint {bg:.Some(ui.Color.from_rgb(0x000000u32,1.0))},children:move rows}],mut b,ui.OutlineText {})?
+        let .Some(stamp)=t.prepared_stamp() else{return 5u8}
+        let owned:Vec<u8>=[]
+        if !t.resolve_prepared_frame_text(stamp,b.packet,mut owned)||b.packet.runs.len()!=8u64{return 6u8}
+        for i in 0u64..8u64 {
+            let r=b.packet.runs[i];let rect=std.simd.f32x4.to_array(r.rect)
+            let a=if i==4u64{1u8}else if i==5u64{2u8}else{0u8}
+            if r.size_milli!=(size[i]*fs*16.0).to_u16() || r.face!=face_ids[i] || r.align&3u8!=a{return 7u8}
+            let start=r.byte_off.to_u64();let end=start+r.byte_len.to_u64()
+            let slice=owned.view_of()[start..end]
+            let adv=b.window.measure_bytes(slice,size[i]*fs,r.face,[])
+            let .Some(fm)=b.window.font_metrics(size[i]*fs,r.face) else{return 8u8}
+            if adv<=0.0 || adv>rect[2] || fm.ascent<=0.0{return 9u8}
+            std.sys.Stdio.write_out("RUN i=${i} x=${rect[0]} y=${rect[1]} w=${rect[2]} h=${rect[3]} size=${size[i]*fs} face=${r.face} align=${a} advance=${adv} ascent=${fm.ascent} bytes=${r.byte_len}\n")?
+        }
+        if b.window.flush_offscreen(owned.view_of(),.Paint,false)==0u64{return 10u8}
+        let px=b.window.pixel_size()
+        if px.w!=(400.0*backing).to_u32()||px.h!=(480.0*backing).to_u32()||b.window.window_display().is_some()||t.has_presented()||t.display_current(){return 11u8}
+        if !b.window.screenshot(args[0u64]){return 12u8}
+        std.sys.Stdio.write_out("NATIVE width=${px.w} height=${px.h} backing=${backing} font_scale=${fs} physical_display=0\n")?
+    }catch{_=>return 13u8}
+    0u8
+}
+pub fn main()->u8 {provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{run()}}
