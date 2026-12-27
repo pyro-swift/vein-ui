@@ -1,0 +1,3 @@
+IDLE_RECLAIM_JSON {"trim":true,"before_bytes":2457600,"after_bytes":1228800,"reclaimed_bytes":1228800,"reclaimed_at_wake_bytes":0,"restored":1}
+MAPPING_GAUGE_JSON {"owner":3,"before_disconnect_bytes":2457600,"mapped_bytes":0,"peak_mapped_bytes":2457600,"acquired":3,"released":3,"valid":true,"closed":true,"balanced":true}
+CPU_SCRATCH_GAUGE_JSON {"owner":3,"before_disconnect_bytes":0,"bytes":0,"peak_bytes":1228800,"acquired":3,"released":3,"valid":true,"balanced":true}

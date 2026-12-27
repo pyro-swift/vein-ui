@@ -6,6 +6,7 @@
 #ifdef VEIN125_CPU_PACKET
 #include "cpu_packet.h"
 #endif
+#include "idle_reclaim.h"
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
@@ -36,6 +37,7 @@ struct App {
     VpScratchGauge scratch_gauge;
 #endif
     bool cpu_packet_checked[WC_SLOT_COUNT];
+    unsigned frames_drawn;
 };
 static uint64_t mono(void) {return wc_clock_ns(CLOCK_MONOTONIC);}
 static const char *status(Status s) {
@@ -115,7 +117,7 @@ static bool init_frame(App *a,unsigned i,uint32_t color,bool cpu_packet,bool gau
         // The scratch must have returned before any backing is submitted.
         // Both are measured independently at their actual ownership boundaries.
         if(scratch&&(!scratch->valid||scratch->owner!=&a->owner||scratch->bytes||
-                    scratch->acquired!=i+1u||scratch->released!=i+1u||scratch->peak<bytes)){
+                    scratch->acquired!=a->frames_drawn+1u||scratch->released!=a->frames_drawn+1u||scratch->peak<bytes)){
             (void)wc_cancel_prepared(&a->owner,i);return false;
         }
         a->cpu_packet_checked[i]=true;
@@ -123,6 +125,7 @@ static bool init_frame(App *a,unsigned i,uint32_t color,bool cpu_packet,bool gau
         (void)wc_cancel_prepared(&a->owner,i);return false;
 #endif
     }else for(size_t j=0;j<bytes/4;j++)pix[j]=color;
+    a->frames_drawn++;
     return true;
 }
 static void destroy_surface(App *a) {
@@ -131,8 +134,7 @@ static void destroy_surface(App *a) {
     if(a->xdg){xdg_surface_destroy(a->xdg);a->xdg=NULL;}
     if(a->surface){wl_surface_destroy(a->surface);a->surface=NULL;}
 }
-static void draw_record(const char *mode,App *a,unsigned i) {
-    WcSlot *f=&a->owner.slots[i];
+static void draw_record(const char *mode,const WcSlot *f,bool packet_checked) {
     printf("{\"mode\":\"%s\",\"serial\":%llu,\"surface\":%llu,\"geometry_gen\":%llu,"
            "\"feedback_id\":%llu,\"clock_id\":%d,\"submitted\":%s,\"status\":\"%s\","
            "\"commit_ns\":%llu,\"presented_ns\":%llu,\"raw_presented\":%u,\"raw_discarded\":%u,"
@@ -144,7 +146,7 @@ static void draw_record(const char *mode,App *a,unsigned i) {
            (unsigned long long)f->r.presented_ns,f->raw_presented,f->raw_discarded,
            f->r.frame_called?"true":"false",f->r.buffer_released?"true":"false",
            f->r.invalidated?"true":"false",f->flags,f->width,f->height);
-    if(a->cpu_packet_checked[i])fputs(",\"cpu_packet_checked\":true",stdout);
+    if(packet_checked)fputs(",\"cpu_packet_checked\":true",stdout);
     puts("}");
 }
 int main(int argc,char **argv) {
@@ -152,14 +154,19 @@ int main(int argc,char **argv) {
     if(argc!=2&&!gauge)return 2;
     const char *mode=argv[1];
     bool cpu_packet=false;
+    bool idle=!strcmp(mode,"cpu-packet-idle-control")||!strcmp(mode,"cpu-packet-idle-reclaim");
+    bool trim=!strcmp(mode,"cpu-packet-idle-reclaim");
 #ifdef VEIN125_CPU_PACKET
-    cpu_packet=!strcmp(mode,"cpu-packet");
+    cpu_packet=!strcmp(mode,"cpu-packet")||idle;
 #endif
     bool positive=!strcmp(mode,"presented")||cpu_packet,unknown=!strcmp(mode,"no-feedback"),kill=!strcmp(mode,"destroy");
-    if(!positive&&!unknown&&!kill)return 2;
+    if((!positive&&!unknown&&!kill)||(idle&&(!gauge||!cpu_packet)))return 2;
     App a={.clock_id=-1,.width=240,.height=180,.geometry_gen=1};
     int rc=1;unsigned count=0;
     uint64_t expected_mapped=0,before_disconnect=0;
+    uint64_t idle_before=0,idle_after=0,idle_reclaimed=0,reclaimed_at_wake=0;
+    unsigned restored=0,old_receipts=0;
+    WcSlot saved[WC_SLOT_COUNT]={0};
 #ifdef VEIN125_CPU_PACKET
     uint64_t expected_scratch_peak=0,scratch_before_disconnect=0,scratch_owner=0;
 #endif
@@ -226,6 +233,57 @@ int main(int argc,char **argv) {
             wl_surface_commit(a.surface);
         }
     }
+    if(idle){
+        /* One deadline on the existing event pump. No draws, commits or new timer
+         * while waiting. The compositor may legitimately retain current buffers. */
+        deadline=mono()+2000000000ull;
+        while(!a.closed&&mono()<deadline){
+            uint64_t now=mono();if(now>=deadline)break;
+            if(!pump(&a,(int)((deadline-now+999999u)/1000000u)))goto out;
+        }
+        if(a.closed)goto out;
+        idle_before=a.mapping_gauge.mapped_bytes;
+        for(unsigned i=0;i<count;i++) saved[i]=a.owner.slots[i];
+        old_receipts=count;
+        unsigned reusable=WC_SLOT_COUNT;
+        for(unsigned i=0;i<count;i++){
+            WcOwner *o=&a.owner;WcSlot *f=&o->slots[i];
+            if(!idle_reclaim_admissible(wc_on_thread(o),o->closing,o->poisoned,o->transaction,
+                o->active!=NULL,f->owner==o,f->pixels!=NULL,f->buffer!=NULL,f->r.submitted,
+                f->r.buffer_released,f->prepared,f->feedback!=NULL,f->frame!=NULL))continue;
+            if(reusable==WC_SLOT_COUNT)reusable=i;
+            if(trim){
+                uint64_t before=a.mapping_gauge.mapped_bytes, size=f->size, released=a.mapping_gauge.released;
+                if(!wc_reclaim(o,f)||!a.mapping_gauge.valid||
+                    a.mapping_gauge.mapped_bytes!=before-size||a.mapping_gauge.released!=released+1u)goto out;
+                idle_reclaimed+=size;
+            }
+        }
+        idle_after=a.mapping_gauge.mapped_bytes;
+        if(idle_before!=expected_mapped||idle_after+idle_reclaimed!=idle_before)goto out;
+        if(reusable<WC_SLOT_COUNT){
+            WcSlot *f=&a.owner.slots[reusable];
+            if(!trim){
+                uint64_t before=a.mapping_gauge.mapped_bytes,size=f->size,released=a.mapping_gauge.released;
+                if(!wc_reclaim(&a.owner,f)||!a.mapping_gauge.valid||
+                    a.mapping_gauge.mapped_bytes!=before-size||a.mapping_gauge.released!=released+1u)goto out;
+                reclaimed_at_wake=size;
+            }
+            FrameKey k=identity;k.geometry_gen=a.geometry_gen;k.revision=k.serial=3;
+            if(!init_frame(&a,reusable,0x00204080u,cpu_packet,gauge))goto out;
+#ifdef VEIN125_CPU_PACKET
+            if(f->size>expected_scratch_peak)expected_scratch_peak=f->size;
+#endif
+            if(!f->gauge_token||f->gauge_token==saved[reusable].gauge_token||
+                !wc_submit(&a.owner,reusable,k,true))goto out;
+            deadline=mono()+3000000000ull;
+            while(mono()<deadline&&(f->r.status==PENDING||!f->r.frame_called))
+                if(!pump(&a,20))goto out;
+            if(!wc_finish(&a.owner,mono()>=deadline)||f->r.status!=DISPLAYED||!f->raw_presented||
+                !key_equal(f->r.key,k)||!a.mapping_gauge.valid)goto out;
+            restored=1;
+        }
+    }
     rc=0;
 out:
     if(a.display) {
@@ -235,11 +293,15 @@ out:
             bool held=false;for(unsigned i=0;i<count;i++)if(a.owner.slots[i].buffer&&!a.owner.slots[i].r.buffer_released)held=true;
             if(!held||!pump(&a,20))break;
         }
-        for(unsigned i=0;i<count;i++) draw_record(mode,&a,i);
+        if(old_receipts){
+            for(unsigned i=0;i<count;i++) draw_record(mode,&saved[i],true);
+            if(restored)for(unsigned i=0;i<count;i++)if(a.owner.slots[i].r.key.serial==3)
+                draw_record(mode,&a.owner.slots[i],true);
+        }else for(unsigned i=0;i<count;i++) draw_record(mode,&a.owner.slots[i],a.cpu_packet_checked[i]);
         if(a.owner.bound)(void)wc_destroy_proxies(&a.owner);
         if(gauge){
             before_disconnect=a.mapping_gauge.mapped_bytes;
-            if(!a.mapping_gauge.valid||before_disconnect!=expected_mapped||a.mapping_gauge.released)rc=1;
+            if(!a.mapping_gauge.valid||(!idle&&(before_disconnect!=expected_mapped||a.mapping_gauge.released)))rc=1;
         }
 #ifdef VEIN125_CPU_PACKET
         if(gauge&&cpu_packet)scratch_before_disconnect=a.scratch_gauge.bytes;
@@ -255,7 +317,11 @@ out:
     if(gauge){
         const WcMappingGauge *g=&a.mapping_gauge;
         bool balanced=wc_mapping_gauge_balanced(g);
-        if(!balanced||g->acquired!=count||g->released!=count||g->peak_mapped_bytes!=expected_mapped)rc=1;
+        if(!balanced||g->acquired!=count+restored||g->released!=count+restored||
+            (!idle&&g->peak_mapped_bytes!=expected_mapped))rc=1;
+        if(idle)fprintf(stderr,"IDLE_RECLAIM_JSON {\"trim\":%s,\"before_bytes\":%llu,\"after_bytes\":%llu,\"reclaimed_bytes\":%llu,\"reclaimed_at_wake_bytes\":%llu,\"restored\":%u}\n",
+            trim?"true":"false",(unsigned long long)idle_before,(unsigned long long)idle_after,
+            (unsigned long long)idle_reclaimed,(unsigned long long)reclaimed_at_wake,restored);
         fprintf(stderr,"MAPPING_GAUGE_JSON {\"owner\":%llu,\"before_disconnect_bytes\":%llu,\"mapped_bytes\":%llu,"
                        "\"peak_mapped_bytes\":%llu,\"acquired\":%llu,\"released\":%llu,\"valid\":%s,\"closed\":%s,\"balanced\":%s}\n",
                 (unsigned long long)g->owner.window,(unsigned long long)before_disconnect,(unsigned long long)g->mapped_bytes,
@@ -266,7 +332,7 @@ out:
     if(gauge&&cpu_packet){
         const VpScratchGauge *s=&a.scratch_gauge;
         bool balanced=s->valid&&s->owner==&a.owner&&scratch_owner&&scratch_owner==a.mapping_gauge.owner.window&&
-            !s->bytes&&s->acquired==count&&s->released==count;
+            !s->bytes&&s->acquired==count+restored&&s->released==count+restored;
         if(!balanced||scratch_before_disconnect||s->peak!=expected_scratch_peak)rc=1;
         fprintf(stderr,"CPU_SCRATCH_GAUGE_JSON {\"owner\":%llu,\"before_disconnect_bytes\":%llu,\"bytes\":%llu,"
                        "\"peak_bytes\":%llu,\"acquired\":%llu,\"released\":%llu,\"valid\":%s,\"balanced\":%s}\n",
