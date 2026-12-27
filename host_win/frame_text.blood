@@ -87,3 +87,25 @@ test "compatibility cache preserves actual CJK field splice" {
     for run in shell.core.fb.runs {if run.byte_off.to_u64()+run.byte_len.to_u64()>decl.len() {spliced=true}}
     assert spliced
 }
+
+
+fn snapshot_identity_matches(observed: Option<ui.WinReceiptIdentity>, host: u64, device: u64, layer: u64,
+    layerless_headless: bool) -> bool {
+    if host == 0u64 || device == 0u64 || (layer == 0u64 && !layerless_headless) { return false }
+    let .Some(id) = observed else { return false }
+    id.host_handle == host && id.device_gen == device && id.layer_gen == layer
+}
+
+test "compatibility snapshot live identity rejects unavailable and retired native generations" {
+    let id=ui.WinReceiptIdentity {host_handle:7u64,device_gen:11u64,layer_gen:13u64}
+    assert snapshot_identity_matches(.Some(id),7u64,11u64,13u64,false)
+    assert !snapshot_identity_matches(.None,7u64,11u64,13u64,false)
+    assert !snapshot_identity_matches(.Some(ui.WinReceiptIdentity {host_handle:8u64,..id}),7u64,11u64,13u64,false)
+    assert !snapshot_identity_matches(.Some(ui.WinReceiptIdentity {device_gen:12u64,..id}),7u64,11u64,13u64,false)
+    assert !snapshot_identity_matches(.Some(ui.WinReceiptIdentity {layer_gen:14u64,..id}),7u64,11u64,13u64,false)
+    let layerless=ui.WinReceiptIdentity {layer_gen:0u64,..id}
+    assert !snapshot_identity_matches(.Some(layerless),7u64,11u64,0u64,false)
+    assert snapshot_identity_matches(.Some(layerless),7u64,11u64,0u64,true)
+    assert !snapshot_identity_matches(.Some(ui.WinReceiptIdentity {device_gen:0u64,..layerless}),7u64,0u64,0u64,true)
+    assert !snapshot_identity_matches(.Some(id),7u64,11u64,0u64,true)
+}

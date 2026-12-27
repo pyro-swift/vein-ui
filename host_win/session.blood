@@ -484,19 +484,28 @@ pub fn WinSession.screenshot(s: WinSession, path: str) -> bool needs { ui.Window
 /// Renders the current retained frame buffers offscreen (`UI_PRESENT_OFFSCREEN`)
 /// without advancing `Tree` presentation stamps or arming swapchain receipts,
 /// preparing the GPU offscreen target for `screenshot` / `read_pixels`.
-pub fn WinSession.render_offscreen_snapshot(mut s: WinSession) -> bool needs { ui.WindowHost } {
+pub fn WinSession.render_offscreen_snapshot(mut s: WinSession) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {
     if s.closed || !s.window.is_open() { return false }
     // Do not interfere with an armed native frame. A new prepared packet can be
     // resolved directly; after submit clears prepared, require the same
     // confirmed retained packet and its exact encode serial.
     if s.pending is .Some(_) { return false }
-    if s.tree.prepared_stamp() is .Some(stamp) {
+    let prepared = s.tree.prepared_stamp()
+    if prepared is .Some(stamp) {
         if !s.resolve_frame_text(stamp) { return false }
     } else {
         let .Some(rec) = s.last_confirmed else { return false }
         if !rec.is_confirmed() || !s.tree.has_presented() || !s.tree.display_current() ||
             rec.host_handle != s.host_handle || rec.device_gen != s.device_gen || rec.layer_gen != s.layer_gen ||
             rec.stamp != s.tree.presented_stamp() || !s.frame_text.matches(rec.stamp,s.window.core.presented) { return false }
+    }
+    // A cached generation is not a native observation: the device or layer
+    // can retire between a displayed receipt and the snapshot call.
+    // Only an explicitly prepared headless target may have no swapchain layer.
+    let layerless = prepared.is_some() && (s.window.mode is ui.SurfaceMode.Headless)
+    if !snapshot_identity_matches(query_identity(s.host_handle),s.host_handle,s.device_gen,s.layer_gen,layerless) {
+        s.frame_text.invalidate()
+        return false
     }
     s.window.flush_offscreen(s.frame_text.bytes.view_of(), .Paint, false) > 0u64
 }
