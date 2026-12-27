@@ -93,6 +93,8 @@ pub fn WinStrictSession.commit_nodes(mut s: WinStrictSession, move nodes: Vec<ve
     } catch { _ => false }
 }
 pub fn WinStrictSession.stats(s: WinStrictSession) -> vein_ui_engine.ResourceStats { s.pool.stats() }
+pub fn WinStrictSession.is_closing(s: WinStrictSession) -> bool { s.lane.closing }
+pub fn WinStrictSession.has_pending(s: WinStrictSession) -> bool { s.pending is .Some(_) }
 
 priv fn same_key(key: [u64;7], receipt: [u64;9]) -> bool {
     for i in 0u64..7u64 { if key[i]!=receipt[i] { return false } }
