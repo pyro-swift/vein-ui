@@ -6,7 +6,7 @@ A thin retained UI engine contract over Blood's `pkg/ui`. The portable core in `
 
 ## Platform status
 
-See [docs/compatibility-matrix.md](docs/compatibility-matrix.md) for full measurements and open limits.
+These platform results belong to the frozen Blood 0.0.22 revision. For the 0.0.25 migration, see [#201](https://github.com/pyro-swift/vein-ui/issues/201). The [compatibility matrix](docs/compatibility-matrix.md) records the original measurements and limits.
 
 | Target | Host & renderer | Status |
 | --- | --- | --- |
@@ -17,17 +17,22 @@ See [docs/compatibility-matrix.md](docs/compatibility-matrix.md) for full measur
 
 ## Toolchain pin
 
-Native and Wasm gates build against Blood `v0.0.22` and upstream source commit `0d07ddcf89721ce27cff19f8a346029fc0f28937` (see [docs/release-pin-rollback.md](docs/release-pin-rollback.md) for checksums and rollback steps).
-
-Stage the release archive and clean checkout outside this repository:
+The portable engine targets Blood `v0.0.25` (source `427981f4d5a53da52eaa1f70b75170bd23c2de46`). Use the release archive, its published checksums, and a matching source checkout:
 
 ```text
-<pin>/blood-0.0.22-<platform>.tar.gz   # or .zip on Windows
+<pin>/blood-0.0.25-<platform>.tar.gz
 <pin>/SHA256SUMS.txt
-<pin>/source/                          # Blood git checkout at 0d07ddcf89721ce27cff19f8a346029fc0f28937
+<pin>/source/
 ```
 
-Gate scripts extract into disposable `build/` directories and leave `<pin>/source` untouched (staging the portable Blood `v0.0.22` patch chain including `scripts/stage-live-resize.sh` / `patches/blood-v0.0.22-live-resize.patch` where live resize is exercised).
+Run `scripts/identity.sh <pin>` or `scripts/keyed-collection.sh <pin>` on Linux x86-64 or macOS arm64. Both stage the portable package used by Kit consumers. The optional macOS Metal stage adds native receipts; it does not select the CPU renderer.
+
+The current engine requires the 0.0.25 packages. To reproduce the older logical, asset and host gates, use their matching checkout and Blood 0.0.22:
+
+```sh
+git worktree add --detach ../vein-ui-blood22 d9ca396dce89a8abe72f283d24856e9f27085314
+cd ../vein-ui-blood22
+```
 
 ## Running gates
 
@@ -37,10 +42,9 @@ Static invariants (no Blood pin needed, also enforced by CI):
 ./scripts/check-invariants.sh
 ```
 
-Portable logical and asset gates:
+Historical logical and asset gates (frozen revision):
 
 ```sh
-scripts/identity.sh <pin>
 scripts/framework-exam.sh <pin>
 scripts/render-replay.sh <pin>
 scripts/spatial-paint.sh <pin>
@@ -48,7 +52,7 @@ scripts/spatial-viewport.sh <pin>
 scripts/spatial-pick.sh <pin>
 ```
 
-Platform host gates:
+Historical platform host gates (run in the 0.0.22 checkout above):
 
 - macOS: run onscreen AppKit/WindowServer timing gates serially with `scripts/run-mac-onscreen-gates.sh <pin>`, or run individual tracers such as `scripts/tracer.sh <pin>`.
 - Windows: run `scripts/win-host.ps1`, `scripts/win-ime-uia.ps1`, `scripts/win-gate.ps1`, `scripts/win-rendering.ps1`, and `scripts/framework-exam-win.ps1` with `-Pin <pin>`.

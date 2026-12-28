@@ -26,13 +26,14 @@ pub enum ResourceKind {
     CanvasSurface
 }
 
-/// Generation-checked, epoch-bound resource lease wrapping `ui.render_plan.Texture`.
+/// Generation-checked, epoch-bound resource lease wrapping `gpu.ResourceId`.
 @derive(Copy, Eq)
 pub struct ResourceLease {
     pool_id: u64
     slot: u32
     kind: ResourceKind
-    texture: ui.render_plan.Texture
+    priv texture: Option<gpu.ResourceId>
+    priv lease_generation: u64
     surface_epoch: u64
     width: u32
     height: u32
@@ -46,7 +47,8 @@ pub fn ResourceLease.invalid() -> ResourceLease {
         pool_id: 0u64
         slot: 0u32
         kind: .Image
-        texture: ui.render_plan.Texture { slot: 0u32, epoch: 0u64, gen: 0u64, device_gen: 0u64 }
+        texture: .None
+        lease_generation: 0u64
         surface_epoch: 0u64
         width: 0u32
         height: 0u32
@@ -55,12 +57,12 @@ pub fn ResourceLease.invalid() -> ResourceLease {
 
 @budget(max_heap_allocs: 0)
 pub fn ResourceLease.is_valid_shape(r: ResourceLease) -> bool {
+    let .Some(texture) = r.texture else { return false }
     r.pool_id != 0u64
         && r.slot != 0u32
-        && r.texture.slot == r.slot
-        && r.texture.epoch != 0u64
-        && r.texture.gen != 0u64
-        && r.texture.device_gen != 0u64
+        && texture.slot() == r.slot
+        && r.lease_generation != 0u64
+        && texture.device_gen() != 0u64
         && r.surface_epoch != 0u64
         && r.width > 0u32
         && r.height > 0u32
@@ -69,20 +71,20 @@ pub fn ResourceLease.is_valid_shape(r: ResourceLease) -> bool {
 }
 
 @budget(max_heap_allocs: 0)
-pub fn ResourceLease.generation(r: ResourceLease) -> u64 { r.texture.gen }
+pub fn ResourceLease.generation(r: ResourceLease) -> u64 { r.lease_generation }
 
 @budget(max_heap_allocs: 0)
-pub fn ResourceLease.device_gen(r: ResourceLease) -> u64 { r.texture.device_gen }
+pub fn ResourceLease.device_gen(r: ResourceLease) -> u64 { match r.texture { .Some(id) => id.device_gen(), .None => 0u64 } }
 
 @budget(max_heap_allocs: 0)
 pub fn ResourceLease.byte_size(r: ResourceLease) -> u64 {
     r.width.to_u64() * r.height.to_u64() * 4u64
 }
 
-/// In-flight submission binding a `ui.render_plan.Fence` strictly to a `#27` presentation stamp/serial.
+/// In-flight submission binding a `gpu.Fence` strictly to a `#27` presentation stamp/serial.
 @derive(Copy, Eq)
 pub struct ResourceFlight {
-    fence: ui.render_plan.Fence
+    fence: gpu.Fence
     stamp: ui.authority.Stamp
     submit_serial: u64
     device_gen: u64
@@ -160,15 +162,22 @@ pub struct ResourceStats {
     live_bytes_estimate: u64 = 0u64
 }
 
-/// Bounded resource lease pool wrapping `ui.render_plan.Leases`.
+// A logically reclaimed ID is still reserved until the exact native release ACK.
+@derive(Copy, Eq)
+priv struct RetiredLease {
+    lease: ResourceLease
+    ready: bool = false
+}
+
+/// Bounded resource lease pool wrapping `gpu.LeaseTracker`.
 /// Retires replaced or discarded resources strictly after all referencing `#27` flights settle.
 pub struct ResourcePool {
     priv pool_id: u64
-    priv leases: ui.render_plan.Leases
+    priv leases: gpu.LeaseTracker
     priv active: Vec<ResourceLease>
-    priv retired_pending: Vec<ResourceLease>
+    priv retired_pending: Vec<RetiredLease>
     priv flights: Vec<ResourceFlight>
-    priv pass_scratch: Vec<ui.render_plan.Pass>
+    priv use_scratch: Vec<gpu.ResourceId>
     priv device_gen: u64
     priv layer_gen: u64
     priv surface_epoch: u64 = 1u64
@@ -182,6 +191,12 @@ pub struct ResourcePool {
     priv gpu_flights: Vec<GpuFlightRecord> = []
 }
 
+// The upstream tracker uses u32 indices with MAX as its empty sentinel.
+@budget(max_heap_allocs: 0)
+priv fn gpu_capacity_supported(textures: u64, flights: u64, uses: u64) -> bool {
+    textures < std.u32.MAX.to_u64() && flights < std.u32.MAX.to_u64() && uses < std.u32.MAX.to_u64()
+}
+
 pub fn ResourcePool.new(
     max_textures: u64,
     max_flights: u64,
@@ -189,16 +204,16 @@ pub fn ResourcePool.new(
     device_gen: u64,
     layer_gen: u64,
 ) -> ResourcePool {
+    assert gpu_capacity_supported(max_textures, max_flights, max_uses)
     let raw_id = std.sync.next_unique_id()
     let pool_id = if raw_id == 0u64 { std.sync.next_unique_id() } else { raw_id }
-    let pass_cap = max_textures * 2u64 + 4u64
     ResourcePool {
         pool_id
-        leases: ui.render_plan.Leases.new(max_textures, max_flights, max_uses)
+        leases: gpu.LeaseTracker.new(pool_id, max_textures, max_flights, max_uses)
         active: Vec.with_capacity<ResourceLease>(max_textures)
-        retired_pending: Vec.with_capacity<ResourceLease>(max_textures)
+        retired_pending: Vec.with_capacity<RetiredLease>(max_textures)
         flights: Vec.with_capacity<ResourceFlight>(max_flights)
-        pass_scratch: Vec.with_capacity<ui.render_plan.Pass>(pass_cap)
+        use_scratch: Vec.with_capacity<gpu.ResourceId>(max_textures)
         device_gen
         layer_gen
         stats: ResourceStats {
@@ -266,7 +281,7 @@ priv fn recompute_counts(mut p: ResourcePool) {
     p.stats.in_flight_count = p.flights.len()
     let bytes: u64 = 0u64
     for a in p.active { bytes += a.byte_size() }
-    for r in p.retired_pending { bytes += r.byte_size() }
+    for r in p.retired_pending { bytes += r.lease.byte_size() }
     p.stats.live_bytes_estimate = bytes
 }
 
@@ -305,8 +320,10 @@ priv fn acquire_impl(
         if native_incarnation == 0u64 || native_incarnation <= p.native_last_incarnation {
             return .Err(.StaleHandle)
         }
-        if slot_is_active(p.retired_pending, slot) { return .Err(.InFlightBusy) }
+        for record in p.retired_pending { if record.lease.slot == slot { return .Err(.InFlightBusy) } }
     }
+    if p.active.len() + p.retired_pending.len() >= p.stats.max_textures
+        || p.stats.allocated_total >= std.u64.MAX - 1u64 { return .Err(.CapacityExhausted) }
     let .Some(texture) = p.leases.bind(slot, p.device_gen) else {
         return .Err(.CapacityExhausted)
     }
@@ -314,7 +331,8 @@ priv fn acquire_impl(
         pool_id: p.pool_id
         slot
         kind
-        texture
+        texture: .Some(texture)
+        lease_generation: p.stats.allocated_total + 1u64
         surface_epoch: p.surface_epoch
         width
         height
@@ -337,7 +355,7 @@ pub fn ResourcePool.validate_lease(mut p: ResourcePool, lease: ResourceLease) ->
         return .Err(.DeviceLost)
     }
     if lease.pool_id != p.pool_id
-        || lease.texture.device_gen != p.device_gen
+        || lease.device_gen() != p.device_gen
         || lease.surface_epoch != p.surface_epoch
         || (find_active_ix(p.active, lease) is .None) {
         p.stats.rejected_stale += 1u64
@@ -355,12 +373,14 @@ pub fn ResourcePool.retire(mut p: ResourcePool, lease: ResourceLease) -> Result<
         p.stats.rejected_stale += 1u64
         return .Err(.StaleHandle)
     }
-    if !p.leases.retire(lease.texture) {
+    let .Some(texture) = lease.texture else { return .Err(.InvalidHandle) }
+    if !p.leases.retire(texture) {
         p.stats.rejected_stale += 1u64
         return .Err(.StaleHandle)
     }
     let _ = try { p.active.remove(ix)? } catch { _ => return .Err(.StaleHandle) }
-    p.retired_pending.push(lease)
+    p.retired_pending.push(RetiredLease { lease })
+    collect_ready(mut p)
     recompute_counts(mut p)
     .Ok(())
 }
@@ -383,7 +403,8 @@ pub fn ResourcePool.replace(
         .Ok(()) => ()
         .Err(e) => return .Err(e)
     }
-    if p.active.len() + p.retired_pending.len() >= p.stats.max_textures {
+    if p.active.len() + p.retired_pending.len() >= p.stats.max_textures
+        || p.stats.allocated_total >= std.u64.MAX - 1u64 {
         return .Err(.CapacityExhausted)
     }
     match p.retire(old_lease) {
@@ -506,35 +527,22 @@ priv fn submit_frame_impl(
     if p.flights.len() >= p.stats.max_flights {
         return .Err(.CapacityExhausted)
     }
-    p.pass_scratch.clear()
-    p.pass_scratch.push(.Color)
-    let color_idx: u32 = 0u32
-    for i in 0u64..used_leases.len {
-        let next_idx = p.pass_scratch.len().to_u32()
-        p.pass_scratch.push(.External {
-            color: ui.render_plan.PassId { index: color_idx }
-            texture: used_leases[i].texture
-        })
-        color_idx = next_idx
+    // This path constructed only a linear chain of Color, External and
+    // Present passes. The GPU lease tracker validates the identical dependency
+    // set atomically; no synthetic graph or duplicate validation is needed.
+    p.use_scratch.clear()
+    for lease in used_leases {
+        let .Some(texture) = lease.texture else { return .Err(.InvalidHandle) }
+        let seen = false
+        for prior in p.use_scratch { if prior == texture { seen = true; break } }
+        if !seen { p.use_scratch.push(texture) }
     }
-    p.pass_scratch.push(.Present { color: ui.render_plan.PassId { index: color_idx } })
-
-    let passes_view = p.pass_scratch.view_of()
-    let val_res = try {
-        ui.render_plan.validate_passes(passes_view, p.device_gen, p.leases)?
-        true
-    } catch {
-        ui.render_plan.PlanError.StaleTexture => { return .Err(.StaleHandle) }
-        ui.render_plan.PlanError.Capacity => { return .Err(.CapacityExhausted) }
-        _ => { return .Err(.CapacityExhausted) }
-    }
-    let _ = val_res
+    let used = p.use_scratch.view_of()
     let fence = try {
-        ui.render_plan.record_submission(mut p.leases, passes_view, p.device_gen)?
+        p.leases.submit(p.device_gen, used)?
     } catch {
-        ui.render_plan.PlanError.StaleTexture => { return .Err(.StaleHandle) }
-        ui.render_plan.PlanError.Capacity => { return .Err(.CapacityExhausted) }
-        _ => { return .Err(.CapacityExhausted) }
+        gpu.LeaseError.StaleResource => { return .Err(.StaleHandle) }
+        gpu.LeaseError.Capacity => { return .Err(.CapacityExhausted) }
     }
     if p.bound_window_id == 0u64 {
         p.bound_window_id = stamp.window
@@ -593,6 +601,7 @@ pub fn ResourcePool.settle_receipt(
     if !p.leases.complete(flight.fence) {
         return .Err(.NotSubmitted)
     }
+    collect_ready(mut p)
     let _ = try { p.flights.remove(ix)? } catch { _ => return .Err(.NotSubmitted) }
     if receipt.is_confirmed() {
         p.stats.completed_flights += 1u64
@@ -619,26 +628,52 @@ priv fn complete_flight_impl(mut p: ResourcePool, flight: ResourceFlight, droppe
     }
     let .Some(ix) = found_ix else { return false }
     if !p.leases.complete(flight.fence) { return false }
+    collect_ready(mut p)
     let _ = try { p.flights.remove(ix)? } catch { _ => return false }
     if dropped { p.stats.dropped_flights += 1u64 } else { p.stats.completed_flights += 1u64 }
     recompute_counts(mut p)
     true
 }
 
-/// Takes one retired, unreferenced `ResourceLease` from `ui.render_plan.Leases` exactly once.
-pub fn ResourcePool.reclaim_one(mut p: ResourcePool) -> Option<ResourceLease> {
-    if p.gpu_owner != 0u64 { return .None }
-    let .Some(tex) = p.leases.reclaim() else { return .None }
-    for i in 0u64..p.retired_pending.len() {
-        if p.retired_pending[i].texture == tex {
-            let lease = p.retired_pending[i]
-            let _ = try { p.retired_pending.remove(i)? } catch { _ => return .None }
-            p.stats.reclaimed_total += 1u64
-            recompute_counts(mut p)
-            return .Some(lease)
+// Drain GPU-ready IDs without releasing their host reservations. The total
+// active + retired count still governs allocation even after logical reclaim.
+priv fn collect_ready(mut p: ResourcePool) {
+    while p.leases.reclaim() is .Some(id) {
+        for i in 0u64..p.retired_pending.len() {
+            if p.retired_pending[i].lease.texture == .Some(id) {
+                p.retired_pending[i].ready = true
+                break
+            }
         }
     }
-    .None
+}
+
+// Preserve binding order among eligible leases, not the tracker's ready FIFO.
+priv fn oldest_ready_index(p: ResourcePool) -> Option<u64> {
+    let best: Option<u64> = .None
+    let generation = std.u64.MAX
+    for i in 0u64..p.retired_pending.len() {
+        let r = p.retired_pending[i]
+        if r.ready && r.lease.generation() < generation {
+            best = .Some(i)
+            generation = r.lease.generation()
+        }
+    }
+    best
+}
+
+priv fn take_ready(mut p: ResourcePool, i: u64) -> Option<ResourceLease> {
+    let r = try { p.retired_pending.remove(i)? } catch { _ => return .None }
+    p.stats.reclaimed_total += 1u64
+    recompute_counts(mut p)
+    .Some(r.lease)
+}
+
+/// Takes one retired, unreferenced ResourceLease exactly once.
+pub fn ResourcePool.reclaim_one(mut p: ResourcePool) -> Option<ResourceLease> {
+    if p.gpu_owner != 0u64 { return .None }
+    let .Some(i) = oldest_ready_index(p) else { return .None }
+    take_ready(mut p, i)
 }
 
 /// Retired exact binding remains reserved until the trusted native ACK.
@@ -647,13 +682,13 @@ priv fn peek_native_release(p: ResourcePool) -> Option<NativeReleaseTicket> {
     for record in p.gpu_flights {
         if record.state is .Reserved || record.state is .Unfenced { return .None }
     }
-    let .Some(texture) = p.leases.peek_reclaimable() else { return .None }
-    for lease in p.retired_pending {
-        if lease.texture == texture && lease.native_incarnation != 0u64 {
+    if oldest_ready_index(p) is .Some(i) {
+        let lease = p.retired_pending[i].lease
+        if lease.native_incarnation != 0u64 {
             return .Some(NativeReleaseTicket {
                 key: NativeImageKey {
                     owner: p.gpu_owner
-                    device_gen: lease.texture.device_gen
+                    device_gen: lease.device_gen()
                     slot: lease.slot
                     incarnation: lease.native_incarnation
                 }
@@ -671,13 +706,8 @@ priv fn ack_native_release(
     if !(status is .Released || status is .AlreadyReleased) || observed != ticket.key
         || peek_native_release(p) != .Some(ticket) { return false }
     for i in 0u64..p.retired_pending.len() {
-        if p.retired_pending[i] == ticket.lease {
-            if !p.leases.reclaim_exact(ticket.lease.texture) { return false }
-            let _ = try { p.retired_pending.remove(i)? } catch { _ => return false }
-            p.stats.reclaimed_total += 1u64
-            recompute_counts(mut p)
-            return true
-        }
+        let r = p.retired_pending[i]
+        if r.ready && r.lease == ticket.lease { return take_ready(mut p, i) is .Some(_) }
     }
     false
 }
@@ -736,12 +766,13 @@ priv fn invalidate_for_recovery_impl(
     if retire_active || (new_device_gen != p.device_gen) {
         while p.active.len() > 0u64 {
             let a = p.active[p.active.len() - 1u64]
-            let _ = p.leases.retire(a.texture)
+            if a.texture is .Some(texture) { let _ = p.leases.retire(texture) }
             p.active.truncate(p.active.len() - 1u64)
-            p.retired_pending.push(a)
+            p.retired_pending.push(RetiredLease { lease: a })
         }
         if p.surface_epoch < std.u64.MAX { p.surface_epoch += 1u64 }
     }
+    collect_ready(mut p)
     while p.reclaim_one() is .Some(dead) {
         released.push(dead)
     }
@@ -762,6 +793,7 @@ pub fn NativeResourcePool.open(
     max_textures: u64, max_flights: u64, max_uses: u64,
     device_gen: u64, layer_gen: u64, owner: u64,
 ) -> Option<NativeResourcePool> {
+    if !gpu_capacity_supported(max_textures, max_flights, max_uses) { return .None }
     let inner = ResourcePool.new(max_textures, max_flights, max_uses, device_gen, layer_gen)
     if !inner.bind_gpu_owner(owner) { return .None }
     .Some(NativeResourcePool { inner: move inner })
@@ -1215,7 +1247,7 @@ pub fn ResourceGaugeLedger.observe(
     let active = GaugeBytes {}
     let retired = GaugeBytes {}
     for lease in pool.active { if !active.add(lease) { return .Err(.Overflow) } }
-    for lease in pool.retired_pending { if !retired.add(lease) { return .Err(.Overflow) } }
+    for record in pool.retired_pending { if !retired.add(record.lease) { return .Err(.Overflow) } }
 
     let .Some(a) = active.total_estimate() else { return .Err(.Overflow) }
     let .Some(r) = retired.total_estimate() else { return .Err(.Overflow) }

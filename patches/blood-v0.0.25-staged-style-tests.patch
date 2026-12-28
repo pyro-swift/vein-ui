@@ -1,0 +1,21 @@
+--- a/pkg/ui/phase0_contract_tests.blood
++++ b/pkg/ui/phase0_contract_tests.blood
+@@ -705,5 +705,5 @@
+     assert std.mem.size_of<ui.Histo>() == 64u64
+     assert std.mem.size_of<ui.LayoutLintConfig>() == 64u64
+     assert std.mem.size_of<ui.Metrics>() == 512u64
+-    assert std.mem.size_of<ui.Style>() == 456u64
+-}
++    assert std.mem.size_of<ui.Style>() == 488u64
++}
+--- a/pkg/ui/slab_tests.blood
++++ b/pkg/ui/slab_tests.blood
+@@ -1422,7 +1422,7 @@
+     let san_nan = v.lookup_style(v.style(ui.Style { hover_opacity: .Some(nan_bits), pressed_opacity: .Some(nan_bits) }))
+     assert san_nan.hover_opacity == .Some(0.0) && san_nan.pressed_opacity == .Some(0.0)
+     assert v.style(ui.Style {}).is_none()
+-    assert std.mem.size_of<ui.Style>() == 456u64 && std.mem.size_of<ui.StyleId>() == 4u64
++    assert std.mem.size_of<ui.Style>() == 488u64 && std.mem.size_of<ui.StyleId>() == 4u64
+ }
+ 
+ test "OpacityWindow maps presence opacity, guards degenerate bounds, and interns distinct StyleIds" {

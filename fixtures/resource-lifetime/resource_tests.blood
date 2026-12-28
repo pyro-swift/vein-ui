@@ -323,6 +323,19 @@ fn expect_native_closed(move p: vein_ui_engine.NativeResourcePool) {
     }
 }
 
+fn refuses_native_capacity(textures: u64, flights: u64, uses: u64) -> bool {
+    let .Some(pool)=vein_ui_engine.NativeResourcePool.open(textures,flights,uses,10u64,100u64,91u64) else { return true }
+    expect_native_closed(move pool)
+    false
+}
+
+test "strict native pool rejects reserved u32 tracker index sentinel before allocation" {
+    let cap=std.u32.MAX.to_u64()
+    assert refuses_native_capacity(cap,1u64,1u64)
+    assert refuses_native_capacity(1u64,cap,1u64)
+    assert refuses_native_capacity(1u64,1u64,cap)
+}
+
 test "strict native owner never retires lease on presentation failure or foreign/early fence" {
     let .Some(pool)=vein_ui_engine.NativeResourcePool.open(3u64,2u64,4u64,10u64,100u64,91u64) else {assert false;return}
     defer expect_native_closed(move pool)
@@ -457,6 +470,8 @@ test "strict release refusal retains exact reservation and counters until native
     assert !pool.ack_release(ticket,native_key(92u64,10u64,1u32,7u64),.Released)
     assert !pool.ack_release(ticket,native_key(91u64,10u64,1u32,8u64),.Released)
     assert pool.stats()==before && pool.peek_release()==.Some(ticket)
+    // Logical reclaim must not free global reservation capacity before host ACK.
+    assert pool.acquire(native_key(91u64,10u64,3u32,9u64),16u32,16u32) is .Err(.CapacityExhausted)
     assert pool.acquire(native_key(91u64,10u64,1u32,9u64),16u32,16u32) is .Err(.InFlightBusy)
     assert pool.stats()==before
     assert pool.ack_release(ticket,old,.AlreadyReleased)
@@ -469,17 +484,32 @@ test "strict release refusal retains exact reservation and counters until native
     assert pool.stats().allocated_total==pool.stats().reclaimed_total
 }
 
+test "recovery drains a reverse retirement burst in binding order" {
+    let pool = vein_ui_engine.ResourcePool.new(64u64, 1u64, 1u64, 10u64, 100u64)
+    for i in 1u64..65u64 {
+        assert pool.acquire(i.to_u32(), .Image, 1u32, 1u32) is .Ok(_)
+    }
+    let released = pool.invalidate_for_recovery(11u64, 101u64, true)
+    assert released.len() == 64u64
+    for i in 0u64..64u64 { assert released[i].slot == (i + 1u64).to_u32() }
+    assert pool.reclaim_one() is .None && pool.stats().reclaimed_total == 64u64
+}
+
 test "lease exact ACK preserves legacy binding order and refuses a different generation" {
-    let leases=ui.render_plan.Leases.new(3u64,1u64,2u64)
-    let .Some(a)=leases.bind(1u32,10u64) else {assert false;return}
-    let .Some(b)=leases.bind(2u32,10u64) else {assert false;return}
-    assert leases.retire(b) && leases.retire(a)
-    assert leases.peek_reclaimable()==.Some(a)
-    assert !leases.reclaim_exact(b)
-    assert leases.peek_reclaimable()==.Some(a)
-    assert leases.reclaim()==.Some(a)
-    assert leases.peek_reclaimable()==.Some(b) && leases.reclaim_exact(b)
-    assert !leases.reclaim_exact(b) && leases.peek_reclaimable() is .None
+    let .Some(pool)=vein_ui_engine.NativeResourcePool.open(3u64,1u64,2u64,10u64,100u64,91u64) else {assert false;return}
+    defer expect_native_closed(move pool)
+    let ka=native_key(91u64,10u64,1u32,1u64)
+    let kb=native_key(91u64,10u64,2u32,2u64)
+    let .Ok(a)=pool.acquire(ka,16u32,16u32) else {assert false;return}
+    let .Ok(b)=pool.acquire(kb,16u32,16u32) else {assert false;return}
+    assert pool.retire(b) is .Ok(_) && pool.retire(a) is .Ok(_)
+    let .Some(ticket)=pool.peek_release() else {assert false;return}
+    assert ticket.lease==a
+    assert !pool.ack_release(ticket,kb,.Released)
+    assert pool.peek_release()==.Some(ticket)
+    assert acknowledge_test_release(mut pool,a)
+    assert acknowledge_test_release(mut pool,b)
+    assert !pool.ack_release(ticket,ka,.Released) && pool.peek_release() is .None
 }
 
 test "strict native NotExecuted only cancels exact Reserved flight" {

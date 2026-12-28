@@ -1,0 +1,15 @@
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -5110,7 +5110,11 @@
+ uint64_t blood_mac_receipt_identity(uint64_t host, UiMacReceiptIdentity *out, uint64_t out_len) {
+     if (!out || out_len == 0uLL) return 0uLL;
+     BORROW_SHELL(s, host);
+-    if (!s || !s->metal || s->headless || !s->window || !s->window.isVisible || s->window.isMiniaturized) return 0uLL;
++    if (!s || !s->metal) return 0uLL;
++    // Offscreen identity has a real device, but no presentable layer.
++    if (s->headless)
++        return ui_metal_receipt_identity(s->metal, out) && out->layer_gen == 0uLL ? 1uLL : 0uLL;
++    if (!s->window || !s->window.isVisible || s->window.isMiniaturized) return 0uLL;
+     return ui_metal_receipt_identity(s->metal, out) ? 1uLL : 0uLL;
+ }
+ 
