@@ -1,0 +1,59 @@
+GPUTimestamp
+Apple M5 Max
+parity OK
+visible A 1
+display A 0 -1 1 -1.00
+display A 0 -1 2 17701.83
+display A 0 -1 3 25663.33
+display A 0 -1 4 17727.21
+display A 0 -1 5 22174.29
+display A 0 -1 6 22157.67
+display A 0 -1 7 21714.58
+display A 0 -1 8 21705.42
+display A 0 -1 9 26085.08
+display A 0 -1 10 25951.12
+display A 0 -1 11 25642.21
+energy A 0 -1 6193157 12.0017
+display A 0 -1 12 17612.29
+visible B 1
+display B 0 -1 1 -1.00
+display B 0 -1 2 20201.50
+display B 0 -1 3 21645.04
+display B 0 -1 4 21230.29
+display B 0 -1 5 20168.92
+display B 0 -1 6 25332.08
+display B 0 -1 7 25557.21
+display B 0 -1 8 19644.42
+display B 0 -1 9 26795.42
+display B 0 -1 10 32774.17
+display B 0 -1 11 24312.21
+energy B 0 -1 7457856 12.0055
+display B 0 -1 12 23987.37
+visible C 1
+display C 0 -1 1 -1.00
+display C 0 -1 2 23133.46
+display C 0 -1 3 24062.29
+display C 0 -1 4 23907.33
+display C 0 -1 5 22613.25
+display C 0 -1 6 23256.96
+display C 0 -1 7 23002.46
+display C 0 -1 8 22842.96
+display C 0 -1 9 24291.04
+display C 0 -1 10 22995.71
+display C 0 -1 11 24961.67
+energy C 0 -1 10341050 12.0065
+display C 0 -1 12 22685.54
+visible D 1
+display D 0 -1 1 -1.00
+display D 0 -1 2 25886.67
+display D 0 -1 3 25843.21
+display D 0 -1 4 17845.79
+display D 0 -1 5 17508.92
+display D 0 -1 6 26002.96
+display D 0 -1 7 26190.96
+display D 0 -1 8 17751.00
+display D 0 -1 9 17893.58
+display D 0 -1 10 17722.83
+display D 0 -1 11 17712.42
+energy D 0 -1 14386368 12.0013
+display D 0 -1 12 26107.00
