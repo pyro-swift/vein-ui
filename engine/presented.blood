@@ -105,6 +105,7 @@ pub struct PresentedNode {
 }
 
 pub struct PresentedSnapshot {
+    grid: std.Map<u64,GridSemantics> = std.Map.new<u64,GridSemantics>()
     stamp: ui.authority.Stamp
     receipt: Option<FrameReceipt> = .None
     focus: ui.Id = ui.Id.none()
@@ -164,7 +165,7 @@ pub fn PresentedSnapshot.scroll_offset(s: PresentedSnapshot, id: ui.Id) -> Optio
     .None
 }
 
-fn capture_snapshot<Msg>(scene: ui.Scene<Msg>, env: Environment, stamp: ui.authority.Stamp, tab_scopes: std.Set<u64>) -> PresentedSnapshot {
+fn capture_snapshot<Msg>(scene: ui.Scene<Msg>, env: Environment, stamp: ui.authority.Stamp, tab_scopes: std.Set<u64>, declared_grid: std.Map<u64,GridSemantics>) -> PresentedSnapshot {
     let decl = scene.slab.v.decl
     let shown = scene.slab.shown
     let live_n = std.num.min<u64>(shown.exiting_from.to_u64(), shown.id.len())
@@ -174,6 +175,7 @@ fn capture_snapshot<Msg>(scene: ui.Scene<Msg>, env: Environment, stamp: ui.autho
     let scroll_keys: Vec<u64> = []
     let scroll_offsets: Vec<f32> = []
     let index = std.Map.new<u64, u64>()
+    let grid = std.Map.new<u64,GridSemantics>()
     let disabled_until: u64 = 0u64
     let mark_ix: u64 = 0u64
     let decl_aligned = decl.len() >= live_n
@@ -220,6 +222,9 @@ fn capture_snapshot<Msg>(scene: ui.Scene<Msg>, env: Environment, stamp: ui.autho
         }
         cum_scroll_y.push(ancestor_scroll_y)
         let node_end: u32 = if aligned_i && i < decl.end.len() { decl.end[i] } else { (i + 1u64).to_u32() }
+        if aligned_i && has_sem && !declared_grid.is_empty() {
+            if declared_grid.get_cloned(id.bits) is .Some(g) { grid.insert(id.bits,g) }
+        }
         let at = nodes.len()
         nodes.push(PresentedNode {
             id, kind, laid, rect, clip, clip_radii, alpha, enter_dy, state, overlay,
@@ -242,6 +247,7 @@ fn capture_snapshot<Msg>(scene: ui.Scene<Msg>, env: Environment, stamp: ui.autho
         viewport: scene.vp()
         visible: env.visible
         direction: env.direction
+        grid: move grid
         nodes: move nodes
         labels: move labels
         scroll_keys: move scroll_keys

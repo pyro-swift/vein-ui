@@ -1,0 +1,6 @@
+TABLE_NO_PROMOTION submits=1 drops=1 status=2 flags=0
+TABLE_NO_PROMOTION submits=2 drops=2 status=2 flags=0
+TABLE_ENVELOPE realized=15 cell_slots=75 semantic=102 quads=14 runs=62 spoken_bytes=1346 dpi_scale=2.0
+TABLE_LEDGER own_process_rss_bytes=134299648 other_domains=unmeasured
+TABLE_NO_PROMOTION submits=15 drops=3 status=2 flags=0
+TABLE_TICK_NO_RECEIPT tick=1 source_replace_ns=4811291 submit_to_terminal_ns=13163667

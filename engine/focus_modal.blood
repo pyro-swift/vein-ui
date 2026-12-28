@@ -212,8 +212,8 @@ fn Tree.scope_tab_step(mut t: Tree, stamp: ui.authority.Stamp, reverse: bool) ->
 
 /// Resolve an unhandled plain arrow from a real focused descendant Button to
 /// its nearest confirmed composite scope. Editable fields never participate.
-fn Tree.scope_arrow_target(t: Tree, key: ui.KeyIn, stamp: ui.authority.Stamp) -> Option<ui.Id> {
-    if !(key is .Up | .Down | .Left | .Right) || t.model.tab_scopes.len()==0u64 || check_focus_epoch(t,stamp) is .Some(_) { return .None }
+fn Tree.scope_navigation_target(t: Tree, key: ui.KeyIn, stamp: ui.authority.Stamp) -> Option<ui.Id> {
+    if !(key is .Up | .Down | .Left | .Right | .Home | .End | .PageUp | .PageDown) || t.model.tab_scopes.len()==0u64 || check_focus_epoch(t,stamp) is .Some(_) { return .None }
     if t.prepared_stamp() is .Some(pending) && pending!=stamp { return .None }
     let snap=t.snapshots.confirmed
     let id=t.focused()

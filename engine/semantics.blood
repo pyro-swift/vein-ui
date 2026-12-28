@@ -43,6 +43,29 @@ pub enum SemanticRole {
     TextEntry
 }
 
+/// Logical coordinates belong to the consumer; one-based indexes include
+/// offscreen rows/columns. This metadata grants no input or action authority.
+@derive(Copy, Eq)
+pub enum GridSort { None, Ascending, Descending }
+@derive(Copy, Eq)
+pub enum GridSemantics {
+    Table { rows: u32, columns: u32, tree: bool }
+    Row { index: u32, expanded: Option<bool> }
+    ColumnHeader { column: u32, sort: GridSort }
+    Cell { row: u32, column: u32 }
+    RowHeader { row: u32, column: u32, expanded: Option<bool> }
+}
+
+fn GridSemantics.valid(g: GridSemantics) -> bool {
+    match g {
+        .Table {columns,..} => columns > 0u32
+        .Row {index,..} => index > 0u32
+        .ColumnHeader {column,..} => column > 0u32
+        .RowHeader {row,column,..} => row > 0u32 && column > 0u32
+        .Cell {row,column} => row > 0u32 && column > 0u32
+    }
+}
+
 /// Accessibility-relevant environment preferences exposed from the confirmed `Tree`.
 @derive(Copy, Eq)
 pub struct EnvironmentA11y {
@@ -79,6 +102,7 @@ pub struct SemanticNode {
     parent: ui.Id
     role: SemanticRole
     base_role: ui.engine.Role
+    grid: Option<GridSemantics> = .None
     label: str
     value: str
     spoken: str
@@ -154,6 +178,7 @@ priv fn SemanticNode.clone_node(n: SemanticNode) -> SemanticNode {
         parent: n.parent
         role: n.role
         base_role: n.base_role
+        grid: n.grid
         label: n.label.clone()
         value: n.value.clone()
         spoken: n.spoken.clone()
@@ -194,6 +219,7 @@ priv fn sem_node_equal(a: SemanticNode, b: SemanticNode) -> bool {
     a.parent == b.parent
         && a.role == b.role
         && a.base_role == b.base_role
+        && a.grid == b.grid
         && a.label == b.label
         && a.value == b.value
         && a.state == b.state
@@ -535,6 +561,7 @@ priv fn build_semantic_node(
         parent
         role
         base_role
+        grid: snap.grid.get_cloned(n.id.bits)
         label: move label
         value: move value
         spoken: move spoken

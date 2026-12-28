@@ -1,0 +1,40 @@
+AB_WINDOW visible=1 key=0 app_active=0 app_hidden=0 mini=0 occlusion_visible=0
+AB_PRESENT serial=1 time=1824323.553866
+AB_CALLBACK serial=1 presented=0.000000 callback=1824323.559688
+TABLE_NO_PROMOTION submits=1 drops=1 status=2 flags=0
+AB_WINDOW visible=1 key=0 app_active=0 app_hidden=0 mini=0 occlusion_visible=0
+AB_PRESENT serial=2 time=1824323.576264
+AB_CALLBACK serial=2 presented=0.000000 callback=1824323.576572
+TABLE_NO_PROMOTION submits=2 drops=2 status=2 flags=0
+AB_WINDOW visible=1 key=1 app_active=1 app_hidden=0 mini=0 occlusion_visible=0
+AB_PRESENT serial=3 time=1824323.612895
+AB_CALLBACK serial=3 presented=0.000000 callback=1824323.613022
+TABLE_NO_PROMOTION submits=3 drops=3 status=2 flags=0
+AB_WINDOW visible=1 key=1 app_active=1 app_hidden=0 mini=0 occlusion_visible=0
+AB_PRESENT serial=4 time=1824323.626362
+AB_CALLBACK serial=4 presented=0.000000 callback=1824323.626445
+TABLE_NO_PROMOTION submits=4 drops=4 status=2 flags=0
+AB_WINDOW visible=1 key=1 app_active=1 app_hidden=0 mini=0 occlusion_visible=0
+AB_PRESENT serial=5 time=1824323.635440
+AB_CALLBACK serial=5 presented=0.000000 callback=1824323.635575
+TABLE_NO_PROMOTION submits=5 drops=5 status=2 flags=0
+AB_WINDOW visible=1 key=1 app_active=1 app_hidden=0 mini=0 occlusion_visible=0
+AB_PRESENT serial=6 time=1824323.643774
+AB_CALLBACK serial=6 presented=0.000000 callback=1824323.644037
+TABLE_NO_PROMOTION submits=6 drops=6 status=2 flags=0
+AB_WINDOW visible=1 key=1 app_active=1 app_hidden=0 mini=0 occlusion_visible=0
+AB_PRESENT serial=7 time=1824323.651908
+AB_CALLBACK serial=7 presented=0.000000 callback=1824323.652148
+TABLE_NO_PROMOTION submits=7 drops=7 status=2 flags=0
+AB_WINDOW visible=1 key=1 app_active=1 app_hidden=0 mini=0 occlusion_visible=0
+AB_PRESENT serial=8 time=1824323.660906
+AB_CALLBACK serial=8 presented=0.000000 callback=1824323.661058
+TABLE_NO_PROMOTION submits=8 drops=8 status=2 flags=0
+AB_WINDOW visible=1 key=1 app_active=1 app_hidden=0 mini=0 occlusion_visible=0
+AB_PRESENT serial=9 time=1824323.669175
+AB_CALLBACK serial=9 presented=0.000000 callback=1824323.669298
+TABLE_NO_PROMOTION submits=9 drops=9 status=2 flags=0
+AB_WINDOW visible=1 key=1 app_active=1 app_hidden=0 mini=0 occlusion_visible=0
+AB_PRESENT serial=10 time=1824323.677437
+AB_CALLBACK serial=10 presented=0.000000 callback=1824323.697878
+TABLE_NO_PROMOTION submits=10 drops=10 status=2 flags=0
