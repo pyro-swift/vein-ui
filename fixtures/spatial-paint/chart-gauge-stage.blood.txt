@@ -1,0 +1,159 @@
+// Appended to identity.blood only in the pinned gate workspace. No shipped API.
+@derive(Eq, Copy)
+pub struct ChartSpan { used:u64=0u64, reserved:u64=0u64, known:bool=true }
+
+priv fn chart_span_add(mut g:ChartSpan, n:u64, cap:u64, size:u64) {
+    if !g.known || n>cap || size==0u64 || cap>(std.u64.MAX-g.reserved)/size || n>(std.u64.MAX-g.used)/size {
+        g.known=false
+        return
+    }
+    g.used+=n*size
+    g.reserved+=cap*size
+}
+
+priv fn chart_vector<T>(mut g:ChartSpan, v:Vec<T>) {
+    chart_span_add(mut g,v.len(),v.cap(),std.mem.size_of<T>())
+}
+
+// Counts the owned node and Canvas vectors. Strings' heap capacities are opaque.
+priv fn chart_model(mut g:ChartSpan,nodes:Vec<Node>) {
+    chart_vector(mut g,nodes)
+    for n in nodes {
+        if n.kind is .Canvas {drawing} {
+            chart_vector(mut g,drawing.strokes)
+            chart_vector(mut g,drawing.triangles)
+        }
+        chart_model(mut g,n.children)
+        chart_model(mut g,n.wide_children)
+    }
+}
+priv fn chart_decl(x:ui.engine.Decl)->ChartSpan {
+    let g=ChartSpan {}
+    chart_vector(mut g,x.id)
+    chart_vector(mut g,x.kind)
+    chart_vector(mut g,x.w)
+    chart_vector(mut g,x.h)
+    chart_vector(mut g,x.gap)
+    chart_vector(mut g,x.parent)
+    chart_vector(mut g,x.end)
+    chart_vector(mut g,x.style)
+    chart_vector(mut g,x.justify)
+    chart_vector(mut g,x.min_w)
+    chart_vector(mut g,x.max_w)
+    chart_vector(mut g,x.min_h)
+    chart_vector(mut g,x.max_h)
+    chart_vector(mut g,x.snap)
+    chart_vector(mut g,x.pad)
+    chart_vector(mut g,x.msg)
+    chart_vector(mut g,x.text_at)
+    chart_vector(mut g,x.text_len)
+    chart_vector(mut g,x.font)
+    chart_vector(mut g,x.bytes)
+    chart_vector(mut g,x.styles)
+    chart_vector(mut g,x.canvases)
+    chart_vector(mut g,x.strokes)
+    chart_vector(mut g,x.canvas_clip)
+    chart_vector(mut g,x.drift)
+    chart_vector(mut g,x.paints)
+    chart_vector(mut g,x.paint_texts)
+    chart_vector(mut g,x.tris)
+    g
+}
+// Subset of declared bytes, not an additive charge.
+priv fn chart_decl_text(x:ui.engine.Decl)->ChartSpan {
+    let g=ChartSpan {}
+    chart_vector(mut g,x.text_at)
+    chart_vector(mut g,x.text_len)
+    chart_vector(mut g,x.font)
+    chart_vector(mut g,x.bytes)
+    chart_vector(mut g,x.paint_texts)
+    g
+}
+
+priv fn chart_shown(x:ui.engine.Shown)->ChartSpan {
+    let g=ChartSpan {}
+    chart_vector(mut g,x.id)
+    chart_vector(mut g,x.kind)
+    chart_vector(mut g,x.laid)
+    chart_vector(mut g,x.presented)
+    chart_vector(mut g,x.clip)
+    chart_vector(mut g,x.clip_radii)
+    chart_vector(mut g,x.alpha)
+    chart_vector(mut g,x.state)
+    chart_vector(mut g,x.style)
+    chart_vector(mut g,x.clips)
+    chart_vector(mut g,x.clip_slot_radii)
+    chart_vector(mut g,x.live)
+    chart_vector(mut g,x.lives)
+    chart_vector(mut g,x.tris)
+    chart_vector(mut g,x.tri_nodes)
+    chart_vector(mut g,x.field_text)
+    chart_vector(mut g,x.fade_bytes)
+    g
+}
+priv fn chart_layout(x:ui.engine.Laid)->ChartSpan {
+    let g=ChartSpan {}
+    chart_vector(mut g,x.nat)
+    chart_vector(mut g,x.target)
+    chart_vector(mut g,x.base)
+    chart_vector(mut g,x.line)
+    chart_vector(mut g,x.probes)
+    chart_vector(mut g,x.track_w)
+    g
+}
+priv fn chart_projected(x:ui.engine.Projected)->ChartSpan {
+    let g=ChartSpan {}
+    chart_vector(mut g,x.hits)
+    chart_vector(mut g,x.quads)
+    chart_vector(mut g,x.runs)
+    g
+}
+priv fn chart_encoded(x:ui.engine.FrameBuffers)->ChartSpan {
+    let g=ChartSpan {}
+    chart_vector(mut g,x.quads)
+    chart_vector(mut g,x.tris)
+    chart_vector(mut g,x.icons)
+    chart_vector(mut g,x.runs)
+    chart_vector(mut g,x.glyphs)
+    chart_vector(mut g,x.strokes)
+    chart_vector(mut g,x.images)
+    chart_vector(mut g,x.clips)
+    chart_vector(mut g,x.text)
+    g
+}
+
+// Subset of encoded bytes; native text/glyph cache allocations are separate.
+priv fn chart_encoded_text(x:ui.engine.FrameBuffers)->ChartSpan {
+    let g=ChartSpan {}
+    chart_vector(mut g,x.runs)
+    chart_vector(mut g,x.glyphs)
+    chart_vector(mut g,x.text)
+    g
+}
+
+@derive(Eq, Copy)
+pub struct ChartGauge {
+    owner:u64, revision:u64, visible:bool,
+    model:ChartSpan, declared:ChartSpan, draft:ChartSpan, shown:ChartSpan, previous:ChartSpan,
+    layout:ChartSpan, projected:ChartSpan, encoded:ChartSpan,
+    decl_text:ChartSpan, encoded_text:ChartSpan,
+    stroke_count:u64, stroke_payload:u64, stroke_reserved:u64
+}
+
+// Side-effect free, samples only this owned Tree and the fixture's encoder.
+pub fn Tree.chart_gauge_owner(t:Tree)->u64 {t.window}
+
+pub fn Tree.chart_gauge(t:Tree, fb:ui.engine.FrameBuffers, encoder_owner:u64)->Option<ChartGauge> {
+    if encoder_owner!=t.window {return .None}
+    let model=ChartSpan {}
+    chart_model(mut model,t.model.nodes)
+    let s=t.scene
+    let strokes=ChartSpan {}
+    chart_vector(mut strokes,fb.strokes)
+    .Some(ChartGauge {owner:t.window,revision:t.model.rev,visible:t.model.environment.visible,
+        model,declared:chart_decl(s.slab.v.decl),draft:chart_decl(s.draft.decl),
+        shown:chart_shown(s.slab.shown),previous:chart_shown(s.slab.prev),
+        layout:chart_layout(s.slab.laid),projected:chart_projected(s.slab.out),encoded:chart_encoded(fb),
+        decl_text:chart_decl_text(s.slab.v.decl),encoded_text:chart_encoded_text(fb),
+        stroke_count:fb.strokes.len(),stroke_payload:strokes.used,stroke_reserved:strokes.reserved})
+}

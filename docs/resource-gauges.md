@@ -5,13 +5,13 @@
 | #140 acceptance | Evidence and remaining boundary |
 | --- | --- |
 | Bounded ownership and lifecycle | Portable ledger tests cover stale, duplicate, overflow and multiple owners. Mac CPU window tracks acquire/retire through five phases; Linux mapping and scratch have native owner counts. |
-| Size by resource | Mac headless Metal reads actual atlas, staging, instance buffers, uploaded image and target allocations; text-key capacity and retained references are counted. Complete retained scene and opaque text-cache bytes are not measured. |
+| Size by resource | Mac headless Metal reads actual atlas, staging, instance buffers, uploaded image and target allocations; text-key capacity and retained references are counted. An [owned chart fixture](../evidence/chart-owner-gauge-140/README.md) measures selected retained vectors and CPU encoded frame capacity. Complete retained-scene and opaque text-cache bytes remain unmeasured. |
 | In-flight ownership | Logical flights are counted. The Mac probe samples busy command groups at one checkpoint; that is not peak residency or a production flight history. |
-| Reproducibility and cost | Three portable enabled/disabled pairs and three Mac Metal pairs. Exact fixture timing, own-process RSS/footprint, backing dimensions and scale are recorded. This does not benchmark a paced Aortask session. |
+| Reproducibility and cost | Three portable enabled/disabled pairs and three Mac Metal pairs. Exact fixture timing, own-process RSS/footprint, backing dimensions and scale are recorded. The chart fixture also compares three enabled/disabled pairs with matching cumulative heap allocations. This does not benchmark a paced Aortask session. |
 | Other backends | [Linux maps and scratch](../evidence/resource-gauges-native-140/README.md) and [Windows fixture results](../evidence/m1-124-142/README.md) are narrower than a cross-platform production attribution claim. GPU residency and physical presentation are not inferred on any backend. |
 
 [Mac owner measurements and raw records](../evidence/resource-gauges-mac-140/README.md)
-cover the v0.0.22 fixture, not the v0.0.25 application. For a product workload,
+cover the v0.0.22 fixture, not the v0.0.25 application. Chart-consumer attribution is now usable for a matched fixed-geometry comparison; this is not a native upload or whole-platform residency proof. For a product workload,
 measure the retained scene and submission buffers beside CPU/layout timing on
 the same revision and backend; do not estimate a missing category from RSS.
 #140 remains open.

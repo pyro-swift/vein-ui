@@ -2,7 +2,7 @@
 # A local, network-free spatial paint gate against a release archive and its matching source checkout.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# != 1 && !( $# == 2 && $2 == --build-only ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--build-only]" >&2; exit 2; fi
+if [[ $# != 1 && !( $# == 2 && ( $2 == --build-only || $2 == --chart-gauge-only ) ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--build-only|--chart-gauge-only]" >&2; exit 2; fi
 mode=${2:-run}
 pin=$(cd "$1" && pwd)
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'BLOCKED: this spatial paint gate requires an arm64 Mac' >&2; exit 2; }
@@ -44,8 +44,21 @@ mv "$out/ws/fixtures/framework-exam/dashboard.blood" "$out/ws/engine/exam_dashbo
 cat > "$out/ws/workspace.blood" <<'WORKSPACE'
 Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/abi", "pkg/verify", "engine", "fixtures/spatial-paint", "fixtures/framework-exam", "fixtures/keyed-collection", "fixtures/identity"] }
 WORKSPACE
-(cd "$repo" && shasum -a 256 engine/*.blood fixtures/spatial-paint/* fixtures/framework-exam/*.blood fixtures/keyed-collection/*.blood fixtures/identity/*.blood scripts/spatial-paint.sh scripts/render-replay-offscreen.py scripts/stage-*.sh patches/*) | tee "$out/sources.sha256"
+(cd "$repo" && shasum -a 256 engine/*.blood fixtures/spatial-paint/* fixtures/framework-exam/*.blood fixtures/keyed-collection/*.blood fixtures/identity/*.blood scripts/spatial-paint.sh scripts/chart-gauge.py scripts/render-replay-offscreen.py scripts/stage-*.sh patches/*) | tee "$out/sources.sha256"
 cd "$out/ws"
+if [[ "$mode" == --chart-gauge-only ]]; then
+    # Test-only helper shares the owning Tree's private scope. Never ship it.
+    cat fixtures/spatial-paint/chart-gauge-stage.blood.txt >> engine/identity.blood
+    cp fixtures/spatial-paint/chart-gauge-case.blood.txt fixtures/spatial-paint/chart_gauge.blood
+    "$blood" --db "$out/db" test fixtures/spatial-paint/polyline_tests.blood | tee "$out/polyline-tests.txt"
+    "$blood" --db "$out/db" test fixtures/spatial-paint/chart_gauge.blood | tee "$out/chart-tests.txt"
+    cp fixtures/spatial-paint/chart-gauge-main.blood.txt fixtures/spatial-paint/main.blood
+    "$blood" --db "$out/db" build vein_spatial_paint.main -o "$out/chart-gauge" 2>&1 | tee "$out/chart-build.txt"
+    python3 "$repo/scripts/chart-gauge.py" "$out/chart-gauge" "$out/chart-summary.json" \
+        "$(git -C "$repo" rev-parse HEAD)" "$out/sources.sha256"
+    (cd "$repo" && shasum -a 256 -c "$out/sources.sha256") >/dev/null
+    exit 0
+fi
 for item in spatial-paint/paint_tests framework-exam/exam_tests keyed-collection/collection_tests identity/identity_tests; do
     "$blood" --db "$out/db" test "fixtures/$item.blood" | tee "$out/${item%%/*}-tests.txt"
 done
