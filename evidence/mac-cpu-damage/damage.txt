@@ -1,0 +1,21 @@
+parity scale=1.00 frames=67 partial=63 identical=67
+parity scale=1.25 frames=67 partial=63 identical=67
+parity scale=2.00 frames=67 partial=63 identical=67
+cells=0 clip=0 ms=1200 width=1920 height=1360 raster=0 partial=0 allocated=0 copy=0 clear=0 installed=0 work_us=6 p95_us=1 cpu_us=1175 rss=121421824 footprint=57279448
+cells=0 clip=1 ms=1200 width=1920 height=1360 raster=0 partial=0 allocated=0 copy=0 clear=0 installed=0 work_us=1 p95_us=0 cpu_us=1017 rss=121487360 footprint=57344984
+cells=1 clip=0 ms=1200 width=1920 height=1360 raster=30 partial=0 allocated=313344000 copy=0 clear=313344000 installed=30 work_us=32352 p95_us=1203 cpu_us=14243 rss=121487360 footprint=57328576
+cells=1 clip=1 ms=1200 width=1920 height=1360 raster=30 partial=30 allocated=313344000 copy=313344000 clear=2970240 installed=30 work_us=43891 p95_us=1735 cpu_us=14482 rss=121487360 footprint=57344984
+cells=48 clip=0 ms=1200 width=1920 height=1360 raster=30 partial=0 allocated=313344000 copy=0 clear=313344000 installed=30 work_us=28880 p95_us=1128 cpu_us=14101 rss=121290752 footprint=57131992
+cells=48 clip=1 ms=1200 width=1920 height=1360 raster=30 partial=30 allocated=313344000 copy=313344000 clear=227137920 installed=30 work_us=39306 p95_us=1409 cpu_us=14160 rss=121290752 footprint=57131992
+cells=0 clip=1 ms=1200 width=1920 height=1360 raster=0 partial=0 allocated=0 copy=0 clear=0 installed=0 work_us=3 p95_us=1 cpu_us=1089 rss=121290752 footprint=57131992
+cells=0 clip=0 ms=1200 width=1920 height=1360 raster=0 partial=0 allocated=0 copy=0 clear=0 installed=0 work_us=7 p95_us=1 cpu_us=1065 rss=121290752 footprint=57131992
+cells=1 clip=1 ms=1200 width=1920 height=1360 raster=30 partial=30 allocated=313344000 copy=313344000 clear=2970240 installed=30 work_us=45234 p95_us=2131 cpu_us=14504 rss=121274368 footprint=57099200
+cells=1 clip=0 ms=1200 width=1920 height=1360 raster=30 partial=0 allocated=313344000 copy=0 clear=313344000 installed=30 work_us=28648 p95_us=1120 cpu_us=14003 rss=121274368 footprint=57115608
+cells=48 clip=1 ms=1200 width=1920 height=1360 raster=30 partial=30 allocated=313344000 copy=313344000 clear=227137920 installed=30 work_us=47316 p95_us=2384 cpu_us=14443 rss=121274368 footprint=57115608
+cells=48 clip=0 ms=1200 width=1920 height=1360 raster=30 partial=0 allocated=313344000 copy=0 clear=313344000 installed=30 work_us=29111 p95_us=1156 cpu_us=13921 rss=121274368 footprint=57115608
+cells=0 clip=0 ms=1200 width=1920 height=1360 raster=0 partial=0 allocated=0 copy=0 clear=0 installed=0 work_us=0 p95_us=0 cpu_us=1004 rss=121274368 footprint=57115608
+cells=0 clip=1 ms=1200 width=1920 height=1360 raster=0 partial=0 allocated=0 copy=0 clear=0 installed=0 work_us=5 p95_us=1 cpu_us=1042 rss=121274368 footprint=57115608
+cells=1 clip=0 ms=1200 width=1920 height=1360 raster=30 partial=0 allocated=313344000 copy=0 clear=313344000 installed=30 work_us=29931 p95_us=1149 cpu_us=14270 rss=121274368 footprint=57099200
+cells=1 clip=1 ms=1200 width=1920 height=1360 raster=30 partial=30 allocated=313344000 copy=313344000 clear=2970240 installed=30 work_us=39840 p95_us=1825 cpu_us=14245 rss=121274368 footprint=57115608
+cells=48 clip=0 ms=1200 width=1920 height=1360 raster=30 partial=0 allocated=313344000 copy=0 clear=313344000 installed=30 work_us=32564 p95_us=1196 cpu_us=14065 rss=121274368 footprint=57115608
+cells=48 clip=1 ms=1200 width=1920 height=1360 raster=30 partial=30 allocated=313344000 copy=313344000 clear=227137920 installed=30 work_us=50075 p95_us=2031 cpu_us=14480 rss=121274368 footprint=57115608
