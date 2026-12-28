@@ -105,12 +105,21 @@ for patch in constraint-flow overlay-anchors planned-grid composite-semantics en
     "$repo/scripts/stage-$patch.sh" "$out/native_ws" >/dev/null
 done
 pm="$out/native_ws/pkg/ui/mac"
-xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -O1 -I"$pm" \
+# Observe only this pinned fixture renderer immediately before its owner is freed.
+python3 - "$pm/metal_mac.m" "$out/gauge_renderer.m" <<'PYOWNER'
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text()
+needle = '    m->glyph_stage[i] = nil;\n    }\n    free(m);'
+assert src.count(needle) == 1, "renderer destructor changed"
+pathlib.Path(sys.argv[2]).write_text(src.replace(needle, needle.replace('free(m);', 'gauge_owner_retired(m);\n    free(m);')))
+PYOWNER
+xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -O1 -I"$out" -I"$pm" \
     "$repo/fixtures/resource-gauges/mac_native_gauge.m" \
-    "$pm/shell_mac.m" "$pm/metal_mac.m" "$pm/a11y_mac.m" \
+    "$pm/shell_mac.m" "$pm/a11y_mac.m" \
     -framework Cocoa -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics \
     -framework ImageIO -framework UniformTypeIdentifiers -framework Carbon -framework CoreVideo -framework IOSurface \
     -o "$out/mac_native_gauge"
+shasum -a 256 "$out/mac_native_gauge" "$out/gauge_renderer.m" | awk '{print $1}' > "$out/native-artifacts.sha256"
 native_args=()
 if [[ ${2:-} == --confirm-owned-window ]]; then
     native_args+=(--onscreen)
@@ -131,7 +140,7 @@ for ln in lines:
         rows.append(kv)
 off = [r for r in rows if r["enabled"] == 0]
 on = [r for r in rows if r["enabled"] == 1]
-if len(off) != 3 or len(on) != 3 or any(r["balanced"] != 1 for r in rows):
+if len(off) != 3 or len(on) != 3 or any(r["close_witness"] != r["enabled"] for r in rows):
     raise SystemExit("FAIL: incomplete or unbalanced native Mac #140 trials")
 med_off = statistics.median([r["elapsed_ns"] for r in off])
 med_on = statistics.median([r["elapsed_ns"] for r in on])
@@ -140,7 +149,7 @@ cpu_on = statistics.median([r["cpu_us"] for r in on])
 overhead_ratio = (med_on / med_off) if med_off > 0 else 1.0
 out_doc = {
     "status": "PASS",
-    "scope": "native Mac headless CGContext/CGImage + Metal offscreen/atlas/staging",
+    "scope": "native Mac headless sampled Metal owner slots; CPU phases only with --confirm-owned-window",
     "elapsed_median_ns_disabled": med_off,
     "elapsed_median_ns_enabled": med_on,
     "overhead_ratio": overhead_ratio,
