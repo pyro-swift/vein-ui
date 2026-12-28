@@ -74,7 +74,7 @@ static void build_scene_packet(QuadInst q[16], TextRun r[16], char labels[1024],
 // images[] and image_ring[][] is deliberately counted once in our single-upload fixture.
 typedef struct {
     uint64_t glyph, color, icon, staging, target, uploaded;
-    uint64_t label_keys, coretext_lines, glyph_cache;
+    uint64_t label_keys, coretext_lines, glyph_cache, instance_buffers, pending_slots;
 } GaugeOwners;
 
 static GaugeOwners owned(UiMetal *m) {
@@ -84,8 +84,17 @@ static GaugeOwners owned(UiMetal *m) {
         .uploaded=m->images[0].allocatedSize,
         .glyph_cache=m->cp_glyphs ? (size_t)CP_GLYPH_SETS * CP_GLYPH_WAYS * sizeof(CpGlyphEntry) : 0
     };
-    for (unsigned i=0; i<RING_COUNT; i++)
+    for (unsigned i=0; i<RING_COUNT; i++) {
         o.staging += m->glyph_stage[i].allocatedSize + m->icon_stage[i].allocatedSize;
+        const InstanceSlot *slot=&m->slots[i];
+        o.instance_buffers+=slot->quads.buffer.allocatedSize + slot->tris.buffer.allocatedSize
+            + slot->glyphs.buffer.allocatedSize + slot->icons.buffer.allocatedSize
+            + slot->clips.buffer.allocatedSize + slot->strokes.buffer.allocatedSize
+            + slot->images.buffer.allocatedSize;
+        // A busy command group is an ownership witness, not additional bytes.
+        if (m->slot_done[i] && dispatch_group_wait(m->slot_done[i], DISPATCH_TIME_NOW)!=0)
+            o.pending_slots++;
+    }
     for (unsigned i=0; i<LABEL_SETS; i++) for (unsigned j=0; j<LABEL_WAYS; j++) {
         const Label *l=&m->labels[i][j];
         if (l->bytes) o.label_keys+=l->cap;
@@ -101,7 +110,7 @@ static void gauge_owner_retired(UiMetal *m) {
     if (m != closing) return;
     const GaugeOwners o=owned(m);
     assert(!o.glyph && !o.color && !o.icon && !o.target && !o.uploaded && !o.staging);
-    assert(!o.label_keys && !o.coretext_lines && !o.glyph_cache);
+    assert(!o.label_keys && !o.coretext_lines && !o.glyph_cache && !o.instance_buffers);
     retired++;
 }
 
@@ -122,7 +131,9 @@ static void run_headless_pair_trial(unsigned trial_idx, bool enabled) {
     }
     const GaugeOwners a=enabled ? owned(m) : (GaugeOwners){0};
     const uint64_t uma=m->device.hasUnifiedMemory;
-    if (enabled) assert(a.glyph && a.target && a.uploaded && !a.color);
+    const uint64_t pw=m->offscreen_tex.width, ph=m->offscreen_tex.height;
+    assert(pw==1920 && ph==1360);
+    if (enabled) assert(a.glyph && a.target && a.uploaded && !a.color && a.instance_buffers);
     const OsSample live=sample_os();
     ui_metal_release_image(m,image);
     if (enabled) {
@@ -137,14 +148,14 @@ static void run_headless_pair_trial(unsigned trial_idx, bool enabled) {
     const OsSample end=sample_os();
     printf("NATIVE_GAUGE_HEADLESS trial=%u enabled=%u elapsed_ns=%llu cpu_us=%llu "
            "rss_live=%llu footprint_live=%llu rss_end=%llu footprint_end=%llu "
-           "uma=%llu gpu_resident_known=0 drawable_bytes_known=0 "
+           "uma=%llu width_px=%llu height_px=%llu scale_milli=2000 gpu_resident_known=0 drawable_bytes_known=0 "
            "glyph_alloc=%llu color_alloc=%llu icon_alloc=%llu staging_alloc=%llu "
            "target_alloc=%llu image_alloc=%llu label_key_capacity=%llu "
-           "line_refs=%llu glyph_cache_capacity=%llu close_witness=%u\n",
+           "line_refs=%llu glyph_cache_capacity=%llu instance_alloc=%llu pending_slots=%llu close_witness=%u\n",
            trial_idx,enabled,end.ts_ns-before.ts_ns,end.cpu_us-before.cpu_us,
            live.rss_bytes,live.phys_footprint_bytes,end.rss_bytes,end.phys_footprint_bytes,
-           uma,a.glyph,a.color,a.icon,a.staging,a.target,a.uploaded,a.label_keys,
-           a.coretext_lines,a.glyph_cache,retired-prior);
+           uma,pw,ph,a.glyph,a.color,a.icon,a.staging,a.target,a.uploaded,a.label_keys,
+           a.coretext_lines,a.glyph_cache,a.instance_buffers,a.pending_slots,retired-prior);
 }
 
 // Numeric phase records for one owned CPU window. A closed handle is invalid:

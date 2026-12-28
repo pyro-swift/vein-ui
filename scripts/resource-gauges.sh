@@ -127,17 +127,27 @@ fi
 # Bash 3.2 treats an empty array as unset under nounset.
 "$out/mac_native_gauge" ${native_args[@]+"${native_args[@]}"} | tee "$out/native_gauge.txt"
 grep -q '^MAC_NATIVE_GAUGE_OK$' "$out/native_gauge.txt"
-python3 - "$out/native_gauge.txt" "$out/native_summary.json" <<'PYNATIVE'
+python3 - "$out/native_gauge.txt" "$out/native_summary.json" "${2:-}" <<'PYNATIVE'
 import json, pathlib, statistics, sys
 lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
-rows = []
+rows, phases = [], []
 for ln in lines:
-    if ln.startswith("NATIVE_GAUGE_HEADLESS "):
+    if ln.startswith(("NATIVE_GAUGE_HEADLESS ", "NATIVE_GAUGE_CPU ")):
         kv = {}
         for tok in ln.split()[1:]:
             k, v = tok.split("=", 1)
             kv[k] = int(v)
-        rows.append(kv)
+        (phases if ln.startswith("NATIVE_GAUGE_CPU ") else rows).append(kv)
+if [r["trial"] for r in rows] != list(range(1,7)) or [r["enabled"] for r in rows] != [0,1,1,0,0,1]:
+    raise SystemExit("FAIL: missing or reordered native pair")
+expected = list(range(5)) if sys.argv[3] == "--confirm-owned-window" else []
+if [r["phase"] for r in phases] != expected:
+    raise SystemExit("FAIL: incomplete owned-window lifecycle")
+if phases and any(r["owner"] != 1 or r["handle_live"] != (r["phase"] != 4)
+                  or r["acquired"] - r["retired"] != (r["phase"] in (0,1,3))
+                  or (r["ctx_span"] > 0) != (r["phase"] in (0,1,3))
+                  for r in phases):
+    raise SystemExit("FAIL: invalid native owner observation")
 off = [r for r in rows if r["enabled"] == 0]
 on = [r for r in rows if r["enabled"] == 1]
 if len(off) != 3 or len(on) != 3 or any(r["close_witness"] != r["enabled"] for r in rows):
@@ -156,6 +166,7 @@ out_doc = {
     "cpu_median_us_disabled": cpu_off,
     "cpu_median_us_enabled": cpu_on,
     "samples": rows,
+    "owned_cpu_phases": phases,
 }
 pathlib.Path(sys.argv[2]).write_text(json.dumps(out_doc, indent=2, sort_keys=True) + "\n")
 print(f"RESOURCE_GAUGES_MAC_NATIVE_OK overhead_ratio={overhead_ratio:.3f}")
