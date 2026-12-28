@@ -1,0 +1,96 @@
+namespace vein_spatial_paint
+
+struct ChartGaugeShell {
+    owner:u64,
+    fb:ui.engine.FrameBuffers=ui.engine.FrameBuffers.new(),
+    frames:u64=0u64
+}
+
+impl ui.engine.Backend for ChartGaugeShell {
+    fn present(mut sh:ChartGaugeShell,decl:ui.engine.Decl,shown:ui.engine.Shown,out:ui.engine.Projected,kind:ui.engine.FrameKind) {
+        ui.engine.encode_gpu(decl,shown,ui.tokens.Theme.Dark,mut sh.fb)
+        sh.frames+=1u64
+    }
+    fn access(mut sh:ChartGaugeShell,a:ui.engine.Access) {}
+    fn fullscreen(mut sh:ChartGaugeShell) {}
+    fn projects_paint()->bool {true}
+}
+
+fn gauge_scene()->Vec<vein_ui_engine.Node> {
+    let strokes:Vec<vein_ui_engine.SpatialStroke>=[]
+    for i in 0u64..59u64 {
+        if cpu_history_value(i) is .Some(a) && cpu_history_value(i+1u64) is .Some(b) {
+            strokes.push(.Line {a:cpu_history_point(i,a),b:cpu_history_point(i+1u64,b),ink:vein_ui_engine.SpatialInk {color:ui.Color.from_rgb(0x123456u32,1.0),width:1.5}})
+        }
+    }
+    cpu_history_scene(vein_ui_engine.SpatialPaint {strokes:move strokes})
+}
+
+fn gauge_check(g:vein_ui_engine.ChartGauge)->bool {
+    g.model.known && g.declared.known && g.draft.known && g.shown.known && g.previous.known &&
+        g.layout.known && g.projected.known && g.encoded.known && g.decl_text.known && g.encoded_text.known &&
+        g.stroke_count==54u64 && g.stroke_payload==3456u64 &&
+        g.stroke_reserved>=g.stroke_payload &&
+        g.declared.reserved>=g.declared.used && g.encoded.reserved>=g.encoded.used
+}
+
+fn gauge_record(t:vein_ui_engine.Tree,sh:ChartGaugeShell,phase:u64,emit:bool)->bool needs {std.sys.Stdio} {
+    let before=std.perf.heap_allocs()
+    let .Some(g)=t.chart_gauge(sh.fb,sh.owner) else {return false}
+    if std.perf.heap_allocs()!=before || !gauge_check(g) {return false}
+    if emit {
+        let work=t.frame_work()
+        let visible=if g.visible {1u64}else{0u64}
+        std.sys.Stdio.eprintln("CHART_GAUGE phase=$phase owner=${g.owner} revision=${g.revision} visible=$visible frames=${sh.frames} model_used=${g.model.used} model_reserved=${g.model.reserved} decl_used=${g.declared.used} decl_reserved=${g.declared.reserved} draft_used=${g.draft.used} draft_reserved=${g.draft.reserved} shown_used=${g.shown.used} shown_reserved=${g.shown.reserved} previous_used=${g.previous.used} previous_reserved=${g.previous.reserved} layout_used=${g.layout.used} layout_reserved=${g.layout.reserved} projected_used=${g.projected.used} projected_reserved=${g.projected.reserved} encoded_used=${g.encoded.used} encoded_reserved=${g.encoded.reserved} decl_text_used=${g.decl_text.used} decl_text_reserved=${g.decl_text.reserved} encoded_text_used=${g.encoded_text.used} encoded_text_reserved=${g.encoded_text.reserved} builds=${work.builds} layouts=${work.layouts} probes=${work.probes} paints=${work.paints} stroke_count=${g.stroke_count} stroke_payload=${g.stroke_payload} stroke_reserved=${g.stroke_reserved}")
+    }
+    true
+}
+
+// Same retained consumer and encoded frame path for both observer modes.
+fn chart_gauge_cycle(enabled:bool,emit:bool)->(bool,u64) needs {std.sys.Stdio} fails {vein_ui_engine.KeyError} {
+    let t=vein_ui_engine.Tree.open(64u64,140.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let sh=ChartGaugeShell {owner:t.chart_gauge_owner()}
+    t.commit_nodes(0u64,gauge_scene(),mut sh,ui.OutlineText {})?
+    let first=sh.frames
+    let ok=true
+    if enabled {ok=gauge_record(t,sh,0u64,emit)}
+    let idle=t.step_frame(mut sh,ui.OutlineText {})
+    ok=ok && (idle is .Idle) && sh.frames==first
+    if enabled {ok=ok && gauge_record(t,sh,1u64,emit)}
+    let _=t.set_environment(vein_ui_engine.Environment {visible:false})
+    ok=ok && (t.step_frame(mut sh,ui.OutlineText {}) is .Idle) && sh.frames==first
+    if enabled {ok=ok && gauge_record(t,sh,2u64,emit)}
+    let _=t.set_environment(vein_ui_engine.Environment {})
+    let _=t.step_frame(mut sh,ui.OutlineText {})
+    if enabled {ok=ok && gauge_record(t,sh,3u64,emit)}
+    ok=ok && sh.fb.strokes.len()==54u64 && t.revision()==1u64
+    (ok,t.chart_gauge_owner())
+}
+
+test "chart gauge shared consumer preserves output and never allocates in observer" {
+    provide {std.sys.SystemStdio} {
+        let (off,_)=chart_gauge_cycle(false,false)?
+        let (on,_)=chart_gauge_cycle(true,false)?
+        assert off && on
+    }
+}
+
+test "chart snapshots from independent owners are not interchangeable" {
+    let a=vein_ui_engine.Tree.open(64u64,140.0,80.0)
+    defer vein_ui_engine.Tree.close(move a)
+    let b=vein_ui_engine.Tree.open(64u64,140.0,80.0)
+    defer vein_ui_engine.Tree.close(move b)
+    let x=ChartGaugeShell {owner:a.chart_gauge_owner()}
+    let y=ChartGaugeShell {owner:b.chart_gauge_owner()}
+    a.commit_nodes(0u64,gauge_scene(),mut x,ui.OutlineText {})?
+    b.commit_nodes(0u64,gauge_scene(),mut y,ui.OutlineText {})?
+    assert a.chart_gauge(y.fb,y.owner).is_none()
+    let .Some(first)=a.chart_gauge(x.fb,x.owner) else {assert false;return}
+    let .Some(second)=b.chart_gauge(y.fb,y.owner) else {assert false;return}
+    assert first.owner!=second.owner && gauge_check(first) && gauge_check(second)
+    assert !a.collection_current(second.owner,.Some(second.revision))
+    assert first.owner==a.chart_gauge_owner() && second.owner==b.chart_gauge_owner()
+    // Owner data must not grant unpresented route authority.
+    assert !a.collection_current(first.owner,.Some(first.revision))
+}

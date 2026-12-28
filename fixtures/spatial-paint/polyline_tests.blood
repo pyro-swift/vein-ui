@@ -110,23 +110,6 @@ test "small polyline plan emits byte-equivalent legacy stroke fields across clip
     }
 }
 
-// Kit's fixed-domain history is deliberately fixture data, not an engine chart API.
-// Equal samples at distinct times are horizontal segments; gaps keep their x slots.
-fn cpu_history_value(i:u64)->Option<f32> {
-    if i==10u64 || i==11u64 || i==37u64 {return .None}
-    if i==20u64 {return .Some(0.0)}
-    if i==40u64 {return .Some(100.0)}
-    .Some(50.0)
-}
-fn cpu_history_point(i:u64,v:f32)->ui.canvas.Pt {
-    poly_pt(2.0*i.to_f32(),40.0-v*0.4)
-}
-fn cpu_history_scene(drawing:vein_ui_engine.SpatialPaint)->Vec<vein_ui_engine.Node> {
-    [vein_ui_engine.Node {key:"cpu",kind:.Column,layout:ui.Box.fixed(118.0,64.0),paint:vein_ui_engine.NodePaint {clip_children:true},children:[
-        vein_ui_engine.Node {key:"history",kind:.Canvas {drawing:drawing.clone()},layout:ui.Box.fixed(118.0,40.0)},
-        vein_ui_engine.Node {key:"value",kind:.Text {label:"CPU 50%"},layout:ui.Box.fixed(118.0,20.0)}
-    ]}]
-}
 test "sixty-slot CPU history preserves gaps equal samples and domain extrema through actual retained Canvas" {
     let points:Vec<Option<ui.canvas.Pt>>=[]
     for i in 0u64..60u64 {
