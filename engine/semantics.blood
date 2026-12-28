@@ -41,6 +41,7 @@ pub enum SemanticRole {
     Radio
     Alert
     TextEntry
+    Image
 }
 
 /// Logical coordinates belong to the consumer; one-based indexes include
@@ -329,6 +330,8 @@ priv fn semantic_role_for(base: ui.engine.Role, comp: Option<ui.CompositeSem>) -
         .Switch => .Switch
         .Dialog => .Dialog
         .Embed => .Embed
+        .Image => .Image
+        .RadioButton => .Radio
     }
 }
 

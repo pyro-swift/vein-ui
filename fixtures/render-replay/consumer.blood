@@ -220,6 +220,7 @@ priv fn sem_role_name(r: vein_ui_engine.SemanticRole) -> str {
         .Switch => "Switch"
         .Dialog => "Dialog"
         .Embed => "Embed"
+        .Image => "Image"
         .ListBox => "ListBox"
         .Option => "Option"
         .TabList => "TabList"

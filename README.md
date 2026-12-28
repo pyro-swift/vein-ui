@@ -17,17 +17,17 @@ See [docs/compatibility-matrix.md](docs/compatibility-matrix.md) for full measur
 
 ## Toolchain pin
 
-Native and Wasm gates build against Blood `v0.0.22` and upstream source commit `0d07ddcf89721ce27cff19f8a346029fc0f28937` (see [docs/release-pin-rollback.md](docs/release-pin-rollback.md) for checksums and rollback steps).
-
-Stage the release archive and clean checkout outside this repository:
+The portable engine and Kit share Blood `v0.0.25` (source `427981f4d5a53da52eaa1f70b75170bd23c2de46`). Use the release archive, its published checksums, and a matching source checkout:
 
 ```text
-<pin>/blood-0.0.22-<platform>.tar.gz   # or .zip on Windows
+<pin>/blood-0.0.25-<platform>.tar.gz
 <pin>/SHA256SUMS.txt
-<pin>/source/                          # Blood git checkout at 0d07ddcf89721ce27cff19f8a346029fc0f28937
+<pin>/source/
 ```
 
-Gate scripts extract into disposable `build/` directories and leave `<pin>/source` untouched (staging the portable Blood `v0.0.22` patch chain including `scripts/stage-live-resize.sh` / `patches/blood-v0.0.22-live-resize.patch` where live resize is exercised).
+Run `scripts/identity.sh <pin>` or `scripts/keyed-collection.sh <pin>` on Linux x86-64 or macOS arm64. Both stage the same portable package as Kit. The optional macOS Metal stage adds native receipts; it does not select the CPU renderer.
+
+The remaining platform gates below were qualified on [the frozen v0.0.22 revision](https://github.com/pyro-swift/vein-ui/tree/d9ca396dce89a8abe72f283d24856e9f27085314). Use that revision to reproduce earlier results. Their v0.0.25 qualification is tracked in [#201](https://github.com/pyro-swift/vein-ui/issues/201).
 
 ## Running gates
 
@@ -37,10 +37,9 @@ Static invariants (no Blood pin needed, also enforced by CI):
 ./scripts/check-invariants.sh
 ```
 
-Portable logical and asset gates:
+Historical logical and asset gates (frozen revision):
 
 ```sh
-scripts/identity.sh <pin>
 scripts/framework-exam.sh <pin>
 scripts/render-replay.sh <pin>
 scripts/spatial-paint.sh <pin>
