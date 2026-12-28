@@ -62,6 +62,9 @@ xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototyp
 "$blood" --db "$out/db" build vein_mac_inspector.main -o "$out/mac_inspector_native" | tee "$out/native_build.txt"
 
 if [[ ${2:-} == --task-table ]]; then
+    "$blood" --db "$out/db" test fixtures/mac-inspector/table_tracer.blood | tee "$out/table-tracer-tests.txt"
+    VEIN_INSPECTOR_SCENARIO=task-queue "$out/mac_inspector_native" | tee "$out/task-queue.txt"
+    grep -q '^TABLE_QUEUE_OK ' "$out/task-queue.txt"
     VEIN_INSPECTOR_SCENARIO=task-table "$out/mac_inspector_native" | tee "$out/task-table.txt"
     grep -q '^TABLE_144_OK ' "$out/task-table.txt"
     exit 0

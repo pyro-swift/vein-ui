@@ -80,3 +80,33 @@ source/index replacement measurement (4.81 ms on the original cadence run)
 is independent of its terminal display outcome. Three successive 1 Hz
 confirmed frames and their presentation latency remain unmeasured; the
 portable receipt tests establish rejection, not physical display cadence.
+
+## Review follow-up: controlled consumer checks
+
+The original diagnostic patch above applies to the staged fixture at
+commit `59c0191`, not this later amended tracer. The visible tracer now
+posts pointer down/move/up and navigation keys to its own host inbox,
+routes the returned native wire events through the Mac normalizer,
+and computes the column width from a captured drag across the column
+boundary. It requires the exact tab order (Name, CPU, one collection
+scope, Group), and verifies selected and then cleared semantics before
+the cadence loop. These amendments are compiled but still require
+native confirmation: the one attempted visible run failed before the
+first receipt (exit 11). No physical input or focus is forced.
+
+Separately, the native headless queue probe passed all three pointer
+and six keyboard round trips; it does not submit a frame or claim
+display. The portable same-table capture test passed exact tab order,
+capture crossing the column boundary, release without activation, and
+180 to 228 pt width change. Fresh keyed collection tests: 23/23 passed,
+including the new composed table test for insertion/filtering with
+stable key and within-row anchor, removal of selected row, disabled
+pointer/queued activation rejection, stale control rejection and
+confirmed clear-selection. Existing tests cover page navigation and
+selection, and stale/dropped-frame semantics. These are controllable
+proofs using the real engine, not a substitute for the strict visible
+fixture or physical assistive technology.
+
+See [review run summary](review-followup.txt). Running the standard
+`--task-table` verifier now exercises these queue and capture checks
+before the visible tracer.

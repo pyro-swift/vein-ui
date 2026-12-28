@@ -983,6 +983,7 @@ priv fn run_native_inspector() -> u8 needs { ui.WindowHost, ui.MacReceiptHost, s
 
 pub fn main() -> u8 {
     provide { std.sys.SystemEnv, ui.WindowHost, ui.MacReceiptHost, std.sys.SystemStdio, std.tasks.Tasks = std.tasks.PoolTasks } {
+        if std.sys.Env.var("VEIN_INSPECTOR_SCENARIO") == .Some("task-queue") {return task_queue_trace()}
         if std.sys.Env.var("VEIN_INSPECTOR_SCENARIO") == .Some("task-table") {
             return try { task_trace()? } catch { _ => 2u8 }
         }

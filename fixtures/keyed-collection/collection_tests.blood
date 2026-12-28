@@ -570,3 +570,64 @@ test "grid semantics follow displayed receipt, not a prepared or dropped reorder
     let rejected=try {t.commit_nodes(t.revision(),projected_header(.None,0u32),mut sh,ui.OutlineText {})?;false} catch {_=>true}
     assert rejected && t.presented_stamp()==next.stamp
 }
+
+fn warehouse_slice(inserted:bool,filtered:bool)->Vec<vein_ui_engine.ListRecord> {
+    let rows:Vec<vein_ui_engine.ListRecord>=[]
+    for i in 1u64..101u64 {
+        if inserted && i==3u64 {
+            rows.push(vein_ui_engine.ListRecord {key:1001u64,label:"New bin",detail:"West",estimate:20.0})
+        }
+        if filtered && (i==4u64 || i==8u64) {continue}
+        rows.push(vein_ui_engine.ListRecord {key:i,label:"Bin ${i}",detail:"East",estimate:20.0,header:i==1u64})
+    }
+    move rows
+}
+fn warehouse_disabled(r:vein_ui_engine.ListRecord,w:f32,selected:bool,sticky:bool)->Vec<vein_ui_engine.Node> {
+    let cells=stock_cells(r,w,selected,sticky,100.0)
+    if r.key==7u64 {
+        cells[0u64].kind=.Button {label:r.label.clone(),action:r.key,enabled:false}
+    }
+    move cells
+}
+test "composed table retains anchor on insertion and filter, clears removed selection, rejects disabled activation" {
+    let l=vein_ui_engine.KeyedList.open(warehouse_slice(false,false),240.0,200.0,40.0)?
+    defer vein_ui_engine.KeyedList.close(move l)
+    let t=vein_ui_engine.Tree.open(192u64,240.0,200.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let sh=ui.FakeShell {}
+    let _=l.scroll_delta(125.0)
+    let anchor=l.anchor()
+    assert anchor==.Some((7u64,ui.engine.units(5.0)))
+    assert l.select(8u64)
+    l.commit_cells(mut t,[],[],|r,w,s,p|stock_cells(r,w,s,p,100.0),mut sh,ui.OutlineText {})?
+    confirm(mut t,1u64)
+    let .Some(stale)=t.control(l.mounted_action(7u64)) else {assert false;return}
+    l.replace(warehouse_slice(true,false))?
+    assert l.anchor()==anchor && l.selection()==.Some(8u64) && l.count()==101u64
+    l.replace(warehouse_slice(true,true))?
+    assert l.anchor()==anchor && l.selection().is_none() && l.count()==99u64
+    assert l.request(7u64,.Activate)
+    l.commit_cells(mut t,[],[],warehouse_disabled,mut sh,ui.OutlineText {})?
+    confirm(mut t,2u64)
+    assert !l.complete_request(mut t) && l.selection().is_none() && t.take_action().is_none()
+    let .Ok(ss)=t.semantic_snapshot() else {assert false;return}
+    let .Some(disabled)=ss.node(l.mounted_action(7u64)) else {assert false;return}
+    assert disabled.state.disabled
+    let .Some(geometry)=t.presented_rect_of(l.mounted_action(7u64)) else {assert false;return}
+    assert t.route_input(ss.stamp,.PointerDown {x:geometry.x+1.0,y:geometry.y+1.0,button:.Left}).reason()==.Some(.Disabled)
+    t.dispatch(stale)
+    assert t.take_action().is_none()
+    l.cancel_request()
+    assert l.select(9u64)
+    l.commit_cells(mut t,[],[],warehouse_disabled,mut sh,ui.OutlineText {})?
+    confirm(mut t,3u64)
+    let .Ok(selected)=t.semantic_snapshot() else {assert false;return}
+    let .Some(before)=selected.node(l.mounted_action(9u64)) else {assert false;return}
+    assert before.state.selected
+    l.clear_selection()
+    l.commit_cells(mut t,[],[],warehouse_disabled,mut sh,ui.OutlineText {})?
+    confirm(mut t,4u64)
+    let .Ok(cleared)=t.semantic_snapshot() else {assert false;return}
+    let .Some(after)=cleared.node(l.mounted_action(9u64)) else {assert false;return}
+    assert l.selection().is_none() && !after.state.selected
+}

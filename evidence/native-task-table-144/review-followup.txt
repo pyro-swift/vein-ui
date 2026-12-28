@@ -1,0 +1,19 @@
+Targeted keyed collection native host-independent tests:
+ok listed=0 picked=23 executed=23 passed=23 failed=0 skipped=0 refused=0
+Same-table capture portable test:
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+Owned native HEADLESS queue probe:
+TABLE_QUEUE_OK pointer_events=3 key_events=6 display_claim=false
+exit=0
+Visible updated tracer before first confirmed receipt (prior build before queue helper extraction):
+TABLE_NO_PROMOTION submits=1 drops=1 status=2 flags=0
+TABLE_NO_PROMOTION submits=2 drops=2 status=2 flags=0
+TABLE_NO_PROMOTION submits=3 drops=3 status=2 flags=0
+TABLE_NO_PROMOTION submits=4 drops=4 status=2 flags=0
+TABLE_NO_PROMOTION submits=5 drops=5 status=2 flags=0
+TABLE_NO_PROMOTION submits=6 drops=6 status=2 flags=0
+TABLE_NO_PROMOTION submits=7 drops=7 status=2 flags=0
+TABLE_NO_PROMOTION submits=8 drops=8 status=2 flags=0
+TABLE_NO_PROMOTION submits=9 drops=9 status=2 flags=0
+TABLE_NO_PROMOTION submits=10 drops=10 status=2 flags=0
+exit=11
