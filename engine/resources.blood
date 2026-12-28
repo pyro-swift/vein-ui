@@ -187,6 +187,12 @@ pub struct ResourcePool {
     priv gpu_flights: Vec<GpuFlightRecord> = []
 }
 
+// The upstream tracker uses u32 indices with MAX as its empty sentinel.
+@budget(max_heap_allocs: 0)
+priv fn gpu_capacity_supported(textures: u64, flights: u64, uses: u64) -> bool {
+    textures < std.u32.MAX.to_u64() && flights < std.u32.MAX.to_u64() && uses < std.u32.MAX.to_u64()
+}
+
 pub fn ResourcePool.new(
     max_textures: u64,
     max_flights: u64,
@@ -194,6 +200,7 @@ pub fn ResourcePool.new(
     device_gen: u64,
     layer_gen: u64,
 ) -> ResourcePool {
+    assert gpu_capacity_supported(max_textures, max_flights, max_uses)
     let raw_id = std.sync.next_unique_id()
     let pool_id = if raw_id == 0u64 { std.sync.next_unique_id() } else { raw_id }
     ResourcePool {
@@ -393,7 +400,8 @@ pub fn ResourcePool.replace(
         .Ok(()) => ()
         .Err(e) => return .Err(e)
     }
-    if p.active.len() + p.retired_pending.len() >= p.stats.max_textures {
+    if p.active.len() + p.retired_pending.len() >= p.stats.max_textures
+        || p.stats.allocated_total >= std.u64.MAX - 1u64 {
         return .Err(.CapacityExhausted)
     }
     match p.retire(old_lease) {
@@ -795,6 +803,7 @@ pub fn NativeResourcePool.open(
     max_textures: u64, max_flights: u64, max_uses: u64,
     device_gen: u64, layer_gen: u64, owner: u64,
 ) -> Option<NativeResourcePool> {
+    if !gpu_capacity_supported(max_textures, max_flights, max_uses) { return .None }
     let inner = ResourcePool.new(max_textures, max_flights, max_uses, device_gen, layer_gen)
     if !inner.bind_gpu_owner(owner) { return .None }
     .Some(NativeResourcePool { inner: move inner })
