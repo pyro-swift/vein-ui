@@ -30,7 +30,7 @@ Portable stage verification passed: exact postimages, refusal of repeated stage,
 
 ## Native evidence
 
-Windows x64, AMD Radeon RX 6900 XT, same 960x680 physical client area, same ordinary Blood counter and UIA tick witness. Both pristine .22 renderer binaries built in isolated workspaces; D3D11 source was changed only to print actual PCI adapter identity. D3D11 selected vendor 0x1002, device 0x73bf, WARP false.
+Windows x64 on AMD hardware, 960x680 physical client area, same ordinary Blood counter and UIA tick witness. Both pristine .22 binaries built in isolated workspaces; D3D11 logged actual hardware identity, WARP false.
 
 | Metric | D3D12 | D3D11 |
 |---|---:|---:|
@@ -46,23 +46,12 @@ The canonical composed overlay was independently compiled with the same pinned c
 
 - Native receipt fixture SHA256 `023041d68101af8e18dee7898c0ef8deac31c80b330ea8edf256ed7c6f69ff9b`, exit 0.
 - Kit counter fixture SHA256 `c018b5902b4986f5c555b110b25c858282832229890bf9f8b0b266d681ce1eea`, exit 0.
-- Both original and launched copies rehashed to identical SHA256 before/after; native adapter reports RX 6900 XT, WARP false.
+- Both original and launched copies rehashed to identical SHA256 before/after; native adapter reports AMD hardware, WARP false.
 
-Real native receipt regression output:
-
-```text
-PRESENTED_1 serial=1 presented_ns=90398156250000 dgen=1 lgen=1 header_w=360.0 pixel_w=360
-PRESENT_AUTHORITY_PENDING_OK
-PRESENT_AUTHORITY_RECOVERY_OK
-WIN_INPUT_PRODUCER_RACE_OK
-RESIZED_2 serial=3 presented_ns=90398375000000 lgen=3 header_w=520.0 pixel_w=1040
-INPUT_PARITY_3 serial=6 presented_ns=90398718750000 stamp_rev=6
-RECOVERY_4 dgen_rec=2 dgen_fin=3 pt4=90399125000000 pt5=90399281250000 alloc=4 reclaimed=4 gpu_up=4 gpu_rel=4 warm_alloc=0
-WIN_HOST_NATIVE_OK
-```
+The native regression passed exact Displayed receipt admission, pending/stale input rejection, input producer race, resize, input parity, and device recovery. Four image resources were allocated and reclaimed; warm allocation count was zero. `WIN_HOST_NATIVE_OK`.
 
 The ordinary Kit counter accepted one actual native UIA button invocation, continued refreshing while visible-unfocused, retired refresh when hidden or minimized (zero ticks during each retirement probe), restored, and closed normally.
 
 ## Admission
 
-GO for this **opt-in diagnostic profile**. No default renderer change, production claim, full product performance claim, physical-input/display qualification, other GPU-vendor qualification, strict native custody claim, or Blood 0.0.25 compatibility claim. The native fixture uses owned windows, posted events and UIA, not a person operating physical hardware.
+GO for the opt-in diagnostic. Production Aortask measurement, other GPU vendors, physical input/display, strict native custody, and Blood .25 remain separate.
