@@ -105,12 +105,21 @@ for patch in constraint-flow overlay-anchors planned-grid composite-semantics en
     "$repo/scripts/stage-$patch.sh" "$out/native_ws" >/dev/null
 done
 pm="$out/native_ws/pkg/ui/mac"
-xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -O1 -I"$pm" \
+# Observe only this pinned fixture renderer immediately before its owner is freed.
+python3 - "$pm/metal_mac.m" "$out/gauge_renderer.m" <<'PYOWNER'
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text()
+needle = '    m->glyph_stage[i] = nil;\n    }\n    free(m);'
+assert src.count(needle) == 1, "renderer destructor changed"
+pathlib.Path(sys.argv[2]).write_text(src.replace(needle, needle.replace('free(m);', 'gauge_owner_retired(m);\n    free(m);')))
+PYOWNER
+xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -O1 -I"$out" -I"$pm" \
     "$repo/fixtures/resource-gauges/mac_native_gauge.m" \
-    "$pm/shell_mac.m" "$pm/metal_mac.m" "$pm/a11y_mac.m" \
+    "$pm/shell_mac.m" "$pm/a11y_mac.m" \
     -framework Cocoa -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics \
     -framework ImageIO -framework UniformTypeIdentifiers -framework Carbon -framework CoreVideo -framework IOSurface \
     -o "$out/mac_native_gauge"
+shasum -a 256 "$out/mac_native_gauge" "$out/gauge_renderer.m" | awk '{print $1}' > "$out/native-artifacts.sha256"
 native_args=()
 if [[ ${2:-} == --confirm-owned-window ]]; then
     native_args+=(--onscreen)
@@ -118,20 +127,30 @@ fi
 # Bash 3.2 treats an empty array as unset under nounset.
 "$out/mac_native_gauge" ${native_args[@]+"${native_args[@]}"} | tee "$out/native_gauge.txt"
 grep -q '^MAC_NATIVE_GAUGE_OK$' "$out/native_gauge.txt"
-python3 - "$out/native_gauge.txt" "$out/native_summary.json" <<'PYNATIVE'
+python3 - "$out/native_gauge.txt" "$out/native_summary.json" "${2:-}" <<'PYNATIVE'
 import json, pathlib, statistics, sys
 lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
-rows = []
+rows, phases = [], []
 for ln in lines:
-    if ln.startswith("NATIVE_GAUGE_HEADLESS "):
+    if ln.startswith(("NATIVE_GAUGE_HEADLESS ", "NATIVE_GAUGE_CPU ")):
         kv = {}
         for tok in ln.split()[1:]:
             k, v = tok.split("=", 1)
             kv[k] = int(v)
-        rows.append(kv)
+        (phases if ln.startswith("NATIVE_GAUGE_CPU ") else rows).append(kv)
+if [r["trial"] for r in rows] != list(range(1,7)) or [r["enabled"] for r in rows] != [0,1,1,0,0,1]:
+    raise SystemExit("FAIL: missing or reordered native pair")
+expected = list(range(5)) if sys.argv[3] == "--confirm-owned-window" else []
+if [r["phase"] for r in phases] != expected:
+    raise SystemExit("FAIL: incomplete owned-window lifecycle")
+if phases and any(r["owner"] != 1 or r["handle_live"] != (r["phase"] != 4)
+                  or r["acquired"] - r["retired"] != (r["phase"] in (0,1,3))
+                  or (r["ctx_span"] > 0) != (r["phase"] in (0,1,3))
+                  for r in phases):
+    raise SystemExit("FAIL: invalid native owner observation")
 off = [r for r in rows if r["enabled"] == 0]
 on = [r for r in rows if r["enabled"] == 1]
-if len(off) != 3 or len(on) != 3 or any(r["balanced"] != 1 for r in rows):
+if len(off) != 3 or len(on) != 3 or any(r["close_witness"] != r["enabled"] for r in rows):
     raise SystemExit("FAIL: incomplete or unbalanced native Mac #140 trials")
 med_off = statistics.median([r["elapsed_ns"] for r in off])
 med_on = statistics.median([r["elapsed_ns"] for r in on])
@@ -140,13 +159,14 @@ cpu_on = statistics.median([r["cpu_us"] for r in on])
 overhead_ratio = (med_on / med_off) if med_off > 0 else 1.0
 out_doc = {
     "status": "PASS",
-    "scope": "native Mac headless CGContext/CGImage + Metal offscreen/atlas/staging",
+    "scope": "native Mac headless sampled Metal owner slots; CPU phases only with --confirm-owned-window",
     "elapsed_median_ns_disabled": med_off,
     "elapsed_median_ns_enabled": med_on,
     "overhead_ratio": overhead_ratio,
     "cpu_median_us_disabled": cpu_off,
     "cpu_median_us_enabled": cpu_on,
     "samples": rows,
+    "owned_cpu_phases": phases,
 }
 pathlib.Path(sys.argv[2]).write_text(json.dumps(out_doc, indent=2, sort_keys=True) + "\n")
 print(f"RESOURCE_GAUGES_MAC_NATIVE_OK overhead_ratio={overhead_ratio:.3f}")

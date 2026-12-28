@@ -1,11 +1,15 @@
 // Native Mac #140 resource gauge diagnostic: separates CPU CGContext/CGImage backing,
 // Metal IOSurface/atlas/staging/targets, and OS RSS vs ri_phys_footprint vs GPU UMA.
-// Supports --headless (no WindowServer) and --onscreen (owned NSWindow with --confirm-owned-window).
+// Headless requires a Metal device. --onscreen additionally opens one owned CPU NSWindow.
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include "ui_abi.h"
+// The disposable instrumented renderer calls this after clearing its owner slots,
+// immediately before freeing the renderer. No hook ships in Blood or Vein.
+static void gauge_owner_retired(UiMetal *);
+#include "gauge_renderer.m"
 #include "native_cpu_raster.h"
 #include <assert.h>
 #include <libproc.h>
@@ -45,85 +49,6 @@ static OsSample sample_os(void) {
     return out;
 }
 
-typedef enum {
-    DOM_CPU_CTX = 0,
-    DOM_CPU_IMG = 1,
-    DOM_GPU_DRAWABLE = 2,
-    DOM_GPU_ATLAS = 3,
-    DOM_GPU_STAGING = 4,
-    DOM_GPU_TARGET = 5,
-    DOM_GPU_UPLOADED = 6,
-    DOM_COUNT = 7
-} DomainKind;
-
-typedef struct {
-    bool enabled;
-    bool valid;
-    uint64_t next_token;
-    uint64_t active_bytes[DOM_COUNT];
-    uint64_t peak_bytes[DOM_COUNT];
-    uint64_t alloc_count[DOM_COUNT];
-    uint64_t release_count[DOM_COUNT];
-    uint64_t tokens[256];
-    uint64_t token_bytes[256];
-    uint8_t  token_dom[256];
-    uint32_t token_count;
-} NativeLedgerC;
-
-static void ledger_init(NativeLedgerC *l, bool enabled) {
-    memset(l, 0, sizeof *l);
-    l->enabled = enabled;
-    l->valid = true;
-    l->next_token = 1ull;
-}
-
-static uint64_t ledger_alloc(NativeLedgerC *l, DomainKind dom, uint64_t bytes) {
-    if (!l->enabled) return 0ull;
-    if (!l->valid || bytes == 0ull || l->token_count >= 256u) {
-        l->valid = false;
-        return 0ull;
-    }
-    uint64_t tok = l->next_token++;
-    l->active_bytes[dom] += bytes;
-    if (l->active_bytes[dom] > l->peak_bytes[dom]) l->peak_bytes[dom] = l->active_bytes[dom];
-    l->alloc_count[dom]++;
-    uint32_t ix = l->token_count++;
-    l->tokens[ix] = tok;
-    l->token_bytes[ix] = bytes;
-    l->token_dom[ix] = (uint8_t)dom;
-    return tok;
-}
-
-static bool ledger_release(NativeLedgerC *l, uint64_t tok, DomainKind dom, uint64_t bytes) {
-    if (!l->enabled) return true;
-    if (tok == 0ull || !l->valid) { l->valid = false; return false; }
-    for (uint32_t i = 0; i < l->token_count; i++) {
-        if (l->tokens[i] == tok) {
-            if (l->token_dom[i] != (uint8_t)dom || l->token_bytes[i] != bytes || l->active_bytes[dom] < bytes) {
-                l->valid = false;
-                return false;
-            }
-            l->active_bytes[dom] -= bytes;
-            l->release_count[dom]++;
-            l->tokens[i] = l->tokens[l->token_count - 1u];
-            l->token_bytes[i] = l->token_bytes[l->token_count - 1u];
-            l->token_dom[i] = l->token_dom[l->token_count - 1u];
-            l->token_count--;
-            return true;
-        }
-    }
-    l->valid = false;
-    return false;
-}
-
-static bool ledger_balanced(const NativeLedgerC *l) {
-    if (!l->valid || l->token_count != 0u) return false;
-    for (int d = 0; d < DOM_COUNT; d++) {
-        if (l->active_bytes[d] != 0ull || l->alloc_count[d] != l->release_count[d]) return false;
-    }
-    return true;
-}
-
 static void build_scene_packet(QuadInst q[16], TextRun r[16], char labels[1024], size_t *out_len, unsigned step) {
     memset(q, 0, sizeof(QuadInst) * 16);
     memset(r, 0, sizeof(TextRun) * 16);
@@ -145,168 +70,151 @@ static void build_scene_packet(QuadInst q[16], TextRun r[16], char labels[1024],
     *out_len = off;
 }
 
+// Read allocation sizes from these actual Metal owner slots. The image alias in
+// images[] and image_ring[][] is deliberately counted once in our single-upload fixture.
+typedef struct {
+    uint64_t glyph, color, icon, staging, target, uploaded;
+    uint64_t label_keys, coretext_lines, glyph_cache, instance_buffers, pending_slots;
+} GaugeOwners;
+
+static GaugeOwners owned(UiMetal *m) {
+    GaugeOwners o = {
+        .glyph=m->atlas_tex.allocatedSize, .color=m->color_atlas_tex.allocatedSize,
+        .icon=m->icon_atlas_tex.allocatedSize, .target=m->offscreen_tex.allocatedSize,
+        .uploaded=m->images[0].allocatedSize,
+        .glyph_cache=m->cp_glyphs ? (size_t)CP_GLYPH_SETS * CP_GLYPH_WAYS * sizeof(CpGlyphEntry) : 0
+    };
+    for (unsigned i=0; i<RING_COUNT; i++) {
+        o.staging += m->glyph_stage[i].allocatedSize + m->icon_stage[i].allocatedSize;
+        const InstanceSlot *slot=&m->slots[i];
+        o.instance_buffers+=slot->quads.buffer.allocatedSize + slot->tris.buffer.allocatedSize
+            + slot->glyphs.buffer.allocatedSize + slot->icons.buffer.allocatedSize
+            + slot->clips.buffer.allocatedSize + slot->strokes.buffer.allocatedSize
+            + slot->images.buffer.allocatedSize;
+        // A busy command group is an ownership witness, not additional bytes.
+        if (m->slot_done[i] && dispatch_group_wait(m->slot_done[i], DISPATCH_TIME_NOW)!=0)
+            o.pending_slots++;
+    }
+    for (unsigned i=0; i<LABEL_SETS; i++) for (unsigned j=0; j<LABEL_WAYS; j++) {
+        const Label *l=&m->labels[i][j];
+        if (l->bytes) o.label_keys+=l->cap;
+        o.coretext_lines+=(l->line!=NULL)+(l->trunc!=NULL);
+    }
+    return o;
+}
+
+// Only active while this fixture destroys its own renderer on this thread.
+static UiMetal *closing;
+static unsigned retired;
+static void gauge_owner_retired(UiMetal *m) {
+    if (m != closing) return;
+    const GaugeOwners o=owned(m);
+    assert(!o.glyph && !o.color && !o.icon && !o.target && !o.uploaded && !o.staging);
+    assert(!o.label_keys && !o.coretext_lines && !o.glyph_cache && !o.instance_buffers);
+    retired++;
+}
+
 static void run_headless_pair_trial(unsigned trial_idx, bool enabled) {
-    NativeLedgerC ledger;
-    ledger_init(&ledger, enabled);
-    OsSample s0 = sample_os();
-    uint64_t t0 = mono_ns();
-
-    // 1. Headless Metal renderer (offscreen target + glyph/icon atlas + staging + uploaded RGBA8).
-    UiMetal *m = ui_metal_create(NULL, 960u, 680u, 2.0f, true);
-    assert(m != NULL);
-    uint64_t tok_atlas_mono = ledger_alloc(&ledger, DOM_GPU_ATLAS, 2048ull * 2048ull);
-    uint64_t tok_atlas_color = ledger_alloc(&ledger, DOM_GPU_ATLAS, 1024ull * 1024ull * 4ull);
-    uint64_t tok_stage = ledger_alloc(&ledger, DOM_GPU_STAGING, 256ull * 1024ull * 3ull);
-    uint64_t target_bytes = 1920ull * 1360ull * 4ull;
-    uint64_t tok_target = ledger_alloc(&ledger, DOM_GPU_TARGET, target_bytes);
-
-    uint8_t rgba[64 * 64 * 4];
-    memset(rgba, 0x80, sizeof rgba);
-    uint32_t img_id = ui_metal_upload_image(m, 0u, rgba, sizeof rgba, 64u, 64u);
-    assert(img_id != 0u);
-    uint64_t tok_img_gpu = ledger_alloc(&ledger, DOM_GPU_UPLOADED, 64ull * 64ull * 4ull);
-
-    QuadInst q[16]; TextRun r[16]; char labels[1024]; size_t text_len = 0;
-    for (unsigned step = 0; step < 12; step++) {
-        build_scene_packet(q, r, labels, &text_len, step);
-        uint64_t us = ui_metal_render_frame(
-            m, q, 16u, NULL, 0u, NULL, 0u, r, 16u, (const uint8_t *)labels, text_len,
-            NULL, 0u, NULL, 0u, NULL, 0u, 0.0f, UI_METAL_FRAME_OFFSCREEN
-        );
-        assert(us > 0ull);
+    const OsSample before=sample_os();
+    UiMetal *m=ui_metal_create(NULL,960,680,2.0f,true);
+    assert(m);
+    // This workload has not yet drawn text; lazy atlases cannot be charged here.
+    if (enabled) assert(!m->atlas_tex && !m->color_atlas_tex);
+    uint8_t rgba[64*64*4]={0};
+    const uint32_t image=ui_metal_upload_image(m,0,rgba,sizeof rgba,64,64);
+    assert(image==1);
+    QuadInst q[16]; TextRun r[16]; char labels[1024]; size_t len=0;
+    for (unsigned i=0;i<12;i++) {
+        build_scene_packet(q,r,labels,&len,i);
+        assert(ui_metal_render_frame(m,q,16,NULL,0,NULL,0,r,16,(uint8_t*)labels,len,
+               NULL,0,NULL,0,NULL,0,0,UI_METAL_FRAME_OFFSCREEN)>0);
     }
-
-    // 2. Real Mac CPU CGContext + CGImage backing (separate CPU domain, never summed with Metal).
-    UiCpuSurface *cpu = calloc(1, sizeof *cpu);
-    assert(cpu != NULL);
-    cpu->generation = 1;
-    uint64_t st = ui_cpu_render(cpu, 960u, 680u, 2.0, q, 16u, r, 16u, (const uint8_t *)labels, text_len, NULL, 0u, NULL, 0u, 0u, 0u, 0u);
-    assert(st == UI_CPU_ACCEPTED && cpu->retained && cpu->image);
-    uint64_t cpu_ctx_b = (uint64_t)CGBitmapContextGetBytesPerRow(cpu->retained) * (uint64_t)CGBitmapContextGetHeight(cpu->retained);
-    uint64_t cpu_img_b = (uint64_t)CGImageGetBytesPerRow(cpu->image) * (uint64_t)CGImageGetHeight(cpu->image);
-    uint64_t tok_cpu_ctx = ledger_alloc(&ledger, DOM_CPU_CTX, cpu_ctx_b);
-    uint64_t tok_cpu_img = ledger_alloc(&ledger, DOM_CPU_IMG, cpu_img_b);
-    assert(cpu_ctx_b == 1920ull * 1360ull * 4ull);
-
-    OsSample s_live = sample_os();
+    const GaugeOwners a=enabled ? owned(m) : (GaugeOwners){0};
+    const uint64_t uma=m->device.hasUnifiedMemory;
+    const uint64_t pw=m->offscreen_tex.width, ph=m->offscreen_tex.height;
+    assert(pw==1920 && ph==1360);
+    if (enabled) assert(a.glyph && a.target && a.uploaded && !a.color && a.instance_buffers);
+    const OsSample live=sample_os();
+    ui_metal_release_image(m,image);
     if (enabled) {
-        assert(ledger.active_bytes[DOM_CPU_CTX] == cpu_ctx_b);
-        assert(ledger.active_bytes[DOM_CPU_IMG] == cpu_img_b);
-        assert(ledger.active_bytes[DOM_GPU_TARGET] == target_bytes);
-        assert(ledger.active_bytes[DOM_GPU_UPLOADED] == 64ull * 64ull * 4ull);
+        assert(!m->images[0]);
+        for (unsigned i=0;i<RING_COUNT;i++) assert(!m->image_ring[0][i]);
     }
-
-    // 3. Retire CPU backing & release GPU image / destroy headless Metal.
-    ui_cpu_retire(cpu);
-    assert(ledger_release(&ledger, tok_cpu_ctx, DOM_CPU_CTX, cpu_ctx_b));
-    assert(ledger_release(&ledger, tok_cpu_img, DOM_CPU_IMG, cpu_img_b));
-    ui_cpu_destroy(cpu);
-
-    ui_metal_release_image(m, img_id);
-    assert(ledger_release(&ledger, tok_img_gpu, DOM_GPU_UPLOADED, 64ull * 64ull * 4ull));
+    const unsigned prior=retired;
+    closing=enabled ? m : NULL;
     ui_metal_destroy(m);
-    assert(ledger_release(&ledger, tok_target, DOM_GPU_TARGET, target_bytes));
-    assert(ledger_release(&ledger, tok_stage, DOM_GPU_STAGING, 256ull * 1024ull * 3ull));
-    assert(ledger_release(&ledger, tok_atlas_color, DOM_GPU_ATLAS, 1024ull * 1024ull * 4ull));
-    assert(ledger_release(&ledger, tok_atlas_mono, DOM_GPU_ATLAS, 2048ull * 2048ull));
-    bool balanced = ledger_balanced(&ledger);
-    assert(balanced);
-
-    // Negative check on duplicate release when enabled.
-    if (enabled) {
-        assert(!ledger_release(&ledger, tok_cpu_ctx, DOM_CPU_CTX, cpu_ctx_b));
-        assert(!ledger.valid);
-    }
-
-    uint64_t elapsed_ns = mono_ns() - t0;
-    OsSample s_end = sample_os();
+    closing=NULL;
+    assert(retired-prior==(unsigned)enabled);
+    const OsSample end=sample_os();
     printf("NATIVE_GAUGE_HEADLESS trial=%u enabled=%u elapsed_ns=%llu cpu_us=%llu "
            "rss_live=%llu footprint_live=%llu rss_end=%llu footprint_end=%llu "
-           "peak_cpu_ctx=%llu peak_cpu_img=%llu peak_gpu_atlas=%llu peak_gpu_stage=%llu peak_gpu_target=%llu peak_gpu_uploaded=%llu balanced=%u\n",
-           trial_idx, enabled ? 1u : 0u, (unsigned long long)elapsed_ns,
-           (unsigned long long)(s_end.cpu_us - s0.cpu_us),
-           (unsigned long long)s_live.rss_bytes, (unsigned long long)s_live.phys_footprint_bytes,
-           (unsigned long long)s_end.rss_bytes, (unsigned long long)s_end.phys_footprint_bytes,
-           (unsigned long long)ledger.peak_bytes[DOM_CPU_CTX], (unsigned long long)ledger.peak_bytes[DOM_CPU_IMG],
-           (unsigned long long)ledger.peak_bytes[DOM_GPU_ATLAS], (unsigned long long)ledger.peak_bytes[DOM_GPU_STAGING],
-           (unsigned long long)ledger.peak_bytes[DOM_GPU_TARGET], (unsigned long long)ledger.peak_bytes[DOM_GPU_UPLOADED],
-           balanced ? 1u : 0u);
+           "uma=%llu width_px=%llu height_px=%llu scale_milli=2000 gpu_resident_known=0 drawable_bytes_known=0 "
+           "glyph_alloc=%llu color_alloc=%llu icon_alloc=%llu staging_alloc=%llu "
+           "target_alloc=%llu image_alloc=%llu label_key_capacity=%llu "
+           "line_refs=%llu glyph_cache_capacity=%llu instance_alloc=%llu pending_slots=%llu close_witness=%u\n",
+           trial_idx,enabled,end.ts_ns-before.ts_ns,end.cpu_us-before.cpu_us,
+           live.rss_bytes,live.phys_footprint_bytes,end.rss_bytes,end.phys_footprint_bytes,
+           uma,pw,ph,a.glyph,a.color,a.icon,a.staging,a.target,a.uploaded,a.label_keys,
+           a.coretext_lines,a.glyph_cache,a.instance_buffers,a.pending_slots,retired-prior);
 }
 
+// Numeric phase records for one owned CPU window. A closed handle is invalid:
+// inspect balanced native counters immediately before disposal, then verify the
+// handle refuses further observation. Never fabricate a post-close byte reading.
 static void run_onscreen_probe(void) {
-    NativeLedgerC ledger;
-    ledger_init(&ledger, true);
-
-    // 1. Owned Metal NSWindow + CAMetalLayer + IOSurface drawables.
-    const char *mtitle = "Vein #140 Native Metal Gauge";
-    uint64_t mh = blood_ui_open(960u, 680u, (const uint8_t *)mtitle, strlen(mtitle),
-                                UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN | UI_WINDOW_NO_KEY);
-    assert(mh != 0ull);
-    blood_ui_set_visible(mh, 1u);
-    QuadInst q[16]; TextRun r[16]; char labels[1024]; size_t text_len = 0;
-    build_scene_packet(q, r, labels, &text_len, 1u);
-    for (unsigned i = 0; i < 4; i++) {
-        assert(blood_ui_present_frame(mh, q, 16u, NULL, 0u, NULL, 0u, r, 16u,
-                                      (const uint8_t *)labels, text_len, NULL, 0u, NULL, 0u, NULL, 0u, 2u, 0u) > 0ull);
-        HostEvent ev[16];
-        (void)blood_ui_poll(mh, 30u, ev, 16u);
+    assert(setenv("BLOOD_UI_MAC_CPU_RASTER","1",1)==0);
+    const char *title="Vein resource gauge";
+    const uint64_t h=blood_ui_open(960,680,(const uint8_t*)title,strlen(title),
+                   UI_WINDOW_STANDARD|UI_WINDOW_START_HIDDEN|UI_WINDOW_NO_KEY);
+    assert(h);
+    const OsSample start=sample_os();
+    QuadInst q[16]; TextRun r[16]; char labels[1024]; size_t len=0;
+    build_scene_packet(q,r,labels,&len,0);
+    uint64_t live_generation=0, hidden_generation=0, live_acquires=0;
+    for (unsigned phase=0;phase<5;phase++) {
+        if (phase==0 || phase==3) {
+            assert(blood_ui_set_visible(h,1)==0); // fresh paint required before reveal
+            assert(blood_ui_present_frame(h,q,16,NULL,0,NULL,0,r,16,(uint8_t*)labels,len,
+                       NULL,0,NULL,0,NULL,0,2,0)>0);
+        } else if (phase==2 || phase==4) {
+            assert(blood_ui_set_visible(h,0)==1);
+        }
+        HostEvent events[16];
+        (void)blood_ui_poll(h,30,events,16);
+        uint64_t mem[6],state[9];
+        assert(blood_mac_cpu_memory_status(h,mem,6)==6);
+        assert(blood_mac_cpu_raster_status(h,state,9)==9);
+        if (phase==0 || phase==1 || phase==3) {
+            assert(mem[0]>0 && mem[1]>0 && mem[3]==mem[4]+1 && state[5] && state[6]);
+            if (phase==0) { live_generation=state[3]; live_acquires=mem[3]; }
+            if (phase==1) assert(live_generation==state[3] && live_acquires==mem[3]);
+            if (phase==3) assert(state[3]>=hidden_generation && mem[3]==live_acquires+1);
+        } else {
+            assert(!mem[0] && !mem[1] && mem[3]==mem[4]);
+            if (phase==2) { hidden_generation=state[3]; assert(hidden_generation>live_generation); }
+        }
+        if (phase==4) {
+            assert(blood_ui_close(h)==0);
+            uint64_t unused[9];
+            assert(!blood_mac_cpu_memory_status(h,unused,6) && !blood_mac_cpu_raster_status(h,unused,9));
+        }
+        const OsSample now=sample_os();
+        printf("NATIVE_GAUGE_CPU phase=%u owner=1 generation=%llu elapsed_ns=%llu "
+               "cpu_us=%llu rss=%llu footprint=%llu width_px=%llu height_px=%llu "
+               "ctx_span=%llu image_span=%llu acquired=%llu retired=%llu handle_live=%u\n",
+               phase,state[3],now.ts_ns-start.ts_ns,now.cpu_us-start.cpu_us,now.rss_bytes,
+               now.phys_footprint_bytes,state[5],state[6],mem[0],mem[1],mem[3],mem[4],phase!=4);
     }
-    uint64_t pix = blood_ui_read_pixels(mh, NULL, 0ull);
-    uint32_t pw = (uint32_t)(pix & 0xFFFFFFFFu), ph = (uint32_t)(pix >> 32);
-    uint64_t ios_bytes = (uint64_t)pw * (uint64_t)ph * 4ull * 3ull;
-    uint64_t tok_ios = ledger_alloc(&ledger, DOM_GPU_DRAWABLE, ios_bytes > 0 ? ios_bytes : 1920ull * 1360ull * 4ull * 3ull);
-    OsSample metal_live = sample_os();
-    blood_ui_set_visible(mh, 0u);
-    assert(ledger_release(&ledger, tok_ios, DOM_GPU_DRAWABLE, ios_bytes > 0 ? ios_bytes : 1920ull * 1360ull * 4ull * 3ull));
-    OsSample metal_hidden = sample_os();
-    assert(blood_ui_close(mh) == 0ull);
-
-    // 2. Owned CPU NSWindow (BLOOD_UI_MAC_CPU_RASTER=1) + CGContext/CGImage telemetry.
-    assert(setenv("BLOOD_UI_MAC_CPU_RASTER", "1", 1) == 0);
-    const char *ctitle = "Vein #140 Native CPU Gauge";
-    uint64_t ch = blood_ui_open(960u, 680u, (const uint8_t *)ctitle, strlen(ctitle),
-                                UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN | UI_WINDOW_NO_KEY);
-    assert(ch != 0ull);
-    assert(blood_ui_present_frame(ch, q, 16u, NULL, 0u, NULL, 0u, r, 16u,
-                                  (const uint8_t *)labels, text_len, NULL, 0u, NULL, 0u, NULL, 0u, 2u, 0u) > 0ull);
-    blood_ui_set_visible(ch, 1u);
-    uint64_t cmem[6] = {0};
-    assert(blood_mac_cpu_memory_status(ch, cmem, 6u) == 6u);
-    assert(cmem[0] > 0ull && cmem[1] > 0ull && cmem[3] > cmem[4]);
-    uint64_t tok_cctx = ledger_alloc(&ledger, DOM_CPU_CTX, cmem[0]);
-    uint64_t tok_cimg = ledger_alloc(&ledger, DOM_CPU_IMG, cmem[1]);
-    OsSample cpu_live = sample_os();
-    assert(blood_ui_set_visible(ch, 0u) == 1u);
-    assert(blood_mac_cpu_memory_status(ch, cmem, 6u) == 6u);
-    assert(cmem[0] == 0ull && cmem[1] == 0ull && cmem[3] == cmem[4]);
-    assert(ledger_release(&ledger, tok_cctx, DOM_CPU_CTX, ledger.active_bytes[DOM_CPU_CTX]));
-    assert(ledger_release(&ledger, tok_cimg, DOM_CPU_IMG, ledger.active_bytes[DOM_CPU_IMG]));
-    OsSample cpu_hidden = sample_os();
-    assert(blood_ui_close(ch) == 0ull);
-    assert(ledger_balanced(&ledger));
-
-    printf("NATIVE_GAUGE_ONSCREEN metal_live_rss=%llu metal_live_fp=%llu metal_hidden_fp=%llu "
-           "cpu_live_rss=%llu cpu_live_fp=%llu cpu_hidden_fp=%llu cpu_ctx_peak=%llu gpu_ios_peak=%llu\n",
-           (unsigned long long)metal_live.rss_bytes, (unsigned long long)metal_live.phys_footprint_bytes,
-           (unsigned long long)metal_hidden.phys_footprint_bytes,
-           (unsigned long long)cpu_live.rss_bytes, (unsigned long long)cpu_live.phys_footprint_bytes,
-           (unsigned long long)cpu_hidden.phys_footprint_bytes,
-           (unsigned long long)ledger.peak_bytes[DOM_CPU_CTX],
-           (unsigned long long)ledger.peak_bytes[DOM_GPU_DRAWABLE]);
 }
 
-int main(int argc, char **argv) {
+int main(int argc,char **argv) {
     @autoreleasepool {
-        bool onscreen = (argc == 2 && strcmp(argv[1], "--onscreen") == 0);
-        // Alternating enabled/disabled pairs (3 reps each = 6 trials).
-        const bool modes[6] = { false, true, true, false, false, true };
-        for (unsigned i = 0; i < 6; i++) {
-            run_headless_pair_trial(i + 1u, modes[i]);
-        }
-        if (onscreen) {
-            run_onscreen_probe();
-        }
+        const bool onscreen=argc==2 && !strcmp(argv[1],"--onscreen");
+        assert(argc==1||onscreen);
+        const bool modes[6]={false,true,true,false,false,true};
+        for (unsigned i=0;i<6;i++) @autoreleasepool {run_headless_pair_trial(i+1,modes[i]);}
+        if (onscreen) run_onscreen_probe();
         puts("MAC_NATIVE_GAUGE_OK");
-        return 0;
     }
+    return 0;
 }
