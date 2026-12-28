@@ -6,7 +6,7 @@ A thin retained UI engine contract over Blood's `pkg/ui`. The portable core in `
 
 ## Platform status
 
-See [docs/compatibility-matrix.md](docs/compatibility-matrix.md) for full measurements and open limits.
+These platform results belong to the frozen Blood 0.0.22 revision. For the 0.0.25 migration, see [#201](https://github.com/pyro-swift/vein-ui/issues/201). The [compatibility matrix](docs/compatibility-matrix.md) records the original measurements and limits.
 
 | Target | Host & renderer | Status |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ See [docs/compatibility-matrix.md](docs/compatibility-matrix.md) for full measur
 
 ## Toolchain pin
 
-The portable engine and Kit share Blood `v0.0.25` (source `427981f4d5a53da52eaa1f70b75170bd23c2de46`). Use the release archive, its published checksums, and a matching source checkout:
+The portable engine targets Blood `v0.0.25` (source `427981f4d5a53da52eaa1f70b75170bd23c2de46`). Use the release archive, its published checksums, and a matching source checkout:
 
 ```text
 <pin>/blood-0.0.25-<platform>.tar.gz
@@ -25,9 +25,14 @@ The portable engine and Kit share Blood `v0.0.25` (source `427981f4d5a53da52eaa1
 <pin>/source/
 ```
 
-Run `scripts/identity.sh <pin>` or `scripts/keyed-collection.sh <pin>` on Linux x86-64 or macOS arm64. Both stage the same portable package as Kit. The optional macOS Metal stage adds native receipts; it does not select the CPU renderer.
+Run `scripts/identity.sh <pin>` or `scripts/keyed-collection.sh <pin>` on Linux x86-64 or macOS arm64. Both stage the portable package used by Kit consumers. The optional macOS Metal stage adds native receipts; it does not select the CPU renderer.
 
-The remaining platform gates below were qualified on [the frozen v0.0.22 revision](https://github.com/pyro-swift/vein-ui/tree/d9ca396dce89a8abe72f283d24856e9f27085314). Use that revision to reproduce earlier results. Their v0.0.25 qualification is tracked in [#201](https://github.com/pyro-swift/vein-ui/issues/201).
+The current engine requires the 0.0.25 packages. To reproduce the older logical, asset and host gates, use their matching checkout and Blood 0.0.22:
+
+```sh
+git worktree add --detach ../vein-ui-blood22 d9ca396dce89a8abe72f283d24856e9f27085314
+cd ../vein-ui-blood22
+```
 
 ## Running gates
 
@@ -47,7 +52,7 @@ scripts/spatial-viewport.sh <pin>
 scripts/spatial-pick.sh <pin>
 ```
 
-Platform host gates:
+Historical platform host gates (run in the 0.0.22 checkout above):
 
 - macOS: run onscreen AppKit/WindowServer timing gates serially with `scripts/run-mac-onscreen-gates.sh <pin>`, or run individual tracers such as `scripts/tracer.sh <pin>`.
 - Windows: run `scripts/win-host.ps1`, `scripts/win-ime-uia.ps1`, `scripts/win-gate.ps1`, `scripts/win-rendering.ps1`, and `scripts/framework-exam-win.ps1` with `-Pin <pin>`.
