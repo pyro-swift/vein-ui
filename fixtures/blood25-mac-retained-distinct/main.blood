@@ -5,9 +5,9 @@ priv extern service Native {
     fn tick_count(advance:bool)->u64="fixture_cpu_tick_count"
 }
 @derive(Copy,Eq)
-priv enum Msg {Tick,Press,Replacement,SwitchBinding,AltPress,Visual,Effect}
+priv enum Msg {Tick,Press,Replacement,SwitchBinding,AltPress,Visual,Effect,TimerChanged,TimerEffect,TimerDone}
 @derive(Copy,Eq)
-priv struct State {presses:u64=0u64,replacements:u64=0u64,ticks:u64=0u64,alternate:bool=false,visual:bool=false}
+priv struct State {presses:u64=0u64,replacements:u64=0u64,ticks:u64=0u64,alternate:bool=false,visual:bool=false,timer_phase:u64=0u64}
 priv fn shell(_s:State,mut sh:ui.app.Shell<ui.app.Main,Msg>) {
     sh.window(ui.app.MAIN,"Vein 25 CPU owned fixture",420.0,260.0)
     sh.every("idle-update",std.time.millis(100i64),.Tick)
@@ -26,11 +26,16 @@ priv fn draw(_w:ui.app.Main,s:State,mut v:ui.View<Msg>) {
     }
 }
 priv fn update(mut s:State,move e:Msg,mut _cmds:ui.Cmds<Msg>) {
-    match e {.Tick=>(),.Press=>s.presses+=1u64,.Replacement=>s.replacements+=1u64,.SwitchBinding=>s.alternate=!s.alternate,.AltPress=>s.ticks+=1u64,.Visual=>s.visual=!s.visual,.Effect=>_cmds.send(.Tick)}
+    match e {.Tick=>(),.Press=>s.presses+=1u64,.Replacement=>s.replacements+=1u64,.SwitchBinding=>s.alternate=!s.alternate,.AltPress=>s.ticks+=1u64,.Visual=>s.visual=!s.visual,.Effect=>_cmds.send(.Tick),.TimerChanged=>s.timer_phase=1u64,.TimerEffect=>_cmds.send(.TimerDone),.TimerDone=>s.timer_phase=2u64}
 }
 priv fn timer_shell(s:State,mut sh:ui.app.Shell<ui.app.Main,Msg>) {
     shell(s,mut sh)
     sh.every("noop-timer",std.time.millis(1i64),.Tick)
+}
+priv fn changed_timer_shell(s:State,mut sh:ui.app.Shell<ui.app.Main,Msg>) {
+    shell(s,mut sh)
+    if s.timer_phase==0u64 {sh.every("changed-timer",std.time.millis(5i64),.TimerChanged)}
+    if s.timer_phase==1u64 {sh.at("effect-at",0u64,.TimerEffect)}
 }
 priv fn timer_update(mut s:State,move msg:Msg,mut cmds:ui.Cmds<Msg>) needs {Native} {
     if msg is .Tick {let _=Native.tick_count(true)}
@@ -48,7 +53,7 @@ priv fn run()->u8 needs {ui.WindowHost,ui.MacReceiptHost,Native,std.sys.Stdio} {
     let h=0u64
     let until=ui.WindowHost.now_ns()+5000000000u64
     while ui.WindowHost.now_ns()<until {
-        if !r.next(mut s,shell,draw,update) {return 2u8}
+        if !r.next_distinct(mut s,shell,draw,update) {return 2u8}
         h=r.window_handle(ui.app.MAIN)
         if h!=0u64 && status(h)==80u64 {break}
     }
@@ -76,26 +81,37 @@ priv fn run()->u8 needs {ui.WindowHost,ui.MacReceiptHost,Native,std.sys.Stdio} {
     if Native.gauges(h,mut timer_after)!=15u64 {return 52u8}
     std.sys.Stdio.eprintln("NOOP_TIMER messages=${count} accepted=${timer_before[0]}->${timer_after[0]} painted=${timer_before[2]}->${timer_after[2]} installed=${timer_before[8]}->${timer_after[8]} alloc=${timer_before[12]}->${timer_after[12]}")
     if count<1000u64 || timer_after[0]!=timer_before[0] || timer_after[2]!=timer_before[2] || timer_after[8]!=timer_before[8] || timer_after[12]!=timer_before[12] {return 53u8}
+    // Exercise the non-empty/changed path through next_distinct, including a
+    // one-shot At whose own callback changes only the command sink.
+    let changed_before:[u64;15]=[0u64;15]
+    let changed_after:[u64;15]=[0u64;15]
+    if Native.gauges(h,mut changed_before)!=15u64 {return 54u8}
+    let changed_until=ui.WindowHost.now_ns()+3000000000u64
+    while s.timer_phase<2u64 && ui.WindowHost.now_ns()<changed_until {
+        if !r.next_distinct(mut s,changed_timer_shell,draw,timer_update) {return 55u8}
+    }
+    if s.timer_phase!=2u64 || Native.gauges(h,mut changed_after)!=15u64 || changed_after[0]<=changed_before[0] {return 56u8}
+    std.sys.Stdio.eprintln("NOOP_TIMER_CHANGED_OK changed_every=1 at_effect_delivered=1")
     // Equal raster pixels but a new logical binding must receive a new native paint.
     let g:[u64;15]=[0u64;15]
     if !r.send_distinct(mut s,ui.app.MAIN,.SwitchBinding,update) {return 35u8}
-    r.wake_now();if !r.next(mut s,shell,draw,update) {return 36u8}
+    r.wake_now();if !r.next_distinct(mut s,shell,draw,update) {return 36u8}
     if Native.gauges(h,mut g)!=15u64 || g[0]<=after[0] || g[12]<=after[12] {return 37u8}
     let semantic=g[0]
     if !r.send_distinct(mut s,ui.app.MAIN,.SwitchBinding,update) {return 38u8}
-    r.wake_now();if !r.next(mut s,shell,draw,update) {return 39u8}
+    r.wake_now();if !r.next_distinct(mut s,shell,draw,update) {return 39u8}
     if Native.gauges(h,mut g)!=15u64 || g[0]<=semantic {return 40u8}
     let prev=g[0]
     if !r.send_distinct(mut s,ui.app.MAIN,.Visual,update) {return 41u8}
-    r.wake_now();if !r.next(mut s,shell,draw,update) {return 42u8}
+    r.wake_now();if !r.next_distinct(mut s,shell,draw,update) {return 42u8}
     if Native.gauges(h,mut g)!=15u64 || g[0]<=prev {return 43u8}
     let changed=g[0]
     if !r.send_distinct(mut s,ui.app.MAIN,.Visual,update) {return 44u8}
-    r.wake_now();if !r.next(mut s,shell,draw,update) {return 45u8}
+    r.wake_now();if !r.next_distinct(mut s,shell,draw,update) {return 45u8}
     if Native.gauges(h,mut g)!=15u64 || g[0]<=changed {return 46u8}
     let before_effect=g[0]
     if !r.send_distinct(mut s,ui.app.MAIN,.Effect,update) {return 47u8}
-    r.wake_now();if !r.next(mut s,shell,draw,update) {return 48u8}
+    r.wake_now();if !r.next_distinct(mut s,shell,draw,update) {return 48u8}
     if Native.gauges(h,mut g)!=15u64 || g[0]<=before_effect {return 49u8}
     std.sys.Stdio.eprintln("NOOP_CHANGE_OK semantic_new_paint=1 visual_new_paint=1 effect_preserved=1")
     let .Some(ix)=r.find_slot(ui.app.MAIN) else {return 4u8}
@@ -115,7 +131,7 @@ priv fn run()->u8 needs {ui.WindowHost,ui.MacReceiptHost,Native,std.sys.Stdio} {
             if Native.click(box.x+box.w/2.0,box.y+box.h/2.0)!=1u64 {return 17u8}
         }
         r.wake_now()
-        if !r.next(mut s,shell,draw,update) {return 9u8}
+        if !r.next_distinct(mut s,shell,draw,update) {return 9u8}
     }
     if s.presses!=1u64 || s.replacements!=0u64 {
         std.sys.Stdio.eprintln("same-paint stale event admitted: original=${s.presses} replacement=${s.replacements}")
@@ -125,7 +141,7 @@ priv fn run()->u8 needs {ui.WindowHost,ui.MacReceiptHost,Native,std.sys.Stdio} {
     // accept input only after its own accepted current bitmap.
     for _ in 0u64..3u64 {
         r.wake_now()
-        if !r.next(mut s,shell,draw,update) {return 18u8}
+        if !r.next_distinct(mut s,shell,draw,update) {return 18u8}
     }
     if s.presses!=1u64 || s.replacements!=0u64 {return 19u8}
     if status(h)!=80u64 {return 20u8}
@@ -143,7 +159,7 @@ priv fn run()->u8 needs {ui.WindowHost,ui.MacReceiptHost,Native,std.sys.Stdio} {
             if Native.click(new_box.x+new_box.w/2.0,new_box.y+new_box.h/2.0)!=1u64 {return 24u8}
         }
         r.wake_now()
-        if !r.next(mut s,shell,draw,update) {return 25u8}
+        if !r.next_distinct(mut s,shell,draw,update) {return 25u8}
     }
     if s.replacements!=1u64 || s.presses!=1u64 {return 26u8}
     let .Some(lw)=r.take_slot(ix) else {return 11u8}
@@ -153,7 +169,7 @@ priv fn run()->u8 needs {ui.WindowHost,ui.MacReceiptHost,Native,std.sys.Stdio} {
     if !retired {return 12u8}
     let until=ui.WindowHost.now_ns()+5000000000u64
     while ui.WindowHost.now_ns()<until {
-        if !r.next(mut s,shell,draw,update) {return 13u8}
+        if !r.next_distinct(mut s,shell,draw,update) {return 13u8}
         if status(h)==80u64 {break}
     }
     if status(h)!=80u64 {return 14u8}
