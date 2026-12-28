@@ -484,6 +484,17 @@ test "strict release refusal retains exact reservation and counters until native
     assert pool.stats().allocated_total==pool.stats().reclaimed_total
 }
 
+test "recovery drains a reverse retirement burst in binding order" {
+    let pool = vein_ui_engine.ResourcePool.new(64u64, 1u64, 1u64, 10u64, 100u64)
+    for i in 1u64..65u64 {
+        assert pool.acquire(i.to_u32(), .Image, 1u32, 1u32) is .Ok(_)
+    }
+    let released = pool.invalidate_for_recovery(11u64, 101u64, true)
+    assert released.len() == 64u64
+    for i in 0u64..64u64 { assert released[i].slot == (i + 1u64).to_u32() }
+    assert pool.reclaim_one() is .None && pool.stats().reclaimed_total == 64u64
+}
+
 test "lease exact ACK preserves legacy binding order and refuses a different generation" {
     let .Some(pool)=vein_ui_engine.NativeResourcePool.open(3u64,1u64,2u64,10u64,100u64,91u64) else {assert false;return}
     defer expect_native_closed(move pool)
