@@ -14,3 +14,9 @@ shasum -a 256 -c "$scripts/../patches/blood-v0.0.25-portable.after.sha256"
 "$scripts/stage-blood25-mac-shared-glyphs.sh" "$PWD"
 "$scripts/stage-blood25-mac-shared-icons.sh" "$PWD"
 "$scripts/stage-blood25-mac-ordinary-authority.sh" "$PWD" --after-portable
+# A headless surface can identify its Metal device, never a displayed layer.
+patch="$scripts/../patches/blood-v0.0.25-mac-headless-identity"
+shasum -a 256 -c "$patch.before.sha256"
+git apply --check "$patch.patch"
+git apply "$patch.patch"
+shasum -a 256 -c "$patch.after.sha256"
