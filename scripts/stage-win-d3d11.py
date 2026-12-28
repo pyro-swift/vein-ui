@@ -19,6 +19,7 @@ def stem_for(version):
 
 
 STEM = stem_for("0.0.22")
+RUNNER_STEM = PATCHES / "blood-v0.0.22-win-d3d11-runner"
 
 
 def manifest(suffix, stem=STEM):
@@ -109,11 +110,43 @@ def stage(workspace, renderer_repo, stem=STEM):
         print("Staged explicit experimental D3D11 ordinary renderer; strict GPU-custody profile unavailable.")
 
 
+def stage_runner(workspace, stem=RUNNER_STEM):
+    """Add the explicit typed receipt Runner only after the exact .22 D3D11 stage."""
+    root = workspace.resolve()
+    outside_git(root)
+    check(root, manifest(".after.sha256", STEM))
+    before = manifest(".before.sha256", stem)
+    after = manifest(".after.sha256", stem)
+    if before.keys() != after.keys():
+        raise ValueError("runner stage file set changed")
+    check(root, before)
+    originals = {name: (root / name).read_bytes() for name in before}
+    patch = str(stem) + ".patch"
+    subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
+    try:
+        subprocess.run(["git", "apply", patch], cwd=root, check=True)
+        check(root, after)
+    except Exception:
+        for name, data in originals.items():
+            (root / name).write_bytes(data)
+        raise
+    print("Staged explicit .22 ordinary Windows receipt Runner; use the typed opt-in root.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
-    parser.add_argument("renderer_repo", type=Path, help="local Git repository containing the exact pinned public renderer commit")
+    parser.add_argument("renderer_repo", nargs="?", type=Path, help="local Git repository containing the exact pinned public renderer commit")
     parser.add_argument("--blood-version", choices=("0.0.22", "0.0.25"), default="0.0.22",
                         help=".22 exact Vein native stage (default), or .25 pristine Blood diagnostic")
+    parser.add_argument("--runner-receipts-only", action="store_true",
+                        help="apply the opt-in .22 Runner overlay after exact composed D3D11 staging")
     args = parser.parse_args()
-    stage(args.workspace, args.renderer_repo, stem_for(args.blood_version))
+    if args.runner_receipts_only:
+        if args.blood_version != "0.0.22" or args.renderer_repo is not None:
+            parser.error("--runner-receipts-only requires a previously composed .22 workspace")
+        stage_runner(args.workspace)
+    else:
+        if args.renderer_repo is None:
+            parser.error("renderer_repo is required for the initial D3D11 stage")
+        stage(args.workspace, args.renderer_repo, stem_for(args.blood_version))

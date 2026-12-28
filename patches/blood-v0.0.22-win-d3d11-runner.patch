@@ -1,0 +1,1661 @@
+diff --git a/pkg/ui/app/runner.blood b/pkg/ui/app/runner.blood
+index b6a8fd3..183516f 100644
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -16,6 +16,13 @@ priv enum HostVisibility {
+     Unknown
+ }
+ 
++@derive(Copy, Eq)
++priv struct WinPending {
++    identity: ui.WinReceiptIdentity
++    submission: ui.authority.Submission
++    armed_ns: u64
++}
++
+ /// Internal O(1) slot lease used by `@inline` `Runner` methods so `mut` borrows of `sh` and
+ /// `session.scene.draft` project from a local variable without indexing `Vec`.
+ pub struct WindowSlot<WinId, Msg> {
+@@ -33,6 +40,17 @@ pub struct WindowSlot<WinId, Msg> {
+     priv last_info: Option<ui.WindowInfo> = .None
+     priv hidden_by_user: bool = false
+     priv applied_origin: Option<ui.app.Point> = .None
++    priv win_managed: bool = false
++    priv win_identity: Option<ui.WinReceiptIdentity> = .None
++    priv win_pending: Option<WinPending> = .None
++    priv win_generation: u64 = 0u64
++    priv win_sequence: u64 = 0u64
++    priv win_held_owner: Option<ui.authority.Owner> = .None
++    priv win_a11y_dirty: bool = false
++    priv win_retry_used: bool = false
++    priv win_down: Option<ui.WinHostEvent> = .None
++    priv win_capture: Option<ui.engine.WinReleaseRoute> = .None
++    priv win_release: Option<ui.WinHostEvent> = .None
+ }
+ 
+ priv struct LiveFd {
+@@ -135,7 +153,7 @@ priv fn bytes_to_str(src: [u8]) -> str {
+     std.text.from_utf8_lossy(src)
+ }
+ 
+-priv fn close_watch(move opt: Option<ui.FdWake>) needs { ui.WindowHost } {
++priv fn close_watch(move opt: Option<ui.FdWake>) needs { ui.WindowHost, ui.WinReceiptHost } {
+     if move opt is .Some(w) { w.close() }
+ }
+ 
+@@ -172,7 +190,168 @@ priv fn slot_needs_disarm<WinId, Msg>(lw: ui.app.WindowSlot<WinId, Msg>) -> bool
+     lw.sh.needs_active_disarm(slot_wants_display_link(lw.session))
+ }
+ 
+-priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui.engine.FrameKind) needs { ui.WindowHost } {
++priv fn win_zero_event()->ui.WinHostEvent {
++    ui.WinHostEvent {kind:0u32,mods:0u32,a:0i32,b:0i32,t_ns:0u64,host_handle:0u64,generation:0u64,sequence:0u64}
++}
++priv fn win_raw(ev:ui.WinHostEvent)->ui.engine.HostEvent {
++    ui.engine.HostEvent {kind:ev.kind,mods:ev.mods,a:ev.a,b:ev.b,t_ns:ev.t_ns}
++}
++priv fn win_identity(host:u64)->Option<ui.WinReceiptIdentity> needs {ui.WinReceiptHost} {
++    if host==0u64 {return .None}
++    let buf:[ui.WinReceiptIdentity;1]=[ui.WinReceiptIdentity.default()]
++    if ui.WinReceiptHost.identity(host,mut buf)!=1u64 || buf[0].host_handle!=host || buf[0].device_gen==0u64 || buf[0].layer_gen==0u64 {return .None}
++    .Some(buf[0])
++}
++priv fn win_matches(p:WinPending,x:ui.WinReceiptRecord)->bool {
++    x.host_handle==p.identity.host_handle && x.device_gen==p.identity.device_gen
++        && x.layer_gen==p.identity.layer_gen && x.window_id==p.submission.stamp.window
++        && x.stamp_rev==p.submission.stamp.rev && x.submit_serial==p.submission.fence
++}
++priv fn win_displayed(p:WinPending,x:ui.WinReceiptRecord,now:u64)->bool {
++    win_matches(p,x) && x.status==ui.WIN_RECEIPT_DISPLAYED && x.flags==ui.WIN_RECEIPT_FLAG_PRESENTED_TIME
++        && x.presented_ns>0u64 && x.presented_ns>=p.armed_ns && x.presented_ns<=now
++}
++priv fn win_focus_owner<WinId,Msg>(lw:ui.app.WindowSlot<WinId,Msg>)->Option<ui.authority.Owner> {
++    let .Some(p)=lw.session.scene.control(lw.session.scene.focused()) else {return .None}
++    .Some(p.target.owner)
++}
++priv fn win_clear_gesture<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) {
++    lw.win_down=.None
++    lw.win_capture=.None
++    lw.win_release=.None
++}
++priv fn win_cancel<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) {
++    win_clear_gesture(mut lw)
++    let _=lw.session.scene.eph.press_to(ui.Id.none())
++    lw.session.scene.eph.clear_input_state()
++    let _=lw.session.scene.eph.cancel_preedit()
++    lw.session.scene.eph.pointer=.Away
++}
++priv fn win_retire<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) needs {ui.WindowHost,ui.WinReceiptHost} {
++    if lw.win_pending is .Some(p) {let _=lw.session.scene.confirm_present(p.submission,.Dropped)}
++    lw.win_pending=.None
++    lw.win_generation=0u64
++    lw.win_held_owner=.None
++    let h=lw.sh.host_handle()
++    if h!=0u64 {let _=ui.WinReceiptHost.input_hold(h,0u64)}
++    win_cancel(mut lw)
++}
++// A terminal rejection on an idle/static window needs one later draw. A second
++// rejection in the same native epoch stops retrying until an exact confirmed
++// success or a fresh native identity/lifecycle transition.
++priv fn win_retry_session<Msg>(mut session:ui.Session<Msg>, used:bool)->bool {
++    if !used {session.invalidate()}
++    true
++}
++priv fn win_reject<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) needs {ui.WindowHost,ui.WinReceiptHost} {
++    win_retire(mut lw)
++    let used=lw.win_retry_used
++    lw.win_retry_used=win_retry_session(mut lw.session,used)
++}
++priv fn win_sync_a11y<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>)->bool needs {ui.WindowHost,ui.WinReceiptHost} {
++    if !lw.sh.has_cap(ui.CAP_A11Y) {return true}
++    let _=lw.session.scene.a11y.swap_defer_sync(false)
++    lw.session.scene.a11y.begin()
++    lw.session.scene.a11y.sync(lw.session.scene.slab.v.decl,lw.session.scene.slab.shown,lw.session.scene.eph,true)
++    let _=lw.session.scene.a11y.swap_defer_sync(true)
++    let focus=if lw.win_a11y_dirty {lw.session.scene.a11y.pack_coalesced(mut lw.sh.a11y_nodes,mut lw.sh.a11y_removed,mut lw.sh.a11y_bytes)}
++        else {lw.session.scene.a11y.pack_update(mut lw.sh.a11y_nodes,mut lw.sh.a11y_removed,mut lw.sh.a11y_bytes)}
++    let focus_id=match focus {.Some(id)=>id.bits,.None=>0u64}
++    let ok=ui.WinReceiptHost.input_a11y(lw.sh.host_handle(),lw.win_generation,lw.sh.a11y_nodes.view_of(),lw.sh.a11y_removed.view_of(),lw.sh.a11y_bytes.view_of(),focus_id,if focus.is_some(){1u64}else{0u64})==1u64
++    lw.win_a11y_dirty=!ok
++    ok
++}
++priv fn win_sync<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) needs {ui.WindowHost,ui.WinReceiptHost} {
++    if !lw.win_managed {return}
++    let h=lw.sh.host_handle()
++    let id=win_identity(h)
++    if id!=lw.win_identity {
++        win_retire(mut lw)
++        lw.win_identity=id
++        lw.win_retry_used=false
++        if id.is_some() {lw.session.invalidate()}
++    }
++    if id.is_none() {return}
++    if lw.win_generation!=0u64 && ui.WinReceiptHost.input_current(h)!=lw.win_generation {
++        win_retire(mut lw)
++        lw.win_retry_used=false
++        lw.session.invalidate()
++    }
++    let .Some(p)=lw.win_pending else {return}
++    let buf:[ui.WinReceiptRecord;64]=[ui.WinReceiptRecord.default();64]
++    let n=ui.WinReceiptHost.poll(h,mut buf)
++    let now=ui.WindowHost.now_ns()
++    let settled=false
++    for i in 0u64..std.num.min<u64>(64u64,n) {
++        let x=buf[i]
++        if win_matches(p,x) && x.status!=ui.WIN_RECEIPT_PENDING {
++            settled=true
++            if win_displayed(p,x,now) && win_identity(h)==.Some(p.identity) && lw.session.scene.confirm_present(p.submission,.Displayed) {
++                lw.win_pending=.None
++                if lw.win_capture is .Some(c) {
++                    if lw.session.scene.routing.displayed.block!=.Some(c.block)
++                        || lw.session.scene.eph.grip_serial!=c.down.sequence
++                        || !(lw.session.scene.eph.grip is .Some(g) && g.target==c.target
++                            && ui.authority.admit(lw.session.scene.authority,g).is_some()) {
++                        win_reject(mut lw)
++                        return
++                    }
++                }
++                let owner=win_focus_owner(lw)
++                let same=owner.is_some() && owner==lw.win_held_owner
++                lw.win_generation=ui.WinReceiptHost.input_promote(h,p.submission.fence,if same {1u64}else{0u64})
++                lw.win_held_owner=.None
++                if !same {let _=lw.session.scene.eph.cancel_preedit()}
++                if lw.win_generation!=0u64 && win_identity(h)==.Some(p.identity) && ui.WinReceiptHost.input_current(h)==lw.win_generation && win_sync_a11y(mut lw) {
++                    lw.win_retry_used=false
++                    return
++                }
++                win_reject(mut lw)
++                return
++            }
++            break
++        }
++    }
++    // Bounded wait. A dropped/unknown frame never opens an input generation.
++    if settled || (now>p.armed_ns && now-p.armed_ns>500000000u64) {win_reject(mut lw)}
++}
++priv fn win_lifecycle(kind:u32)->bool {
++    kind==ui.engine.EV_TICK || kind==ui.engine.EV_RESIZE || kind==ui.engine.EV_QUIT || kind==ui.engine.EV_FOCUS || kind==ui.engine.EV_BLUR
++}
++priv fn win_tag_allowed(host:u64,generation:u64,last_sequence:u64,pending:bool,ev:ui.WinHostEvent)->bool {
++    host!=0u64 && ev.host_handle==host && ev.generation!=0u64 && ev.generation==generation && ev.sequence>last_sequence && !pending
++}
++priv fn win_can_route<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>,ev:ui.WinHostEvent)->bool needs {ui.WindowHost,ui.WinReceiptHost} {
++    if !lw.win_managed {return true}
++    if win_lifecycle(ev.kind) {return true}
++    if !win_tag_allowed(lw.sh.host_handle(),lw.win_generation,lw.win_sequence,lw.win_pending.is_some(),ev) || ui.WinReceiptHost.input_current(ev.host_handle)!=ev.generation {return false}
++    lw.win_sequence=ev.sequence
++    true
++}
++// Extend only an admitted ordinary left-button grip across an exact visual repaint.
++priv fn win_paint_capture<WinId,Msg>(lw:ui.app.WindowSlot<WinId,Msg>,kind:ui.engine.FrameKind,id:ui.WinReceiptIdentity)->Option<ui.engine.WinReleaseRoute> {
++    if !(kind is .Paint) || lw.win_generation==0u64 {return .None}
++    let down=lw.win_down?
++    let w=lw.session.scene
++    let grip=w.eph.grip?
++    let block=w.routing.displayed.block?
++    if down.host_handle!=id.host_handle || w.eph.grip_serial!=down.sequence
++        || w.eph.drag.is_some() || w.eph.input_grip.is_some() || w.eph.held_field_tap.is_some()
++        || w.field_route(ui.Id{bits:grip.target.owner.key}).is_some()
++        || ui.authority.admit(w.authority,grip).is_none()
++        || w.routing.staged.block!=.Some(block) || w.routing.staged.top_modal!=w.routing.displayed.top_modal
++        || !w.latch.prepared_routes_equal() {return .None}
++    .Some(ui.engine.WinReleaseRoute{down,identity:id,target:grip.target,block})
++}
++priv fn win_release_match<WinId,Msg>(lw:ui.app.WindowSlot<WinId,Msg>,tag:ui.WinHostEvent)->bool {
++    let .Some(c)=lw.win_capture else {return false}
++    tag.kind==ui.engine.EV_UP && (tag.mods & ui.engine.BUTTON_MASK)==0u32
++        && tag.host_handle==c.identity.host_handle && tag.generation==c.down.generation
++        && tag.sequence>c.down.sequence && tag.sequence>lw.win_sequence && tag.t_ns>c.down.t_ns
++}
++priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui.engine.FrameKind) needs { ui.WindowHost, ui.WinReceiptHost } {
++    win_sync(mut lw)
++    if lw.win_pending.is_some() {return}
+     let active = slot_wants_display_link(lw.session)
+     if !(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit() || lw.sh.needs_active_disarm(active) {
+         let bytes = lw.session.scene.slab.v.decl.bytes.view_of()
+@@ -180,6 +359,35 @@ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui
+             || (lw.sh.core.pending_onscreen.pending && lw.sh.core.pending_onscreen.sync_surfaces)
+         let flags = if sync { ui.PRESENT_SYNC_TX } else { 0u64 }
+         // `Cmds.after` timers wake via poll timeout + synthetic `EV_TICK`, not the display link.
++        if lw.win_managed && (!(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit()) {
++            if lw.win_generation!=0u64 {lw.win_held_owner=win_focus_owner(lw)}
++            let h=lw.sh.host_handle()
++            if lw.win_identity is .Some(id) && lw.session.scene.prepared_stamp() is .Some(stamp) {
++                let armed_ns=ui.WindowHost.now_ns()
++                let serial=ui.WinReceiptHost.arm(h,stamp.window,stamp.rev)
++                let capture=win_paint_capture(lw,kind,id)
++                let held= false
++                if serial!=0u64 && capture is .Some(c) {
++                    if ui.WinReceiptHost.input_hold_release(h,serial,c.down.generation,c.down.sequence)==1u64 {
++                        lw.win_capture=capture
++                        held=true
++                    }
++                }
++                if !held {
++                    if lw.win_down.is_some() && lw.session.scene.eph.grip.is_some() {
++                        let _=lw.session.scene.eph.press_to(ui.Id.none())
++                    }
++                    win_clear_gesture(mut lw)
++                    held=serial!=0u64 && ui.WinReceiptHost.input_hold(h,serial)==1u64
++                }
++                lw.win_generation=0u64
++                if held {
++                    let sub=ui.authority.Submission {stamp,device_gen:id.device_gen,fence:serial}
++                    if lw.session.scene.submit_present(sub) {lw.win_pending=.Some(WinPending {identity:id,submission:sub,armed_ns})}
++                }
++            }
++            if lw.win_pending.is_none() {win_reject(mut lw)}
++        }
+         let _ = lw.sh.flush_with_anim(bytes, kind, active, active, flags)
+     }
+     if lw.pending_reveal && kind_visible(lw.spec.kind) && !lw.sh.has_pending_submit() {
+@@ -187,14 +395,15 @@ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui
+         lw.pending_reveal = false
+         lw.host_vis = .Visible
+     }
++    win_sync(mut lw)
+ }
+ 
+-priv fn apply_panel_origin<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, pt: ui.app.Point) needs { ui.WindowHost } {
++priv fn apply_panel_origin<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, pt: ui.app.Point) needs { ui.WindowHost, ui.WinReceiptHost } {
+     if lw.applied_origin == .Some(pt) { return }
+     lw.applied_origin = if lw.sh.set_panel_origin(pt.x, pt.y) { .Some(pt) } else { .None }
+ }
+ 
+-priv fn apply_initial_props<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, fonts: ui.app.FontSet) needs { ui.WindowHost } {
++priv fn apply_initial_props<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, fonts: ui.app.FontSet) needs { ui.WindowHost, ui.WinReceiptHost } {
+     lw.session.set_motion(lw.spec.motion)
+     lw.sh.core.sidebar_w = kind_sidebar_w(lw.spec.kind)
+     if lw.spec.screen_share_private {
+@@ -237,7 +446,7 @@ priv fn diff_window_props<WinId, Msg>(
+     spec: ui.app.WindowSpec,
+     on_macos: bool,
+     headless: bool,
+-) needs { ui.WindowHost } {
++) needs { ui.WindowHost, ui.WinReceiptHost } {
+     if !bytes_eq(lw.title_bytes.view_of(), title) {
+         let h = lw.sh.host_handle()
+         if h != 0u64 { let _ = ui.WindowHost.set_title(h, title) }
+@@ -398,6 +607,8 @@ pub struct Runner<WinId, Msg> {
+     priv measure_passes: u8 = 0u8
+     priv route: ui.engine.RouteDriver = ui.engine.RouteDriver.idle()
+     priv ev_buf: buf<ui.engine.HostEvent>
++    priv win_receipts: bool = false
++    priv win_ev: Vec<ui.WinHostEvent> = []
+     priv ev_win: Vec<u64>
+     priv carried_wakes: Vec<CarriedWake>
+     priv ev_i: u64 = 0u64
+@@ -429,6 +640,13 @@ pub fn Runner.open<WinId, Msg>() -> ui.app.Runner<WinId, Msg> {
+     new_runner<WinId, Msg>(false, ui.BackingScale.Retina2x)
+ }
+ 
++/// Explicit ordinary Windows receipt path. The caller provides WinReceiptHost at its typed root.
++pub fn Runner.open_win_receipts<WinId,Msg>()->ui.app.Runner<WinId,Msg> {
++    let r=new_runner<WinId,Msg>(false,ui.BackingScale.Retina2x)
++    r.win_receipts=true
++    r
++}
++
+ /// Creates a headless `Runner` backed by `SurfaceMode.Headless` at `scale`.
+ pub fn Runner.open_headless<WinId, Msg>(scale: ui.BackingScale = ui.BackingScale.Retina2x) -> ui.app.Runner<WinId, Msg> {
+     new_runner<WinId, Msg>(true, scale)
+@@ -436,7 +654,7 @@ pub fn Runner.open_headless<WinId, Msg>(scale: ui.BackingScale = ui.BackingScale
+ 
+ /// Closes any `FdWake` attached to `closed_seq` so it cannot stay orphaned on a destroyed host
+ /// handle, keeping its `LiveFd` slot (`watch = .None`) for re-attachment on the next turn.
+-priv fn detach_fds_for_seq<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, closed_seq: u64) needs { ui.WindowHost } {
++priv fn detach_fds_for_seq<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, closed_seq: u64) needs { ui.WindowHost, ui.WinReceiptHost } {
+     if closed_seq == 0u64 { return }
+     let i: u64 = 0u64
+     while i < r.fds.len() {
+@@ -456,7 +674,7 @@ priv fn detach_fds_for_seq<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, closed_
+     }
+ }
+ 
+-priv fn finish_closed_live_slot<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ix: u64) -> bool needs { ui.WindowHost } {
++priv fn finish_closed_live_slot<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ix: u64) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {
+     if r.live[ix].sh.is_open() { return false }
+     let sn = r.live[ix].session.now_ns()
+     if sn > r.last_now_ns { r.last_now_ns = sn }
+@@ -469,7 +687,7 @@ priv fn finish_closed_live_slot<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ix
+     true
+ }
+ 
+-priv fn close_live_slot<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ix: u64) -> bool needs { ui.WindowHost } {
++priv fn close_live_slot<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ix: u64) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {
+     r.live[ix].sh.close()
+     finish_closed_live_slot(mut r, ix)
+ }
+@@ -499,7 +717,7 @@ priv fn clear_carried_on_quit<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+ /// When a host rejects `Window.close` (for example `ui.engine.CLOSE_WRONG_THREAD`), that slot stays
+ /// in the runner (and the live-relayout pool stays allocated while any slot remains) so the caller
+ /// can retry `Runner.close` on the owning thread.
+-pub fn Runner.close<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost } {
++pub fn Runner.close<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost, ui.WinReceiptHost } {
+     while !r.fds.is_empty() {
+         let popped = vec_pop_opt(mut r.fds)
+         if move popped is .Some(lf) {
+@@ -533,7 +751,7 @@ pub fn Runner.close<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.Win
+     r.shell_then_step = false
+     r.post_route = false
+     r.quit_fired = false
+-    r.ev_win.clear()
++    r.ev_win.clear();r.win_ev.clear()
+     r.ev_i = 0u64
+     r.ev_n = 0u64
+     if r.live.is_empty() {
+@@ -554,7 +772,7 @@ pub fn Runner.set_idle_wait_ms<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ms:
+ }
+ 
+ /// Registers a font face on every live window and remembers it for windows opened later.
+-pub fn Runner.font<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, face: u8, spec: str, weight: u8 = 0u8) needs { ui.WindowHost } {
++pub fn Runner.font<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, face: u8, spec: str, weight: u8 = 0u8) needs { ui.WindowHost, ui.WinReceiptHost } {
+     r.fonts.add(face, spec, weight)
+     let wi: u64 = 0u64
+     while wi < r.live.len() {
+@@ -566,7 +784,7 @@ pub fn Runner.font<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, face: u8, spec:
+ }
+ 
+ /// Installs every font in `fonts` on every live window and remembers them for windows opened later.
+-pub fn Runner.set_fonts<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, move fonts: ui.app.FontSet) needs { ui.WindowHost } {
++pub fn Runner.set_fonts<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, move fonts: ui.app.FontSet) needs { ui.WindowHost, ui.WinReceiptHost } {
+     r.fonts = move fonts
+     let wi: u64 = 0u64
+     while wi < r.live.len() {
+@@ -610,7 +828,7 @@ priv fn note_host_now<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, now_ns: u64)
+     if now_ns > r.last_now_ns { r.last_now_ns = now_ns }
+ }
+ 
+-priv fn sample_host_clock<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> u64 needs { ui.WindowHost } {
++priv fn sample_host_clock<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> u64 needs { ui.WindowHost, ui.WinReceiptHost } {
+     let now = ui.WindowHost.now_ns()
+     if now == 0u64 {
+         r.host_clock_ns = 0u64
+@@ -665,7 +883,7 @@ pub fn Runner.now_ns<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
+ @budget(max_heap_allocs: 0)
+ pub fn Runner.open_count<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 { r.live.len() }
+ 
+-pub fn Runner.sample_clock<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost } {
++pub fn Runner.sample_clock<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost, ui.WinReceiptHost } {
+     if has_open_host(r) || r.live.len() == 0u64 {
+         let _ = sample_host_clock(mut r)
+     }
+@@ -697,7 +915,7 @@ pub fn Runner.window_handle<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id
+     }
+ }
+ 
+-pub fn Runner.window<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id: WinId) -> Option<ui.WindowInfo> needs { ui.WindowHost } {
++pub fn Runner.window<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id: WinId) -> Option<ui.WindowInfo> needs { ui.WindowHost, ui.WinReceiptHost } {
+     match find_live(r, id) {
+         .Some(ix) => .Some(slot_window_info(r, ix))
+         .None => .None
+@@ -725,7 +943,7 @@ priv fn front_slot<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> Option<u64> {
+ }
+ 
+ @budget(max_heap_allocs: 0)
+-priv fn slot_window_info<WinId, Msg>(r: ui.app.Runner<WinId, Msg>, ix: u64) -> ui.WindowInfo needs { ui.WindowHost } {
++priv fn slot_window_info<WinId, Msg>(r: ui.app.Runner<WinId, Msg>, ix: u64) -> ui.WindowInfo needs { ui.WindowHost, ui.WinReceiptHost } {
+     let w = r.live[ix].session.scene.slab.v.vw
+     let h = r.live[ix].session.scene.slab.v.vh
+     let fallback = if r.headless { backing_scale_f32(r.headless_scale) } else { 1.0 }
+@@ -855,7 +1073,7 @@ priv fn clear_closed_by_user<WinId: std.Eq, Msg>(mut r: ui.app.Runner<WinId, Msg
+ }
+ 
+ /// Internal turn-machine step 2: diffs `r.sh` against `r.live`, opening, updating, and closing windows.
+-pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost } {
++pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost, ui.WinReceiptHost } {
+     r.open_errs.clear()
+     let ci: u64 = 0u64
+     while ci < r.closed_by_user.len() {
+@@ -941,6 +1159,12 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
+                         has_change: decl_has_change
+                         last_info: .None
+                     }
++                    if r.win_receipts && !r.headless {
++                        lw.win_managed=true
++                        lw.session.scene.auto_confirm=false
++                        let _=lw.session.scene.a11y.swap_defer_sync(true)
++                        let _=ui.WinReceiptHost.input_hold(lw.sh.host_handle(),0u64)
++                    }
+                     copy_bytes(shell_title_slice(r.sh, di), mut lw.title_bytes)
+                     apply_initial_props(mut lw, r.fonts)
+                     if position_first {
+@@ -960,9 +1184,11 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
+     if r.live.len() > 0u64 || (r.sh.quit_msg is .None) { r.quit_fired = false }
+ }
+ 
+-priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     while r.cur_slot < r.live.len() {
+         let ix = r.cur_slot
++        win_sync(mut r.live[ix])
++        if r.live[ix].win_pending.is_some() || r.live[ix].win_release.is_some() {r.cur_slot+=1u64;continue}
+         if !r.live[ix].session.has_work() && !r.live[ix].opened_this_turn && !r.live[ix].sh.has_pending_submit() {
+             if slot_needs_disarm(r.live[ix]) {
+                 present_slot(mut r.live[ix], ui.engine.FrameKind.Idle)
+@@ -995,7 +1221,7 @@ priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.Tur
+ }
+ 
+ /// Internal turn-machine step 3a: begins stepping dirty/newly opened/pending live windows.
+-pub fn Runner.begin_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.begin_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     r.shell_then_step = false
+     r.cur_slot = 0u64
+     r.phase = .Stepping
+@@ -1003,7 +1229,7 @@ pub fn Runner.begin_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app
+ }
+ 
+ /// Internal turn-machine step 3b: finishes the current window's `draw` and advances to the next.
+-pub fn Runner.after_step_draw<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.after_step_draw<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     if !(r.phase is .StepDraw) || r.cur_slot >= r.live.len() {
+         r.phase = .Idle
+         return .Done
+@@ -1133,7 +1359,7 @@ fn reconcile_shell_timers<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+ 
+ /// Internal turn-machine step 5: diffs declared `r.sh` FDs against active `ui.FdWake` handles,
+ /// re-attaches detached watches after a primary-window close, and rearms fired handles.
+-pub fn Runner.reconcile_wakes<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost } {
++pub fn Runner.reconcile_wakes<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost, ui.WinReceiptHost } {
+     if has_open_host(r) || r.live.len() == 0u64 {
+         let _ = sample_host_clock(mut r)
+     }
+@@ -1242,6 +1468,8 @@ priv fn compute_wait_ms<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
+     let best = ui.Wakeup.wait_ms(r.sh.wakeup(), r.now_ns(), cap)
+     let i: u64 = 0u64
+     while i < r.live.len() {
++        if r.live[i].win_pending.is_some() {best=std.num.min<u64>(best,16u64);i+=1u64;continue}
++        if r.live[i].win_release.is_some() {return 0u64}
+         if r.live[i].session.has_work() || r.live[i].sh.has_pending_submit() {
+             return 0u64
+         }
+@@ -1325,6 +1553,7 @@ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+             if write != k {
+                 r.ev_buf.set(write, ev)
+                 r.ev_win[write] = seq
++                if k<r.win_ev.len() && write<r.win_ev.len() {r.win_ev[write]=r.win_ev[k]}
+             }
+             write += 1u64
+         }
+@@ -1333,6 +1562,7 @@ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+     while r.ev_win.len() > write {
+         let _ = vec_pop_opt(mut r.ev_win)
+     }
++    while r.win_ev.len()>write {let _=vec_pop_opt(mut r.win_ev)}
+     r.ev_i = 0u64
+     r.ev_n = write
+ }
+@@ -1594,7 +1824,7 @@ priv fn fire_due_shell_timers<WinId, Msg: std.Clone>(mut r: ui.app.Runner<WinId,
+     }
+ }
+ 
+-priv fn queue_window_change_for<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ix: u64) needs { ui.WindowHost } {
++priv fn queue_window_change_for<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ix: u64) needs { ui.WindowHost, ui.WinReceiptHost } {
+     if ix >= r.live.len() || !r.live[ix].has_change { return }
+     let seq = r.live[ix].seq
+     let info = slot_window_info(r, ix)
+@@ -1685,7 +1915,7 @@ priv fn queue_carried_changes<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+     r.carried_changes.clear()
+ }
+ 
+-priv fn queue_window_changes<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost } {
++priv fn queue_window_changes<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.WindowHost, ui.WinReceiptHost } {
+     let i: u64 = 0u64
+     while i < r.live.len() {
+         queue_window_change_for(mut r, i)
+@@ -1859,7 +2089,7 @@ priv fn handle_quit_request<WinId, Msg: std.Clone>(mut r: ui.app.Runner<WinId, M
+     }
+ }
+ 
+-priv fn advance_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn advance_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     loop {
+         let item = pop_pending_shell(mut r)
+         match move item {
+@@ -1953,7 +2183,7 @@ priv fn queue_due_windowless_later<WinId, Msg: std.Clone>(mut r: ui.app.Runner<W
+     }
+ }
+ 
+-priv fn finish_routing<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn finish_routing<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     sync_open_clocks(mut r)
+     queue_carried_closes(mut r)
+     queue_carried_wakes(mut r)
+@@ -1981,10 +2211,11 @@ priv fn pump_to_turn<Msg>(slot: u64, move p: ui.engine.Pump<Msg>) -> ui.app.Turn
+     }
+ }
+ 
+-priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     while r.ev_i < r.ev_n {
+         let ev = r.ev_buf.get(r.ev_i)
+         let seq = r.ev_win[r.ev_i]
++        let tag=if r.ev_i<r.win_ev.len(){r.win_ev[r.ev_i]}else{win_zero_event()}
+         r.ev_i += 1u64
+         if ev.t_ns > r.last_now_ns { r.last_now_ns = ev.t_ns }
+         if ev.kind == ui.app.FD_WAKE_EVENT_KIND {
+@@ -1994,6 +2225,7 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+         // Match polled event by monotonic window sequence id (safe across removals mid-batch).
+         let .Some(ix) = find_live_seq(r, seq) else { continue }
+         if ev.kind == ui.engine.EV_QUIT {
++            if r.live[ix].win_managed {win_retire(mut r.live[ix])}
+             let wid = r.live[ix].id
+             let slot_seq = r.live[ix].seq
+             let close_idx = live_close_msg_idx(r, ix)
+@@ -2041,6 +2273,45 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+             }
+             continue
+         }
++        win_sync(mut r.live[ix])
++        let release:Option<ui.engine.WinReleaseRoute>=.None
++        if r.live[ix].win_managed {
++            if ev.kind==ui.engine.EV_RESIZE || ev.kind==ui.engine.EV_BLUR || ev.kind==ui.engine.EV_FOCUS {
++                win_retire(mut r.live[ix]);r.live[ix].win_retry_used=false;r.live[ix].session.invalidate()
++            }
++            // Full IMM32 composition is not qualified in the ordinary adapter.
++            // Drain only this tagged payload, cancel preedit and do not dispatch.
++            if ev.kind==ui.engine.EV_PREEDIT || ev.kind==ui.engine.EV_COMMIT {
++                let out:[u8;1024]=[0u8;1024]
++                let _=ui.WinReceiptHost.input_ime(tag.host_handle,tag.generation,tag.sequence,ev.kind,mut out)
++                let _=r.live[ix].session.scene.eph.cancel_preedit()
++                continue
++            }
++            if ev.kind==ui.engine.EV_DOWN {
++                if r.live[ix].win_capture.is_some() {win_cancel(mut r.live[ix])}
++                else {win_clear_gesture(mut r.live[ix])}
++            }
++            if win_release_match(r.live[ix],tag) {
++                if r.live[ix].win_pending.is_some() {
++                    if r.live[ix].win_release.is_none() {r.live[ix].win_release=.Some(tag)}
++                    continue
++                }
++                release=r.live[ix].win_capture
++                r.live[ix].win_sequence=tag.sequence
++                win_clear_gesture(mut r.live[ix])
++            } else if ev.kind==ui.engine.EV_UP && r.live[ix].win_capture.is_some() {
++                // A different/current-generation Up cannot consume an old held grip.
++                win_cancel(mut r.live[ix])
++                continue
++            } else if !win_lifecycle(ev.kind) && !win_can_route(mut r.live[ix],tag) {
++                if ev.kind==ui.engine.EV_UP {win_cancel(mut r.live[ix])}
++                continue
++            } else if ev.kind==ui.engine.EV_DOWN && (tag.mods & ui.engine.BUTTON_MASK)==0u32 {
++                r.live[ix].win_down=.Some(tag)
++            } else if ev.kind==ui.engine.EV_UP {
++                win_clear_gesture(mut r.live[ix])
++            }
++        }
+         if ev.kind != ui.engine.EV_TICK && ev.t_ns == 0u64 && r.live[ix].sh.is_open() && r.host_clock_ns > 0u64 && !has_older_pending_tick(r, seq, r.host_clock_ns) {
+             ev = ui.engine.HostEvent { t_ns: r.host_clock_ns, ..ev }
+         }
+@@ -2052,7 +2323,11 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+             r.live[ix].focused = false
+             queue_window_change_for(mut r, ix)
+         }
+-        let (rd, pump) = ui.engine.RouteDriver.begin_step(mut r.live[ix].sh, ev, mut r.live[ix].session.scene)
++        let (rd, pump) = if r.live[ix].win_managed && !win_lifecycle(ev.kind) {
++            ui.engine.RouteDriver.begin_win_step(mut r.live[ix].sh, ev, tag, mut r.live[ix].session.scene,release)
++        } else {
++            ui.engine.RouteDriver.begin_step(mut r.live[ix].sh, ev, mut r.live[ix].session.scene)
++        }
+         if !(pump is .Done) {
+             r.route = move rd
+             r.cur_slot = ix
+@@ -2078,7 +2353,8 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+ 
+ priv fn ensure_ev_buf<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, win_count: u64) {
+     // Reserve 1 trailing slot per window for synthetic due-timer `EV_TICK`.
+-    let want = win_count * (PER_WINDOW_EVENT_CAP + 1u64)
++    let extra = if r.win_receipts {2u64}else{1u64}
++    let want = win_count * (PER_WINDOW_EVENT_CAP + extra)
+     if want > r.ev_buf.len() {
+         let z = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+         r.ev_buf = std.buf.filled<ui.engine.HostEvent>(want, z)
+@@ -2144,6 +2420,7 @@ priv fn queue_due_timer_ticks<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, host
+             if !has_tick_covering(r, seq, polled_n, cover_ns) && r.ev_n < r.ev_buf.len() {
+                 r.ev_buf.set(r.ev_n, ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0u32, a: 0i32, b: 0i32, t_ns: eff_now })
+                 r.ev_win.push(seq)
++                r.win_ev.push(win_zero_event())
+                 r.ev_n += 1u64
+             }
+         }
+@@ -2164,7 +2441,23 @@ priv fn queue_due_timer_ticks<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, host
+ /// parked window (not only window 0) while polling every live window the same way (primary
+ /// blocking up to `wait_ms`, others non-blocking, each capped at `PER_WINDOW_EVENT_CAP` so no
+ /// sibling starves), and begins routing queued events.
+-pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn win_poll<WinId,Msg>(mut r:ui.app.Runner<WinId,Msg>,ix:u64,start:u64,wait_ms:u64)->u64 needs {ui.WindowHost,ui.WinReceiptHost} {
++    let buf:[ui.WinHostEvent;64]=[win_zero_event();64]
++    let ready=r.live[ix].win_pending.is_none() && r.live[ix].win_release.is_some()
++    let n=ui.WinReceiptHost.input_poll(r.live[ix].sh.host_handle(),if ready {0u64}else{wait_ms},mut buf)
++    let added=0u64
++    if ready && r.live[ix].win_release is .Some(up) {
++        r.live[ix].win_release=.None
++        r.ev_buf.set(start,win_raw(up));r.win_ev.push(up);added=1u64
++    }
++    for k in 0u64..std.num.min<u64>(64u64,n) {
++        r.ev_buf.set(start+added+k,win_raw(buf[k]))
++        r.win_ev.push(buf[k])
++    }
++    added+std.num.min<u64>(64u64,n)
++}
++
++pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     r.fired_fds.clear()
+     r.quit_req = false
+     let use_host_clock = has_open_host(r) || r.live.len() == 0u64
+@@ -2184,12 +2477,12 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+             if !r.quit_flag { queue_carried_changes(mut r) }
+             return advance_route(mut r)
+         }
+-        r.ev_win.clear()
++        r.ev_win.clear();r.win_ev.clear()
+         r.ev_i = 0u64
+         r.ev_n = 0u64
+         return finish_routing(mut r)
+     }
+-    r.ev_win.clear()
++    r.ev_win.clear();r.win_ev.clear()
+     r.ev_i = 0u64
+     r.ev_n = 0u64
+     if use_host_clock { let _ = sample_host_clock(mut r) }
+@@ -2201,11 +2494,12 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+         let text = ui.OutlineText {}
+         if wn == 1u64 {
+             let start = r.ev_n
+-            let ni = {
++            let ni = if r.live[0u64].win_managed {win_poll(mut r,0u64,start,wait_ms)} else {
+                 let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut r.ev_buf, start, start + PER_WINDOW_EVENT_CAP)
+                 r.live[0u64].sh.poll_window(wait_ms, mut into, mut r.live[0u64].session.scene, text, false)
+             }
+-            if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
++            if !r.live[0u64].win_managed {for k in 0u64..ni {r.win_ev.push(win_zero_event())}}
++            if ni >= PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
+             let seq = r.live[0u64].seq
+             let k: u64 = 0u64
+             while k < ni { r.ev_win.push(seq); k += 1u64 }
+@@ -2231,7 +2525,7 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+                 let h = r.live_handles[wi]
+                 let ni = if h == 0u64 {
+                     0u64
+-                } else {
++                } else if r.live[wi].win_managed {win_poll(mut r,wi,start,w_ms)} else {
+                     let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut r.ev_buf, start, start + PER_WINDOW_EVENT_CAP)
+                     if has_parked {
+                         ui.WindowHost.poll_live(h, w_ms, mut into, Option<std.ffi.CFn<ui.LiveEventCAbi>>.Some { value: ui.WindowHost.live_relayout_sym() }, pool_id)
+@@ -2239,7 +2533,8 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+                         ui.WindowHost.poll(h, w_ms, mut into)
+                     }
+                 }
+-                if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
++                if !r.live[wi].win_managed {for k in 0u64..ni {r.win_ev.push(win_zero_event())}}
++                if ni >= PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
+                 let seq = r.live[wi].seq
+                 let k: u64 = 0u64
+                 while k < ni { r.ev_win.push(seq); k += 1u64 }
+@@ -2270,7 +2565,7 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+ }
+ 
+ /// Internal turn-machine step 7b: finishes the current routed event's `draw` or `on` and advances.
+-pub fn Runner.after_route_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.after_route_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     if !(r.phase is .RouteEvent) || r.cur_slot >= r.live.len() {
+         r.phase = .Idle
+         return .Done
+@@ -2278,7 +2573,11 @@ pub fn Runner.after_route_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r:
+     let ix = r.cur_slot
+     let rd0 = move r.route
+     r.route = ui.engine.RouteDriver.idle()
+-    let (rd, pump) = ui.engine.RouteDriver.after_step_draw(move rd0, mut r.live[ix].sh, mut r.live[ix].session.scene)
++    let (rd, pump) = if r.live[ix].win_managed && !win_lifecycle(r.route_ev_kind) {
++        ui.engine.RouteDriver.after_win_step_draw(move rd0, mut r.live[ix].sh, mut r.live[ix].session.scene)
++    } else {
++        ui.engine.RouteDriver.after_step_draw(move rd0, mut r.live[ix].sh, mut r.live[ix].session.scene)
++    }
+     if !(pump is .Done) {
+         r.route = move rd
+         return pump_to_turn(ix, move pump)
+@@ -2404,7 +2703,7 @@ pub fn Runner.abort_turn<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+     r.windowless_later_floor = r.windowless_later.len()
+ }
+ 
+-pub fn Runner.begin_pre_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.begin_pre_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     r.post_route = false
+     r.shell_dirty = false
+     r.shell_then_step = true
+@@ -2414,7 +2713,7 @@ pub fn Runner.begin_pre_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId,
+     advance_shell(mut r)
+ }
+ 
+-pub fn Runner.maybe_queue_quit<WinId: std.Copy, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.maybe_queue_quit<WinId: std.Copy, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     if !r.quit_flag && r.had_any_window && r.live.len() == 0u64 && (r.quit_policy is .LastWindowClosed || r.quit_policy is .Ask) {
+         if queue_on_quit_once(mut r) {
+             r.shell_then_step = false
+@@ -2440,7 +2739,7 @@ pub fn Runner.begin_post_route<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) { r
+ 
+ pub fn Runner.is_post_route<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> bool { r.post_route }
+ 
+-pub fn Runner.finish_shell_change<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: u64, info: ui.WindowInfo) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.finish_shell_change<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: u64, info: ui.WindowInfo) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     r.shell_probe_change = .None
+     let reply = r.sh.finish_probe()
+     if move reply is .Some(msg) {
+@@ -2478,7 +2777,7 @@ pub fn Runner.begin_on_any<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: O
+     }
+ }
+ 
+-pub fn Runner.end_on_any<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: Option<u64>, move sink: ui.Cmds<Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.end_on_any<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: Option<u64>, move sink: ui.Cmds<Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     match slot {
+         .Some(ix) => r.end_on_pump(ix, move sink)
+         .None => r.end_windowless_on(move sink)
+@@ -2494,7 +2793,7 @@ pub fn Runner.begin_windowless_on<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>)
+     move sink
+ }
+ 
+-pub fn Runner.end_windowless_on<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, move sink: ui.Cmds<Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.end_windowless_on<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, move sink: ui.Cmds<Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     let q = move sink
+     loop {
+         let .Some(eff) = q.pop() else { break }
+@@ -2532,7 +2831,7 @@ pub fn Runner.end_windowless_on<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId
+     advance_shell(mut r)
+ }
+ 
+-priv fn after_shell_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn after_shell_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     if r.cur_slot >= r.live.len() {
+         if r.shell_commit is .Quit { r.quit_queued = false }
+         r.shell_commit = .None
+@@ -2573,7 +2872,7 @@ priv fn after_shell_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app
+     advance_shell(mut r)
+ }
+ 
+-pub fn Runner.after_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.after_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     match r.phase {
+         .StepDraw => r.after_step_draw(),
+         .RouteEvent => r.after_route_draw(),
+@@ -2634,7 +2933,7 @@ pub fn Runner.abort_send<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: u64
+ /// Internal to `@inline` `Runner.send`: refreshes `slot`'s session clock from
+ /// `ui.WindowHost.now_ns()` once before a send chain (callers must clear any staged draft
+ /// afterward via `Runner.take_slot_cmds` or `Runner.abort_send`).
+-pub fn Runner.sync_slot_clock<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: u64) needs { ui.WindowHost } {
++pub fn Runner.sync_slot_clock<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: u64) needs { ui.WindowHost, ui.WinReceiptHost } {
+     if slot >= r.live.len() || !r.live[slot].sh.is_open() { return }
+     let now = sample_host_clock(mut r)
+     if now == 0u64 { return }
+@@ -2654,7 +2953,7 @@ pub fn Runner.send<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
+     id: WinId,
+     move msg: Msg,
+     on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+-) -> bool from {} needs { ui.WindowHost } {
++) -> bool from {} needs { ui.WindowHost, ui.WinReceiptHost } {
+     let (ix, floor) = match r.begin_send(id) {
+         .Some(pair) => pair
+         .None => return false
+@@ -2683,7 +2982,7 @@ pub fn Runner.next<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
+     shell: |S, mut ui.app.Shell<WinId, Msg>| -> (),
+     draw: |WinId, S, mut ui.View<Msg>| -> (),
+     update: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+-) -> bool from {} needs { ui.WindowHost } {
++) -> bool from {} needs { ui.WindowHost, ui.WinReceiptHost } {
+     if r.should_exit() { return false }
+     let clean = false
+     defer { if !clean { r.abort_turn() } }
+@@ -2774,7 +3073,7 @@ pub fn run<S, Msg: std.Clone + std.Storable>(
+     move state: S,
+     draw: |S, mut ui.View<Msg>| -> (),
+     on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+-) -> u8 from {} needs { ui.WindowHost } {
++) -> u8 from {} needs { ui.WindowHost, ui.WinReceiptHost } {
+     let r = ui.app.Runner.open<ui.app.Main, Msg>()
+     defer r.close()
+     let s = move state
+@@ -2828,3 +3127,44 @@ pub fn run<S, Msg: std.Clone + std.Storable>(
+     }
+     0u8
+ }
++
++test "Win ordinary exact receipt rejects unsupported witnesses and stale input" {
++    let id=ui.WinReceiptIdentity{host_handle:7u64,device_gen:2u64,layer_gen:3u64}
++    let stamp=ui.authority.Stamp{window:11u64,rev:5u64}
++    let sub=ui.authority.Submission{stamp,device_gen:2u64,fence:9u64}
++    let p=WinPending{identity:id,submission:sub,armed_ns:25u64}
++    let x=ui.WinReceiptRecord{host_handle:7u64,device_gen:2u64,layer_gen:3u64,window_id:11u64,stamp_rev:5u64,submit_serial:9u64,presented_ns:30u64,status:ui.WIN_RECEIPT_DISPLAYED,flags:ui.WIN_RECEIPT_FLAG_PRESENTED_TIME}
++    assert win_displayed(p,x,40u64)
++    assert !win_displayed(p,ui.WinReceiptRecord{layer_gen:4u64,..x},40u64)
++    assert !win_displayed(p,ui.WinReceiptRecord{submit_serial:8u64,..x},40u64)
++    assert !win_displayed(p,ui.WinReceiptRecord{flags:ui.WIN_RECEIPT_FLAG_PRESENTED_TIME | ui.WIN_RECEIPT_FLAG_INJECTED,..x},40u64)
++    assert !win_displayed(p,ui.WinReceiptRecord{status:ui.WIN_RECEIPT_UNKNOWN,..x},40u64)
++    assert !win_displayed(p,ui.WinReceiptRecord{presented_ns:24u64,..x},40u64)
++    assert !win_displayed(p,x,29u64)
++    let e=ui.WinHostEvent{host_handle:7u64,generation:5u64,sequence:8u64,..win_zero_event()}
++    assert win_tag_allowed(7u64,5u64,7u64,false,e)
++    assert !win_tag_allowed(7u64,6u64,7u64,false,e)
++    assert !win_tag_allowed(7u64,5u64,8u64,false,e)
++    assert !win_tag_allowed(7u64,5u64,7u64,true,e)
++    assert !win_tag_allowed(9u64,5u64,7u64,false,e)
++}
++
++test "Win terminal rejection schedules one static recovery per epoch" {
++    let session=ui.Session.open<u8>(16u64,100.0,100.0)
++    // Model an idle render session that has no periodic application refresh.
++    session.dirty=false
++    session.scene.pending=.Idle
++    session.scene.staged=false
++    assert !session.has_work()
++    let used=win_retry_session(mut session,false)
++    assert used && session.has_work()
++    // Simulate the scheduled recovery frame being drawn and then rejected.
++    session.dirty=false
++    session.scene.pending=.Idle
++    // Retry also failed: it must not repeatedly invalidate and wake the host.
++    assert win_retry_session(mut session,used)
++    assert !session.has_work()
++    // An exact confirmed success or new native epoch resets the allowance.
++    assert win_retry_session(mut session,false)
++    assert session.has_work()
++}
+diff --git a/pkg/ui/app/runner_internal_tests.blood b/pkg/ui/app/runner_internal_tests.blood
+index 4b07fc5..ac1af55 100644
+--- a/pkg/ui/app/runner_internal_tests.blood
++++ b/pkg/ui/app/runner_internal_tests.blood
+@@ -173,7 +173,7 @@ priv fn pump_draw(_w: TWin, _s: i64, mut _v: ui.View<TMsg>) {}
+ priv fn finish_pump_draws(
+     mut r: ui.app.Runner<TWin, TMsg>,
+     p0: ui.app.TurnPump<TMsg>,
+-) -> ui.app.TurnPump<TMsg> needs { ui.WindowHost } {
++) -> ui.app.TurnPump<TMsg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     let p = p0
+     loop {
+         match p {
+@@ -194,7 +194,7 @@ priv fn finish_pump_draws(
+ priv fn complete_shell_pump(
+     mut r: ui.app.Runner<TWin, TMsg>,
+     p0: ui.app.TurnPump<TMsg>,
+-) -> ui.app.TurnPump<TMsg> needs { ui.WindowHost } {
++) -> ui.app.TurnPump<TMsg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     let p = p0
+     match p {
+         .On { slot, msg } => {
+@@ -211,7 +211,7 @@ priv fn complete_shell_pump(
+ priv fn complete_one_on(
+     mut r: ui.app.Runner<TWin, TMsg>,
+     slot: Option<u64>,
+-) -> ui.app.TurnPump<TMsg> needs { ui.WindowHost } {
++) -> ui.app.TurnPump<TMsg> needs { ui.WindowHost, ui.WinReceiptHost } {
+     let st = TState {}
+     let sink = r.begin_on_any(slot)
+     pump_noop_update(mut st, TMsg.A, mut sink)
+@@ -230,7 +230,7 @@ priv fn title_is(bytes: Vec<u8>, want: str) -> bool {
+ }
+ 
+ test "take_slot, restore_slot, and with_window preserve order across 3 windows" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         let spec = ui.app.WindowSpec.standard(100.0, 80.0)
+@@ -263,7 +263,7 @@ test "take_slot, restore_slot, and with_window preserve order across 3 windows"
+ }
+ 
+ test "Runner.send drains FIFO, schedules Cmds.after, and propagates Cmds.quit" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         let spec = ui.app.WindowSpec.standard(100.0, 80.0)
+@@ -294,7 +294,7 @@ test "Runner.send drains FIFO, schedules Cmds.after, and propagates Cmds.quit" {
+ }
+ 
+ test "an empty external image lets the first frame reveal the window and the runner wait" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         let sh = ui.Window.open(160.0, 120.0, "unbound", .Dark, .Headless {})
+@@ -314,7 +314,7 @@ test "an empty external image lets the first frame reveal the window and the run
+ }
+ 
+ test "diff_window_props updates title, theme, sidebar, and deferred reveal tracking" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         let spec0 = ui.app.WindowSpec {
+@@ -367,7 +367,7 @@ test "diff_window_props updates title, theme, sidebar, and deferred reveal track
+ }
+ 
+ test "advance_route enforces ClosePolicy, QuitPolicy, seq routing, FD wakes, and monotonic ticks" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         let close_spec = ui.app.WindowSpec.standard(100.0, 80.0)
+@@ -429,7 +429,7 @@ test "advance_route enforces ClosePolicy, QuitPolicy, seq routing, FD wakes, and
+ }
+ 
+ test "QuitPolicy.Ask and LastWindowClosed handle closing the final window" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r_ask = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r_ask.close()
+         r_ask.set_quit_policy(.Ask)
+@@ -458,7 +458,7 @@ test "QuitPolicy.Ask and LastWindowClosed handle closing the final window" {
+ }
+ 
+ test "detach_fds_for_seq detaches only closed window watches and ensure_ev_buf scales" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         r.fds.push(LiveFd { fd: 10i32, host_seq: 1u64, watch: .None, fired_last: true })
+@@ -506,7 +506,7 @@ priv fn run_failing_with_window(mut r: ui.app.Runner<TWin, TMsg>) -> bool fails
+     r.with_window(.Main, |mut _sh| { fail_if(true)? })
+ }
+ 
+-priv fn run_failing_send(mut r: ui.app.Runner<TWin, TMsg>, mut st: TState) -> bool needs { ui.WindowHost } fails { Boom } {
++priv fn run_failing_send(mut r: ui.app.Runner<TWin, TMsg>, mut st: TState) -> bool needs { ui.WindowHost, ui.WinReceiptHost } fails { Boom } {
+     r.send(mut st, .Main, .Chain, |mut s, move msg, mut cmds| {
+         match msg {
+             .Chain => { cmds.send(.Sub1); cmds.send(.Sub2) }
+@@ -516,7 +516,7 @@ priv fn run_failing_send(mut r: ui.app.Runner<TWin, TMsg>, mut st: TState) -> bo
+     })
+ }
+ 
+-priv fn run_failing_next(mut r: ui.app.Runner<TWin, TMsg>, mut st: TState) -> bool needs { ui.WindowHost } fails { Boom } {
++priv fn run_failing_next(mut r: ui.app.Runner<TWin, TMsg>, mut st: TState) -> bool needs { ui.WindowHost, ui.WinReceiptHost } fails { Boom } {
+     let seen = 0i64
+     let ok = r.next(
+         mut st,
+@@ -532,7 +532,7 @@ priv fn run_failing_next(mut r: ui.app.Runner<TWin, TMsg>, mut st: TState) -> bo
+ }
+ 
+ test "R1 regressions: unwind restoration, reactive resize, wait clock, reveal, degraded wake, nested DFS" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         let spec = ui.app.WindowSpec.standard(100.0, 80.0)
+@@ -696,7 +696,7 @@ test "R1 regressions: unwind restoration, reactive resize, wait clock, reveal, d
+ }
+ 
+ test "sync_clock, display-link timer decoupling, and synthetic due-timer EV_TICK" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         // 1. Session.sync_clock ignores 0, rebases unanchored timers, advances, never rewinds.
+         let s = ui.Session.open_in<TMsg>(1u64, 32u64, 100.0, 80.0)
+         s.scene.later.push(ui.engine.Later<TMsg> { due_ns: 5_000_000u64, msg: .A })
+@@ -772,7 +772,7 @@ test "sync_clock, display-link timer decoupling, and synthetic due-timer EV_TICK
+ }
+ 
+ test "clock regressions: pending_focus paint promotion, staged draft, sibling isolation, straddled timers, saturation, delivery" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         // 1. A parked pending_focus whose scene clock crossed shown_ns promotes Paint in step_begin.
+         let s = ui.Session.open_in<TMsg>(1u64, 32u64, 100.0, 80.0)
+         let sh = ui.Window.headless(.Dark)
+@@ -891,7 +891,7 @@ test "clock regressions: pending_focus paint promotion, staged draft, sibling is
+ }
+ 
+ test "abort_turn preserves unread FD wakes, EV_COMMIT, and EV_QUIT without replay or cross-registration bleed" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         r.set_quit_policy(.Explicit)
+@@ -1230,7 +1230,7 @@ test "abort_turn preserves unread FD wakes, EV_COMMIT, and EV_QUIT without repla
+ }
+ 
+ test "abort_turn preserves FD wakes routed before the aborting event without premature rearm" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let spec = ui.app.WindowSpec.standard(100.0, 80.0)
+ 
+         // (a) FD wake routed ahead of a due-timer .On with a trailing ordinary event.
+@@ -1429,7 +1429,7 @@ priv fn theme_app_draw(s: TThemeApp, mut v: ui.View<TMsg>) {
+ }
+ 
+ test "Runner diff_window_props set_theme and multi-window poll_and_begin_route" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let app = TThemeApp {}
+ 
+         // 1. Window.set_theme on a headless shell updates core.theme and returns false.
+@@ -1568,7 +1568,7 @@ test "Runner diff_window_props set_theme and multi-window poll_and_begin_route"
+ }
+ 
+ test "Shell on_close, on_quit, and windowless Cmds dispatch" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         // 1. on_close keeps the window open and delivers its message on that slot.
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+@@ -1672,7 +1672,7 @@ test "Shell on_close, on_quit, and windowless Cmds dispatch" {
+ }
+ 
+ test "Shell on_change fires on open, resize, focus, blur, and suppresses unchanged" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         let _ = add_headless(mut r, .Main, "A", ui.app.WindowSpec.standard(320.0, 200.0), false)
+@@ -1802,7 +1802,7 @@ test "Shell on_change fires on open, resize, focus, blur, and suppresses unchang
+ }
+ 
+ test "Shell every keeps rhythm across sibling changes and at fires once per deadline including past" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         r.last_now_ns = 1_000_000u64
+@@ -1903,7 +1903,7 @@ test "Shell every keeps rhythm across sibling changes and at fires once per dead
+ }
+ 
+ test "Shell R2: QuitPolicy.Explicit, Ask+Ask, closed_by_user, per-event focus transitions, and abort_turn preservation" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let spec = ui.app.WindowSpec.standard(100.0, 80.0)
+         let ask_spec = ui.app.WindowSpec {
+             kind: .Standard { initial_size: ui.app.Size.new(100.0, 80.0), close: .Ask }
+@@ -2114,7 +2114,7 @@ test "Shell R2: QuitPolicy.Explicit, Ask+Ask, closed_by_user, per-event focus tr
+ }
+ 
+ test "Shell R2: Runner.next end-to-end shell_dirty re-reconcile and quit without extra shell call" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         // 1. Quit via on_change runs exactly one shell pass plus one probe pass.
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+@@ -2171,7 +2171,7 @@ test "Shell R2: Runner.next end-to-end shell_dirty re-reconcile and quit without
+ }
+ 
+ test "Shell R3: Ask+Ask carried_quit, Hide suppression, carried_changes, windowless after, degraded FD, retry cap, and scale" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let spec = ui.app.WindowSpec.standard(100.0, 80.0)
+         let ask_spec = ui.app.WindowSpec {
+             kind: .Standard { initial_size: ui.app.Size.new(100.0, 80.0), close: .Ask }
+@@ -2598,7 +2598,7 @@ test "Shell R3: Ask+Ask carried_quit, Hide suppression, carried_changes, windowl
+ }
+ 
+ test "zero-window Runner.next waits via WindowHost unless headless" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         // 1. Non-headless zero-window Runner with Explicit policy computes a positive wait and
+         // returns .Done from poll_and_begin_route after a bounded wait.
+         let r5 = ui.app.Runner.open<TWin, TMsg>()
+@@ -2634,7 +2634,7 @@ test "zero-window Runner.next waits via WindowHost unless headless" {
+ }
+ 
+ test "close_live_slot and Runner.close retain still-open slots on rejected close" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let spec = ui.app.WindowSpec.standard(100.0, 80.0)
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+@@ -2709,7 +2709,7 @@ test "close_live_slot and Runner.close retain still-open slots on rejected close
+ }
+ 
+ test "Shell on_close and on_change survive on_quit, every, at, fd, and frame" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         // Declare pass: app-wide declarations between window and on_close/on_change keep both attached.
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+@@ -2776,7 +2776,7 @@ test "Shell on_close and on_change survive on_quit, every, at, fd, and frame" {
+ }
+ 
+ test "Shell second window switches on_close and on_change target across app-wide declarations" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         r.sh.clear()
+@@ -2829,7 +2829,7 @@ test "Shell second window switches on_close and on_change target across app-wide
+ }
+ 
+ test "Shell on_close and on_change are ignored before window and across clear" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         r.sh.clear()
+@@ -2872,7 +2872,7 @@ test "Runner clears applied_origin on rejection, height change, or removal so su
+     let p_b = ui.app.Point.new(930.0, -332.0)
+ 
+     // Windowless Window.headless slot (host_handle == 0): set_panel_origin always returns false.
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<TWin, TMsg>()
+         defer r.close()
+         let spec_a = ui.app.WindowSpec {
+diff --git a/pkg/ui/app/runner_tests.blood b/pkg/ui/app/runner_tests.blood
+index 076eb64..0b378a5 100644
+--- a/pkg/ui/app/runner_tests.blood
++++ b/pkg/ui/app/runner_tests.blood
+@@ -145,7 +145,7 @@ test "WindowSpec equality and WindowKind.surface_mode conversion" {
+ }
+ 
+ test "Runner.next accepts inline closures and bare named functions and respects request_quit" {
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<Win, Msg>(.Scale1x)
+         defer r.close()
+         let c = Counter {}
+@@ -205,7 +205,7 @@ test "Runner.next accepts inline closures and bare named functions and respects
+ 
+ test "ui.app.run compiles with bare named functions and inline closures" {
+     if false {
+-        provide { ui.WindowHost } {
++        provide { ui.WindowHost, ui.WinReceiptHost } {
+             let _ = ui.app.run("Named", 320.0, 200.0, Counter {}, counter_draw, counter_on)
+             let _ = ui.app.run("Inline", 320.0, 200.0, Counter {},
+                 |s, mut v| { v.button("b", "n=${s.n}", Msg.Inc) },
+@@ -224,7 +224,7 @@ priv enum NoteMsg { Note { info: ui.WindowInfo, text: str } }
+ test "Runner.next and ui.app.run accept non-Copy state and message types" {
+     // ui.app.run opens a native window, so only its non-Copy call-site signature is checked here.
+     if false {
+-        provide { ui.WindowHost } {
++        provide { ui.WindowHost, ui.WinReceiptHost } {
+             let _ = ui.app.run("Owned", 320.0, 200.0, OwnedState {},
+                 { s, mut v => { v.button("b", "len=${s.items.len()}", OwnedMsg.Push { text: "hi" }) } },
+                 { mut s, move m, mut _cmds => {
+@@ -233,7 +233,7 @@ test "Runner.next and ui.app.run accept non-Copy state and message types" {
+             )
+         }
+     }
+-    provide { ui.WindowHost } {
++    provide { ui.WindowHost, ui.WinReceiptHost } {
+         let r = ui.app.Runner.open_headless<Win, OwnedMsg>()
+         defer r.close()
+         r.set_quit_policy(.Explicit)
+diff --git a/pkg/ui/authority/authority.blood b/pkg/ui/authority/authority.blood
+index ff06be1..d4895bd 100644
+--- a/pkg/ui/authority/authority.blood
++++ b/pkg/ui/authority/authority.blood
+@@ -525,3 +525,22 @@ fn confirm_frame(mut l: DisplayedLatch, receipt: Submission, result: Presentatio
+     l.queue.submitted = move stale
+     true
+ }
++
++/// Receipt adapter only: exact unchanged geometry/targets between prepared and displayed.
++@budget(max_heap_allocs: 0)
++fn exact_prepared_routes(l: DisplayedLatch) -> bool {
++    let a = l.visible
++    let b = l.queue.prepared
++    if a.stamp.window != b.stamp.window || a.rows.len() != b.rows.len()
++        || a.fields.len() != b.fields.len() || a.stops.len() != b.stops.len() { return false }
++    for i in 0u64..a.rows.len() {
++        let x = a.rows[i]
++        let y = b.rows[i]
++        if x.x!=y.x || x.y!=y.y || x.w!=y.w || x.h!=y.h || x.lane!=y.lane || x.target!=y.target
++            || x.clip_x!=y.clip_x || x.clip_y!=y.clip_y || x.clip_w!=y.clip_w || x.clip_h!=y.clip_h
++            || x.r_tl!=y.r_tl || x.r_tr!=y.r_tr || x.r_br!=y.r_br || x.r_bl!=y.r_bl { return false }
++    }
++    for i in 0u64..a.fields.len() { if a.fields[i]!=b.fields[i] { return false } }
++    for i in 0u64..a.stops.len() { if a.stops[i].byte!=b.stops[i].byte || a.stops[i].x!=b.stops[i].x { return false } }
++    true
++}
+diff --git a/pkg/ui/authority/authority_tests.blood b/pkg/ui/authority/authority_tests.blood
+index 6789c37..7b1d431 100644
+--- a/pkg/ui/authority/authority_tests.blood
++++ b/pkg/ui/authority/authority_tests.blood
+@@ -735,3 +735,31 @@ test "clamp_slot_cap and bucket_capacity stay bounded without overflow near u32
+     assert bucket_capacity(std.u64.MAX, 1u64 << 62) == (1u64 << 62)
+     assert bucket_capacity(std.u64.MAX, std.u64.MAX) == std.u64.MAX
+ }
++
++test "release paint equality requires exact displayed routes and owners" {
++    let target=control(10)
++    let l=DisplayedLatch.new(7,4,4)
++    let a=projection(1,55.0,target)
++    let s=Submission{stamp:a.stamp,device_gen:2,fence:1}
++    assert l.prepare(mut a)
++    assert l.submit(s)
++    assert l.confirm(s,.Displayed)
++    let same=projection(2,55.0,target)
++    same.fields[0].text_rev=41u64
++    assert l.prepare(mut same) && l.prepared_routes_equal()
++    let moved=projection(3,56.0,target)
++    moved.fields[0].text_rev=41u64
++    assert l.prepare(mut moved) && !l.prepared_routes_equal()
++    let replaced=projection(4,55.0,Target{epoch:target.epoch+1u64,..target})
++    replaced.fields[0].text_rev=41u64
++    assert l.prepare(mut replaced) && !l.prepared_routes_equal()
++    let covered=projection(5,55.0,target)
++    covered.fields[0].text_rev=41u64
++    covered.rows.push(Region{x:0.0,y:0.0,w:100.0,h:100.0,target:.None})
++    assert l.prepare(mut covered) && !l.prepared_routes_equal()
++    let changed_text=projection(6,55.0,target)
++    assert l.prepare(mut changed_text) && !l.prepared_routes_equal()
++    let final_same=projection(7,55.0,target)
++    final_same.fields[0].text_rev=41u64
++    assert l.prepare(mut final_same) && l.prepared_routes_equal()
++}
+diff --git a/pkg/ui/authority/contract.blood b/pkg/ui/authority/contract.blood
+index 49e34d0..a5f615d 100644
+--- a/pkg/ui/authority/contract.blood
++++ b/pkg/ui/authority/contract.blood
+@@ -175,6 +175,10 @@ pub fn DisplayedLatch.confirm(mut l: DisplayedLatch, receipt: Submission, result
+     confirm_frame(mut l, receipt, result)
+ }
+ 
++/// Receipt adapter: compare prepared and displayed geometry and targets exactly.
++@budget(max_heap_allocs: 0)
++pub fn DisplayedLatch.prepared_routes_equal(l: DisplayedLatch) -> bool { exact_prepared_routes(l) }
++
+ /// A borrow ends before the next publication. Never address a newer declaration with it.
+ @budget(max_heap_allocs: 0)
+ pub fn DisplayedLatch.routes(l: DisplayedLatch) -> view RouteTable from { l } { l.visible }
+diff --git a/pkg/ui/host/abi.blood b/pkg/ui/host/abi.blood
+index 9b562e4..0924743 100644
+--- a/pkg/ui/host/abi.blood
++++ b/pkg/ui/host/abi.blood
+@@ -602,6 +602,8 @@ pub extern service WinReceiptHost {
+     fn trigger_device_removed(host: u64, mode: u64) -> u64 = "blood_ui_win_trigger_device_removed"
+     fn input_poll(host: u64, wait_ms: u64, mut out: [ui.WinHostEvent]) -> u64 = "blood_ui_win_input_poll"
+     fn input_hold(host: u64, serial: u64) -> u64 = "blood_ui_win_input_hold"
++    fn input_hold_release(host: u64, serial: u64, generation: u64, down: u64) -> u64 = "blood_ui_win_input_hold_release"
++    fn input_claim_release(host: u64, generation: u64, down: u64, up: u64) -> u64 = "blood_ui_win_input_claim_release"
+     fn input_promote(host: u64, serial: u64, same_ime_owner: u64) -> u64 = "blood_ui_win_input_promote"
+     fn input_current(host: u64) -> u64 = "blood_ui_win_input_current"
+     fn input_ime(host: u64, generation: u64, sequence: u64, kind: u32, mut out: [u8]) -> u64 = "blood_ui_win_input_ime"
+diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
+index 5633245..b2cd491 100644
+--- a/pkg/ui/win/shell_win.c
++++ b/pkg/ui/win/shell_win.c
+@@ -437,6 +437,10 @@ static void win_live_leave(uint64_t host) {
+ 
+ static _Thread_local bool          tl_win_in_live_cb = false;
+ static _Thread_local bool          tl_win_queued_dispatch = false;
++/* Exact queued MSG provenance for the native pointer continuation. Consumed
++ * at the outer WndProc entry; raw post_event and nested sent messages cannot
++ * inherit the permit merely by running inside DispatchMessage. */
++static _Thread_local const MSG    *tl_win_pointer_msg = NULL;
+ static _Thread_local uint32_t      tl_win_message_ms;
+ static _Thread_local UiLiveEventFn tl_win_live_fn = NULL;
+ static _Thread_local uint64_t      tl_win_live_ctx = 0uLL;
+@@ -505,7 +509,7 @@ static bool input_evict_locked(WinShell *s) {
+     s->tail = (s->tail + INBOX_CAP - 1u) % INBOX_CAP;
+     return true;
+ }
+-static bool push_core_locked(WinShell *s, HostEvent ev) {
++static bool push_core_locked(WinShell *s, HostEvent ev, bool queued_native_pointer) {
+     if (ev.kind == EV_RESIZE || ev.kind == EV_QUIT) input_revoke_locked(s);
+     uint64_t generation = input_generation_locked(s);
+     if (ev.kind == UI_EV_PREEDIT || ev.kind == UI_EV_COMMIT) {
+@@ -513,6 +517,13 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
+     }
+     uint64_t sequence = s->input_sequence == UINT64_MAX ? 0uLL : ++s->input_sequence;
+     if (!sequence) generation = 0uLL;
++    if (ev.kind == UI_EV_FOCUS || ev.kind == UI_EV_BLUR) win_input_clear_press(&s->input_authority);
++    if (ev.kind == EV_DOWN || ev.kind == EV_UP) {
++        bool left = (ev.mods & UI_BUTTON_MASK) == UI_BUTTON_LEFT;
++        uint32_t ms = tl_win_queued_dispatch ? tl_win_message_ms : GetTickCount();
++        if (ev.kind == EV_DOWN) win_input_note_down(&s->input_authority, generation, sequence, ev.t_ns, ms, left, queued_native_pointer);
++        else generation = win_input_note_up(&s->input_authority, generation, sequence, ev.t_ns, ms, left, queued_native_pointer);
++    }
+     if (s->head != s->tail) {
+         uint32_t last = (s->tail + INBOX_CAP - 1u) % INBOX_CAP;
+         HostEvent *prev = &s->inbox[last];
+@@ -555,19 +566,22 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
+     return true;
+ }
+ 
+-static bool push_locked(WinShell *s, HostEvent ev) {
++static bool push_locked_origin(WinShell *s, HostEvent ev, bool queued_native_pointer) {
+     if (s->retirement_shell && ui_shell_core_is_closing(&s->core)) return false;
+     if (ev.kind == EV_QUIT) {
+-        if (!s->quit_pending && push_core_locked(s, ev)) return true;
++        if (!s->quit_pending && push_core_locked(s, ev, false)) return true;
+         ui_inbox_latch_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, ev.mods, ev.t_ns);
+         return true;
+     }
+-    return push_core_locked(s, ev);
++    return push_core_locked(s, ev, queued_native_pointer);
++}
++static bool push_locked(WinShell *s, HostEvent ev) {
++    return push_locked_origin(s, ev, false);
+ }
+ 
+ static bool flush_quit_locked(WinShell *s) {
+     if (!s->quit_pending) return false;
+-    if (push_core_locked(s, (HostEvent){ .kind = EV_QUIT, .mods = s->quit_pending_mods, .t_ns = s->quit_pending_ns })) {
++    if (push_core_locked(s, (HostEvent){ .kind = EV_QUIT, .mods = s->quit_pending_mods, .t_ns = s->quit_pending_ns }, false)) {
+         s->quit_pending = false;
+         s->quit_pending_mods = 0u;
+         s->quit_pending_ns = 0uLL;
+@@ -604,12 +618,15 @@ static void inbox_drop_resize_locked(WinShell *s) {
+     s->tail = dst;
+ }
+ 
+-static bool push_event_shell(WinShell *s, HostEvent ev) {
++static bool push_event_shell_origin(WinShell *s, HostEvent ev, bool queued_native_pointer) {
+     AcquireSRWLockExclusive(&s->mu);
+-    bool ok = push_locked(s, ev);
++    bool ok = push_locked_origin(s, ev, queued_native_pointer);
+     ReleaseSRWLockExclusive(&s->mu);
+     return ok;
+ }
++static bool push_event_shell(WinShell *s, HostEvent ev) {
++    return push_event_shell_origin(s, ev, false);
++}
+ 
+ static void signal_wake_post_hwnd(WinShell *s) {
+     if (!s || !s->hwnd) return;
+@@ -1152,6 +1169,10 @@ static inline LRESULT def_window_proc_unborrowed(
+ }
+ 
+ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
++    bool queued_native_pointer = tl_win_pointer_msg && tl_win_pointer_msg->hwnd == hwnd
++        && tl_win_pointer_msg->message == msg && tl_win_pointer_msg->wParam == wp
++        && tl_win_pointer_msg->lParam == lp;
++    if (queued_native_pointer) tl_win_pointer_msg = NULL;
+ #ifdef UI_WIN_RETIREMENT_SHELL_TEST
+     if (msg==WM_APP_STRICT_RETIRE && GetPropW(hwnd,STRICT_SHELL_PROP)) {
+         ui_gpu_reap_shell_owners();
+@@ -1410,13 +1431,13 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+             float es = effective_scale(s);
+             double x_pt = (double)win_lparam_x(lp) / (double)es;
+             double y_pt = (double)win_lparam_y(lp) / (double)es;
+-            (void)push_event_shell(s, (HostEvent){
++            (void)push_event_shell_origin(s, (HostEvent){
+                 .kind = EV_DOWN,
+                 .mods = win_current_mods() | btn_bits,
+                 .a = clamp_fp16(x_pt),
+                 .b = clamp_fp16(y_pt),
+                 .t_ns = mono_ns(),
+-            });
++            }, queued_native_pointer);
+             return 0;
+         }
+ 
+@@ -1432,13 +1453,13 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+             float es = effective_scale(s);
+             double x_pt = (double)win_lparam_x(lp) / (double)es;
+             double y_pt = (double)win_lparam_y(lp) / (double)es;
+-            (void)push_event_shell(s, (HostEvent){
++            (void)push_event_shell_origin(s, (HostEvent){
+                 .kind = EV_UP,
+                 .mods = win_current_mods() | btn_bits,
+                 .a = clamp_fp16(x_pt),
+                 .b = clamp_fp16(y_pt),
+                 .t_ns = mono_ns(),
+-            });
++            }, queued_native_pointer);
+             return 0;
+         }
+ 
+@@ -2242,8 +2263,13 @@ static void pump_win_messages(void) {
+         if (!skip_translate) TranslateMessage(&msg);
+         bool old_dispatch = tl_win_queued_dispatch;
+         uint32_t old_time = tl_win_message_ms;
++        const MSG *old_pointer = tl_win_pointer_msg;
+         tl_win_queued_dispatch = true; tl_win_message_ms = msg.time;
++        tl_win_pointer_msg = (msg.message == WM_LBUTTONDOWN || msg.message == WM_LBUTTONUP
++            || msg.message == WM_RBUTTONDOWN || msg.message == WM_RBUTTONUP
++            || msg.message == WM_MBUTTONDOWN || msg.message == WM_MBUTTONUP) ? &msg : NULL;
+         if (!skip_dispatch) DispatchMessageW(&msg);
++        tl_win_pointer_msg = old_pointer;
+         tl_win_queued_dispatch = old_dispatch; tl_win_message_ms = old_time;
+     }
+ }
+@@ -2995,6 +3021,30 @@ uint64_t blood_ui_win_input_hold(uint64_t host, uint64_t serial) {
+     ReleaseSRWLockExclusive(&s->mu);
+     return 1uLL;
+ }
++uint64_t blood_ui_win_input_hold_release(uint64_t host, uint64_t serial, uint64_t gen, uint64_t down) {
++    BORROW_SHELL(s, host);
++    if (!s || s->headless || s->retirement_shell || !s->hwnd || !s->focused ||
++        s->hidden || IsIconic(s->hwnd)) return 0uLL;
++    AcquireSRWLockExclusive(&s->mu);
++    bool ok = s->input_managed && win_input_hold_release(&s->input_authority,
++        serial, gen, down, s->has_capture && GetCapture() == s->hwnd);
++    if (ok) {
++        s->ime_preedit_sequence = 0uLL;
++        s->ime_preedit_generation = 0uLL;
++        s->ime_commits = (UiImeCommitQueue){0};
++        s->pending_high_surrogate = 0u;
++    }
++    ReleaseSRWLockExclusive(&s->mu);
++    return ok ? 1uLL : 0uLL;
++}
++uint64_t blood_ui_win_input_claim_release(uint64_t host, uint64_t gen, uint64_t down, uint64_t up) {
++    BORROW_SHELL(s, host);
++    if (!s || !s->hwnd || !s->focused || s->hidden || IsIconic(s->hwnd)) return 0uLL;
++    AcquireSRWLockExclusive(&s->mu);
++    bool ok = s->input_managed && win_input_claim_release(&s->input_authority, gen, down, up);
++    ReleaseSRWLockExclusive(&s->mu);
++    return ok ? 1uLL : 0uLL;
++}
+ uint64_t blood_ui_win_input_promote(uint64_t host, uint64_t serial, uint64_t same_ime_owner) {
+     BORROW_SHELL(s, host);
+     if (s && s->retirement_shell) return 0uLL;
+diff --git a/pkg/ui/win/ui_win.h b/pkg/ui/win/ui_win.h
+index 014f97d..c713fdd 100644
+--- a/pkg/ui/win/ui_win.h
++++ b/pkg/ui/win/ui_win.h
+@@ -383,6 +383,8 @@ typedef struct UiWinHostEvent {
+ _Static_assert(sizeof(UiWinHostEvent) == 48, "Win input envelope size");
+ uint64_t blood_ui_win_input_poll(uint64_t host, uint64_t wait_ms, UiWinHostEvent *out, uint64_t cap);
+ uint64_t blood_ui_win_input_hold(uint64_t host, uint64_t serial);
++uint64_t blood_ui_win_input_hold_release(uint64_t host, uint64_t serial, uint64_t gen, uint64_t down);
++uint64_t blood_ui_win_input_claim_release(uint64_t host, uint64_t gen, uint64_t down, uint64_t up);
+ uint64_t blood_ui_win_input_promote(uint64_t host, uint64_t serial, uint64_t same_ime_owner);
+ uint64_t blood_ui_win_input_current(uint64_t host);
+ uint64_t blood_ui_win_input_ime(uint64_t host, uint64_t generation, uint64_t sequence, uint32_t kind, uint8_t *out, uint64_t cap);
+diff --git a/pkg/ui/win/win_input_authority.h b/pkg/ui/win/win_input_authority.h
+index b9478f8..9f1c662 100644
+--- a/pkg/ui/win/win_input_authority.h
++++ b/pkg/ui/win/win_input_authority.h
+@@ -7,18 +7,69 @@
+  * identifies an exact pending presentation; generation never reuses a serial. */
+ typedef struct WinInputAuthority {
+     uint64_t next, active, pending;
++    uint64_t down_gen, down_seq, down_ns, down_up;
++    uint32_t down_ms;
++    uint64_t release_gen, release_down, release_up;
+ } WinInputAuthority;
++static inline void win_input_clear_press(WinInputAuthority *a) {
++    a->down_gen = a->down_seq = a->down_ns = a->down_up = 0;
++    a->down_ms = 0;
++    a->release_gen = a->release_down = a->release_up = 0;
++}
+ static inline void win_input_revoke(WinInputAuthority *a) {
+     a->active = 0; a->pending = 0;
++    win_input_clear_press(a);
+ }
+ static inline void win_input_hold(WinInputAuthority *a, uint64_t serial) {
+     a->active = 0; a->pending = serial;
++    win_input_clear_press(a);
+ }
+ static inline bool win_input_promote(WinInputAuthority *a, uint64_t serial) {
+     if (!serial || a->pending != serial || a->next == UINT64_MAX) return false;
+     a->pending = 0; a->active = ++a->next;
+     return true;
+ }
++/* Only the acknowledged native left-down can survive a paint hold. The
++ * ordinary generation is still closed; one matching release has its own
++ * exact old positive generation and sequence, consumed only after promotion. */
++static inline bool win_input_hold_release(WinInputAuthority *a, uint64_t serial,
++                                         uint64_t gen, uint64_t down, bool capture) {
++    if (!serial || !gen || !down || a->pending || !a->active ||
++        a->down_gen != gen || a->down_seq != down ||
++        (!capture && !a->down_up && !a->release_up)) return false;
++    if (a->active != gen && (a->release_gen != gen || a->release_down != down)) return false;
++    a->release_gen = gen; a->release_down = down;
++    if (a->down_up) a->release_up = a->down_up;
++    a->active = 0; a->pending = serial;
++    return true;
++}
++static inline void win_input_note_down(WinInputAuthority *a, uint64_t gen, uint64_t seq,
++                                       uint64_t ns, uint32_t ms, bool left, bool queued_native) {
++    win_input_clear_press(a);
++    if (queued_native && left && gen && seq && ns) {
++        a->down_gen = gen; a->down_seq = seq; a->down_ns = ns; a->down_ms = ms;
++    }
++}
++static inline uint64_t win_input_note_up(WinInputAuthority *a, uint64_t gen, uint64_t seq,
++                                        uint64_t ns, uint32_t ms, bool left, bool queued_native) {
++    if (!queued_native) return gen;
++    const uint32_t delta = ms - a->down_ms;
++    if (!left || !a->down_gen || seq <= a->down_seq || ns <= a->down_ns ||
++        !delta || delta >= UINT32_C(0x80000000)) return gen;
++    if (a->release_gen && !a->release_up) {
++        a->release_up = seq;
++        return a->release_gen;
++    }
++    if (gen == a->down_gen && !a->down_up) a->down_up = seq;
++    return gen;
++}
++static inline bool win_input_claim_release(WinInputAuthority *a, uint64_t gen,
++                                           uint64_t down, uint64_t up) {
++    if (a->pending || !a->active || !gen || !down || up <= down ||
++        a->release_gen != gen || a->release_down != down || a->release_up != up) return false;
++    win_input_clear_press(a);
++    return true;
++}
+ static inline bool win_input_accept(const WinInputAuthority *a, uint64_t host, uint64_t supplied_host, uint64_t generation) {
+     return host && host == supplied_host && generation && generation == a->active;
+ }
+diff --git a/pkg/ui/window/core.blood b/pkg/ui/window/core.blood
+index 8808300..038f1a8 100644
+--- a/pkg/ui/window/core.blood
++++ b/pkg/ui/window/core.blood
+@@ -584,6 +584,14 @@ priv enum RouteStage {
+ 
+ /// Zero-allocation state machine driving `route_event_*`, `poll_inputs_with`, and `RunDriver`
+ /// with one `draw` call site and one `on` call site.
++@derive(Copy)
++struct WinReleaseRoute {
++    down: ui.WinHostEvent
++    identity: ui.WinReceiptIdentity
++    target: ui.authority.Target
++    block: u64
++}
++
+ struct RouteDriver {
+     stage: RouteStage = .Done
+     input: InputDriver = InputDriver.idle()
+@@ -592,6 +600,9 @@ struct RouteDriver {
+     ev: HostEvent = HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+     flags: u8 = 0u8
+     measure_passes: u8 = 0u8
++    win_event: Option<ui.WinHostEvent> = .None
++    win_release: Option<WinReleaseRoute> = .None
++    win_serial: u64 = 0u64
+ }
+ 
+ priv const RT_ALIVE: u8 = 1u8
+@@ -645,6 +656,7 @@ priv fn begin_host_dispatch<Msg: std.Clone>(
+     mut w: ui.Scene<Msg>,
+     ev: HostEvent,
+     decoded: Option<ui.Input>,
++    serial: u64 = 0u64,
+ ) -> (bool, InputDriver, Pump<Msg>) {
+     if ev.kind == EV_KEY_UP {
+         if ev.a <= 0 { return (false, InputDriver {}, .Done) }
+@@ -659,7 +671,7 @@ priv fn begin_host_dispatch<Msg: std.Clone>(
+     }
+     let .Some(input) = decoded else { return (false, InputDriver {}, .Done) }
+     let meta = input_meta_from_host(ev, w.now_ns)
+-    let (drv, pump) = InputDriver.begin_input_with_meta(mut w, input, 0u64, meta)
++    let (drv, pump) = InputDriver.begin_input_with_meta(mut w, input, serial, meta)
+     (true, move drv, move pump)
+ }
+ 
+@@ -689,7 +701,7 @@ priv fn route_start_dispatch<Msg: std.Clone>(move d: RouteDriver, sh: ui.Window,
+     } else {
+         sh.event_input(d.ev, w.eph.pointer_x, w.eph.pointer_y)
+     }
+-    let (dispatched, idrv, pump) = begin_host_dispatch(mut w, d.ev, decoded)
++    let (dispatched, idrv, pump) = begin_host_dispatch(mut w, d.ev, decoded, d.win_serial)
+     if dispatched && !(pump is .Done) {
+         d.input = move idrv
+         d.stage = .DispatchInput
+@@ -869,6 +881,81 @@ fn RouteDriver.after_step_draw<Msg: std.Clone>(move d: RouteDriver, mut sh: ui.W
+     provide { LiveMeasureTextHost } { RouteDriver.after_step_draw_measured(move d, mut sh, mut w) }
+ }
+ 
++// Only the opt-in receipt Runner holds WinReceiptHost. The regular route and step
++// entrypoints above are unchanged; the Win path cannot auto-confirm an intermediate step.
++priv fn win_release_live<Msg>(w:ui.Scene<Msg>, release:WinReleaseRoute, tag:ui.WinHostEvent)->bool needs {ui.WinReceiptHost} {
++    if tag.kind!=EV_UP || button_from_mods(tag.mods)!=.Left || tag.host_handle!=release.identity.host_handle
++        || tag.generation!=release.down.generation || tag.sequence<=release.down.sequence || tag.t_ns<=release.down.t_ns
++        || w.eph.grip_serial!=release.down.sequence || w.routing.displayed.block!=.Some(release.block) { return false }
++    let .Some(grip)=w.eph.grip else {return false}
++    if grip.target!=release.target || ui.authority.admit(w.authority,grip).is_none() {return false}
++    let id=[ui.WinReceiptIdentity.default();1]
++    if ui.WinReceiptHost.identity(tag.host_handle,mut id)!=1u64 || id[0]!=release.identity {return false}
++    ui.WinReceiptHost.input_claim_release(tag.host_handle,release.down.generation,release.down.sequence,tag.sequence)==1u64
++}
++
++priv fn route_start_win_dispatch<Msg: std.Clone>(move d: RouteDriver, sh: ui.Window, mut w: ui.Scene<Msg>) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost, ui.WinReceiptHost } {
++    let .Some(tag) = d.win_event else {
++        d.stage = .Done
++        d.flags = if !w.quit { RT_ALIVE } else { 0u8 }
++        return (move d, .Done)
++    }
++    let raw = if d.ev.kind == EV_KEY { d.ev.a } else if d.ev.kind == EV_TEXT { d.ev.b } else { 0i32 }
++    let mods = mac_mods(d.ev.mods)
++    let ch = if raw >= 65i32 && raw <= 90i32 { raw + 32i32 } else { raw }
++    let clipboard = mods.cmd && !mods.opt && !mods.ctrl && !mods.shift && (ch == 99i32 || ch == 120i32 || ch == 118i32)
++    let ime = tag.kind == EV_PREEDIT || tag.kind == EV_COMMIT
++    // Recheck at dispatch after any tick callback, not merely when polling.
++    let admitted = if d.win_release is .Some(release) {
++        win_release_live(w,release,tag)
++    } else {ui.WinReceiptHost.input_current(tag.host_handle)==tag.generation}
++    if w.auto_confirm || tag.host_handle != sh.core.host_handle() || tag.generation == 0u64 || !admitted || clipboard || ime {
++        if d.win_release.is_some() && w.eph.press_to(ui.Id.none()) {w.invalidate()}
++        if ime {
++            let out: [u8; 1024] = [0u8; 1024]
++            let _ = ui.WinReceiptHost.input_ime(tag.host_handle, tag.generation, tag.sequence, tag.kind, mut out)
++        }
++        d.stage = .Done
++        d.flags = if !w.quit { RT_ALIVE } else { 0u8 }
++        return (move d, .Done)
++    }
++    if tag.kind==EV_DOWN && button_from_mods(tag.mods)==.Left {d.win_serial=tag.sequence}
++    if tag.kind==EV_UP && button_from_mods(tag.mods)==.Left {
++        d.win_serial=if w.eph.input_grip is .Some(ig) {ig.serial}else{w.eph.grip_serial}
++    }
++    route_start_dispatch(move d, sh, mut w)
++}
++
++fn RouteDriver.begin_win_step<Msg: std.Clone>(mut sh: ui.Window, ev: HostEvent, tag: ui.WinHostEvent, mut w: ui.Scene<Msg>, release:Option<WinReleaseRoute>=.None) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost, ui.WinReceiptHost } {
++    let (d, pump) = RouteDriver.begin_tick(ev, mut w)
++    d.win_event = .Some(tag)
++    d.win_release = release
++    if !(pump is .Done) { return (move d, move pump) }
++    if !d.alive() { return (move d, .Done) }
++    d.ev = ev
++    d.flags = 0u8
++    route_start_win_dispatch(move d, sh, mut w)
++}
++
++priv fn after_win_step_draw_measured<Msg: std.Clone>(move d: RouteDriver, sh: ui.Window, mut w: ui.Scene<Msg>) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost, ui.WinReceiptHost, MeasureTextHost } {
++    // Reuse ordinary measurement/dispatch completion. Only the deferred tick-to-dispatch
++    // transition requires the optional host authority, and no StepDraw is reachable.
++    if !(d.stage is .TickInput) { return RouteDriver.after_route_draw_measured(move d, sh, mut w) }
++    if route_retry_input_draw(mut d, sh, mut w) { return (move d, .Draw) }
++    let pump = d.input.after_draw(mut w)
++    if !(pump is .Done) { return (move d, move pump) }
++    if w.quit {
++        d.stage = .Done
++        d.flags = 0u8
++        return (move d, .Done)
++    }
++    route_start_win_dispatch(move d, sh, mut w)
++}
++
++fn RouteDriver.after_win_step_draw<Msg: std.Clone>(move d: RouteDriver, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost, ui.WinReceiptHost } {
++    provide { LiveMeasureTextHost } { after_win_step_draw_measured(move d, sh, mut w) }
++}
++
+ priv fn pump_route_app<A: ui.App<Msg>, Msg: std.Clone>(
+     move first_d: RouteDriver,
+     move first_p: Pump<Msg>,

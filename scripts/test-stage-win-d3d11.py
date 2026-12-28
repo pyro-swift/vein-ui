@@ -83,10 +83,70 @@ def run(canonical, renderer, version):
     print("PASS exact D3D11 source/postimage; double-stage, stale canonical, wrong renderer and Git worktree refused; rollback and input integrity passed")
 
 
+def run_runner(composed):
+    composed = composed.resolve()
+    base = mod.manifest(".after.sha256", mod.STEM)
+    before = mod.manifest(".before.sha256", mod.RUNNER_STEM)
+    mod.check(composed, base | before)
+
+    def fresh(path):
+        path.mkdir()
+        for name in base | before:
+            destination = path / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes((composed / name).read_bytes())
+        return path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        good = fresh(root / "good")
+        mod.stage_runner(good)
+        after = mod.manifest(".after.sha256", mod.RUNNER_STEM)
+        mod.check(good.resolve(), base | after)
+        expect_refusal(lambda: mod.stage_runner(good))
+        mod.check(good.resolve(), base | after)
+
+        stale = fresh(root / "stale")
+        runner = stale / "pkg/ui/app/runner.blood"
+        runner.write_bytes(runner.read_bytes() + b"\n")
+        expected = runner.read_bytes()
+        expect_refusal(lambda: mod.stage_runner(stale))
+        assert runner.read_bytes() == expected
+
+        parent = root / "checkout"
+        parent.mkdir()
+        subprocess.run(["git", "init", "-q", str(parent)], check=True)
+        nested = fresh(parent / "stage")
+        expect_refusal(lambda: mod.stage_runner(nested))
+        mod.check(nested.resolve(), base | before)
+
+        invalid = root / "bad-postimage"
+        for suffix in (".before.sha256", ".after.sha256", ".patch"):
+            Path(str(invalid) + suffix).write_bytes(Path(str(mod.RUNNER_STEM) + suffix).read_bytes())
+        post = Path(str(invalid) + ".after.sha256")
+        text = post.read_text()
+        digest = mod.manifest(".after.sha256", invalid)["pkg/ui/app/runner.blood"]
+        post.write_text(text.replace(digest, "0" * 64, 1))
+        rollback = fresh(root / "rollback")
+        expect_refusal(lambda: mod.stage_runner(rollback, invalid))
+        mod.check(rollback.resolve(), base | before)
+
+    mod.check(composed, base | before)
+    print("PASS exact receipt Runner overlay; double-stage, stale source and Git worktree refused; rollback tested")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("canonical", type=Path)
-    p.add_argument("renderer", type=Path)
+    p.add_argument("renderer", nargs="?", type=Path)
     p.add_argument("--blood-version", choices=("0.0.22", "0.0.25"), default="0.0.22")
+    p.add_argument("--runner-receipts-only", action="store_true")
     a = p.parse_args()
-    run(a.canonical, a.renderer, a.blood_version)
+    if a.runner_receipts_only:
+        if a.renderer is not None or a.blood_version != "0.0.22":
+            p.error("provide a composed .22 workspace only")
+        run_runner(a.canonical)
+    else:
+        if a.renderer is None:
+            p.error("renderer checkout is required")
+        run(a.canonical, a.renderer, a.blood_version)
