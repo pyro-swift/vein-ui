@@ -1,0 +1,214 @@
+--- a/fixtures/mac-inspector/table_tracer.blood
++++ b/fixtures/mac-inspector/table_tracer.blood
+@@ -206,20 +206,27 @@
+     s.window.set_visible(true)
+     let anchor_again=l.anchor()
+     let start=std.perf.now_ns()
+-    for n in 1u64..4u64 {
++    let desc=false
++    for n in 1u64..7u64 {
+         let due=start+n*1_000_000_000u64
+         while std.perf.now_ns()<due {
+             let count=s.window.poll(8u64,mut ev)
+             for i in 0u64..count { if ev[i].kind==ui.engine.EV_QUIT {return 59u8} }
+         }
+-        let t0=std.perf.now_ns()
+-        let desc=n%2u64!=0u64
++        let reorder=n%2u64==0u64
++        if reorder {desc=!desc}
+         l.replace(task_rows(desc,false))?
+-        let t1=std.perf.now_ns()
+-        if !table_frame(mut s,mut l,500.0,name_w,desc,false)? {log_out("TABLE_TICK_NO_RECEIPT tick=$n source_replace_ns=${t1-t0} submit_to_terminal_ns=${std.perf.now_ns()-t1}");return 52u8}
+-        if l.anchor()!=anchor_again {log_out("TABLE_TICK_ANCHOR_CHANGED tick=$n");return 57u8}
+-        if l.selection()!=.Some(first) {return 58u8}
+-        log_out("TABLE_TICK tick=$n elapsed_ns=${t0-start} replace_ns=${t1-t0} visible_commit_to_receipt_ns=${std.perf.now_ns()-t1}")
++        if n%2u64==1u64 { let _=l.select(task_key(5u64).bits()) } else { let _=l.select(first) }
++        log_out("AB_START tick=$n reorder=$reorder desc=$desc")
++        let before=s.cmd_submits
++        let stamp=s.tree.presented_stamp()
++        let ok=table_frame(mut s,mut l,500.0,name_w,desc,false)?
++        log_out("AB_RESULT tick=$n ok=$ok submits_delta=${s.cmd_submits-before} last_serial=${s.last_finalized_serial} status=${s.last_status} flags=${s.last_flags} last_presented_ns=${s.last_presented_ns}")
++        if !ok && s.last_status==2u32 && s.cmd_submits>before {
++            if s.tree.presented_stamp()!=stamp {return 60u8}
++            let retry=table_frame(mut s,mut l,500.0,name_w,desc,false)?
++            log_out("AB_RETRY tick=$n ok=$retry last_serial=${s.last_finalized_serial} status=${s.last_status} flags=${s.last_flags} last_presented_ns=${s.last_presented_ns}")
++        }
+     }
+     l.clear_selection()
+     if !table_frame(mut s,mut l,500.0,name_w,true,false)? || l.selection().is_some() {return 53u8}
+--- a/pkg/ui/mac/metal_mac.m
++++ b/pkg/ui/mac/metal_mac.m
+@@ -6315,7 +6315,7 @@
+     m->armed_receipt.active = false;
+     // Without a queue and its permits every frame would wait forever for a signal nothing sends.
+     if (!m->queue || !m->inflight) {
+-        finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++        fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+         return 0;
+     }
+     @autoreleasepool {
+@@ -6353,7 +6353,7 @@
+             while (held < RING_COUNT && dispatch_semaphore_wait(m->inflight, idle_by) == 0) held++;
+             for (uint32_t i = 0; i < held; i++) dispatch_semaphore_signal(m->inflight);
+             if (held < RING_COUNT) {
+-                finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+                 m->dropped_frames++;
+                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr0, 0uLL, TRACE_PH_PERMIT, 0u, &tf);
+                 finish_onscreen_drop(m, use_offscreen);
+@@ -6396,7 +6396,7 @@
+         // for FRAME_WAIT_NS: a GPU that has not completed a frame since then must not wedge the
+         // render thread, so the frame is dropped and counted instead.
+         if (dispatch_semaphore_wait(m->inflight, dispatch_time(DISPATCH_TIME_NOW, (int64_t)FRAME_WAIT_NS)) != 0) {
+-            finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++            fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+             m->dropped_frames++;
+             if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr0, 0uLL, TRACE_PH_PERMIT, 0u, &tf);
+             finish_onscreen_drop(m, use_offscreen);
+@@ -6429,7 +6429,7 @@
+             fprintf(stderr, "ui metal: could not allocate frame storage\n");
+             m->dropped_quads += quad_count;
+             if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_p, 0uLL, TRACE_PH_UPLOAD, 0u, &tf);
+-            finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++            fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+             return drop_frame(m);
+         }
+         if (tracing) { uint64_t t = now_ns(m); t_tr_up += trace_ns_diff(t, t_tr_p); t_tr_p = t; }
+@@ -6694,7 +6694,7 @@
+             if (runs && run_count && !shape_runs_to_glyphs(m, runs, run_count, text_bytes, text_len, false, -1,
+                                                           &slot->glyphs, &gn, cdst, &cn, fb_cn)) {
+                 if (tracing) { tf.ph[TRACE_PH_UPLOAD] = trace_ns_to_us(t_tr_up); trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_p, 0uLL, TRACE_PH_GLYPH, gn, &tf); }
+-                finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+                 return drop_frame(m);
+             }
+         } else {
+@@ -6704,7 +6704,7 @@
+                     !shape_runs_to_glyphs(m, runs, run_count, text_bytes, text_len, false, (int32_t)b,
+                                           &slot->glyphs, &gn, cdst, &cn, fb_cn)) {
+                     if (tracing) { tf.ph[TRACE_PH_UPLOAD] = trace_ns_to_us(t_tr_up); trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_p, 0uLL, TRACE_PH_GLYPH, gn, &tf); }
+-                    finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                    fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+                     return drop_frame(m);
+                 }
+                 slot->base_bands.glyphs.start[b] = s;
+@@ -6717,7 +6717,7 @@
+             if (runs && run_count && !shape_runs_to_glyphs(m, runs, run_count, text_bytes, text_len, true, -1,
+                                                           &slot->glyphs, &gn, cdst, &cn, fb_cn)) {
+                 if (tracing) { tf.ph[TRACE_PH_UPLOAD] = trace_ns_to_us(t_tr_up); trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_p, 0uLL, TRACE_PH_GLYPH, gn, &tf); }
+-                finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+                 return drop_frame(m);
+             }
+         } else {
+@@ -6727,7 +6727,7 @@
+                     !shape_runs_to_glyphs(m, runs, run_count, text_bytes, text_len, true, (int32_t)b,
+                                           &slot->glyphs, &gn, cdst, &cn, fb_cn)) {
+                     if (tracing) { tf.ph[TRACE_PH_UPLOAD] = trace_ns_to_us(t_tr_up); trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_p, 0uLL, TRACE_PH_GLYPH, gn, &tf); }
+-                    finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                    fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+                     return drop_frame(m);
+                 }
+                 slot->ov_bands.glyphs.start[b] = s;
+@@ -6760,7 +6760,7 @@
+         if (use_offscreen) {
+             if (!ensure_offscreen_texture(m)) {
+                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_sub0, 0uLL, TRACE_PH_DRAWABLE, gn, &tf);
+-                finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+                 return drop_frame(m);
+             }
+             target_tex = m->offscreen_tex;
+@@ -6769,7 +6769,7 @@
+             drawable = [m->layer nextDrawable];
+             if (!drawable) {
+                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_sub0, 0uLL, TRACE_PH_DRAWABLE, gn, &tf);
+-                finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+                 return drop_frame(m);
+             }
+             target_tex = drawable.texture;
+@@ -6806,7 +6806,7 @@
+             // Nothing will run this frame, so no completion handler will ever fire: return the
+             // permit here or the fourth frame waits forever on a semaphore nothing signals.
+             if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+-            finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++            fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+             return drop_frame(m);
+         }
+         bool atlas_cleared = false;
+@@ -6819,7 +6819,7 @@
+             id<MTLRenderCommandEncoder> cenc = [cb renderCommandEncoderWithDescriptor:cpd];
+             if (!cenc) {
+                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+-                finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+                 return drop_frame(m);
+             }
+             [cenc endEncoding];
+@@ -6835,7 +6835,7 @@
+             id<MTLRenderCommandEncoder> cenc = [cb renderCommandEncoderWithDescriptor:cpd];
+             if (!cenc) {
+                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+-                finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+                 return drop_frame(m);
+             }
+             [cenc endEncoding];
+@@ -6845,7 +6845,7 @@
+             id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+             if (!blit) {
+                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+-                finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+                 return drop_frame(m);
+             }
+             if (m->icon_atlas_prev && m->icon_atlas_tex) {
+@@ -6930,7 +6930,7 @@
+         if (!encode_frame_passes(m, cb, target_tex, overlay_tex, skip_overlay_on_base, &lf, post_pass_on)) {
+             m->encode_pending = false;
+             if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+-            finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++            fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+             return drop_frame(m);
+         }
+         // Holding an inflight permit guarantees one unused group. Don't
+@@ -6946,7 +6946,7 @@
+         if (!gpu_done) {
+             m->encode_pending = false;
+             if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+-            finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++            fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+             return drop_frame(m);
+         }
+         // This command buffer commits below, and its icon + glyph blits (and any atlas copy) with it.
+@@ -7013,7 +7013,7 @@
+                 r_serial = armed.submit_serial;
+                 armed.active = false;
+             } else {
+-                finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                fprintf(stderr,"AB_IMMEDIATE line=%d serial=%llu\n",__LINE__,(unsigned long long)armed.submit_serial); finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
+             }
+         } else if (armed.active) {
+             finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_UNKNOWN, UI_MAC_RECEIPT_FLAG_NON_ATOMIC);
+@@ -7042,8 +7042,8 @@
+         if (!use_offscreen) {
+             release_windowed_offscreen(m, false);
+             if (receipt_registered && rmb && drawable != nil) {
+-                [drawable addPresentedHandler:^(id<MTLDrawable> _Nonnull d) {
+-                    CFTimeInterval pt = d.presentedTime;
++                fprintf(stderr,"AB_PRESENT serial=%llu time=%f\n",(unsigned long long)r_serial,CACurrentMediaTime()); [drawable addPresentedHandler:^(id<MTLDrawable> _Nonnull d) {
++                    CFTimeInterval pt = d.presentedTime; fprintf(stderr,"AB_CALLBACK serial=%llu presented=%f callback=%f\n",(unsigned long long)r_serial,pt,CACurrentMediaTime());
+                     uint64_t p_ns = 0uLL;
+                     if (isfinite(pt) && pt > 0.0) {
+                         double ns_d = pt * 1e9;
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -3472,6 +3472,7 @@
+     BORROW_SHELL(s, host);
+     if (!s || !s->metal) return 0;
+ 
++    fprintf(stderr,"AB_WINDOW visible=%d key=%d app_active=%d app_hidden=%d mini=%d occlusion_visible=%d\n",s->window.isVisible,s->window.isKeyWindow,NSApp.isActive,NSApp.isHidden,s->window.isMiniaturized,(s->window.occlusionState & NSWindowOcclusionStateVisible)!=0);
+     bool any_active = (flags & 1uLL) != 0;
+     uint64_t kind_bits = (flags & 6uLL);
+     bool offscreen_only = (flags & UI_PRESENT_OFFSCREEN) != 0;

@@ -1,0 +1,84 @@
+AB_PRESENT serial=1 time=1824278.168929
+AB_CALLBACK serial=1 presented=0.000000 callback=1824278.174864
+TABLE_NO_PROMOTION submits=1 drops=1 status=2 flags=0
+AB_PRESENT serial=2 time=1824278.197240
+AB_CALLBACK serial=2 presented=0.000000 callback=1824278.197514
+TABLE_NO_PROMOTION submits=2 drops=2 status=2 flags=0
+AB_PRESENT serial=3 time=1824278.245416
+AB_CALLBACK serial=3 presented=1824278.266682 callback=1824278.266932
+AB_PRESENT serial=4 time=1824278.268496
+AB_CALLBACK serial=4 presented=1824278.291682 callback=1824278.291938
+TABLE_ENVELOPE realized=15 cell_slots=75 semantic=102 quads=14 runs=62 spoken_bytes=1346 dpi_scale=2.0
+AB_PRESENT serial=5 time=1824278.299579
+AB_CALLBACK serial=5 presented=1824278.316682 callback=1824278.316913
+AB_PRESENT serial=6 time=1824278.317933
+AB_CALLBACK serial=6 presented=1824278.341682 callback=1824278.341948
+AB_PRESENT serial=7 time=1824278.343583
+AB_CALLBACK serial=7 presented=1824278.366682 callback=1824278.366912
+AB_PRESENT serial=8 time=1824278.367904
+AB_CALLBACK serial=8 presented=1824278.391682 callback=1824278.391941
+AB_PRESENT serial=9 time=1824278.393491
+AB_CALLBACK serial=9 presented=1824278.416682 callback=1824278.416911
+AB_PRESENT serial=10 time=1824278.418667
+AB_CALLBACK serial=10 presented=1824278.441682 callback=1824278.441958
+AB_PRESENT serial=11 time=1824278.444524
+AB_CALLBACK serial=11 presented=1824278.466682 callback=1824278.466905
+AB_PRESENT serial=12 time=1824278.468191
+AB_CALLBACK serial=12 presented=1824278.491682 callback=1824278.491999
+AB_PRESENT serial=13 time=1824278.574495
+AB_CALLBACK serial=13 presented=1824278.591682 callback=1824278.592018
+TABLE_LEDGER own_process_rss_bytes=130744320 other_domains=unmeasured
+AB_PRESENT serial=14 time=1824278.624562
+AB_CALLBACK serial=14 presented=1824278.650015 callback=1824278.650300
+AB_START tick=1 reorder=false desc=false
+AB_PRESENT serial=15 time=1824279.660320
+AB_CALLBACK serial=15 presented=0.000000 callback=1824279.669853
+TABLE_NO_PROMOTION submits=15 drops=3 status=2 flags=0
+AB_RESULT tick=1 ok=false submits_delta=1 last_serial=15 status=2 flags=0 last_presented_ns=1824278650014709
+AB_PRESENT serial=16 time=1824279.671686
+AB_CALLBACK serial=16 presented=0.000000 callback=1824279.677990
+TABLE_NO_PROMOTION submits=16 drops=4 status=2 flags=0
+AB_RETRY tick=1 ok=false last_serial=16 status=2 flags=0 last_presented_ns=1824278650014709
+AB_START tick=2 reorder=true desc=true
+AB_PRESENT serial=17 time=1824280.662801
+AB_CALLBACK serial=17 presented=1824280.683345 callback=1824280.683669
+AB_RESULT tick=2 ok=true submits_delta=1 last_serial=17 status=1 flags=1 last_presented_ns=1824280683345125
+AB_START tick=3 reorder=false desc=true
+AB_PRESENT serial=18 time=1824281.671884
+AB_CALLBACK serial=18 presented=0.000000 callback=1824281.673699
+TABLE_NO_PROMOTION submits=18 drops=5 status=2 flags=0
+AB_RESULT tick=3 ok=false submits_delta=1 last_serial=18 status=2 flags=0 last_presented_ns=1824280683345125
+AB_PRESENT serial=19 time=1824281.680845
+AB_CALLBACK serial=19 presented=0.000000 callback=1824281.682147
+TABLE_NO_PROMOTION submits=19 drops=6 status=2 flags=0
+AB_RETRY tick=3 ok=false last_serial=19 status=2 flags=0 last_presented_ns=1824280683345125
+AB_START tick=4 reorder=true desc=false
+AB_PRESENT serial=20 time=1824282.670869
+AB_CALLBACK serial=20 presented=0.000000 callback=1824282.672075
+TABLE_NO_PROMOTION submits=20 drops=7 status=2 flags=0
+AB_RESULT tick=4 ok=false submits_delta=1 last_serial=20 status=2 flags=0 last_presented_ns=1824280683345125
+AB_PRESENT serial=21 time=1824282.679164
+AB_CALLBACK serial=21 presented=0.000000 callback=1824282.680176
+TABLE_NO_PROMOTION submits=21 drops=8 status=2 flags=0
+AB_RETRY tick=4 ok=false last_serial=21 status=2 flags=0 last_presented_ns=1824280683345125
+AB_START tick=5 reorder=false desc=false
+AB_PRESENT serial=22 time=1824283.671833
+AB_CALLBACK serial=22 presented=0.000000 callback=1824283.673012
+TABLE_NO_PROMOTION submits=22 drops=9 status=2 flags=0
+AB_RESULT tick=5 ok=false submits_delta=1 last_serial=22 status=2 flags=0 last_presented_ns=1824280683345125
+AB_PRESENT serial=23 time=1824283.680262
+AB_CALLBACK serial=23 presented=0.000000 callback=1824283.681283
+TABLE_NO_PROMOTION submits=23 drops=10 status=2 flags=0
+AB_RETRY tick=5 ok=false last_serial=23 status=2 flags=0 last_presented_ns=1824280683345125
+AB_START tick=6 reorder=true desc=true
+AB_PRESENT serial=24 time=1824284.673039
+AB_CALLBACK serial=24 presented=0.000000 callback=1824284.674325
+TABLE_NO_PROMOTION submits=24 drops=11 status=2 flags=0
+AB_RESULT tick=6 ok=false submits_delta=1 last_serial=24 status=2 flags=0 last_presented_ns=1824280683345125
+AB_PRESENT serial=25 time=1824284.681455
+AB_CALLBACK serial=25 presented=0.000000 callback=1824284.682503
+TABLE_NO_PROMOTION submits=25 drops=12 status=2 flags=0
+AB_RETRY tick=6 ok=false last_serial=25 status=2 flags=0 last_presented_ns=1824280683345125
+AB_PRESENT serial=26 time=1824284.689718
+AB_CALLBACK serial=26 presented=0.000000 callback=1824284.690738
+TABLE_NO_PROMOTION submits=26 drops=13 status=2 flags=0

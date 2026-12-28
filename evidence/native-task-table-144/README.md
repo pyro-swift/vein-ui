@@ -37,3 +37,46 @@ fail-fast stop; 282 passed, including all 22 keyed and all 27 identity tests.
 The remaining `ui.Style` size assertion (456 vs 424 bytes) also fails on
 unmodified `09f4619`. No size guard was changed. Mac inspector's five
 existing fixture tests and repository invariants passed.
+
+## Follow-up: native presentation availability
+
+An opt-in diagnostic (not a runtime patch) compared the same owned window
+and binary at one-second intervals, alternating unchanged-order and reordered
+100k source replacement with visible selection changes. Both conditions
+submitted real Metal drawables. Unchanged-order ticks displayed 0/3; reordered
+ticks displayed 1/3. The five failed ticks also failed one bounded immediate
+retry. The previous confirmed stamp survived every drop. The actual
+addPresentedHandler callback returned presentedTime=0 on every dropped
+frame; no immediate allocation, encode or permit failure was emitted.
+[Raw A/B](cadence-ab.txt).
+
+In two further runs, instrumenting the shell as well, all ten startup
+submissions in each run received zero timestamps. After activation each
+window had isVisible=1, isKeyWindow=1 and NSApp.isActive=1; neither hidden
+nor miniaturized. macOS nevertheless reported no NSWindowOcclusionStateVisible
+bit for any of these submissions. [Run 1](occlusion-1.txt),
+[run 2](occlusion-2.txt).
+
+The strongest current explanation is unavailable physical presentation,
+not table ordering. It is not evidence of a renderer defect on an
+unoccluded display. The native one-second cadence gate is **blocked** in
+this environment, and the diagnostic does not promote a dropped receipt.
+Once the window is actually unoccluded, rerun the unchanged strict gate
+before claiming cadence qualification.
+
+For diagnosis only, [diagnostic.patch](diagnostic.patch) applies inside
+the verifier's staged `ws` directory after normal staging and before
+build. The first A/B run used only its table and metal sections; the
+second and third added the shell section. No diagnostic sources are
+imported into the shipped engine or backend.
+
+Core controlled-consumer native checks were completed on the earlier twelve
+confirmed receipts: posted wheel translation/scroll, header click and CPU
+sort, bounded column-width change, narrow window resize, group collapse and
+reopen, stable selection/anchor, scoped keyboard navigation, receipt-bound
+grid semantics, and rejection of old action/keyboard authority. Physical
+mouse/keyboard input and platform accessibility were not exercised. The
+source/index replacement measurement (4.81 ms on the original cadence run)
+is independent of its terminal display outcome. Three successive 1 Hz
+confirmed frames and their presentation latency remain unmeasured; the
+portable receipt tests establish rejection, not physical display cadence.
