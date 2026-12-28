@@ -1,0 +1,34 @@
+namespace ui.vein25_composite_tests
+
+@derive(Copy, Eq)
+priv enum Msg { Toggle }
+priv struct State { selected:bool=false, show:bool=true }
+priv fn draw(s:State,mut v:ui.View<Msg>) {
+    let nav=v.open_col("nav",ui.Box {})
+    v.button("tab","Tab",Msg.Toggle)
+    v.describe_composite(ui.CompositeSem {role:.Tab, selected:s.selected, controls:ui.key("nav").child("panel")})
+    if s.show {v.button("panel","Panel",Msg.Toggle);v.describe_composite(ui.CompositeSem {role:.TabPanel})}
+    v.end(move nav)
+    v.describe_composite(ui.CompositeSem {role:.TabList})
+}
+priv fn on(mut s:State,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    s.selected=!s.selected;s.show=false;cmds
+}
+test "portable composite selection and relation pruning retain stable logical ID and semantic diff" {
+    let s=State {}
+    let w=ui.Scene.open<Msg>(64,300.0,200.0)
+    let shell=ui.FakeShell {}
+    let _=w.step_with(s,mut shell,ui.OutlineText {},draw)
+    let id=ui.key("nav").child("tab")
+    let .Some(first)=w.a11y.node(id) else {assert false;return}
+    let .Some(c)=first.composite else {assert false;return}
+    assert c.role==.Tab && !c.selected && c.controls==ui.key("nav").child("panel")
+    assert first.flags & ui.SELECTABLE != 0u8 && first.flags & ui.SELECTED == 0u8
+    ui.dispatch_with(mut w,mut s,.Toggle,draw,on)
+    let _=w.step_with(s,mut shell,ui.OutlineText {},draw)
+    let .Some(after)=w.a11y.node(id) else {assert false;return}
+    let .Some(updated)=after.composite else {assert false;return}
+    assert updated.role==.Tab && updated.selected && updated.controls==ui.Id.none()
+    assert first.id==after.id && after.flags & ui.SELECTED != 0u8
+    assert w.a11y.update.removes(ui.key("nav").child("panel"))
+}

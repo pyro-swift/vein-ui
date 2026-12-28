@@ -1,0 +1,420 @@
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -16,6 +16,13 @@
+     Unknown
+ }
+ 
++@derive(Copy, Eq)
++priv struct MacPending {
++    identity: ui.MacReceiptIdentity
++    submission: ui.authority.Submission
++    armed_ns: u64
++}
++
+ /// Internal O(1) slot lease used by `@inline` `Runner` methods so `mut` borrows of `sh` and
+ /// `session.scene.draft` project from a local variable without indexing `Vec`.
+ pub struct WindowSlot<WinId, Msg> {
+@@ -33,6 +40,10 @@
+     priv last_info: Option<ui.WindowInfo> = .None
+     priv hidden_by_user: bool = false
+     priv applied_origin: Option<ui.app.Point> = .None
++    priv mac_receipts: bool = false
++    priv mac_identity: Option<ui.MacReceiptIdentity> = .None
++    priv mac_pending: Option<MacPending> = .None
++    priv mac_presented_ns: u64 = 0u64
+ }
+ 
+ priv struct LiveFd {
+@@ -172,7 +183,99 @@
+     lw.sh.needs_active_disarm(slot_wants_display_link(lw.session))
+ }
+ 
+-priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui.engine.FrameKind) needs { ui.WindowHost } {
++priv fn mac_identity(host: u64) -> Option<ui.MacReceiptIdentity> needs {ui.MacReceiptHost} {
++    if host == 0u64 { return .None }
++    let buf: [ui.MacReceiptIdentity; 1] = [ui.MacReceiptIdentity.default()]
++    let n = ui.MacReceiptHost.identity(host,mut buf)
++    if n != 1u64 || buf[0].host_handle != host || buf[0].device_gen == 0u64
++        || buf[0].layer_gen == 0u64 { return .None }
++    .Some(buf[0])
++}
++
++priv fn mac_matches(p:MacPending,x:ui.MacReceiptRecord) -> bool {
++    x.host_handle == p.identity.host_handle && x.device_gen == p.identity.device_gen
++        && x.layer_gen == p.identity.layer_gen && x.window_id == p.submission.stamp.window
++        && x.stamp_rev == p.submission.stamp.rev && x.submit_serial == p.submission.fence
++}
++priv fn mac_displayed(p:MacPending,x:ui.MacReceiptRecord,now:u64) -> bool {
++    mac_matches(p,x) && x.status == ui.MAC_RECEIPT_DISPLAYED
++        && x.flags == ui.MAC_RECEIPT_FLAG_PRESENTED_TIME
++        && x.presented_ns >= p.armed_ns && x.presented_ns > 0u64 && x.presented_ns <= now
++}
++
++priv fn mac_cancel<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) {
++    lw.mac_presented_ns = 0u64
++    let _ = lw.session.scene.eph.press_to(ui.Id.none())
++    lw.session.scene.eph.clear_input_state()
++    let _ = lw.session.scene.eph.cancel_preedit()
++    lw.session.scene.eph.pointer = .Away
++}
++priv fn mac_retire<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) {
++    if lw.mac_pending is .Some(p) {
++        let _ = lw.session.scene.confirm_present(p.submission,.Dropped)
++    }
++    lw.mac_pending = .None
++    mac_cancel(mut lw)
++}
++priv fn mac_sync<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) needs {ui.WindowHost,ui.MacReceiptHost} {
++    if !lw.mac_receipts {return}
++    let h=lw.sh.host_handle()
++    let id=mac_identity(h)
++    if id != lw.mac_identity {
++        mac_retire(mut lw)
++        lw.mac_identity=id
++        if id.is_some() {lw.session.invalidate()}
++    }
++    if id.is_none() {return}
++    let .Some(p)=lw.mac_pending else {return}
++    let buf:[ui.MacReceiptRecord;64]=[ui.MacReceiptRecord.default();64]
++    let n=ui.MacReceiptHost.poll(h,mut buf)
++    // A presented callback can arrive during poll. Its timestamp must be
++    // compared against the clock sampled after the mailbox was drained.
++    let now=ui.WindowHost.now_ns()
++    let accepted=false
++    let settled=false
++    for i in 0u64..std.num.min<u64>(64u64,n) {
++        let x=buf[i]
++        if mac_matches(p,x) && x.status != ui.MAC_RECEIPT_PENDING {
++            settled=true
++            if mac_displayed(p,x,now) && lw.mac_identity == .Some(p.identity) {
++                if lw.session.scene.confirm_present(p.submission,.Displayed) {
++                    lw.mac_presented_ns=x.presented_ns
++                    accepted=true
++                }
++            }
++            break
++        }
++    }
++    if accepted {
++        lw.mac_pending=.None
++        // The submitted scene is held until settlement. Publish semantic diff
++        // from that exact retained frame, never an unconfirmed newer draw.
++        let _=lw.session.scene.a11y.swap_defer_sync(false)
++        lw.session.scene.a11y.begin()
++        lw.session.scene.a11y.sync(lw.session.scene.slab.v.decl,lw.session.scene.slab.shown,lw.session.scene.eph,true)
++        let _=lw.sh.push_a11y(lw.session.scene.a11y)
++        let _=lw.session.scene.a11y.swap_defer_sync(true)
++    } else if settled || (now>p.armed_ns && now-p.armed_ns>500000000u64) {
++        mac_retire(mut lw)
++        // One explicit later draw; no successful presentation is fabricated.
++        lw.session.invalidate()
++    }
++}
++priv fn mac_lifecycle(kind:u32)->bool {
++    kind==ui.engine.EV_TICK || kind==ui.engine.EV_RESIZE || kind==ui.engine.EV_QUIT
++    || kind==ui.engine.EV_FOCUS || kind==ui.engine.EV_BLUR
++}
++priv fn mac_can_route<WinId,Msg>(lw:ui.app.WindowSlot<WinId,Msg>,ev:ui.engine.HostEvent)->bool {
++    !lw.mac_receipts || mac_lifecycle(ev.kind) || (lw.mac_identity.is_some()
++       && lw.mac_pending.is_none() && lw.mac_presented_ns>0u64
++       && ev.t_ns >= lw.mac_presented_ns && lw.focused)
++}
++
++priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui.engine.FrameKind) needs { ui.WindowHost, ui.MacReceiptHost } {
++    mac_sync(mut lw)
++    if lw.mac_pending.is_some() {return}
+     let active = slot_wants_display_link(lw.session)
+     if !(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit() || lw.sh.needs_active_disarm(active) {
+         let bytes = lw.session.scene.slab.v.decl.bytes.view_of()
+@@ -180,13 +283,28 @@
+             || (lw.sh.core.pending_onscreen.pending && lw.sh.core.pending_onscreen.sync_surfaces)
+         let flags = if sync { ui.PRESENT_SYNC_TX } else { 0u64 }
+         // `Cmds.after` timers wake via poll timeout + synthetic `EV_TICK`, not the display link.
++        if lw.mac_receipts && (!(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit()) {
++            lw.mac_presented_ns=0u64
++            if lw.mac_identity is .Some(id) && lw.session.scene.prepared_stamp() is .Some(stamp) {
++                let armed_ns=ui.WindowHost.now_ns()
++                let serial=ui.MacReceiptHost.arm(id.host_handle,stamp.window,stamp.rev)
++                if serial != 0u64 {
++                    let sub=ui.authority.Submission {stamp,device_gen:id.device_gen,fence:serial}
++                    if lw.session.scene.submit_present(sub) {
++                        lw.mac_pending=.Some(MacPending {identity:id,submission:sub,armed_ns})
++                    }
++                }
++            }
++        }
+         let _ = lw.sh.flush_with_anim(bytes, kind, active, active, flags)
+     }
+     if lw.pending_reveal && kind_visible(lw.spec.kind) && !lw.sh.has_pending_submit() {
+         lw.sh.set_visible(true)
+         lw.pending_reveal = false
+         lw.host_vis = .Visible
++        if lw.mac_receipts {lw.session.invalidate()}
+     }
++    mac_sync(mut lw)
+ }
+ 
+ priv fn apply_panel_origin<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, pt: ui.app.Point) needs { ui.WindowHost } {
+@@ -941,6 +1059,11 @@
+                         has_change: decl_has_change
+                         last_info: .None
+                     }
++                    if std.os.target_os() == OS_MACOS && !r.headless {
++                        lw.mac_receipts=true
++                        lw.session.scene.auto_confirm=false
++                        let _=lw.session.scene.a11y.swap_defer_sync(true)
++                    }
+                     copy_bytes(shell_title_slice(r.sh, di), mut lw.title_bytes)
+                     apply_initial_props(mut lw, r.fonts)
+                     if position_first {
+@@ -960,9 +1083,11 @@
+     if r.live.len() > 0u64 || (r.sh.quit_msg is .None) { r.quit_fired = false }
+ }
+ 
+-priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     while r.cur_slot < r.live.len() {
+         let ix = r.cur_slot
++        mac_sync(mut r.live[ix])
++        if r.live[ix].mac_pending.is_some() {r.cur_slot += 1u64;continue}
+         if !r.live[ix].session.has_work() && !r.live[ix].opened_this_turn && !r.live[ix].sh.has_pending_submit() {
+             if slot_needs_disarm(r.live[ix]) {
+                 present_slot(mut r.live[ix], ui.engine.FrameKind.Idle)
+@@ -995,7 +1120,7 @@
+ }
+ 
+ /// Internal turn-machine step 3a: begins stepping dirty/newly opened/pending live windows.
+-pub fn Runner.begin_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.begin_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     r.shell_then_step = false
+     r.cur_slot = 0u64
+     r.phase = .Stepping
+@@ -1003,7 +1128,7 @@
+ }
+ 
+ /// Internal turn-machine step 3b: finishes the current window's `draw` and advances to the next.
+-pub fn Runner.after_step_draw<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.after_step_draw<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     if !(r.phase is .StepDraw) || r.cur_slot >= r.live.len() {
+         r.phase = .Idle
+         return .Done
+@@ -1242,6 +1367,11 @@
+     let best = ui.Wakeup.wait_ms(r.sh.wakeup(), r.now_ns(), cap)
+     let i: u64 = 0u64
+     while i < r.live.len() {
++        if r.live[i].mac_pending.is_some() {
++            best=std.num.min<u64>(best,16u64)
++            i+=1u64
++            continue
++        }
+         if r.live[i].session.has_work() || r.live[i].sh.has_pending_submit() {
+             return 0u64
+         }
+@@ -1859,7 +1989,7 @@
+     }
+ }
+ 
+-priv fn advance_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn advance_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     loop {
+         let item = pop_pending_shell(mut r)
+         match move item {
+@@ -1953,7 +2083,7 @@
+     }
+ }
+ 
+-priv fn finish_routing<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn finish_routing<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     sync_open_clocks(mut r)
+     queue_carried_closes(mut r)
+     queue_carried_wakes(mut r)
+@@ -1981,7 +2111,7 @@
+     }
+ }
+ 
+-priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     while r.ev_i < r.ev_n {
+         let ev = r.ev_buf.get(r.ev_i)
+         let seq = r.ev_win[r.ev_i]
+@@ -1994,6 +2124,7 @@
+         // Match polled event by monotonic window sequence id (safe across removals mid-batch).
+         let .Some(ix) = find_live_seq(r, seq) else { continue }
+         if ev.kind == ui.engine.EV_QUIT {
++            if r.live[ix].mac_receipts {mac_retire(mut r.live[ix])}
+             let wid = r.live[ix].id
+             let slot_seq = r.live[ix].seq
+             let close_idx = live_close_msg_idx(r, ix)
+@@ -2041,6 +2172,23 @@
+             }
+             continue
+         }
++        mac_sync(mut r.live[ix])
++        if r.live[ix].mac_receipts {
++            if ev.kind==ui.engine.EV_RESIZE {
++                mac_retire(mut r.live[ix])
++                r.live[ix].session.invalidate()
++            }
++            if ev.kind==ui.engine.EV_BLUR {mac_retire(mut r.live[ix]);r.live[ix].session.invalidate()}
++            if !mac_can_route(r.live[ix],ev) {
++                // Discard paired text data together with its refused event.
++                if ev.kind==ui.engine.EV_PREEDIT || ev.kind==ui.engine.EV_COMMIT {
++                    let _=r.live[ix].sh.event_input(ev,0.0,0.0)
++                }
++                // Do not leave a stale press/grip after its release was refused.
++                if ev.kind==ui.engine.EV_UP {mac_retire(mut r.live[ix]);r.live[ix].session.invalidate()}
++                continue
++            }
++        }
+         if ev.kind != ui.engine.EV_TICK && ev.t_ns == 0u64 && r.live[ix].sh.is_open() && r.host_clock_ns > 0u64 && !has_older_pending_tick(r, seq, r.host_clock_ns) {
+             ev = ui.engine.HostEvent { t_ns: r.host_clock_ns, ..ev }
+         }
+@@ -2164,7 +2312,7 @@
+ /// parked window (not only window 0) while polling every live window the same way (primary
+ /// blocking up to `wait_ms`, others non-blocking, each capped at `PER_WINDOW_EVENT_CAP` so no
+ /// sibling starves), and begins routing queued events.
+-pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     r.fired_fds.clear()
+     r.quit_req = false
+     let use_host_clock = has_open_host(r) || r.live.len() == 0u64
+@@ -2270,7 +2418,7 @@
+ }
+ 
+ /// Internal turn-machine step 7b: finishes the current routed event's `draw` or `on` and advances.
+-pub fn Runner.after_route_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.after_route_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     if !(r.phase is .RouteEvent) || r.cur_slot >= r.live.len() {
+         r.phase = .Idle
+         return .Done
+@@ -2404,7 +2552,7 @@
+     r.windowless_later_floor = r.windowless_later.len()
+ }
+ 
+-pub fn Runner.begin_pre_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.begin_pre_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     r.post_route = false
+     r.shell_dirty = false
+     r.shell_then_step = true
+@@ -2414,7 +2562,7 @@
+     advance_shell(mut r)
+ }
+ 
+-pub fn Runner.maybe_queue_quit<WinId: std.Copy, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.maybe_queue_quit<WinId: std.Copy, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     if !r.quit_flag && r.had_any_window && r.live.len() == 0u64 && (r.quit_policy is .LastWindowClosed || r.quit_policy is .Ask) {
+         if queue_on_quit_once(mut r) {
+             r.shell_then_step = false
+@@ -2440,7 +2588,7 @@
+ 
+ pub fn Runner.is_post_route<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> bool { r.post_route }
+ 
+-pub fn Runner.finish_shell_change<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: u64, info: ui.WindowInfo) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.finish_shell_change<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: u64, info: ui.WindowInfo) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     r.shell_probe_change = .None
+     let reply = r.sh.finish_probe()
+     if move reply is .Some(msg) {
+@@ -2478,7 +2626,7 @@
+     }
+ }
+ 
+-pub fn Runner.end_on_any<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: Option<u64>, move sink: ui.Cmds<Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.end_on_any<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: Option<u64>, move sink: ui.Cmds<Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     match slot {
+         .Some(ix) => r.end_on_pump(ix, move sink)
+         .None => r.end_windowless_on(move sink)
+@@ -2494,7 +2642,7 @@
+     move sink
+ }
+ 
+-pub fn Runner.end_windowless_on<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, move sink: ui.Cmds<Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.end_windowless_on<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId, Msg>, move sink: ui.Cmds<Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     let q = move sink
+     loop {
+         let .Some(eff) = q.pop() else { break }
+@@ -2532,7 +2680,7 @@
+     advance_shell(mut r)
+ }
+ 
+-priv fn after_shell_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++priv fn after_shell_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     if r.cur_slot >= r.live.len() {
+         if r.shell_commit is .Quit { r.quit_queued = false }
+         r.shell_commit = .None
+@@ -2573,7 +2721,7 @@
+     advance_shell(mut r)
+ }
+ 
+-pub fn Runner.after_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
++pub fn Runner.after_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+     match r.phase {
+         .StepDraw => r.after_step_draw(),
+         .RouteEvent => r.after_route_draw(),
+@@ -2683,7 +2831,7 @@
+     shell: |S, mut ui.app.Shell<WinId, Msg>| -> (),
+     draw: |WinId, S, mut ui.View<Msg>| -> (),
+     update: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+-) -> bool from {} needs { ui.WindowHost } {
++) -> bool from {} needs { ui.WindowHost, ui.MacReceiptHost } {
+     if r.should_exit() { return false }
+     let clean = false
+     defer { if !clean { r.abort_turn() } }
+@@ -2774,7 +2922,7 @@
+     move state: S,
+     draw: |S, mut ui.View<Msg>| -> (),
+     on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+-) -> u8 from {} needs { ui.WindowHost } {
++) -> u8 from {} needs { ui.WindowHost, ui.MacReceiptHost } {
+     let r = ui.app.Runner.open<ui.app.Main, Msg>()
+     defer r.close()
+     let s = move state
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -2154,7 +2154,23 @@
+     notify_fullscreen_transition_failed(
+         self.shellHandle, window, @UI_MAC_WINDOW_DID_FAIL_TO_EXIT_FULLSCREEN_NOTIFICATION
+     );
++}
++- (void)windowDidMiniaturize:(NSNotification *)n {
++    (void)n;
++    BORROW_SHELL(s, self.shellHandle);
++    if (s && s->metal) {
++        ui_metal_receipt_bump_layer_gen(s->metal);
++        post_wakeup_event();
++    }
+ }
++- (void)windowDidDeminiaturize:(NSNotification *)n {
++    (void)n;
++    BORROW_SHELL(s, self.shellHandle);
++    if (s && s->metal) {
++        ui_metal_receipt_bump_layer_gen(s->metal);
++        post_wakeup_event();
++    }
++}
+ - (void)windowDidResignKey:(NSNotification *)n {
+     (void)n;
+     NSWindow *win = nil;
+@@ -2733,6 +2749,7 @@
+     if (s->headless || !s->window) return 1;
+     @autoreleasepool {
+         if (!visible) {
++            if (s->metal) ui_metal_receipt_bump_layer_gen(s->metal);
+             shell_clear_pointer_latch(s);
+             set_display_link_active(s, false);
+             [s->window orderOut:nil];
+@@ -5093,13 +5110,13 @@
+ uint64_t blood_mac_receipt_identity(uint64_t host, UiMacReceiptIdentity *out, uint64_t out_len) {
+     if (!out || out_len == 0uLL) return 0uLL;
+     BORROW_SHELL(s, host);
+-    if (!s || !s->metal) return 0uLL;
++    if (!s || !s->metal || s->headless || !s->window || !s->window.isVisible || s->window.isMiniaturized) return 0uLL;
+     return ui_metal_receipt_identity(s->metal, out) ? 1uLL : 0uLL;
+ }
+ 
+ uint64_t blood_mac_receipt_arm(uint64_t host, uint64_t window_id, uint64_t stamp_rev) {
+     BORROW_SHELL(s, host);
+-    if (!s || !s->metal || s->headless) return 0uLL;
++    if (!s || !s->metal || s->headless || !s->window || !s->window.isVisible || s->window.isMiniaturized) return 0uLL;
+     return ui_metal_receipt_arm(s->metal, host, window_id, stamp_rev);
+ }
+ 
