@@ -1,0 +1,21 @@
+namespace ui.upstream_probe
+@derive(Copy, Eq) enum Msg { Toggle, Tick }
+@derive(Copy) struct Counter { active:bool=false,n:u64=0u64 }
+
+fn draw(s:Counter,mut v:ui.View<Msg>) {
+    let t=ui.Theme.dark()
+    let root=v.style(ui.Style {bg:.Some(t.bg),pad:ui.Insets.all(20.0)})
+    v.col("root",ui.Box {h:.Fill,gap:18.0,style:root}) {mut v=>
+        ui.kit.button(mut v,"toggle",if s.active {"Pause probe"} else {"Start probe"},ui.kit.ButtonStyle {kind:.Primary,size:.Lg,fill:true},.Dark,.Toggle)
+        v.text("count","Accepted ticks: ${s.n}",v.style(ui.Style {font:ui.Font.sized(20.0,ui.FACE_SEMIBOLD)}))
+        for i in 0u64..12u64 {v.text("r${i}","Sample ${i}: ${s.n+i}",v.style(ui.Style {}))}
+    }
+}
+fn on(mut s:Counter,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg>{
+    match msg {
+        .Toggle=>{s.active=!s.active;if s.active {cmds.after(std.time.millis(1000),.Tick)}}
+        .Tick=>{if s.active {s.n+=1u64;cmds.after(std.time.millis(1000),.Tick)}}
+    }
+    move cmds
+}
+pub fn main()->u8 {provide {ui.WindowHost} {ui.run("1 Hz upstream probe",400.0,500.0,Counter {},draw,on)}}
