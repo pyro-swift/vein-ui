@@ -1,0 +1,289 @@
+diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
+index ffd7e80..f16c9d6 100644
+--- a/pkg/ui/mac/metal_mac.m
++++ b/pkg/ui/mac/metal_mac.m
+@@ -422,6 +422,7 @@ static inline uint32_t ui_max32(uint32_t a, uint32_t b) {
+     uint32_t                   test_offscreen_w;
+     uint32_t                   test_offscreen_h;
+ #endif
++    bool                       shared_glyph_uploads; // native unified-memory Mac only
+     id<MTLTexture>             atlas_tex;
+     id<MTLTexture>             color_atlas_tex;
+     id<MTLTexture>             large_glyph_tex[LARGE_GLYPH_CAP];
+@@ -441,6 +442,8 @@ static inline uint32_t ui_max32(uint32_t a, uint32_t b) {
+     bool                       used_metallib;
+     uint64_t                   instance_grows;
+     uint64_t                   glyph_uploads;
++    uint32_t                   test_direct_glyph_frames;
++    uint32_t                   test_blitted_glyph_frames;
+     uint64_t                   txb_frame_builds;
+     uint64_t                   txb_raster_grows;
+     uint64_t                   label_builds;
+@@ -2242,6 +2245,16 @@ uint32_t ui_metal_test_pipeline_count(UiMetal *m) {
+     return count;
+ }
+ uint64_t ui_metal_test_glyph_uploads(UiMetal *m) { return m->glyph_uploads; }
++bool ui_metal_test_shared_glyph_uploads(UiMetal *m) { return m->shared_glyph_uploads; }
++bool ui_metal_test_use_private_glyph_atlas(UiMetal *m) {
++    if (m->atlas_tex || m->color_atlas_tex) return false;
++    m->shared_glyph_uploads = false;
++    return true;
++}
++void ui_metal_test_glyph_paths(UiMetal *m, uint32_t *direct, uint32_t *blitted) {
++    *direct = m->test_direct_glyph_frames;
++    *blitted = m->test_blitted_glyph_frames;
++}
+ uint32_t ui_metal_test_large_glyph_count(UiMetal *m) { return m->large_glyph_count; }
+ uint32_t ui_metal_test_cached_fallback_count(UiMetal *m) {
+     if (!m) return 0u;
+@@ -2574,7 +2587,7 @@ static bool ensure_glyph_atlas(UiMetal *m) {
+     if (m->atlas_tex) return true;
+     MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:ATLAS_SIZE mipmapped:NO];
+     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+-    ad.storageMode = MTLStorageModePrivate;
++    ad.storageMode = m->shared_glyph_uploads ? MTLStorageModeShared : MTLStorageModePrivate;
+     id<MTLTexture> atlas = [m->device newTextureWithDescriptor:ad];
+     MTLTextureDescriptor *fd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:16 height:24 mipmapped:NO];
+     fd.usage = MTLTextureUsageShaderRead;
+@@ -2599,7 +2612,7 @@ static bool ensure_color_glyph_atlas(UiMetal *m) {
+                                                                                  height:COLOR_ATLAS_SIZE
+                                                                               mipmapped:NO];
+     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+-    ad.storageMode = MTLStorageModePrivate;
++    ad.storageMode = m->shared_glyph_uploads ? MTLStorageModeShared : MTLStorageModePrivate;
+ #ifdef UI_METAL_TEST
+     m->test_color_atlas_attempts++;
+     id<MTLTexture> atlas = m->test_fail_color_atlas
+@@ -2622,6 +2635,59 @@ static inline bool slot_is_gpu_idle(const UiMetal *m, uint32_t ri) {
+            dispatch_group_wait(m->slot_done[ri], DISPATCH_TIME_NOW) == 0;
+ }
+ 
++// Zero-stall Apple Silicon upload: this frame already holds one permit. Own
++// every remaining permit until CPU writes finish. slot_done alone is not
++// sufficient: timed-out offscreen replay also holds an inflight permit.
++// Failure immediately releases partial permits and preserves ordered GPU blit.
++static bool try_shared_glyph_writes(UiMetal *m, uint32_t ri, bool *mono_cleared, bool *color_cleared) {
++    if(!m->shared_glyph_uploads || !m->inflight)return false;
++    if((m->atlas_needs_clear && m->atlas_tex && m->atlas_tex.storageMode!=MTLStorageModeShared) ||
++       (m->color_atlas_needs_clear && m->color_atlas_tex && m->color_atlas_tex.storageMode!=MTLStorageModeShared))return false;
++    id<MTLBuffer> stage=m->glyph_stage[ri];
++    for(uint32_t i=0;i<m->glyph_blit_n;i++){
++        GlyphBlit g=m->glyph_blits[i];
++        id<MTLTexture> dst=g.color?m->color_atlas_tex:m->atlas_tex;
++        NSUInteger bytes=(NSUInteger)g.w*g.h*(g.color?4u:1u);
++        if(!stage||!dst||dst.storageMode!=MTLStorageModeShared||!g.w||!g.h||
++           (NSUInteger)g.x+g.w>dst.width||(NSUInteger)g.y+g.h>dst.height||
++           g.off>stage.length||bytes>stage.length-g.off)return false;
++    }
++    // Bounded shared zero chunk. Clear the complete atlas, including gutters,
++    // before staged glyph writes; a GPU clear after replaceRegion would erase them.
++    static const uint8_t zero[64u*1024u]={0};
++    id<MTLTexture> clear_tex[2]={m->atlas_tex,m->color_atlas_tex};
++    bool need_clear[2]={m->atlas_needs_clear&&m->atlas_tex,m->color_atlas_needs_clear&&m->color_atlas_tex};
++    for(uint32_t i=0;i<2;i++)if(need_clear[i]){
++        NSUInteger stride=clear_tex[i].width*(i?4u:1u);
++        if(!stride||stride>sizeof(zero))return false;
++    }
++    uint32_t held=0;
++    while(held+1u<RING_COUNT && dispatch_semaphore_wait(m->inflight,DISPATCH_TIME_NOW)==0)held++;
++    if(held+1u<RING_COUNT){
++        while(held>0u){held--;dispatch_semaphore_signal(m->inflight);}
++        return false;
++    }
++    for(uint32_t i=0;i<2;i++)if(need_clear[i]){
++        id<MTLTexture> dst=clear_tex[i];NSUInteger stride=dst.width*(i?4u:1u);
++        NSUInteger chunk=sizeof(zero)/stride;
++        for(NSUInteger y=0;y<dst.height;y+=chunk){
++            NSUInteger n=MIN(chunk,dst.height-y);
++            [dst replaceRegion:MTLRegionMake2D(0,y,dst.width,n) mipmapLevel:0 withBytes:zero bytesPerRow:stride];
++        }
++    }
++    if(need_clear[0])*mono_cleared=true;
++    if(need_clear[1])*color_cleared=true;
++    for(uint32_t i=0;i<m->glyph_blit_n;i++){
++        GlyphBlit g=m->glyph_blits[i];
++        id<MTLTexture> dst=g.color?m->color_atlas_tex:m->atlas_tex;
++        const uint8_t *src=(const uint8_t*)stage.contents+g.off;
++        [dst replaceRegion:MTLRegionMake2D(g.x,g.y,g.w,g.h) mipmapLevel:0
++                  withBytes:src bytesPerRow:(NSUInteger)g.w*(g.color?4u:1u)];
++    }
++    while(held>0u){held--;dispatch_semaphore_signal(m->inflight);}
++    return true;
++}
++
+ // Only marks *buf empty (discarding shared physical pages immediately) when gpu_idle is proven for
+ // its ring slot; otherwise drops only the ARC reference so an in-flight command buffer stays valid.
+ static void release_idle_buffer(id<MTLBuffer> __strong *buf, bool gpu_idle) {
+@@ -5478,6 +5544,9 @@ static bool encode_blur_pass(id<MTLRenderPipelineState> blur_pso, id<MTLCommandB
+ 
+     m->device = ui_default_device();
+     if (!m->device) { ui_metal_destroy(m); return NULL; }
++#if TARGET_OS_OSX
++    m->shared_glyph_uploads = m->device.hasUnifiedMemory;
++#endif
+     m->queue = [m->device newCommandQueue];
+     m->inflight = dispatch_semaphore_create(RING_COUNT);
+     if (!m->queue || !m->inflight) {
+@@ -6644,7 +6713,17 @@ uint64_t ui_metal_render_frame(
+             return drop_frame(m);
+         }
+         bool atlas_cleared = false;
+-        if (m->atlas_needs_clear && m->atlas_tex) {
++        bool color_atlas_cleared = false;
++        bool has_glyph_work = m->glyph_blit_n>0u || (m->atlas_needs_clear&&m->atlas_tex) ||
++                              (m->color_atlas_needs_clear&&m->color_atlas_tex);
++        bool glyph_cpu_direct = has_glyph_work && try_shared_glyph_writes(m,ri,&atlas_cleared,&color_atlas_cleared);
++#ifdef UI_METAL_TEST
++        if (m->glyph_blit_n > 0u) {
++            if (glyph_cpu_direct) m->test_direct_glyph_frames++;
++            else m->test_blitted_glyph_frames++;
++        }
++#endif
++        if (m->atlas_needs_clear && m->atlas_tex && !atlas_cleared) {
+             MTLRenderPassDescriptor *cpd = [MTLRenderPassDescriptor renderPassDescriptor];
+             cpd.colorAttachments[0].texture = m->atlas_tex;
+             cpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+@@ -6658,8 +6737,7 @@ uint64_t ui_metal_render_frame(
+             [cenc endEncoding];
+             atlas_cleared = true;
+         }
+-        bool color_atlas_cleared = false;
+-        if (m->color_atlas_needs_clear && m->color_atlas_tex) {
++        if (m->color_atlas_needs_clear && m->color_atlas_tex && !color_atlas_cleared) {
+             MTLRenderPassDescriptor *cpd = [MTLRenderPassDescriptor renderPassDescriptor];
+             cpd.colorAttachments[0].texture = m->color_atlas_tex;
+             cpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+@@ -6673,7 +6751,7 @@ uint64_t ui_metal_render_frame(
+             [cenc endEncoding];
+             color_atlas_cleared = true;
+         }
+-        if (m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
++        if (m->icon_atlas_prev || m->icon_upload_n > 0 || (m->glyph_blit_n > 0 && !glyph_cpu_direct)) {
+             id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+             if (!blit) {
+                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+@@ -6695,7 +6773,7 @@ uint64_t ui_metal_render_frame(
+                            destinationOrigin:MTLOriginMake(m->icon_uploads[i].x, m->icon_uploads[i].y, 0)];
+                 }
+             }
+-            for (uint32_t i = 0; i < m->glyph_blit_n; i++) {
++            for (uint32_t i = 0; !glyph_cpu_direct && i < m->glyph_blit_n; i++) {
+                 NSUInteger w = m->glyph_blits[i].w, h = m->glyph_blits[i].h;
+                 bool is_color = m->glyph_blits[i].color;
+                 NSUInteger bpp = is_color ? 4u : 1u;
+diff --git a/pkg/ui/mac/smoke_mac.m b/pkg/ui/mac/smoke_mac.m
+index 1cd9b8a..368b39c 100644
+--- a/pkg/ui/mac/smoke_mac.m
++++ b/pkg/ui/mac/smoke_mac.m
+@@ -294,6 +294,9 @@ static size_t lit(const Png *p, float x, float y, float w, float h) {
+ #ifdef UI_METAL_TEST
+ extern uint64_t ui_metal_test_device_id(UiMetal *);
+ extern uint64_t ui_metal_test_glyph_uploads(UiMetal *);
++extern bool ui_metal_test_shared_glyph_uploads(UiMetal *);
++extern bool ui_metal_test_use_private_glyph_atlas(UiMetal *);
++extern void ui_metal_test_glyph_paths(UiMetal *, uint32_t *, uint32_t *);
+ extern uint32_t ui_metal_test_large_glyph_count(UiMetal *);
+ extern uint32_t ui_metal_test_cached_fallback_count(UiMetal *);
+ extern bool ui_metal_test_atlas_overflowed(UiMetal *);
+@@ -1901,13 +1904,13 @@ static bool verify_glyph_atlas_clear(void) {
+     tr.size_milli = 13u * 16u;
+     tr.rgba[0] = tr.rgba[1] = tr.rgba[2] = tr.rgba[3] = 255u;
+ 
+-    // First text frame with no rasterized glyphs still clears the newly created private atlas.
++    // First text frame with no rasterized glyphs still clears the newly created atlas.
+     tr.byte_len = 1u;
+     ok = ok && ui_metal_render(m, NULL, 0, &tr, 1, (const uint8_t *)" ", 1, NULL, 0, NULL, 0, false, 0) > 0;
+     const uint32_t want_usage = (uint32_t)(MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget);
+     ok = ok && ui_metal_test_atlas_state(m, &usage, &storage, &needs_clear, &nz) &&
+          (usage & want_usage) == want_usage &&
+-         storage == (uint32_t)MTLStorageModePrivate &&
++         storage == (uint32_t)(ui_metal_test_shared_glyph_uploads(m) ? MTLStorageModeShared : MTLStorageModePrivate) &&
+          !needs_clear && nz == 0uLL;
+ 
+     // Populate atlas texels, then trigger an atlas reset via backing-scale change.
+@@ -1929,6 +1932,55 @@ static bool verify_glyph_atlas_clear(void) {
+     return ok;
+ }
+ 
++// Compare the unified-memory path with the existing Private reference. Reserve a real
++// spare inflight permit while introducing new glyphs so the ordered GPU fallback is exercised.
++static bool verify_shared_glyph_uploads(void) {
++    enum { W = 320, H = 160, SCALE = 2, STEPS = 5, BYTES = W * H * SCALE * SCALE * 4 };
++    const char *texts[STEPS] = { "Hello", "Hello QZ", "Hello QZ", "Hello \xF0\x9F\x98\x80", "\xF0\x9F\x98\x80" };
++    UiMetal *shared = ui_metal_create(NULL, W, H, SCALE, true);
++    if (!shared) return false;
++    if (!ui_metal_test_shared_glyph_uploads(shared)) {
++        ui_metal_destroy(shared);
++        return true; // discrete-memory machines retain the existing path
++    }
++    UiMetal *reference = ui_metal_create(NULL, W, H, SCALE, true);
++    uint8_t *a = malloc(BYTES), *b = malloc(BYTES);
++    bool ok = reference && a && b && ui_metal_test_use_private_glyph_atlas(reference);
++    for (int i = 0; ok && i < STEPS; i++) {
++        TextRun tr = {0};
++        tr.rect = (blood_f32x4){ 4, 4, 300, 152 };
++        tr.size_milli = (i == 4 ? 100u : 24u) * 16u;
++        tr.byte_len = (uint32_t)strlen(texts[i]);
++        tr.rgba[0] = tr.rgba[1] = tr.rgba[2] = tr.rgba[3] = 255u;
++        if (i == 2) {
++            ui_metal_test_mark_atlas_other(reference);
++            ui_metal_test_mark_atlas_other(shared);
++        }
++        uint32_t direct = 0u, blitted = 0u, after_direct = 0u, after_blitted = 0u;
++        ui_metal_test_glyph_paths(shared, &direct, &blitted);
++        bool busy = i == 1 && ui_metal_test_take_inflight(shared);
++        ok = (i != 1 || busy) &&
++             ui_metal_render(reference, NULL, 0, &tr, 1, (const uint8_t *)texts[i], tr.byte_len, NULL, 0, NULL, 0, false, 0) > 0 &&
++             ui_metal_read_pixels(reference, a, BYTES) == BYTES &&
++             ui_metal_render(shared, NULL, 0, &tr, 1, (const uint8_t *)texts[i], tr.byte_len, NULL, 0, NULL, 0, false, 0) > 0 &&
++             ui_metal_read_pixels(shared, b, BYTES) == BYTES && memcmp(a, b, BYTES) == 0;
++        if (busy) ui_metal_test_release_inflight(shared);
++        ui_metal_test_glyph_paths(shared, &after_direct, &after_blitted);
++        if (i == 1) ok = ok && after_direct == direct && after_blitted == blitted + 1u;
++        else if (i < 4) ok = ok && after_direct == direct + 1u && after_blitted == blitted;
++        else ok = ok && ui_metal_test_large_glyph_count(shared) > 0u;
++        uint32_t held = 0u;
++        while (held < 4u && ui_metal_test_take_inflight(shared)) held++;
++        ok = ok && held == 3u;
++        while (held > 0u) { held--; ui_metal_test_release_inflight(shared); }
++    }
++    ok = ok && ui_metal_dropped_frames(reference) == 0uLL && ui_metal_dropped_frames(shared) == 0uLL;
++    free(a); free(b);
++    if (reference) ui_metal_destroy(reference);
++    ui_metal_destroy(shared);
++    return ok;
++}
++
+ @interface SmokeNilDrawableLayer : CAMetalLayer
+ @property (nonatomic, assign) BOOL allowDrawable;
+ @end
+@@ -5005,6 +5057,8 @@ int main(int argc, char **argv) {
+             bool img_replay = verify_offscreen_image_invalidation();
+             bool atlas_clear = verify_glyph_atlas_clear();
+             bool glyph_budget = verify_glyph_budget_and_atlas_wake();
++            bool shared_glyphs = verify_shared_glyph_uploads();
++            printf("shared_glyph_uploads=%s\n", shared_glyphs ? "ok" : "FAILED");
+             int ov_alloc = 0;
+             bool overlay = verify_overlay_layer_lifecycle(&ov_alloc);
+             bool frac_clip = verify_fractional_scale_clip_seam();
+@@ -5022,7 +5076,7 @@ int main(int argc, char **argv) {
+                    glyph_budget ? "ok" : "FAILED", icon_wake ? "ok" : "FAILED",
+                    ime_repeat ? "ok" : "FAILED", modal_budget ? "ok" : "FAILED",
+                    color_emoji ? "ok" : "FAILED");
+-            return shaders && growth && system_mono && labels && fonts_mt && trace && sym_scale && icon_clip && img_replay && atlas_clear && glyph_budget && overlay && frac_clip && async_wakes && icon_wake && ime_repeat && modal_budget && color_emoji ? 0 : 1;
++            return shaders && growth && system_mono && labels && fonts_mt && trace && sym_scale && icon_clip && img_replay && atlas_clear && glyph_budget && shared_glyphs && overlay && frac_clip && async_wakes && icon_wake && ime_repeat && modal_budget && color_emoji ? 0 : 1;
+         }
+     }
+ #endif
+diff --git a/pkg/ui/mac_smoke_tests.blood b/pkg/ui/mac_smoke_tests.blood
+index ab2a4ca..795b6f2 100644
+--- a/pkg/ui/mac_smoke_tests.blood
++++ b/pkg/ui/mac_smoke_tests.blood
+@@ -82,6 +82,7 @@ test "the headless Mac host renders fonts, an uploaded image and moving strokes,
+         assert startup.stdout.contains("label_changes=ok font_concurrency=ok")
+         assert startup.stdout.contains("overlay_lifecycle=ok")
+         assert startup.stdout.contains("color_emoji=ok")
++        assert startup.stdout.contains("shared_glyph_uploads=ok")
+         assert startup.status is std.sys.Exit.Code { code: 0 }
+         let out = run([bin.clone(), "--headless-render", png.clone(), "--frames", "180"])?
+         assert out.stdout.contains("keys=6 ") && out.stdout.contains("frames=180 ")
