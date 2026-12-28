@@ -535,7 +535,7 @@
 +uint64_t blood_ui_capabilities(void) {
 +    const char*mode=getenv("BLOOD_UI_MAC_CPU_RASTER");
 +    if(mode&&strcmp(mode,"1")==0)return UI_CAP_UI_SCALE|UI_CAP_SCREEN_SHARE_PRIV|UI_CAP_DOCK_ICON|UI_CAP_HIDE_TO_APP|
-+        (cpu_interactive_requested()?65536uLL:32768uLL);
++        (cpu_interactive_requested()?524288uLL:262144uLL); // private .25 bits 19 and 18
 +    return UI_CAP_MAC_ALL;
 +}
  uint64_t blood_ui_now_ns(void) { return any_scripted_headless() ? 0uLL : mac_mono_ns(); }
@@ -1651,13 +1651,15 @@
 +}
 --- a/pkg/ui/app/runner.blood
 +++ b/pkg/ui/app/runner.blood
-@@ -6,6 +6,18 @@
+@@ -6,6 +6,20 @@
  /// `Runner.next` waits via `ui.WindowHost.wait(wait_ms)` (bounded by timers, `idle_wait_ms`, and
  /// `DEGRADED_FD_WAIT_MS`) instead of busy-spinning, while `Runner.open_headless` returns without waiting.
  namespace ui.app
 +
-+priv const READ_ONLY_CPU_HOST: u64 = 32768u64
-+priv const INTERACTIVE_CPU_HOST: u64 = 65536u64
++// Temporary private diagnostic bits 18 and 19, beyond the .25 registry
++// (bits 15–17 are reserved for unrelated upstream capabilities).
++priv const READ_ONLY_CPU_HOST: u64 = 262144u64
++priv const INTERACTIVE_CPU_HOST: u64 = 524288u64
 +priv const UI_CPU_PAINT_ACCEPTED: u64 = 2u64
 +
 +priv fn ev_is_cpu_lifecycle(kind: u32) -> bool {
@@ -1670,12 +1672,14 @@
  
  @derive(Copy, Eq)
  priv enum HostVisibility {
-@@ -44,6 +56,14 @@
+@@ -44,6 +58,16 @@
      priv mac_identity: Option<ui.MacReceiptIdentity> = .None
      priv mac_pending: Option<MacPending> = .None
      priv mac_presented_ns: u64 = 0u64
 +    priv cpu_interactive: bool = false
 +    priv cpu_paint_gen: u64 = 0u64
++    // Never reset this accepted sequence while the same slot owns the host.
++    priv cpu_last_admitted_seq: u64 = 0u64
 +    priv cpu_paint_seq: u64 = 0u64
 +    priv cpu_paint_geo: u64 = 0u64
 +    priv cpu_paint_px_w: u64 = 0u64
@@ -1685,7 +1689,7 @@
  }
  
  priv struct LiveFd {
-@@ -181,6 +201,98 @@
+@@ -181,6 +205,113 @@
  @budget(max_heap_allocs: 0)
  priv fn slot_needs_disarm<WinId, Msg>(lw: ui.app.WindowSlot<WinId, Msg>) -> bool {
      lw.sh.needs_active_disarm(slot_wants_display_link(lw.session))
@@ -1702,7 +1706,7 @@
 +    v
 +}
 +
-+priv fn sync_cpu_authority_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>) needs { ui.WindowHost } {
++priv fn sync_cpu_authority_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, submitted: Option<ui.authority.Stamp>) needs { ui.WindowHost } {
 +    if !lw.cpu_interactive { return }
 +    // Modal/overlay input is outside the interactive CPU diagnostic. Render
 +    // may continue, but do not publish its prepared/held routes.
@@ -1761,18 +1765,34 @@
 +        lw.session.scene.retire_cpu_routes(false)
 +        return
 +    }
-+    if lw.cpu_paint_gen != 0u64
-+        && (lw.cpu_paint_seq != w1
-+            || lw.cpu_paint_geo != w2
-+            || lw.cpu_paint_px_w != w3
-+            || lw.cpu_paint_px_h != w4
-+            || lw.cpu_paint_scale_milli != w5
-+            || lw.cpu_paint_gen != w6
-+            || lw.cpu_paint_owner != w7)
-+    {
++    let unchanged = lw.cpu_paint_gen != 0u64
++        && lw.cpu_paint_seq == w1
++        && lw.cpu_paint_geo == w2
++        && lw.cpu_paint_px_w == w3
++        && lw.cpu_paint_px_h == w4
++        && lw.cpu_paint_scale_milli == w5
++        && lw.cpu_paint_gen == w6
++        && lw.cpu_paint_owner == w7
++    // Status polling must never grant a new route, even if the native bitmap
++    // is still current. A changed declaration requires its own actual paint.
++    if submitted is .None {
++        if unchanged && lw.session.scene.cpu_held_stamp().is_none() { return }
++        lw.cpu_paint_gen=0u64
 +        lw.session.scene.cancel_cpu_held_input()
 +        lw.session.scene.retire_cpu_routes(false)
++        return
 +    }
++    let .Some(stamp)=submitted else {return}
++    // This branch runs only immediately after the synchronous native CPU
++    // flush returned success, with the held stamp captured before that call.
++    if w1<=lw.cpu_last_admitted_seq || lw.session.scene.cpu_held_stamp()!=.Some(stamp)
++        || !lw.session.scene.promote_cpu_routes(stamp) {
++        lw.cpu_paint_gen=0u64
++        lw.session.scene.cancel_cpu_held_input()
++        lw.session.scene.retire_cpu_routes(true)
++        return
++    }
++    lw.cpu_last_admitted_seq=w1
 +    lw.cpu_paint_seq = w1
 +    lw.cpu_paint_geo = w2
 +    lw.cpu_paint_px_w = w3
@@ -1780,17 +1800,18 @@
 +    lw.cpu_paint_scale_milli = w5
 +    lw.cpu_paint_gen = w6
 +    lw.cpu_paint_owner = w7
-+    let _ = lw.session.scene.promote_cpu_routes()
  }
  
  priv fn mac_identity(host: u64) -> Option<ui.MacReceiptIdentity> needs {ui.MacReceiptHost} {
-@@ -277,7 +389,13 @@
+@@ -277,7 +408,15 @@
      mac_sync(mut lw)
      if lw.mac_pending.is_some() {return}
      let active = slot_wants_display_link(lw.session)
 -    if !(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit() || lw.sh.needs_active_disarm(active) {
 +    let did_submit = !(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit() || lw.sh.needs_active_disarm(active)
++    let cpu_submitted:Option<ui.authority.Stamp>=.None
 +    if did_submit {
++        let cpu_stamp:Option<ui.authority.Stamp>=if lw.cpu_interactive && !(kind is ui.engine.FrameKind.Idle) {lw.session.scene.cpu_held_stamp()} else {.None}
 +        if lw.cpu_interactive {
 +            lw.cpu_paint_gen = 0u64
 +            lw.session.scene.cancel_cpu_held_input()
@@ -1799,17 +1820,27 @@
          let bytes = lw.session.scene.slab.v.decl.bytes.view_of()
          let sync = (!(kind is ui.engine.FrameKind.Idle) && lw.session.scene.surfaces_changed())
              || (lw.sh.core.pending_onscreen.pending && lw.sh.core.pending_onscreen.sync_surfaces)
-@@ -305,6 +423,9 @@
+@@ -296,7 +435,8 @@
+                 }
+             }
+         }
+-        let _ = lw.sh.flush_with_anim(bytes, kind, active, active, flags)
++        let flushed = lw.sh.flush_with_anim(bytes, kind, active, active, flags)
++        if flushed>0u64 {cpu_submitted=cpu_stamp}
+     }
+     if lw.pending_reveal && kind_visible(lw.spec.kind) && !lw.sh.has_pending_submit() {
+         lw.sh.set_visible(true)
+@@ -305,6 +445,9 @@
          if lw.mac_receipts {lw.session.invalidate()}
      }
      mac_sync(mut lw)
 +    if lw.cpu_interactive {
-+        sync_cpu_authority_slot(mut lw)
++        sync_cpu_authority_slot(mut lw,cpu_submitted)
 +    }
  }
  
  priv fn apply_panel_origin<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, pt: ui.app.Point) needs { ui.WindowHost } {
-@@ -517,6 +638,7 @@
+@@ -517,6 +660,7 @@
      priv route: ui.engine.RouteDriver = ui.engine.RouteDriver.idle()
      priv ev_buf: buf<ui.engine.HostEvent>
      priv ev_win: Vec<u64>
@@ -1817,7 +1848,7 @@
      priv carried_wakes: Vec<CarriedWake>
      priv ev_i: u64 = 0u64
      priv ev_n: u64 = 0u64
-@@ -538,6 +660,7 @@
+@@ -538,6 +682,7 @@
          headless_scale: scale
          ev_buf: std.buf.filled<ui.engine.HostEvent>(PER_WINDOW_EVENT_CAP, z)
          ev_win: []
@@ -1825,7 +1856,7 @@
          carried_wakes: []
      }
  }
-@@ -652,6 +775,7 @@
+@@ -652,6 +797,7 @@
      r.post_route = false
      r.quit_fired = false
      r.ev_win.clear()
@@ -1833,15 +1864,15 @@
      r.ev_i = 0u64
      r.ev_n = 0u64
      if r.live.is_empty() {
-@@ -1020,6 +1144,7 @@
+@@ -1020,6 +1166,7 @@
                  clear_closed_by_user(mut r, decl_id)
                  diff_window_props(mut r.live[ix], shell_title_slice(r.sh, di), decl_spec, on_macos, r.headless)
                  r.live[ix].has_change = decl_has_change
-+                sync_cpu_authority_slot(mut r.live[ix])
++                sync_cpu_authority_slot(mut r.live[ix],.None)
              }
              .None => {
                  if is_closed_by_user(r, decl_id) { di += 1u64; continue }
-@@ -1059,7 +1184,16 @@
+@@ -1059,7 +1206,18 @@
                          has_change: decl_has_change
                          last_info: .None
                      }
@@ -1850,16 +1881,18 @@
 +                    // publishes route authority from actual current paint only.
 +                    if ui.host_capabilities().has(READ_ONLY_CPU_HOST) {
 +                        lw.session.scene.routing.read_only_cpu = true
++                        lw.session.scene.auto_confirm=false
 +                        let _=lw.session.scene.a11y.swap_defer_sync(true)
 +                    } else if ui.host_capabilities().has(INTERACTIVE_CPU_HOST) && !r.headless {
 +                        lw.cpu_interactive = true
 +                        lw.session.scene.routing.deferred_cpu_paint = true
++                        lw.session.scene.auto_confirm=false
 +                        let _=lw.session.scene.a11y.swap_defer_sync(true)
 +                    } else if std.os.target_os() == OS_MACOS && !r.headless {
                          lw.mac_receipts=true
                          lw.session.scene.auto_confirm=false
                          let _=lw.session.scene.a11y.swap_defer_sync(true)
-@@ -1444,17 +1578,20 @@
+@@ -1444,17 +1602,20 @@
  
  priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
      let limit = if r.ev_n < r.ev_win.len() { r.ev_n } else { r.ev_win.len() }
@@ -1880,7 +1913,7 @@
              }
              write += 1u64
          }
-@@ -1462,6 +1599,9 @@
+@@ -1462,6 +1623,9 @@
      }
      while r.ev_win.len() > write {
          let _ = vec_pop_opt(mut r.ev_win)
@@ -1890,7 +1923,7 @@
      }
      r.ev_i = 0u64
      r.ev_n = write
-@@ -2115,6 +2255,7 @@
+@@ -2115,6 +2279,7 @@
      while r.ev_i < r.ev_n {
          let ev = r.ev_buf.get(r.ev_i)
          let seq = r.ev_win[r.ev_i]
@@ -1898,12 +1931,12 @@
          r.ev_i += 1u64
          if ev.t_ns > r.last_now_ns { r.last_now_ns = ev.t_ns }
          if ev.kind == ui.app.FD_WAKE_EVENT_KIND {
-@@ -2123,8 +2264,19 @@
+@@ -2123,8 +2288,19 @@
          }
          // Match polled event by monotonic window sequence id (safe across removals mid-batch).
          let .Some(ix) = find_live_seq(r, seq) else { continue }
 +        if r.live[ix].cpu_interactive {
-+            sync_cpu_authority_slot(mut r.live[ix])
++            sync_cpu_authority_slot(mut r.live[ix],.None)
 +            if !ev_is_cpu_lifecycle(ev.kind) && (ev_gen == 0u64 || ev_gen != r.live[ix].cpu_paint_gen) {
 +                continue
 +            }
@@ -1918,7 +1951,7 @@
              let wid = r.live[ix].id
              let slot_seq = r.live[ix].seq
              let close_idx = live_close_msg_idx(r, ix)
-@@ -2159,6 +2311,11 @@
+@@ -2159,6 +2335,11 @@
                      r.live[ix].sh.set_visible(false)
                      r.live[ix].pending_reveal = false
                      r.live[ix].host_vis = .Hidden
@@ -1930,7 +1963,7 @@
                  }
                  .Ask => {
                      if std.os.target_os() == OS_MACOS && !r.headless {
-@@ -2173,6 +2330,11 @@
+@@ -2173,6 +2354,11 @@
              continue
          }
          mac_sync(mut r.live[ix])
@@ -1942,7 +1975,7 @@
          if r.live[ix].mac_receipts {
              if ev.kind==ui.engine.EV_RESIZE {
                  mac_retire(mut r.live[ix])
-@@ -2198,6 +2360,11 @@
+@@ -2198,6 +2384,11 @@
              queue_window_change_for(mut r, ix)
          } else if ev.kind == ui.engine.EV_BLUR {
              r.live[ix].focused = false
@@ -1954,7 +1987,7 @@
              queue_window_change_for(mut r, ix)
          }
          let (rd, pump) = ui.engine.RouteDriver.begin_step(mut r.live[ix].sh, ev, mut r.live[ix].session.scene)
-@@ -2292,6 +2459,7 @@
+@@ -2292,6 +2483,7 @@
              if !has_tick_covering(r, seq, polled_n, cover_ns) && r.ev_n < r.ev_buf.len() {
                  r.ev_buf.set(r.ev_n, ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0u32, a: 0i32, b: 0i32, t_ns: eff_now })
                  r.ev_win.push(seq)
@@ -1962,7 +1995,7 @@
                  r.ev_n += 1u64
              }
          }
-@@ -2333,11 +2501,13 @@
+@@ -2333,11 +2525,13 @@
              return advance_route(mut r)
          }
          r.ev_win.clear()
@@ -1976,11 +2009,11 @@
      r.ev_i = 0u64
      r.ev_n = 0u64
      if use_host_clock { let _ = sample_host_clock(mut r) }
-@@ -2354,9 +2524,15 @@
+@@ -2354,9 +2548,15 @@
                  r.live[0u64].sh.poll_window(wait_ms, mut into, mut r.live[0u64].session.scene, text, false)
              }
              if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
-+            sync_cpu_authority_slot(mut r.live[0u64])
++            sync_cpu_authority_slot(mut r.live[0u64],.None)
              let seq = r.live[0u64].seq
 +            let ev_gen = r.live[0u64].cpu_paint_gen
              let k: u64 = 0u64
@@ -1993,11 +2026,11 @@
              r.ev_n = start + ni
          } else {
              r.live_handles.clear()
-@@ -2388,9 +2564,15 @@
+@@ -2388,9 +2588,15 @@
                      }
                  }
                  if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
-+                sync_cpu_authority_slot(mut r.live[wi])
++                sync_cpu_authority_slot(mut r.live[wi],.None)
                  let seq = r.live[wi].seq
 +                let ev_gen = r.live[wi].cpu_paint_gen
                  let k: u64 = 0u64
@@ -2061,7 +2094,7 @@
      hover
  }
  
-@@ -607,9 +625,88 @@
+@@ -607,9 +625,90 @@
  /// Deferred hosts submit and confirm independently using actual display receipts.
  @budget(max_heap_allocs: 0)
  pub fn Routing.publish(mut r: Routing, mut latch: ui.authority.DisplayedLatch) {
@@ -2072,10 +2105,12 @@
      if r.submit(mut latch, receipt) { let _ = r.confirm(mut latch, receipt, .Displayed) }
 +}
 +
-+/// Promotes the staged CPU routes once `WM_PAINT` has accepted the matching frame.
-+pub fn Routing.promote_cpu(mut r: Routing, mut latch: ui.authority.DisplayedLatch) -> bool {
-+    if r.read_only_cpu || !r.deferred_cpu_paint { return false }
++/// Publish an exact held CPU route table after the owning CALayer paint.
++/// The latch admission is local routing authority, not compositor evidence.
++pub fn Routing.promote_cpu(mut r: Routing, mut latch: ui.authority.DisplayedLatch, expected:ui.authority.Stamp) -> bool {
++    if r.read_only_cpu || !r.deferred_cpu_paint || !r.cpu_held_ready || r.cpu_held_routes.stamp!=expected { return false }
 +    if r.prepared is .Some(stamp) {
++        if stamp!=expected {return false}
 +        let receipt = ui.authority.Submission { stamp, device_gen: 0, fence: stamp.rev }
 +        r.cpu_held_ready = false
 +        if r.submit(mut latch, receipt) {
@@ -2150,14 +2185,18 @@
  }
  
  namespace ui
-@@ -662,6 +759,22 @@
+@@ -662,6 +761,26 @@
  @budget(max_heap_allocs: 0)
  pub fn Scene.pointer_routes_len<Msg>(w: Scene<Msg>) -> u64 {
      if w.routing.pointer_frozen { w.routing.pointer_routes.rows.len() } else { w.latch.routes().rows.len() }
 +}
 +
-+pub fn Scene.promote_cpu_routes<Msg>(mut w: Scene<Msg>) -> bool {
-+    let ok = w.routing.promote_cpu(mut w.latch)
++pub fn Scene.cpu_held_stamp<Msg>(w:Scene<Msg>)->Option<ui.authority.Stamp> {
++    if w.routing.cpu_held_ready {.Some(w.routing.cpu_held_routes.stamp)} else {.None}
++}
++
++pub fn Scene.promote_cpu_routes<Msg>(mut w: Scene<Msg>, expected:ui.authority.Stamp) -> bool {
++    let ok = w.routing.promote_cpu(mut w.latch,expected)
 +    if ok {
 +        w.refresh_input_focused_rect(false)
 +        if !w.auto_confirm && (w.eph.input_hover is .Some(_) || !w.eph.input_ancestors.is_empty()) && w.eph.pointer is .Hovers
@@ -2191,3 +2230,15 @@
  /// True when logical focus should render visible focus chrome (keyboard or programmatic
  /// focus, or a pointer-focused enabled editable field).
  @budget(max_heap_allocs: 0)
+--- a/pkg/ui/window/caps.blood
++++ b/pkg/ui/window/caps.blood
+@@ -5,6 +5,9 @@
+ /// active host-ABI work lands). Bits `15..=17` (`CapState.Reserved`) settle the next three slots
+ /// up front so parallel features cannot collide on the same bit; hosts must not advertise a
+ /// reserved bit until its host implementation and ABI header entry land and promote it to `Active`.
++/// Vein v0.0.25 diagnostic carry: private CPU mode bits 18 and 19 are
++/// assigned to read-only and interactive CPU paint respectively. They are
++/// not upstream registry entries; next free bit in this exact carry is 20.
+ namespace ui
+ 
+ /// Lifecycle state of a registered host capability bit.
