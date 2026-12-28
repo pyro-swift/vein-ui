@@ -1,0 +1,7 @@
+{
+  "repository": "https://github.com/vertopolkaLF/blood-ui-d3d11",
+  "tag": "v0.1.0",
+  "commit": "415fa115a1b23ec2ff1b4430134447b8d0c219b1",
+  "native_tree": "63c53dcb64cf92cdf9ff66f8253244e5e69895bb",
+  "license": "MIT (renderer and upstream Anomaly notices retained)"
+}

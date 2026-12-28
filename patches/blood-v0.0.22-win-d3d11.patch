@@ -1,0 +1,555 @@
+diff --git a/pkg/ui/native/d3d11_win.c b/pkg/ui/native/d3d11_win.c
+index 1eb89b1..91171bc 100644
+--- a/pkg/ui/native/d3d11_win.c
++++ b/pkg/ui/native/d3d11_win.c
+@@ -18,6 +18,41 @@
+ #include "ui11_host.h"
+ #endif
+ #include "device.h"
++// Diagnostic-only adapter for current Vein ordinary Windows .22 profile.
++// Receipt logic reused from Vein's checked D3D12 host; same DXGI witness reducer.
++// SPDX-License-Identifier: MIT
++#include "../win/present_witness.h"
++#include "../win/retirement_shell.h"
++#include "../win/native_image_ack.h"
++#if defined(UI_WIN_RETIREMENT_SHELL_TEST) || defined(UI_WIN_RETIREMENT_HEADLESS_TEST) || defined(UI_WIN_RETIREMENT_FAULT_TEST)
++#error D3D11 ordinary renderer diagnostic does not implement the separate strict GPU-custody profile.
++#endif
++#define UI_WIN_RECEIPT_MAILBOX_CAP  64u
++#define UI_WIN_RECEIPT_INFLIGHT_CAP 32u
++
++typedef struct {
++    bool     used;
++    uint64_t submit_serial;
++    uint64_t host_handle;
++    uint64_t device_gen;
++    uint64_t layer_gen;
++    uint64_t window_id;
++    uint64_t stamp_rev;
++    uint64_t d3d_fence;
++    UiWinWitness witness;
++} UiWinReceiptInflight;
++
++typedef struct {
++    bool     active;
++    uint64_t host_handle;
++    uint64_t device_gen;
++    uint64_t layer_gen;
++    uint64_t window_id;
++    uint64_t stamp_rev;
++    uint64_t submit_serial;
++} UiWinArmedReceipt;
++
++
+ 
+ typedef struct {
+     ID3D11Texture2D *tex;
+@@ -37,6 +72,13 @@ typedef struct {
+ 
+ struct UiGpu {
+     UiWinShared *shared;
++    uint64_t layer_gen;
++    SRWLOCK receipt_lock;
++    uint64_t receipt_host_handle,receipt_next_serial,receipt_last_ns,receipt_stats_layer_gen;
++    UiWinArmedReceipt armed_receipt;
++    UiWinReceiptInflight receipt_inflight[UI_WIN_RECEIPT_INFLIGHT_CAP];
++    UiWinReceipt receipt_queue[UI_WIN_RECEIPT_MAILBOX_CAP];
++    uint32_t receipt_head,receipt_tail,receipt_count;
+     UiWinSurface surf;
+     uint64_t dev_gen, device_removed_count, recover_backoff_us, next_recover_us;
+     uint32_t healthy_presents;
+@@ -77,8 +119,11 @@ struct UiGpu {
+ #endif
+ };
+ 
++static uint64_t next_win_layer_gen(void);
++static void receipt_retire_all(UiGpu *g);
+ #include "targets.h"
+ #include "sync.h"
++#include "vein_receipt.inc"
+ 
+ static void drop_texture(TexSlot *slot) {
+     COM_RELEASE(slot->srv);
+@@ -127,6 +172,7 @@ static bool create_gpu_objects(UiGpu *g) {
+ UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t w, uint32_t h, float scale) {
+     UiGpu *g = calloc(1, sizeof(*g));
+     if (!g) return NULL;
++    InitializeSRWLock(&g->receipt_lock);
+     if (surf) g->surf = *surf;
+     g->headless = !surf || surf->kind == UI_WIN_SURFACE_HEADLESS;
+     g->width_pt = w ? w : 1;
+@@ -171,6 +217,8 @@ void ui_gpu_destroy(UiGpu *g) {
+ 
+ bool ui_gpu_resize(UiGpu *g, uint32_t w, uint32_t h, float scale) {
+     if (!g) return false;
++    if (!g->headless && (g->width_pt!=(w?w:1) || g->height_pt!=(h?h:1) ||
++        (isfinite(scale)&&scale>=0.5f&&scale!=g->scale))) ui_gpu_receipt_bump_layer_gen(g);
+     g->width_pt = w ? w : 1;
+     g->height_pt = h ? h : 1;
+     if (isfinite(scale) && scale >= 0.5f && scale != g->scale) {
+diff --git a/pkg/ui/native/draw.h b/pkg/ui/native/draw.h
+index 61c2bda..253b679 100644
+--- a/pkg/ui/native/draw.h
++++ b/pkg/ui/native/draw.h
+@@ -216,11 +216,11 @@ static void end_pass(ID3D11DeviceContext *ctx) {
+     ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 8, empty);
+ }
+ 
+-uint64_t ui_gpu_render(
++static uint64_t ui_gpu_render_packet(
+     UiGpu *g, const QuadInst *quads, uint32_t quad_count, const TriInst *tris, uint32_t tri_count,
+     const TextRun *runs, uint32_t run_count, const uint8_t *text_bytes, uint64_t text_len,
+     const StrokeInst *strokes, uint32_t stroke_count, const ImageInst *images, uint32_t image_count,
+-    const ClipRect *clips, uint32_t clip_count, float sidebar_w_pt, uint64_t flags
++    const ClipRect *clips, uint32_t clip_count, float sidebar_w_pt, uint64_t flags, UiWinArmedReceipt *armed
+ ) {
+     if (!g) return 0;
+     uint32_t ic_prefix = g->icon_run_prefix < run_count ? g->icon_run_prefix : run_count;
+@@ -285,14 +285,26 @@ uint64_t ui_gpu_render(
+     // Queue completion before Present flushes the batch. An offscreen
+     // submission on a live window has no Present or synchronous readback.
+     bool submitted = !enc.failed && signal_frame(g);
++    uint64_t submitted_token = submitted ? g->fence_next : 0uLL;
+     if (submitted && offscreen && !g->headless) ID3D11DeviceContext_Flush(s->ctx);
+     ID3D11Multithread_Leave(s->guard);
+ 
+     // Present may synchronously dispatch window messages. Never hold the
+     // batch lock while the window manager or a different owner can re-enter.
+     HRESULT hr = S_OK;
++    UiWinWitness witness=ui_win_witness_start(false,0u,0u,0uLL);
+     if (!offscreen && submitted) {
++        if(armed->active && g->receipt_stats_layer_gen!=g->layer_gen){
++            DXGI_FRAME_STATISTICS baseline={0};
++            (void)IDXGISwapChain3_GetFrameStatistics(g->swapchain,&baseline);
++            g->receipt_stats_layer_gen=g->layer_gen;
++        }
++        UINT before=0u,after=0u;
++        HRESULT before_hr=armed->active?IDXGISwapChain3_GetLastPresentCount(g->swapchain,&before):E_FAIL;
++        uint64_t submitted_ns=armed->active?now_ns_mono():0uLL;
+         hr = IDXGISwapChain3_Present(g->swapchain, 1, 0);
++        HRESULT after_hr=armed->active&&g->swapchain?IDXGISwapChain3_GetLastPresentCount(g->swapchain,&after):E_FAIL;
++        witness=ui_win_witness_start(before_hr==S_OK&&hr==S_OK&&after_hr==S_OK,before,after,submitted_ns);
+         if (SUCCEEDED(hr)) g->frame_latency_ready = false;
+         else ID3D11DeviceContext_Flush(s->ctx);
+     }
+@@ -309,6 +321,8 @@ uint64_t ui_gpu_render(
+         }
+         return 0;
+     }
++    if(armed->active && !offscreen && submitted_token &&
++       win_receipt_register_inflight(g,*armed,submitted_token,witness)) armed->active=false;
+     if (offscreen) {
+         g->have_offscreen = true;
+         g->latest_presented = false;
+@@ -324,3 +338,15 @@ uint64_t ui_gpu_render(
+     }
+     return end > start ? end - start : 0;
+ }
++
++uint64_t ui_gpu_render(
++    UiGpu *g,const QuadInst *quads,uint32_t qn,const TriInst *tris,uint32_t tn,
++    const TextRun *runs,uint32_t rn,const uint8_t *text,uint64_t text_len,
++    const StrokeInst *strokes,uint32_t sn,const ImageInst *images,uint32_t in,
++    const ClipRect *clips,uint32_t cn,float sidebar,uint64_t flags) {
++    if(!g)return 0uLL;
++    UiWinArmedReceipt armed=receipt_take_armed(g);
++    uint64_t us=ui_gpu_render_packet(g,quads,qn,tris,tn,runs,rn,text,text_len,strokes,sn,images,in,clips,cn,sidebar,flags,&armed);
++    finish_win_armed_immediate(g,&armed,UI_WIN_RECEIPT_DROPPED,0u);
++    return us;
++}
+diff --git a/pkg/ui/native/targets.h b/pkg/ui/native/targets.h
+index 820c256..ac2c054 100644
+--- a/pkg/ui/native/targets.h
++++ b/pkg/ui/native/targets.h
+@@ -3,6 +3,7 @@
+ #include <string.h>
+ 
+ static void release_targets(UiGpu *g) {
++    receipt_retire_all(g);g->layer_gen=0uLL;
+     COM_RELEASE(g->target_rtv);
+     COM_RELEASE(g->target_tex);
+     COM_RELEASE(g->readback_buf);
+@@ -119,6 +120,7 @@ static bool configure_targets(UiGpu *g) {
+         if (!g->swapchain) {
+             if (!create_swapchain(g, w, h)) return false;
+         } else if (resized) {
++            receipt_retire_all(g);g->layer_gen=0uLL;
+             COM_RELEASE(g->swap_rtv);
+             ID3D11DeviceContext_Flush(g->shared->ctx); // drain deferred references before ResizeBuffers
+             UINT flags = g->swapchain_waitable ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0;
+@@ -139,6 +141,7 @@ static bool configure_targets(UiGpu *g) {
+         bool ok = make_rtv(g, back, &g->swap_rtv);
+         COM_RELEASE(back);
+         if (!ok) return false;
++        if(!g->layer_gen) g->layer_gen=next_win_layer_gen();
+     }
+     if (resized) g->have_offscreen = g->latest_presented = false;
+ #ifdef UI11_CUSTOM_HOST
+diff --git a/pkg/ui/native/vein_receipt.inc b/pkg/ui/native/vein_receipt.inc
+new file mode 100644
+index 0000000..b737a93
+--- /dev/null
++++ b/pkg/ui/native/vein_receipt.inc
+@@ -0,0 +1,344 @@
++// Reused Vein .22 exact native receipt reducer; adapted to D3D11 completion.
++static uint64_t qpc_to_ns(LARGE_INTEGER ctr) {
++    LARGE_INTEGER freq = { 0 };
++    if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0 || ctr.QuadPart <= 0) return 0uLL;
++    uint64_t ticks = (uint64_t)ctr.QuadPart;
++    uint64_t f = (uint64_t)freq.QuadPart;
++    return (ticks / f) * 1000000000uLL + ((ticks % f) * 1000000000uLL) / f;
++}
++
++static uint64_t now_ns_mono(void) {
++    LARGE_INTEGER ctr = { 0 };
++    return QueryPerformanceCounter(&ctr) ? qpc_to_ns(ctr) : 0uLL;
++}
++
++static volatile LONG64 g_win_layer_seq = 0LL;
++static uint64_t next_win_layer_gen(void) {
++    return (uint64_t)InterlockedIncrement64(&g_win_layer_seq);
++}
++static void win_receipt_push_locked(UiGpu *g, UiWinReceipt rec) {
++    if (g->receipt_count == UI_WIN_RECEIPT_MAILBOX_CAP) {
++        g->receipt_head = (g->receipt_head + 1u) % UI_WIN_RECEIPT_MAILBOX_CAP;
++        g->receipt_count--;
++    }
++    g->receipt_queue[g->receipt_tail] = rec;
++    g->receipt_tail = (g->receipt_tail + 1u) % UI_WIN_RECEIPT_MAILBOX_CAP;
++    g->receipt_count++;
++}
++
++static void finish_win_armed_immediate(UiGpu *g, UiWinArmedReceipt *armed, uint32_t status, uint32_t flags) {
++    if (!g || !armed || !armed->active) return;
++    UiWinArmedReceipt copy = *armed;
++    armed->active = false;
++    uint32_t final_status = (status == UI_WIN_RECEIPT_UNKNOWN) ? UI_WIN_RECEIPT_UNKNOWN : UI_WIN_RECEIPT_DROPPED;
++    UiWinReceipt rec = {
++        .host_handle = copy.host_handle,
++        .device_gen = copy.device_gen,
++        .layer_gen = copy.layer_gen,
++        .window_id = copy.window_id,
++        .stamp_rev = copy.stamp_rev,
++        .submit_serial = copy.submit_serial,
++        .presented_ns = 0uLL,
++        .status = final_status,
++        .flags = flags & ~UI_WIN_RECEIPT_FLAG_PRESENTED_TIME,
++    };
++    AcquireSRWLockExclusive(&g->receipt_lock);
++    win_receipt_push_locked(g, rec);
++    ReleaseSRWLockExclusive(&g->receipt_lock);
++}
++
++static bool win_receipt_register_inflight(UiGpu *g, UiWinArmedReceipt armed, uint64_t d3d_fence, UiWinWitness witness) {
++    if (!g || !armed.active || armed.submit_serial == 0uLL || d3d_fence == 0uLL) return false;
++    bool ok = false;
++    AcquireSRWLockExclusive(&g->receipt_lock);
++    if (!g->device_lost && g->swapchain && g->swap_rtv &&
++        armed.host_handle != 0uLL &&
++        armed.host_handle == g->receipt_host_handle &&
++        armed.device_gen != 0uLL &&
++        armed.device_gen == g->dev_gen &&
++        armed.layer_gen != 0uLL &&
++        armed.layer_gen == g->layer_gen) {
++        for (uint32_t i = 0u; i < UI_WIN_RECEIPT_INFLIGHT_CAP; i++) {
++            if (!g->receipt_inflight[i].used) {
++                g->receipt_inflight[i] = (UiWinReceiptInflight){
++                    .used = true,
++                    .submit_serial = armed.submit_serial,
++                    .host_handle = armed.host_handle,
++                    .device_gen = armed.device_gen,
++                    .layer_gen = armed.layer_gen,
++                    .window_id = armed.window_id,
++                    .stamp_rev = armed.stamp_rev,
++                    .d3d_fence = d3d_fence,
++                    .witness = witness,
++                };
++                ok = true;
++                break;
++            }
++        }
++    }
++    ReleaseSRWLockExclusive(&g->receipt_lock);
++    return ok;
++}
++
++static void win_receipt_retire_inflight_dropped(UiGpu *g) {
++    if (!g) return;
++    AcquireSRWLockExclusive(&g->receipt_lock);
++    for (uint32_t i = 0u; i < UI_WIN_RECEIPT_INFLIGHT_CAP; i++) {
++        UiWinReceiptInflight *e = &g->receipt_inflight[i];
++        if (!e->used) continue;
++        UiWinReceipt rec = {
++            .host_handle = e->host_handle,
++            .device_gen = e->device_gen,
++            .layer_gen = e->layer_gen,
++            .window_id = e->window_id,
++            .stamp_rev = e->stamp_rev,
++            .submit_serial = e->submit_serial,
++            .presented_ns = 0uLL,
++            .status = UI_WIN_RECEIPT_DROPPED,
++            .flags = 0u,
++        };
++        e->used = false;
++        win_receipt_push_locked(g, rec);
++    }
++    ReleaseSRWLockExclusive(&g->receipt_lock);
++}
++
++bool ui_gpu_receipt_identity(const UiGpu *g, UiWinReceiptIdentity *out) {
++    if (!g || !out) return false;
++    AcquireSRWLockShared((PSRWLOCK)&g->receipt_lock);
++    out->host_handle = g->receipt_host_handle;
++    out->device_gen = g->device_lost ? 0uLL : g->dev_gen;
++    out->layer_gen = (g->headless || g->device_lost || !g->swapchain || !g->swap_rtv) ? 0uLL : g->layer_gen;
++    ReleaseSRWLockShared((PSRWLOCK)&g->receipt_lock);
++    return true;
++}
++
++void ui_gpu_receipt_set_host_handle(UiGpu *g, uint64_t host_handle) {
++    if (!g) return;
++    if (g->receipt_host_handle && g->receipt_host_handle!=host_handle) receipt_retire_all(g);
++    AcquireSRWLockExclusive(&g->receipt_lock);
++    g->receipt_host_handle = host_handle;
++    ReleaseSRWLockExclusive(&g->receipt_lock);
++}
++
++void ui_gpu_receipt_bump_layer_gen(UiGpu *g) {
++    if (!g) return;
++    AcquireSRWLockExclusive(&g->receipt_lock);
++    UiWinArmedReceipt armed = g->armed_receipt;
++    g->armed_receipt.active = false;
++    if (!g->headless && g->swapchain) {
++        g->layer_gen = next_win_layer_gen();
++    }
++    ReleaseSRWLockExclusive(&g->receipt_lock);
++    finish_win_armed_immediate(g, &armed, UI_WIN_RECEIPT_DROPPED, 0u);
++    win_receipt_retire_inflight_dropped(g);
++}
++
++uint64_t ui_gpu_receipt_arm(UiGpu *g, uint64_t host_handle, uint64_t window_id, uint64_t stamp_rev) {
++    if (!g || g->headless || !g->swapchain || !g->swap_rtv || g->device_lost ||
++        host_handle == 0uLL || window_id == 0uLL || stamp_rev == 0uLL) {
++        return 0uLL;
++    }
++    AcquireSRWLockExclusive(&g->receipt_lock);
++    if (g->armed_receipt.active || g->receipt_host_handle != host_handle || g->dev_gen == 0uLL || g->layer_gen == 0uLL || g->receipt_next_serial == UINT64_MAX) {
++        ReleaseSRWLockExclusive(&g->receipt_lock);
++        return 0uLL;
++    }
++    bool available = false;
++    for (uint32_t i = 0u; i < UI_WIN_RECEIPT_INFLIGHT_CAP; i++) {
++        if (!g->receipt_inflight[i].used) { available = true; break; }
++    }
++    if (!available) {
++        ReleaseSRWLockExclusive(&g->receipt_lock);
++        return 0uLL;
++    }
++    uint64_t serial = ++g->receipt_next_serial;
++    if (serial == 0uLL) serial = ++g->receipt_next_serial;
++    g->armed_receipt = (UiWinArmedReceipt){
++        .active = true,
++        .host_handle = host_handle,
++        .device_gen = g->dev_gen,
++        .layer_gen = g->layer_gen,
++        .window_id = window_id,
++        .stamp_rev = stamp_rev,
++        .submit_serial = serial,
++    };
++    ReleaseSRWLockExclusive(&g->receipt_lock);
++    return serial;
++}
++
++uint64_t ui_gpu_receipt_poll(UiGpu *g, UiWinReceipt *out, uint64_t out_cap) {
++    if (!g || !out || out_cap == 0uLL) return 0uLL;
++    bool dev_ok = !g->device_lost && g->shared && g->shared->device &&
++                  (ID3D11Device_GetDeviceRemovedReason(g->shared->device) == S_OK);
++    // D3D11 native fence or conservative event-query completion on the same context.
++    if (dev_ok) (void)ui_gpu_pending_fence(g, g->fence_next);
++    uint64_t fence_done = g->completed;
++    if (g->device_lost) dev_ok = false;
++    if(!dev_ok) receipt_retire_all(g);
++
++    AcquireSRWLockExclusive(&g->receipt_lock);
++    for (uint32_t i = 0u; i < UI_WIN_RECEIPT_INFLIGHT_CAP; i++) {
++        UiWinReceiptInflight *e = &g->receipt_inflight[i];
++        if (!e->used) continue;
++        bool gen_ok = dev_ok && !g->headless && g->swapchain && g->swap_rtv &&
++                      e->host_handle != 0uLL && e->host_handle == g->receipt_host_handle &&
++                      e->device_gen != 0uLL && e->device_gen == g->dev_gen &&
++                      e->layer_gen != 0uLL && e->layer_gen == g->layer_gen;
++        if (!gen_ok) {
++            win_receipt_push_locked(g, (UiWinReceipt){
++                .host_handle = e->host_handle,
++                .device_gen = e->device_gen,
++                .layer_gen = e->layer_gen,
++                .window_id = e->window_id,
++                .stamp_rev = e->stamp_rev,
++                .submit_serial = e->submit_serial,
++                .presented_ns = 0uLL,
++                .status = UI_WIN_RECEIPT_DROPPED,
++                .flags = 0u,
++            });
++            e->used = false;
++        } else {
++            if (e->witness.state == UI_WIN_WITNESS_PENDING) {
++                DXGI_FRAME_STATISTICS stats = { 0 };
++                HRESULT hr = IDXGISwapChain3_GetFrameStatistics(g->swapchain, &stats);
++                ui_win_witness_observe(&e->witness, hr == S_OK, stats.PresentCount,
++                    qpc_to_ns(stats.SyncQPCTime), now_ns_mono(),
++                    stats.PresentRefreshCount != 0u && stats.SyncRefreshCount != 0u);
++            }
++            if (!ui_win_witness_settled(e->witness, fence_done, e->d3d_fence)) continue;
++            uint64_t ns = e->witness.observed_ns;
++            bool exact = e->witness.state == UI_WIN_WITNESS_EXACT && ns > g->receipt_last_ns;
++            if (exact) g->receipt_last_ns = ns;
++            win_receipt_push_locked(g, (UiWinReceipt){
++                .host_handle = e->host_handle,
++                .device_gen = e->device_gen,
++                .layer_gen = e->layer_gen,
++                .window_id = e->window_id,
++                .stamp_rev = e->stamp_rev,
++                .submit_serial = e->submit_serial,
++                .presented_ns = exact ? ns : 0uLL,
++                .status = exact ? UI_WIN_RECEIPT_DISPLAYED : UI_WIN_RECEIPT_UNKNOWN,
++                .flags = exact ? UI_WIN_RECEIPT_FLAG_PRESENTED_TIME : 0u,
++            });
++            e->used = false;
++        }
++    }
++    uint64_t n = 0uLL;
++    while (n < out_cap && g->receipt_count > 0u) {
++        out[n++] = g->receipt_queue[g->receipt_head];
++        g->receipt_head = (g->receipt_head + 1u) % UI_WIN_RECEIPT_MAILBOX_CAP;
++        g->receipt_count--;
++    }
++    ReleaseSRWLockExclusive(&g->receipt_lock);
++    return n;
++}
++
++uint64_t ui_gpu_receipt_inject(
++    UiGpu *g,
++    uint64_t host_handle,
++    uint64_t device_gen,
++    uint64_t layer_gen,
++    uint64_t window_id,
++    uint64_t stamp_rev,
++    uint64_t submit_serial,
++    uint32_t status,
++    uint64_t presented_ns
++) {
++    if (!g) return 0uLL;
++    uint32_t final_status = status;
++    uint64_t final_ns = presented_ns;
++    uint32_t flags = UI_WIN_RECEIPT_FLAG_INJECTED;
++    if (final_status == UI_WIN_RECEIPT_DISPLAYED) {
++        if (final_ns == 0uLL) {
++            final_status = UI_WIN_RECEIPT_DROPPED;
++        } else {
++            flags |= UI_WIN_RECEIPT_FLAG_PRESENTED_TIME;
++        }
++    } else {
++        final_ns = 0uLL;
++    }
++    UiWinReceipt rec = {
++        .host_handle = host_handle,
++        .device_gen = device_gen,
++        .layer_gen = layer_gen,
++        .window_id = window_id,
++        .stamp_rev = stamp_rev,
++        .submit_serial = submit_serial,
++        .presented_ns = final_ns,
++        .status = final_status,
++        .flags = flags,
++    };
++    AcquireSRWLockExclusive(&g->receipt_lock);
++    win_receipt_push_locked(g, rec);
++    ReleaseSRWLockExclusive(&g->receipt_lock);
++    return 1uLL;
++}
++
++void ui_gpu_mark_device_lost(UiGpu *g) {
++    if (!g) return;
++    g->device_lost = true;
++    AcquireSRWLockExclusive(&g->receipt_lock);
++    UiWinArmedReceipt armed = g->armed_receipt;
++    g->armed_receipt.active = false;
++    ReleaseSRWLockExclusive(&g->receipt_lock);
++    if (armed.active) {
++        finish_win_armed_immediate(g, &armed, UI_WIN_RECEIPT_DROPPED, 0u);
++    }
++    win_receipt_retire_inflight_dropped(g);
++}
++
++static UiWinArmedReceipt receipt_take_armed(UiGpu *g) {
++    AcquireSRWLockExclusive(&g->receipt_lock);
++    UiWinArmedReceipt armed=g->armed_receipt;
++    g->armed_receipt.active=false;
++    ReleaseSRWLockExclusive(&g->receipt_lock);
++    return armed;
++}
++static void receipt_retire_all(UiGpu *g) {
++    UiWinArmedReceipt old=receipt_take_armed(g);
++    finish_win_armed_immediate(g,&old,UI_WIN_RECEIPT_DROPPED,0u);
++    win_receipt_retire_inflight_dropped(g);
++}
++bool ui_gpu_adapter_info(const UiGpu *g, UiWinAdapterInfo *out, uint8_t *desc_utf8, uint64_t desc_cap) {
++    if(!g || !g->shared || !g->shared->device || !out) return false;
++    IDXGIDevice *dxgi=NULL;IDXGIAdapter *adapter=NULL;IDXGIAdapter1 *a1=NULL;
++    DXGI_ADAPTER_DESC1 desc={0};
++    bool ok=SUCCEEDED(ID3D11Device_QueryInterface(g->shared->device,&IID_IDXGIDevice,(void**)&dxgi)) &&
++        SUCCEEDED(IDXGIDevice_GetAdapter(dxgi,&adapter)) &&
++        SUCCEEDED(IDXGIAdapter_QueryInterface(adapter,&IID_IDXGIAdapter1,(void**)&a1)) &&
++        SUCCEEDED(IDXGIAdapter1_GetDesc1(a1,&desc));
++    COM_RELEASE(a1);COM_RELEASE(adapter);COM_RELEASE(dxgi);
++    if(!ok) return false;
++    memset(out,0,sizeof(*out));
++    out->vendor_id=desc.VendorId;out->device_id=desc.DeviceId;out->adapter_flags=desc.Flags;
++    out->is_warp=g->shared->is_warp?1u:0u;
++    out->device_gen=g->dev_gen;out->swapchain_gen=g->swapchain_gen;
++    out->layer_gen=g->headless?0uLL:g->layer_gen;
++    out->device_removed_count=g->device_removed_count;
++    char utf8[512]={0};
++    int len=WideCharToMultiByte(CP_UTF8,0,desc.Description,-1,utf8,sizeof utf8,NULL,NULL);
++    if(len>1 && desc_utf8 && desc_cap) {
++        uint64_t n=(uint64_t)(len-1); if(n>desc_cap)n=desc_cap;
++        memcpy(desc_utf8,utf8,(size_t)n);out->desc_len=(uint32_t)n;
++    }
++    return true;
++}
++/* The ordinary shell never admits strict native-custody requests. These are
++ * separate fixture-only functions retained by the C linker. Return the same
++ * unavailable values as default D3D12; never fabricate ownership/ACK. */
++UiWinShellCreateStatus ui_gpu_create_shell_owned(const UiWinSurface *surf,uint32_t w,uint32_t h,float scale,UiWinShellCustody custody,UiGpu **out) {
++    (void)surf;(void)w;(void)h;(void)scale;(void)custody;(void)out;
++    return UI_WIN_SHELL_CREATE_FAILED;
++}
++UiWinRetireKey ui_gpu_shell_owner_key(UiGpu *g) { (void)g;return (UiWinRetireKey){0}; }
++UiWinShellCloseStatus ui_gpu_close_shell_owned(UiGpu *g,void **root) { (void)g;(void)root;return UI_WIN_SHELL_CLOSE_REJECTED; }
++bool ui_gpu_destroy_shell_retired(UiGpu *g,void *root) { (void)g;(void)root;return false; }
++void ui_gpu_reap_shell_owners(void) { /* No strict owner can be admitted in this profile. */ }
++bool ui_gpu_shell_frame_empty(UiGpu *g) { (void)g;return false; }
++bool ui_gpu_native_image_claim(UiGpu *g,uint32_t image,UiWinNativeImageKey *out) {
++    (void)g;(void)image;if(out)*out=(UiWinNativeImageKey){0};return false;
++}
++UiWinNativeReleaseStatus ui_gpu_native_image_release(UiGpu *g,UiWinNativeImageKey key) {
++    (void)g;(void)key;return UI_WIN_NATIVE_RELEASE_UNSUPPORTED;
++}
+diff --git a/pkg/ui/package.blood b/pkg/ui/package.blood
+index ce00934..a813c4f 100644
+--- a/pkg/ui/package.blood
++++ b/pkg/ui/package.blood
+@@ -47,10 +47,10 @@ Package {
+         }
+         // Zero-external-DLL Windows native desktop shell: owned D3D12 + DirectWrite + Win32/DComp + UIA.
+         windows: Link {
+-            c_sources: ["linux/wayland_stubs.c", "win/d3d12_win.c", "win/text_win.c", "win/shell_win.c", "win/uia_win.c"]
+-            include_dirs: ["win", "mac"]
++            c_sources: ["linux/wayland_stubs.c", "native/d3d11_win.c", "win/text_win.c", "win/shell_win.c", "win/uia_win.c"]
++            include_dirs: ["win", "mac", "native"]
+             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
+-            libs: ["d3d12", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32"]
++            libs: ["d3d11", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32"]
+         }
+     } }
+     batches: [

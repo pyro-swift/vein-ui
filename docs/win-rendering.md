@@ -58,3 +58,7 @@ Verified across pinned fixtures matching `docs/native-assets-qualification.md`: 
 - `fixtures/win-rendering/verify_win_rendering.py`
 - `scripts/win-rendering.ps1`
 - `docs/win-rendering.md`
+
+## Optional D3D11 ordinary renderer diagnostic
+
+The pinned MIT D3D11 renderer can be explicitly staged after the canonical Blood 0.0.22 Windows patch chain. It uses the original ordinary native host and current exact DXGI presentation/input contract. See the [source lock, staging procedure and native evidence](../evidence/win-d3d11-ordinary-22/README.md). D3D12 remains the default; this is not the strict native-custody profile.
