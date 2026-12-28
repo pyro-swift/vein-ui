@@ -1265,10 +1265,30 @@ index 9b562e4..0924743 100644
      fn input_current(host: u64) -> u64 = "blood_ui_win_input_current"
      fn input_ime(host: u64, generation: u64, sequence: u64, kind: u32, mut out: [u8]) -> u64 = "blood_ui_win_input_ime"
 diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
-index 5633245..d013990 100644
+index 5633245..b2cd491 100644
 --- a/pkg/ui/win/shell_win.c
 +++ b/pkg/ui/win/shell_win.c
-@@ -513,6 +513,13 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
+@@ -437,6 +437,10 @@ static void win_live_leave(uint64_t host) {
+ 
+ static _Thread_local bool          tl_win_in_live_cb = false;
+ static _Thread_local bool          tl_win_queued_dispatch = false;
++/* Exact queued MSG provenance for the native pointer continuation. Consumed
++ * at the outer WndProc entry; raw post_event and nested sent messages cannot
++ * inherit the permit merely by running inside DispatchMessage. */
++static _Thread_local const MSG    *tl_win_pointer_msg = NULL;
+ static _Thread_local uint32_t      tl_win_message_ms;
+ static _Thread_local UiLiveEventFn tl_win_live_fn = NULL;
+ static _Thread_local uint64_t      tl_win_live_ctx = 0uLL;
+@@ -505,7 +509,7 @@ static bool input_evict_locked(WinShell *s) {
+     s->tail = (s->tail + INBOX_CAP - 1u) % INBOX_CAP;
+     return true;
+ }
+-static bool push_core_locked(WinShell *s, HostEvent ev) {
++static bool push_core_locked(WinShell *s, HostEvent ev, bool queued_native_pointer) {
+     if (ev.kind == EV_RESIZE || ev.kind == EV_QUIT) input_revoke_locked(s);
+     uint64_t generation = input_generation_locked(s);
+     if (ev.kind == UI_EV_PREEDIT || ev.kind == UI_EV_COMMIT) {
+@@ -513,6 +517,13 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
      }
      uint64_t sequence = s->input_sequence == UINT64_MAX ? 0uLL : ++s->input_sequence;
      if (!sequence) generation = 0uLL;
@@ -1276,13 +1296,115 @@ index 5633245..d013990 100644
 +    if (ev.kind == EV_DOWN || ev.kind == EV_UP) {
 +        bool left = (ev.mods & UI_BUTTON_MASK) == UI_BUTTON_LEFT;
 +        uint32_t ms = tl_win_queued_dispatch ? tl_win_message_ms : GetTickCount();
-+        if (ev.kind == EV_DOWN) win_input_note_down(&s->input_authority, generation, sequence, ev.t_ns, ms, left);
-+        else generation = win_input_note_up(&s->input_authority, generation, sequence, ev.t_ns, ms, left);
++        if (ev.kind == EV_DOWN) win_input_note_down(&s->input_authority, generation, sequence, ev.t_ns, ms, left, queued_native_pointer);
++        else generation = win_input_note_up(&s->input_authority, generation, sequence, ev.t_ns, ms, left, queued_native_pointer);
 +    }
      if (s->head != s->tail) {
          uint32_t last = (s->tail + INBOX_CAP - 1u) % INBOX_CAP;
          HostEvent *prev = &s->inbox[last];
-@@ -2995,6 +3002,30 @@ uint64_t blood_ui_win_input_hold(uint64_t host, uint64_t serial) {
+@@ -555,19 +566,22 @@ static bool push_core_locked(WinShell *s, HostEvent ev) {
+     return true;
+ }
+ 
+-static bool push_locked(WinShell *s, HostEvent ev) {
++static bool push_locked_origin(WinShell *s, HostEvent ev, bool queued_native_pointer) {
+     if (s->retirement_shell && ui_shell_core_is_closing(&s->core)) return false;
+     if (ev.kind == EV_QUIT) {
+-        if (!s->quit_pending && push_core_locked(s, ev)) return true;
++        if (!s->quit_pending && push_core_locked(s, ev, false)) return true;
+         ui_inbox_latch_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, ev.mods, ev.t_ns);
+         return true;
+     }
+-    return push_core_locked(s, ev);
++    return push_core_locked(s, ev, queued_native_pointer);
++}
++static bool push_locked(WinShell *s, HostEvent ev) {
++    return push_locked_origin(s, ev, false);
+ }
+ 
+ static bool flush_quit_locked(WinShell *s) {
+     if (!s->quit_pending) return false;
+-    if (push_core_locked(s, (HostEvent){ .kind = EV_QUIT, .mods = s->quit_pending_mods, .t_ns = s->quit_pending_ns })) {
++    if (push_core_locked(s, (HostEvent){ .kind = EV_QUIT, .mods = s->quit_pending_mods, .t_ns = s->quit_pending_ns }, false)) {
+         s->quit_pending = false;
+         s->quit_pending_mods = 0u;
+         s->quit_pending_ns = 0uLL;
+@@ -604,12 +618,15 @@ static void inbox_drop_resize_locked(WinShell *s) {
+     s->tail = dst;
+ }
+ 
+-static bool push_event_shell(WinShell *s, HostEvent ev) {
++static bool push_event_shell_origin(WinShell *s, HostEvent ev, bool queued_native_pointer) {
+     AcquireSRWLockExclusive(&s->mu);
+-    bool ok = push_locked(s, ev);
++    bool ok = push_locked_origin(s, ev, queued_native_pointer);
+     ReleaseSRWLockExclusive(&s->mu);
+     return ok;
+ }
++static bool push_event_shell(WinShell *s, HostEvent ev) {
++    return push_event_shell_origin(s, ev, false);
++}
+ 
+ static void signal_wake_post_hwnd(WinShell *s) {
+     if (!s || !s->hwnd) return;
+@@ -1152,6 +1169,10 @@ static inline LRESULT def_window_proc_unborrowed(
+ }
+ 
+ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
++    bool queued_native_pointer = tl_win_pointer_msg && tl_win_pointer_msg->hwnd == hwnd
++        && tl_win_pointer_msg->message == msg && tl_win_pointer_msg->wParam == wp
++        && tl_win_pointer_msg->lParam == lp;
++    if (queued_native_pointer) tl_win_pointer_msg = NULL;
+ #ifdef UI_WIN_RETIREMENT_SHELL_TEST
+     if (msg==WM_APP_STRICT_RETIRE && GetPropW(hwnd,STRICT_SHELL_PROP)) {
+         ui_gpu_reap_shell_owners();
+@@ -1410,13 +1431,13 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+             float es = effective_scale(s);
+             double x_pt = (double)win_lparam_x(lp) / (double)es;
+             double y_pt = (double)win_lparam_y(lp) / (double)es;
+-            (void)push_event_shell(s, (HostEvent){
++            (void)push_event_shell_origin(s, (HostEvent){
+                 .kind = EV_DOWN,
+                 .mods = win_current_mods() | btn_bits,
+                 .a = clamp_fp16(x_pt),
+                 .b = clamp_fp16(y_pt),
+                 .t_ns = mono_ns(),
+-            });
++            }, queued_native_pointer);
+             return 0;
+         }
+ 
+@@ -1432,13 +1453,13 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
+             float es = effective_scale(s);
+             double x_pt = (double)win_lparam_x(lp) / (double)es;
+             double y_pt = (double)win_lparam_y(lp) / (double)es;
+-            (void)push_event_shell(s, (HostEvent){
++            (void)push_event_shell_origin(s, (HostEvent){
+                 .kind = EV_UP,
+                 .mods = win_current_mods() | btn_bits,
+                 .a = clamp_fp16(x_pt),
+                 .b = clamp_fp16(y_pt),
+                 .t_ns = mono_ns(),
+-            });
++            }, queued_native_pointer);
+             return 0;
+         }
+ 
+@@ -2242,8 +2263,13 @@ static void pump_win_messages(void) {
+         if (!skip_translate) TranslateMessage(&msg);
+         bool old_dispatch = tl_win_queued_dispatch;
+         uint32_t old_time = tl_win_message_ms;
++        const MSG *old_pointer = tl_win_pointer_msg;
+         tl_win_queued_dispatch = true; tl_win_message_ms = msg.time;
++        tl_win_pointer_msg = (msg.message == WM_LBUTTONDOWN || msg.message == WM_LBUTTONUP
++            || msg.message == WM_RBUTTONDOWN || msg.message == WM_RBUTTONUP
++            || msg.message == WM_MBUTTONDOWN || msg.message == WM_MBUTTONUP) ? &msg : NULL;
+         if (!skip_dispatch) DispatchMessageW(&msg);
++        tl_win_pointer_msg = old_pointer;
+         tl_win_queued_dispatch = old_dispatch; tl_win_message_ms = old_time;
+     }
+ }
+@@ -2995,6 +3021,30 @@ uint64_t blood_ui_win_input_hold(uint64_t host, uint64_t serial) {
      ReleaseSRWLockExclusive(&s->mu);
      return 1uLL;
  }
@@ -1327,10 +1449,10 @@ index 014f97d..c713fdd 100644
  uint64_t blood_ui_win_input_current(uint64_t host);
  uint64_t blood_ui_win_input_ime(uint64_t host, uint64_t generation, uint64_t sequence, uint32_t kind, uint8_t *out, uint64_t cap);
 diff --git a/pkg/ui/win/win_input_authority.h b/pkg/ui/win/win_input_authority.h
-index b9478f8..659e809 100644
+index b9478f8..9f1c662 100644
 --- a/pkg/ui/win/win_input_authority.h
 +++ b/pkg/ui/win/win_input_authority.h
-@@ -7,18 +7,68 @@
+@@ -7,18 +7,69 @@
   * identifies an exact pending presentation; generation never reuses a serial. */
  typedef struct WinInputAuthority {
      uint64_t next, active, pending;
@@ -1371,14 +1493,15 @@ index b9478f8..659e809 100644
 +    return true;
 +}
 +static inline void win_input_note_down(WinInputAuthority *a, uint64_t gen, uint64_t seq,
-+                                       uint64_t ns, uint32_t ms, bool left) {
++                                       uint64_t ns, uint32_t ms, bool left, bool queued_native) {
 +    win_input_clear_press(a);
-+    if (left && gen && seq && ns) {
++    if (queued_native && left && gen && seq && ns) {
 +        a->down_gen = gen; a->down_seq = seq; a->down_ns = ns; a->down_ms = ms;
 +    }
 +}
 +static inline uint64_t win_input_note_up(WinInputAuthority *a, uint64_t gen, uint64_t seq,
-+                                        uint64_t ns, uint32_t ms, bool left) {
++                                        uint64_t ns, uint32_t ms, bool left, bool queued_native) {
++    if (!queued_native) return gen;
 +    const uint32_t delta = ms - a->down_ms;
 +    if (!left || !a->down_gen || seq <= a->down_seq || ns <= a->down_ns ||
 +        !delta || delta >= UINT32_C(0x80000000)) return gen;

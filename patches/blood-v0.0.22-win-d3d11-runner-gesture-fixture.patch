@@ -23,21 +23,21 @@
  pub fn theme(s:Counter)->vein_ui_kit.WindowTheme {if s.dark {.Dark} else {.Light}}
 --- a/pkg/ui/win/shell_win.c
 +++ b/pkg/ui/win/shell_win.c
-@@ -520,6 +520,13 @@
-         if (ev.kind == EV_DOWN) win_input_note_down(&s->input_authority, generation, sequence, ev.t_ns, ms, left);
-         else generation = win_input_note_up(&s->input_authority, generation, sequence, ev.t_ns, ms, left);
-     }
+@@ -523,6 +523,13 @@
+         uint32_t ms = tl_win_queued_dispatch ? tl_win_message_ms : GetTickCount();
+         if (ev.kind == EV_DOWN) win_input_note_down(&s->input_authority, generation, sequence, ev.t_ns, ms, left, queued_native_pointer);
+         else generation = win_input_note_up(&s->input_authority, generation, sequence, ev.t_ns, ms, left, queued_native_pointer);
++    }
 +    if (ev.kind == EV_DOWN || ev.kind == EV_UP) {
-+        fprintf(stderr, "VEIN_CAPTURE %u %llu %llu %llu %llu %llu\n", (unsigned)ev.kind,
++        fprintf(stderr, "VEIN_CAPTURE %u %llu %llu %llu %llu %llu %u\n", (unsigned)ev.kind,
 +                (unsigned long long)generation, (unsigned long long)sequence,
 +                (unsigned long long)s->input_authority.active, (unsigned long long)s->input_authority.pending,
-+                (unsigned long long)s->input_authority.release_gen);
++                (unsigned long long)s->input_authority.release_gen, (unsigned)queued_native_pointer);
 +        fflush(stderr);
-+    }
+     }
      if (s->head != s->tail) {
          uint32_t last = (s->tail + INBOX_CAP - 1u) % INBOX_CAP;
-         HostEvent *prev = &s->inbox[last];
-@@ -1188,6 +1195,12 @@
+@@ -1202,6 +1209,24 @@
      }
  
      switch (msg) {
@@ -46,6 +46,18 @@
 +            uint64_t generation = s->input_managed ? s->input_authority.active : 0uLL;
 +            ReleaseSRWLockShared(&s->mu);
 +            return (LRESULT)generation;
++        }
++        case WM_APP + 0x6e8u: {
++            /* Owned negative fixture only: exercise the actual raw FFI entry
++             * while a native release permit exists and general admission is closed. */
++            AcquireSRWLockShared(&s->mu);
++            bool eligible = !s->input_authority.active && s->input_authority.pending
++                && s->input_authority.release_gen && !s->input_authority.release_up;
++            ReleaseSRWLockShared(&s->mu);
++            if (!eligible) return 0;
++            float es = effective_scale(s);
++            return (LRESULT)blood_ui_post_event(wb.handle, EV_UP, UI_BUTTON_LEFT,
++                clamp_fp16((double)win_lparam_x(lp)/es), clamp_fp16((double)win_lparam_y(lp)/es));
 +        }
          case WM_APP_WAKE:
              ui_shell_wake_clear(&s->core.wake);
