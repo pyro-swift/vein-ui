@@ -1,0 +1,39 @@
+{
+  "scope": "synthetic, ordinary native owned UIA window on AMD hardware, 960x680 physical client, nominal 1 Hz; no full rendering or product qualification",
+  "blood_source": "427981f4d5a53da52eaa1f70b75170bd23c2de46",
+  "renderer_source": "415fa115a1b23ec2ff1b4430134447b8d0c219b1",
+  "renderer_native_tree": "63c53dcb64cf92cdf9ff66f8253244e5e69895bb",
+  "official_windows_release_sha256": "5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914",
+  "compiler_sha256": "14ed48d623421642edd0cbd16265f00714286f0c1ad4c347a70a129a9a9b8973",
+  "sysroot_sha256": "a6cfa6dec2733f8abcc5871c5be6d585280f0aad587efda93efc51a7f6029c84",
+  "stock_d3d12": {
+    "live_core_pct": 93.54,
+    "paused_core_pct": 97.33,
+    "uia_observed_live_ticks": 12,
+    "uia_observed_paused_ticks": 0
+  },
+  "stock_d3d12_warp": {
+    "live_core_pct": 6.11,
+    "paused_core_pct": 0.0,
+    "uia_observed_live_ticks": 12,
+    "uia_observed_paused_ticks": 0
+  },
+  "d3d11_hardware": {
+    "live_seconds": 12.0158569,
+    "paused_seconds": 5.0079054,
+    "live_core_pct_measured": 0.0,
+    "paused_core_pct_measured": 0.0,
+    "uia_observed_live_ticks": 13,
+    "uia_observed_paused_ticks": 0,
+    "live_rss_mib": 42.9765625,
+    "paused_rss_mib": 43.05078125,
+    "live_private_ws_mib": 21.75,
+    "paused_private_ws_mib": 21.82421875,
+    "live_private_commit_mib": 41.703125,
+    "paused_private_commit_mib": 41.7734375,
+    "warp": false,
+    "exit": 0,
+    "artifact_sha256": "b3121ff4f8ba3d17af9f221878c9ad38a81e2851c3dca8a7131ac6576d5fefd9",
+    "digest_unchanged": true
+  }
+}
