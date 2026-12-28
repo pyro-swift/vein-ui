@@ -1,0 +1,16 @@
+#!/bin/bash
+# Opt-in diagnostic stage only. Requires exact pristine Blood v0.0.25 plus
+# the separately verified #205 glyph + icon workarounds.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+[[ $# == 1 ]] || { echo "usage: $0 <staged Blood workspace, after #205>" >&2; exit 2; }
+cd "$1"
+export GIT_CEILING_DIRECTORIES="$(dirname "$PWD")"
+for name in composite mac-receipts mac-runner-receipts; do
+    patch="$repo/patches/blood-v0.0.25-$name"
+    shasum -a 256 -c "$patch.before.sha256"
+    git apply --check "$patch.patch"
+    git apply "$patch.patch"
+    shasum -a 256 -c "$patch.after.sha256"
+    shasum -a 256 "$patch.patch"
+done

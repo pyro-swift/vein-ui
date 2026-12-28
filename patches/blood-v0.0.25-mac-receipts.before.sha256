@@ -1,0 +1,4 @@
+b373dd089e6edb3837c34835311739c78e577b39e6ff6688c774aa236a379aa0  pkg/ui/host/abi.blood
+a271c5474dab58a6ac55d537aaccc615f2d2b442ace5e00b61d4c64726910523  pkg/ui/mac/metal_mac.m
+649877aecede3e0dbc3373a45196e2de5abb84bd3c88a82f1ba15f2469cdfdb3  pkg/ui/mac/shell_mac.m
+0e133326671d0b833b0ef2c797e72ea33d6e62b19bcdba374a5e52205b7650dd  pkg/ui/mac/ui_abi.h
