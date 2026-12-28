@@ -1,0 +1,184 @@
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -3009,6 +3009,36 @@
+     move msg: Msg,
+     on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+ ) -> bool from {} needs { ui.WindowHost } {
++    send_checked(mut r,mut state,id,move msg,false,|mut s,move e,mut c| {on(mut s,move e,mut c);true})
++}
++
++/// Opt-in for value models whose exact Eq covers every logical and visual
++/// dependency of draw/shell. An identical update with no effects cannot create
++/// a new declaration or promote an older bitmap. Otherwise use ordinary send.
++@inline
++pub fn Runner.send_distinct<WinId: std.Copy + std.Eq + std.Storable, S: std.Copy + std.Eq + std.Storable, Msg: std.Storable>(
++    mut r: ui.app.Runner<WinId, Msg>,
++    mut state: S,
++    id: WinId,
++    move msg: Msg,
++    on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
++) -> bool from {} needs { ui.WindowHost } {
++    send_checked(mut r,mut state,id,move msg,true,|mut s,move e,mut c| {
++        let before=s
++        on(mut s,move e,mut c)
++        before!=s
++    })
++}
++
++@inline
++priv fn send_checked<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg: std.Storable>(
++    mut r: ui.app.Runner<WinId, Msg>,
++    mut state: S,
++    id: WinId,
++    move msg: Msg,
++    distinct:bool,
++    on: |mut S, move Msg, mut ui.Cmds<Msg>| -> bool,
++) -> bool from {} needs { ui.WindowHost } {
+     let (ix, floor) = match r.begin_send(id) {
+         .Some(pair) => pair
+         .None => return false
+@@ -3016,15 +3046,26 @@
+     r.sync_slot_clock(ix)
+     let send_done = false
+     defer { if !send_done { r.abort_send(ix, floor) } }
++    let changed=false
+     let next_opt: Option<Msg> = .Some(move msg)
+     while move next_opt is .Some(cur) {
+-        let sink = r.take_slot_cmds(ix)
+-        on(mut state, move cur, mut sink)
++        let sink = if distinct {r.take_distinct_cmds(ix)} else {r.take_slot_cmds(ix)}
++        let mutated=on(mut state, move cur, mut sink)
++        if mutated || !sink.is_empty() {
++            changed=true
++            if distinct {r.mark_distinct_send(ix)}
++        }
+         next_opt = r.advance_slot_send(ix, floor, move sink)
+     }
+-    r.invalidate_others(ix)
++    if changed || !distinct {r.invalidate_others(ix)}
+     send_done = true
+     true
++}
++pub fn Runner.take_distinct_cmds<WinId,Msg>(mut r:ui.app.Runner<WinId,Msg>,ix:u64)->ui.Cmds<Msg> {
++    r.live[ix].session.take_distinct_cmds()
++}
++pub fn Runner.mark_distinct_send<WinId,Msg>(mut r:ui.app.Runner<WinId,Msg>,ix:u64) {
++    r.live[ix].session.mark_distinct_send()
+ }
+ 
+ /// Advances one full desktop turn (shell -> reconcile windows -> pre-shell messages -> step &
+@@ -3037,6 +3078,55 @@
+     shell: |S, mut ui.app.Shell<WinId, Msg>| -> (),
+     draw: |WinId, S, mut ui.View<Msg>| -> (),
+     update: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
++) -> bool from {} needs { ui.WindowHost, ui.MacReceiptHost } {
++    next_checked(mut r,mut state,|s,mut sh| {shell(s,mut sh)},|w,s,mut v| {draw(w,s,mut v)},false,|mut s,move e,mut c| {update(mut s,move e,mut c);true})
++}
++
++/// Opt-in exact value model comparison for ordinary timer updates.
++/// Eq must cover all draw and shell dependencies. Input/lifecycle dispatch
++/// retains its original full path; unchanged timers with no effects never
++/// prepare or promote routes. Existing pending engine work is not cancelled.
++@inline
++pub fn Runner.next_distinct<WinId: std.Copy + std.Eq + std.Storable, S: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(
++    mut r: ui.app.Runner<WinId, Msg>,
++    mut state: S,
++    shell: |S, mut ui.app.Shell<WinId, Msg>| -> (),
++    draw: |WinId, S, mut ui.View<Msg>| -> (),
++    update: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
++) -> bool from {} needs { ui.WindowHost, ui.MacReceiptHost } {
++    next_checked(mut r,mut state,|s,mut sh| {shell(s,mut sh)},|w,s,mut v| {draw(w,s,mut v)},true,|mut s,move e,mut c| {
++        let before=s
++        update(mut s,move e,mut c)
++        before!=s
++    })
++}
++pub fn Runner.can_check_timer<WinId,Msg>(r:ui.app.Runner<WinId,Msg>,slot:Option<u64>)->bool {
++    r.phase is .Shell && r.shell_on_window && slot is .Some(_)
++        && (r.shell_commit is .Every{..} || r.shell_commit is .At{..})
++}
++pub fn Runner.begin_check_timer<WinId,Msg>(mut r:ui.app.Runner<WinId,Msg>,slot:Option<u64>)->ui.Cmds<Msg>{
++    let .Some(ix)=slot else {return ui.Cmds.new<Msg>()}
++    ui.dispatch_take_sink(mut r.live[ix].session.scene)
++}
++pub fn Runner.end_check_timer<WinId:std.Copy,Msg>(mut r:ui.app.Runner<WinId,Msg>,slot:Option<u64>,move sink:ui.Cmds<Msg>,changed:bool)->ui.app.TurnPump<Msg> needs {ui.WindowHost,ui.MacReceiptHost}{
++    let .Some(ix)=slot else {return .Done}
++    if changed || !sink.is_empty() {
++        r.shell_dirty=true
++        ui.dispatch_mark_rebuild(mut r.live[ix].session.scene)
++        return r.end_on_any(slot,move sink)
++    }
++    ui.dispatch_return_empty(mut r.live[ix].session.scene,move sink)
++    commit_inflight_shell(mut r)
++    advance_shell(mut r)
++}
++@inline
++priv fn next_checked<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg: std.Clone + std.Storable>(
++    mut r: ui.app.Runner<WinId, Msg>,
++    mut state: S,
++    shell: |S, mut ui.app.Shell<WinId, Msg>| -> (),
++    draw: |WinId, S, mut ui.View<Msg>| -> (),
++    distinct:bool,
++    update: |mut S, move Msg, mut ui.Cmds<Msg>| -> bool,
+ ) -> bool from {} needs { ui.WindowHost, ui.MacReceiptHost } {
+     if r.should_exit() { return false }
+     let clean = false
+@@ -3101,9 +3191,10 @@
+                 pump = r.after_draw()
+             }
+             .On { slot, msg } => {
+-                let sink = r.begin_on_any(slot)
+-                update(mut state, move msg, mut sink)
+-                pump = r.end_on_any(slot, move sink)
++                let defer_mark=distinct && r.can_check_timer(slot)
++                let sink = if defer_mark {r.begin_check_timer(slot)} else {r.begin_on_any(slot)}
++                let changed=update(mut state, move msg, mut sink)
++                pump = if defer_mark {r.end_check_timer(slot,move sink,changed)} else {r.end_on_any(slot, move sink)}
+             }
+             .ShellChange { slot, info } => {
+                 probe_slot = slot
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -1668,11 +1668,23 @@
+ 
+ /// Internal to `pkg/ui`: marks a rebuild and takes the reusable `Cmds` sink before calling `on`.
+ fn dispatch_prepare<Msg>(mut w: ui.Scene<Msg>) -> ui.Cmds<Msg> {
++    dispatch_mark_rebuild(mut w)
++    dispatch_take_sink(mut w)
++}
++
++fn dispatch_mark_rebuild<Msg>(mut w: ui.Scene<Msg>) {
+     w.hover_only_paint = false
+     w.pending = w.pending.join(ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Msg })
++}
++
++// Take and return the existing empty sink without preparing a new declaration.
++fn dispatch_take_sink<Msg>(mut w: ui.Scene<Msg>) -> ui.Cmds<Msg> {
+     let sink = move w.cmd_buf
+     w.cmd_buf = ui.Cmds.new<Msg>()
+     sink
++}
++fn dispatch_return_empty<Msg>(mut w: ui.Scene<Msg>, move sink: ui.Cmds<Msg>) {
++    w.cmd_buf = move sink
+ }
+ 
+ /// Internal to `pkg/ui`: moves `sink`'s effects onto `w.cmd_pending`, returns `sink` to `w`,
+--- a/pkg/ui/session/session.blood
++++ b/pkg/ui/session/session.blood
+@@ -82,6 +82,16 @@
+     ui.dispatch_prepare(mut s.scene)
+ }
+ 
++/// Internal ordinary Runner: delay invalidation until the typed model comparison.
++pub fn Session.take_distinct_cmds<Msg>(mut s: ui.Session<Msg>) -> ui.Cmds<Msg> {
++    ui.dispatch_take_sink(mut s.scene)
++}
++pub fn Session.mark_distinct_send<Msg>(mut s: ui.Session<Msg>) {
++    s.dirty = true
++    s.scene.staged = false
++    ui.dispatch_mark_rebuild(mut s.scene)
++}
++
+ /// Moves `sink`'s queued effects onto `scene.cmd_pending` in FIFO emission order (without
+ /// opening a `View` draft) and returns the empty reusable `sink` to the scene.
+ pub fn Session.queue_cmds<Msg>(mut s: ui.Session<Msg>, move sink: ui.Cmds<Msg>) {
