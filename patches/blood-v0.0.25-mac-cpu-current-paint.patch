@@ -1,0 +1,2193 @@
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -41,6 +41,7 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include "ui_abi.h"
++#include "native_cpu_raster.h"
+ #include "../ui_host_table.h"
+ #include "../ui_shell_core.h"
+ #include "../ui_ime.h"
+@@ -87,6 +88,11 @@
+ } HotkeySlot;
+ 
+ typedef struct MacShell {
++    UiCpuSurface *cpu; // explicit CPU window; never coexists with metal
++    bool cpu_interactive;
++    uint64_t cpu_input_gen; // protected by mu; zero revokes
++    uint64_t cpu_next_input_gen;
++    double cpu_event_boundary; // NSTimeInterval in AppKit event uptime domain
+     bool               headless;
+     bool               custom_headless;
+     const char        *png_path;
+@@ -474,7 +480,76 @@
+     return true;
+ }
+ 
++// Keep one native ingress: the AppKit event being handled by the ordinary
++// poll loop. Async callbacks/programmatic post_event and old AppKit queue
++// entries do not acquire pointer/keyboard authority. No IME/AX/clipboard.
++static _Thread_local uint64_t cpu_event_host;
++static _Thread_local double cpu_event_timestamp;
++
++static bool cpu_interactive_requested(void) {
++    const char *v=getenv("BLOOD_UI_CPU_INTERACTIVE");
++    return v&&strcmp(v,"1")==0;
++}
++
++static bool cpu_lifecycle_event(uint32_t kind) {
++    return kind==1u || kind==2u || kind==UI_INBOX_EV_QUIT || kind==UI_EV_BLUR || kind==UI_EV_FOCUS;
++}
++static bool cpu_input_event(uint32_t kind) {
++    return (kind>=3u&&kind<=8u)||kind==UI_EV_MODS||kind==UI_EV_KEY_UP;
++}
++static void cpu_revoke_locked(MacShell*s) {
++    if(!s->cpu_interactive)return;
++    s->cpu_input_gen=0uLL;
++    // Any input queued against the preceding frame is stale. Lifecycle events
++    // remain, including resize/focus/quit. No parallel queue or second loop.
++    uint32_t dst=s->inbox_head;
++    for(uint32_t src=s->inbox_head;src!=s->inbox_tail;src=(src+1u)%INBOX_CAP){
++        if(cpu_lifecycle_event(s->inbox[src].kind)){
++            s->inbox[dst]=s->inbox[src];dst=(dst+1u)%INBOX_CAP;
++        }
++    }
++    s->inbox_tail=dst;
++}
++static void cpu_revoke(MacShell*s) {
++    if(!s||!s->cpu_interactive)return;
++    pthread_mutex_lock(&s->mu);cpu_revoke_locked(s);pthread_mutex_unlock(&s->mu);
++}
++// Only the owning main-thread, exact native paint/current geometry and
++// current key window may publish input. Never a compositor display receipt.
++static bool cpu_current_paint(MacShell*s) {
++    if(![NSThread isMainThread]||!s->cpu_interactive||!s->cpu||!s->window||!s->metal_view||
++       s->window.isMiniaturized||!s->window.isVisible||!s->window.isKeyWindow||
++       ui_shell_core_is_closing(&s->core)||!ui_shell_core_is_visible(&s->core))return false;
++    UiCpuSurface*c=s->cpu;const NSSize sz=s->metal_view.bounds.size;
++    const double bs=s->window.backingScaleFactor;
++    return c->image&&c->last_result==UI_CPU_ACCEPTED&&c->accepted&&
++       c->painted_frame==c->accepted&&c->painted_generation==c->generation&&
++       c->logical_w==s->w_pt&&c->logical_h==s->h_pt&&c->effective_scale==s->scale*s->ui_scale&&
++       isfinite(bs)&&bs>0&&sz.width>0&&sz.height>0&&
++       c->pixel_w==(size_t)llround(sz.width*bs)&&c->pixel_h==(size_t)llround(sz.height*bs);
++}
++static void cpu_publish_paint(MacShell*s) {
++    if(!s->cpu_interactive)return;
++    pthread_mutex_lock(&s->mu);
++    if(cpu_current_paint(s)&&s->cpu_next_input_gen!=UINT64_MAX){
++        s->cpu_event_boundary=[NSProcessInfo processInfo].systemUptime;
++        s->cpu_input_gen=++s->cpu_next_input_gen;
++    }else cpu_revoke_locked(s);
++    pthread_mutex_unlock(&s->mu);
++}
++static bool cpu_preview_event_ok(MacShell *s,uint32_t kind) {
++    if(!s->cpu)return true;
++    if(cpu_lifecycle_event(kind))return true;
++    if(!s->cpu_interactive||!cpu_input_event(kind)||!s->cpu_input_gen||
++       cpu_event_host!=s->handle||!isfinite(cpu_event_timestamp)||cpu_event_timestamp<=s->cpu_event_boundary||
++       cpu_event_timestamp>[NSProcessInfo processInfo].systemUptime)
++        return false;
++    if(!cpu_current_paint(s)){cpu_revoke_locked(s);return false;}
++    return true;
++}
+ static bool inbox_push_locked(MacShell *s, HostEvent ev) {
++    if(s->cpu_interactive&&(ev.kind==2u||ev.kind==UI_EV_BLUR||ev.kind==UI_INBOX_EV_QUIT))cpu_revoke_locked(s);
++    if(!cpu_preview_event_ok(s,ev.kind))return false;
+     if (ev.kind == UI_INBOX_EV_QUIT) {
+         if (!s->quit_pending && inbox_push_core_locked(s, ev)) return true;
+         ui_inbox_latch_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, ev.mods, ev.t_ns);
+@@ -674,7 +749,11 @@
+ 
+ static bool dispatch_live_modal_event(MacShell **sp, HostEvent ev) {
+     MacShell *s = sp ? *sp : NULL;
+-    if (!s) return false;
++    if(!s)return false;
++    // The shared Runner generations are acquired on ordinary poll. Never
++    // bypass that admission through a live modal callback in this CPU lane.
++    if(s->cpu_interactive)return inbox_push(s,ev);
++    if (!cpu_preview_event_ok(s, ev.kind)) return false;
+     if (tl_live_poll.active && tl_live_poll.fn && !tl_live_poll.in_callback &&
+         (s->in_live_resize || tl_live_poll.in_appkit_send)) {
+         uint64_t target_handle = s->handle;
+@@ -735,7 +814,15 @@
+ }
+ 
+ static void sync_metal_scale(MacShell *s) {
+-    if (!s || !s->metal) return;
++    if (!s) return;
++    if (s->cpu) {
++        double scale=s->scale*(s->ui_scale>0?s->ui_scale:1);
++        if(s->cpu->image&&(s->cpu->logical_w!=s->w_pt||s->cpu->logical_h!=s->h_pt||s->cpu->effective_scale!=scale)){
++            cpu_revoke(s);ui_cpu_retire(s->cpu);s->metal_view.layer.contents=nil;[s->metal_view.layer setNeedsDisplay];
++        }
++        return;
++    }
++    if (!s->metal) return;
+     float ui_sc = s->ui_scale > 0.0f ? s->ui_scale : 1.0f;
+     float eff_scale = s->scale * ui_sc;
+     ui_metal_resize(s->metal, s->w_pt, s->h_pt, eff_scale);
+@@ -1375,6 +1462,8 @@
+     NSTrackingArea *_trackingArea;
+ }
+ @property (nonatomic, assign) uint64_t shellHandle;
++@property (nonatomic, assign) BOOL cpuRaster;
++@property (nonatomic, assign) BOOL cpuInteractive;
+ - (void)pushNonPanelMouseDown:(NSEvent *)e button:(uint32_t)button;
+ @end
+ 
+@@ -1433,11 +1522,35 @@
+     if (wake) post_wakeup_event();
+ }
+ 
++@interface UiCpuBitmapLayer : CALayer
++@property(nonatomic,assign) uint64_t shellHandle;
++@end
++@implementation UiCpuBitmapLayer
++- (void)display {
++    BORROW_SHELL(s,self.shellHandle);
++    if(!s||!s->cpu)return;
++    UiCpuSurface*c=s->cpu;
++    if(!c->image||c->logical_w!=s->w_pt||c->logical_h!=s->h_pt||c->effective_scale!=s->scale*s->ui_scale){
++        self.contents=nil;return;
++    }
++    [CATransaction begin];[CATransaction setDisableActions:YES];
++    self.contents=(__bridge id)c->image;
++    self.contentsScale=s->scale;
++    [CATransaction commit];
++    c->painted++;
++    c->painted_frame=c->accepted;
++    c->painted_generation=c->generation;
++    c->installed++;
++}
++@end
+ @implementation UiMetalView
+-- (CALayer *)makeBackingLayer { return [CAMetalLayer layer]; }
++- (CALayer *)makeBackingLayer {
++    if(!self.cpuRaster)return [CAMetalLayer layer];
++    UiCpuBitmapLayer*l=[UiCpuBitmapLayer layer];l.shellHandle=self.shellHandle;return l;
++}
+ - (BOOL)isFlipped { return YES; }
+ - (BOOL)wantsUpdateLayer { return YES; }
+-- (BOOL)acceptsFirstResponder { return YES; }
++- (BOOL)acceptsFirstResponder { return !self.cpuRaster || self.cpuInteractive; }
+ - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
+ #ifdef UI_METAL_TEST
+ - (void)interpretKeyEvents:(NSArray<NSEvent *> *)eventArray {
+@@ -1535,7 +1648,7 @@
+ - (void)viewDidChangeBackingProperties {
+     [super viewDidChangeBackingProperties];
+     BORROW_SHELL(s, self.shellHandle);
+-    if (!s || !s->metal) return;
++    if (!s || (!s->metal&&!s->cpu)) return;
+     // Dragging the window between a 1x and a 2x display keeps its point size but doubles its
+     // pixel count: hand the renderer the new backing scale so its rasters and glyph atlas match
+     // the screen the window is on now.
+@@ -1568,7 +1681,7 @@
+ - (void)setFrameSize:(NSSize)newSize {
+     [super setFrameSize:newSize];
+     BORROW_SHELL(s, self.shellHandle);
+-    if (!s || !s->metal || newSize.width < 10 || newSize.height < 10) return;
++    if (!s || (!s->metal&&!s->cpu) || newSize.width < 10 || newSize.height < 10) return;
+     float ui_sc = s->ui_scale > 0.0f ? s->ui_scale : 1.0f;
+     if (s->window) {
+         float bs = (float)s->window.backingScaleFactor;
+@@ -2158,18 +2271,21 @@
+ - (void)windowDidMiniaturize:(NSNotification *)n {
+     (void)n;
+     BORROW_SHELL(s, self.shellHandle);
+-    if (s && s->metal) {
+-        ui_metal_receipt_bump_layer_gen(s->metal);
+-        post_wakeup_event();
+-    }
++    if (!s) return;
++    if (s->metal) ui_metal_receipt_bump_layer_gen(s->metal);
++    if (s->cpu_interactive) cpu_revoke(s);
++    post_wakeup_event();
+ }
+ - (void)windowDidDeminiaturize:(NSNotification *)n {
+     (void)n;
+     BORROW_SHELL(s, self.shellHandle);
+-    if (s && s->metal) {
+-        ui_metal_receipt_bump_layer_gen(s->metal);
+-        post_wakeup_event();
+-    }
++    if (!s) return;
++    if (s->metal) ui_metal_receipt_bump_layer_gen(s->metal);
++    if (s->cpu_interactive) {
++        cpu_revoke(s);
++        pthread_mutex_lock(&s->mu);s->repaint_pending=true;(void)inbox_flush_repaint_locked(s);pthread_mutex_unlock(&s->mu);
++    }
++    post_wakeup_event();
+ }
+ - (void)windowDidResignKey:(NSNotification *)n {
+     (void)n;
+@@ -2197,6 +2313,11 @@
+             have = true;
+             tabbed = s->tabbed;
+             (void)shell_sync_fullscreen_toolbar(s, s->window);
++            if(s->cpu_interactive){
++                pthread_mutex_lock(&s->mu);
++                if(!s->cpu_input_gen){s->repaint_pending=true;(void)inbox_flush_repaint_locked(s);}
++                pthread_mutex_unlock(&s->mu);
++            }
+             inbox_push(s, (HostEvent){ .kind = UI_EV_FOCUS, .t_ns = shell_now_ns(s) });
+             post_wakeup_event();
+         }
+@@ -2541,12 +2662,22 @@
+         }
+     }
+ 
++    const char *cpu_mode=getenv("BLOOD_UI_MAC_CPU_RASTER");
++    if(cpu_mode&&strcmp(cpu_mode,"1")==0){
++        if(s->headless||base_kind!=UI_WINDOW_STANDARD||s->tabbed||![NSThread isMainThread]||!(s->cpu=calloc(1,sizeof *s->cpu))){
++            pthread_cond_destroy(&s->cv);pthread_mutex_destroy(&s->a11y_mu);pthread_mutex_destroy(&s->mu);free(s);return 0;
++        }
++        s->cpu->generation=1;
++        s->cpu_interactive=cpu_interactive_requested();
++        if(!s->cpu_interactive)s->no_key=true; // preserve old read-only diagnostic.
++    }
++
+     uint64_t handle = alloc_shell_slot(s);
+     if (handle == 0) {
+         pthread_cond_destroy(&s->cv);
+         pthread_mutex_destroy(&s->a11y_mu);
+         pthread_mutex_destroy(&s->mu);
+-        free(s);
++        ui_cpu_destroy(s->cpu);free(s);
+         return 0;
+     }
+ 
+@@ -2682,6 +2813,8 @@
+         // contentsGravity to top-left instead of kCAGravityResize (preventing frame stretch).
+         UiMetalView *mv = [[UiMetalView alloc] initWithFrame:rect];
+         mv.shellHandle = handle;
++        mv.cpuRaster = s->cpu!=NULL;
++        mv.cpuInteractive=s->cpu_interactive;
+         mv.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
+         mv.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
+         mv.wantsLayer = YES;
+@@ -2694,8 +2827,8 @@
+         s->metal_view = mv;
+         s->scale = (float)win.backingScaleFactor;
+         if (s->scale < 1.0f) s->scale = 2.0f;
+-        s->metal = ui_metal_create((__bridge void *)mv.layer, s->w_pt, s->h_pt, s->scale, false);
+-        if (!s->metal) {
++        if(!s->cpu)s->metal = ui_metal_create((__bridge void *)mv.layer, s->w_pt, s->h_pt, s->scale, false);
++        if (!s->metal&&!s->cpu) {
+             // No GPU pipeline means no frame can ever be drawn: put the window back and answer
+             // failure, rather than hand the host a shell whose every present returns 0.
+             detach_appkit(s);
+@@ -2707,13 +2840,15 @@
+             return 0;
+         }
+ 
+-        s->metal_trace = ui_metal_trace_enabled(s->metal);
+-        ui_metal_receipt_set_host_handle(s->metal, handle);
+         s->a11y = ui_mac_a11y_create((__bridge void *)mv, on_a11y_action, s);
+-        ui_metal_set_icon_ready_cb(s->metal, on_icon_ready, s);
+-        ui_metal_set_shader_ready_cb(s->metal, on_shader_ready, s);
+-
+-        if (@available(macOS 14.0, *)) {
++        if(s->metal){
++            s->metal_trace = ui_metal_trace_enabled(s->metal);
++            ui_metal_receipt_set_host_handle(s->metal, handle);
++            ui_metal_set_icon_ready_cb(s->metal, on_icon_ready, s);
++            ui_metal_set_shader_ready_cb(s->metal, on_shader_ready, s);
++        }
++
++        if (!s->cpu) if (@available(macOS 14.0, *)) {
+             if ([win respondsToSelector:@selector(displayLinkWithTarget:selector:)]) {
+                 CADisplayLink *dl = [win displayLinkWithTarget:del selector:@selector(onDisplayLink:)];
+                 if (dl) {
+@@ -2736,6 +2871,24 @@
+ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
+     BORROW_SHELL(s, host);
+     if (!s) return 0;
++    if(s->cpu){
++        if(![NSThread isMainThread])return 0;
++        bool restore=visible&&s->cpu->accepted&&!s->cpu->image;
++        s->cpu->show_requested=visible!=0;
++        if(!visible)cpu_revoke(s);
++        if(visible&&!s->cpu->image){
++            // Restore requests one redraw, but never reveal an empty backing.
++            if(restore){
++                pthread_mutex_lock(&s->mu);
++                ui_shell_core_set_visible(&s->core,true);
++                s->repaint_pending=true;
++                bool queued=inbox_flush_repaint_locked(s);
++                pthread_mutex_unlock(&s->mu);
++                if(queued&&!tl_live_poll.in_appkit_send)post_wakeup_event();
++            }
++            return 0;
++        }
++    }
+     bool wake = false;
+     if (visible) {
+         pthread_mutex_lock(&s->mu);
+@@ -2752,6 +2905,13 @@
+             if (s->metal) ui_metal_receipt_bump_layer_gen(s->metal);
+             shell_clear_pointer_latch(s);
+             set_display_link_active(s, false);
++            if(s->cpu&&s->cpu->image){
++                [CATransaction begin];
++                [CATransaction setDisableActions:YES];
++                s->metal_view.layer.contents=nil;
++                ui_cpu_retire(s->cpu);
++                [CATransaction commit];
++            }
+             [s->window orderOut:nil];
+         } else if (s->no_key) {
+             [s->window orderFrontRegardless];
+@@ -3143,6 +3303,9 @@
+ 
+         NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
+         while (e) {
++            const uint64_t prior_cpu_event_host=cpu_event_host;
++            const double prior_cpu_event_timestamp=cpu_event_timestamp;
++            cpu_event_host=0;cpu_event_timestamp=0;
+             NSEventType t = e.type;
+             if (t != NSEventTypeApplicationDefined) {
+                 uint64_t dst_handle = 0uLL;
+@@ -3156,6 +3319,9 @@
+                     [NSApp sendEvent:e];
+                     tl_live_poll.in_appkit_send = false;
+                 } else {
++                    if(dst->cpu_interactive&&e.window==dst->window){
++                        cpu_event_host=dst_handle;cpu_event_timestamp=e.timestamp;
++                    }
+                     uint64_t ts = shell_now_ns(dst);
+                     double inv_ui = (dst->ui_scale > 0.0f) ? (1.0 / (double)dst->ui_scale) : 1.0;
+                     bool has_sibling = shell_has_sibling_above_metal(dst);
+@@ -3492,6 +3658,7 @@
+                     }
+                 }
+             }
++            cpu_event_host=prior_cpu_event_host;cpu_event_timestamp=prior_cpu_event_timestamp;
+             e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES];
+         }
+         [NSApp updateWindows];
+@@ -3656,6 +3823,26 @@
+     uint64_t sidebar_w_milli
+ ) {
+     BORROW_SHELL(s, host);
++    if(s&&s->cpu){
++        cpu_revoke(s);
++        if(![NSThread isMainThread]||!s->window||!s->metal_view||sidebar_w_milli||
++           (flags&UI_PRESENT_OFFSCREEN)||(flags&1u)||shell_has_sibling_above_metal(s)){
++            ui_cpu_reject(s->cpu,UI_CPU_HOST);return 0;
++        }
++        uint64_t begin=shell_now_ns(s);
++        uint64_t status=ui_cpu_render(s->cpu,s->w_pt,s->h_pt,s->scale*s->ui_scale,quads,quad_count,
++           runs,run_count,text_bytes,text_len,strokes,stroke_count,clips,clip_count,tri_count,icon_count,image_count);
++        if(status!=UI_CPU_ACCEPTED)return 0;
++        // Ask the actual backing CALayer to paint; its callback installs the exact accepted
++        // immutable bitmap and records frame+geometry. This is not a compositor receipt.
++        [s->metal_view.layer setNeedsDisplay];
++        [s->metal_view.layer displayIfNeeded];
++        if(s->cpu->painted_frame!=s->cpu->accepted||s->cpu->painted_generation!=s->cpu->generation)return 0;
++        if(s->cpu->show_requested&&!s->window.isVisible)(void)blood_ui_set_visible(host,1);
++        cpu_publish_paint(s);
++        uint64_t end=shell_now_ns(s);
++        return end>begin?MAX((end-begin)/1000u,1u):1u;
++    }
+     if (!s || !s->metal) return 0;
+ 
+     bool any_active = (flags & 1uLL) != 0;
+@@ -3783,6 +3970,41 @@
+     return mus;
+ }
+ 
++// Read-only status. A paint callback and accepted bitmap are not a displayed receipt.
++// out: accepted, refused, paint_callbacks, geometry_generation, last_result, pixel_w, pixel_h, no_metal, installed
++uint64_t blood_mac_cpu_raster_status(uint64_t host,uint64_t*out,uint64_t cap){
++    BORROW_SHELL(s,host);
++    if(!s||!s->cpu||!out||cap<9||![NSThread isMainThread])return 0;
++    UiCpuSurface*c=s->cpu;
++    uint64_t v[9]={c->accepted,c->refused,c->painted,c->generation,c->last_result,c->pixel_w,c->pixel_h,s->metal==NULL,c->installed};
++    memcpy(out,v,sizeof v);return 9;
++}
++// Same-frame native paint callback witness (not compositor display/presentation).
++uint64_t blood_mac_cpu_paint_status(uint64_t host,uint64_t*out,uint64_t cap){
++    BORROW_SHELL(s,host);
++    if(!s||!s->cpu||!out||cap<4||![NSThread isMainThread])return 0;
++    UiCpuSurface*c=s->cpu;
++    uint64_t v[4]={c->painted_frame,c->painted_generation,c->accepted,c->generation};
++    memcpy(out,v,sizeof v);return 4;
++}
++// Owned CPU CGContext/CGImage backing telemetry (separate from OS RSS/footprint).
++// out: retained_ctx_bytes, retained_img_bytes, peak_ctx_bytes, ctx_allocs, ctx_retires, last_alloc_token
++uint64_t blood_mac_cpu_memory_status(uint64_t host,uint64_t*out,uint64_t cap){
++    BORROW_SHELL(s,host);
++    if(!s||!s->cpu||!out||cap<6||![NSThread isMainThread])return 0;
++    UiCpuSurface*c=s->cpu;
++    uint64_t ctx_b=c->retained?(uint64_t)CGBitmapContextGetBytesPerRow(c->retained)*(uint64_t)CGBitmapContextGetHeight(c->retained):0uLL;
++    uint64_t img_b=c->image?(uint64_t)CGImageGetBytesPerRow(c->image)*(uint64_t)CGImageGetHeight(c->image):0uLL;
++    uint64_t v[6]={ctx_b,img_b,c->peak_ctx_bytes,c->ctx_allocs,c->ctx_retires,c->last_alloc_token};
++    memcpy(out,v,sizeof v);return 6;
++}
++uint64_t blood_mac_cpu_raster_pixel(uint64_t host,uint64_t x,uint64_t y){
++    BORROW_SHELL(s,host);
++    if(!s||!s->cpu||!s->cpu->retained||![NSThread isMainThread]||x>=s->cpu->pixel_w||y>=s->cpu->pixel_h)return 0;
++    const uint8_t*p=(const uint8_t*)CGBitmapContextGetData(s->cpu->retained)+y*CGBitmapContextGetBytesPerRow(s->cpu->retained)+4*x;
++    return ((uint64_t)p[0]<<24)|((uint64_t)p[1]<<16)|((uint64_t)p[2]<<8)|p[3];
++}
++
+ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
+     BORROW_SHELL(s, host);
+     if (!s || s->headless || !s->window || s->is_panel) return 0;
+@@ -3843,6 +4065,7 @@
+ 
+ uint64_t blood_ui_register_hotkey(uint64_t host, uint64_t id, uint64_t key_code, uint64_t mods) {
+     BORROW_SHELL(s, host);
++    if(s&&s->cpu)return 0;
+     if (!s || id > UINT32_MAX || key_code > UINT32_MAX) return 0;
+     (void)unregister_hotkey_shell(s, (uint32_t)id);
+     ptrdiff_t free_i = reserve_hotkey_slot(s);
+@@ -3895,6 +4118,7 @@
+ 
+ uint64_t blood_ui_set_glass(uint64_t host, const GlassKnobs *knobs, uint64_t count) {
+     BORROW_SHELL(s, host);
++    if(s&&s->cpu)return 0;
+     if (!s || !knobs || count < 1) return 0;
+     s->glass = knobs[0];
+     if (s->headless) return 1;
+@@ -3934,6 +4158,7 @@
+                                 uint64_t face, const uint64_t *bytes, uint64_t count,
+                                 float *out, uint64_t cap) {
+     BORROW_SHELL(s, host);
++    if(s&&s->cpu){@autoreleasepool{return ui_ct_field_offsets(&s->cpu->text,text,len,size,face,bytes,count,out,cap);}}
+     if (!s || !s->metal) return 0;
+     @autoreleasepool {
+         return ui_metal_field_offsets(s->metal, text, len, size, face, bytes, count, out, cap);
+@@ -3955,6 +4180,7 @@
+ 
+ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) {
+     BORROW_SHELL(s, host);
++    if(s&&s->cpu)return 0;
+     if (!s || !s->window || (len > 0uLL && !text)) return 0;
+     @autoreleasepool {
+         NSPasteboard *pb = NSPasteboard.generalPasteboard;
+@@ -3977,6 +4203,7 @@
+     const uint8_t *family, uint64_t family_len
+ ) {
+     BORROW_SHELL(s, host);
++    if(s&&s->cpu){@autoreleasepool{return weight>UINT32_MAX?0:ui_ct_measure_text(&s->cpu->text,text,text_len,size_pt,(uint32_t)weight,family,family_len);}}
+     if (!s || !s->metal || weight > UINT32_MAX) return 0.0f;
+     float w = 0.0f;
+     if (!family_len && ui_metal_measure_text_cached(s->metal, text, text_len, size_pt, (uint32_t)weight, &w)) return w;
+@@ -3988,6 +4215,7 @@
+ 
+ uint64_t blood_ui_font_metrics(uint64_t host, float size_pt, uint64_t face, float *out, uint64_t out_cap) {
+     BORROW_SHELL(s, host);
++    if(s&&s->cpu)return out&&out_cap>=4&&face<=UINT32_MAX&&ui_ct_font_metrics(&s->cpu->text,size_pt,(uint32_t)face,out)?4:0;
+     if (!s || !s->metal || !out || out_cap < 4u || face > UINT32_MAX) return 0;
+     float m[4] = { 0 };
+     if (!ui_metal_font_metrics(s->metal, size_pt, (uint32_t)face, m)) return 0;
+@@ -4576,6 +4804,18 @@
+ 
+ uint64_t blood_ui_shader_reload_status(uint64_t host, uint8_t *msg_out, uint64_t msg_cap) {
+     BORROW_SHELL(s, host);
++    if(s&&s->cpu_interactive&&msg_out&&msg_cap==80uLL&&memcmp(msg_out,"CPUAUTH?",8u)==0){
++        uint64_t w[10]={0};
++        pthread_mutex_lock(&s->mu);
++        if(s->cpu_input_gen&&cpu_current_paint(s)){
++            UiCpuSurface*c=s->cpu;
++            w[0]=2uLL;w[1]=c->accepted;w[2]=c->generation;w[3]=c->pixel_w;w[4]=c->pixel_h;
++            w[5]=(uint64_t)llround(c->effective_scale*1000.0);w[6]=s->cpu_input_gen;w[7]=host;
++        }else cpu_revoke_locked(s);
++        pthread_mutex_unlock(&s->mu);
++        if(!w[6])return 0uLL;
++        memcpy(msg_out,w,sizeof(w));return sizeof(w);
++    }
+     if (!s || !s->metal) return 0u;
+     return ui_metal_shader_reload_status(s->metal, msg_out, msg_cap);
+ }
+@@ -4622,6 +4862,7 @@
+     uint64_t focus_id, uint64_t focus_changed
+ ) {
+     BORROW_SHELL(s, host);
++    if(s&&s->cpu)return 0;
+     if (!s) return 0u;
+     pthread_mutex_lock(&s->a11y_mu);
+     UiMacA11y *a = s->a11y;
+@@ -4638,6 +4879,7 @@
+ 
+ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t text_len, uint64_t polite) {
+     BORROW_SHELL(s, host);
++    if(s&&s->cpu)return 0;
+     if (!s || !text || text_len == 0u) return 0u;
+     pthread_mutex_lock(&s->a11y_mu);
+     UiMacA11y *a = s->a11y;
+@@ -5183,6 +5425,7 @@
+         }
+     }
+     ui_metal_destroy(s->metal);
++    ui_cpu_destroy(s->cpu);s->cpu=NULL;
+     s->metal = NULL;
+     free(s->overlay_hits_heap);
+     s->overlay_hits_heap = NULL;
+@@ -6775,5 +7018,10 @@
+ }
+ #endif
+ 
+-uint64_t blood_ui_capabilities(void) { return UI_CAP_MAC_ALL; }
++uint64_t blood_ui_capabilities(void) {
++    const char*mode=getenv("BLOOD_UI_MAC_CPU_RASTER");
++    if(mode&&strcmp(mode,"1")==0)return UI_CAP_UI_SCALE|UI_CAP_SCREEN_SHARE_PRIV|UI_CAP_DOCK_ICON|UI_CAP_HIDE_TO_APP|
++        (cpu_interactive_requested()?65536uLL:32768uLL);
++    return UI_CAP_MAC_ALL;
++}
+ uint64_t blood_ui_now_ns(void) { return any_scripted_headless() ? 0uLL : mac_mono_ns(); }
+--- a/pkg/ui/mac/ui_abi.h
++++ b/pkg/ui/mac/ui_abi.h
+@@ -200,3 +200,9 @@
+ #ifdef __cplusplus
+ }
+ #endif
++
++// Optional diagnostic CPU backing, no presentation authority. Values are process-local.
++uint64_t blood_mac_cpu_raster_status(uint64_t host,uint64_t*out,uint64_t cap);
++uint64_t blood_mac_cpu_paint_status(uint64_t host,uint64_t*out,uint64_t cap);
++uint64_t blood_mac_cpu_memory_status(uint64_t host,uint64_t*out,uint64_t cap);
++uint64_t blood_mac_cpu_raster_pixel(uint64_t host,uint64_t x,uint64_t y);
+--- /dev/null
++++ b/pkg/ui/mac/native_cpu_raster.h
+@@ -0,0 +1,216 @@
++// Explicit opt-in read-only diagnostic bitmap surface, no Metal device or queue.
++// WindowServer compositing is not claimed CPU-only. Frame acceptance is not presentation.
++#pragma once
++#include "native_text_layout.h"
++#include "native_text_offsets.h"
++#include "../ui_clips.h"
++
++enum {UI_CPU_ACCEPTED=1,UI_CPU_UNSUPPORTED=2,UI_CPU_MALFORMED=3,UI_CPU_ALLOC=4,UI_CPU_HOST=5};
++typedef struct {
++    UiNativeText text;
++    CGContextRef retained;
++    CGImageRef image;
++    uint64_t accepted,refused,painted,installed,generation,last_result;
++    size_t pixel_w,pixel_h;
++    uint32_t logical_w,logical_h;double effective_scale;
++    uint64_t painted_frame,painted_generation;
++    uint64_t ctx_allocs,ctx_retires,peak_ctx_bytes,last_alloc_token;
++    bool show_requested;
++} UiCpuSurface;
++
++static inline void ui_cpu_retire(UiCpuSurface*s){
++    if(s->image||s->retained)s->ctx_retires++;
++    if(s->image)CGImageRelease(s->image);
++    if(s->retained)CGContextRelease(s->retained);
++    s->image=NULL;s->retained=NULL;s->pixel_w=0;s->pixel_h=0;s->logical_w=0;s->logical_h=0;s->effective_scale=0;
++    s->painted_frame=0;s->painted_generation=0;s->generation++;
++}
++static inline void ui_cpu_destroy(UiCpuSurface*s){
++    if(!s)return;ui_cpu_retire(s);ui_ct_destroy(&s->text);free(s);
++}
++static inline uint64_t ui_cpu_reject(UiCpuSurface*s,uint64_t why){s->refused++;s->last_result=why;return why;}
++static inline bool ui_cpu_finite4(blood_f32x4 r){for(int i=0;i<4;i++)if(!isfinite(r[i]))return false;return true;}
++static inline bool ui_cpu_zero4(blood_f32x4 a){for(int i=0;i<4;i++)if(a[i]!=0)return false;return true;}
++static inline bool ui_cpu_rect_ok(blood_f32x4 r){
++    return ui_cpu_finite4(r)&&r[2]>=0&&r[3]>=0&&fabsf(r[0])<1e6f&&fabsf(r[1])<1e6f&&r[2]<1e6f&&r[3]<1e6f;
++}
++static inline bool ui_cpu_half_zero(blood_f16x4 a){for(int i=0;i<4;i++)if(a[i]!=0)return false;return true;}
++static inline bool ui_cpu_ink_ok(blood_f16x4 a){
++    if(!isfinite((float)a[3])||a[3]<0||a[3]>1)return false;
++    for(int i=0;i<3;i++)if(!isfinite((float)a[i])||a[i]<0||a[i]>a[3])return false;
++    return true;
++}
++static inline bool ui_cpu_clip_ok(uint32_t ix,const ClipRect*c,uint64_t n){
++    return ix==UI_NO_CLIP||(ix<n&&ui_cpu_rect_ok(c[ix].rect)&&ui_cpu_zero4(c[ix].radii));
++}
++static inline uint32_t ui_cpu_run_clip(const TextRun*r){uint32_t v;memcpy(&v,&r->clip,sizeof v);return v;}
++static inline CGRect ui_cpu_rect(blood_f32x4 r){return CGRectMake(r[0],r[1],r[2],r[3]);}
++static inline void ui_cpu_set_clip(CGContextRef c,blood_f32x4 r){if(!ui_cpu_zero4(r))CGContextClipToRect(c,ui_cpu_rect(r));}
++static inline void ui_cpu_index_clip(CGContextRef c,uint32_t ix,const ClipRect*cs){if(ix!=UI_NO_CLIP)CGContextClipToRect(c,ui_cpu_rect(cs[ix].rect));}
++static inline CGColorRef ui_cpu_color(CGColorSpaceRef cs,blood_f16x4 p){
++    CGFloat a=p[3],v[4]={0,0,0,a};if(a>0)for(int i=0;i<3;i++)v[i]=(CGFloat)p[i]/a;
++    return CGColorCreate(cs,v);
++}
++static inline float ui_cpu_linear(uint8_t c){float s=c/255.f;return s<=0.04045f?s/12.92f:powf((s+.055f)/1.055f,2.4f);}
++static inline float ui_cpu_sat(float v){return fmaxf(0.f,fminf(1.f,v));}
++static inline float ui_cpu_sdf(float x,float y,float hw,float hh,float rad,bool squircle){
++    float min_half=fminf(hw,hh);rad=fminf(rad,min_half);
++    float qx=fabsf(x)-hw+rad,qy=fabsf(y)-hh+rad;
++    float px=fmaxf(qx,0.f),py=fmaxf(qy,0.f),outer;
++    if(squircle&&rad>1.5f&&rad<min_half*.95f&&px>0&&py>0){
++        float t=ui_cpu_sat((rad/fmaxf(min_half,1e-4f)-.55f)/.4f);t=t*t*(3.f-2.f*t);
++        float p=2.7f+(2.f-2.7f)*t;
++        outer=powf(powf(px/rad,p)+powf(py/rad,p),1.f/p)*rad;
++    }else outer=hypotf(px,py);
++    return outer+fminf(fmaxf(qx,qy),0.f)-rad;
++}
++// Same regular/squircle rounded-box coverage and inner-rim partition as the pinned quad shader.
++// The 8-bit CPU buffer rounds composited channels at each quad, so not bit-identical to GPU FP16.
++static inline bool ui_cpu_quad(CGContextRef c,const QuadInst*q,const ClipRect*clips,double scale){
++    float x=q->rect[0],y=q->rect[1],w=q->rect[2],h=q->rect[3];if(!(w>0&&h>0))return true;
++    blood_f32x4 clip=(q->flags&UI_FLAG_CLIP_INDEX)?clips[q->flags>>16].rect:q->clip;
++    bool clipped=!ui_cpu_zero4(clip)||(q->flags&UI_FLAG_CLIP_INDEX);
++    float left=x,top=y,right=x+w,bottom=y+h;
++    bool rounded=!ui_cpu_half_zero(q->radii);
++    float pad=rounded?.5f/(float)fmax(scale,1):0;
++    left-=pad;top-=pad;right+=pad;bottom+=pad;
++    if(clipped){left=fmaxf(left,clip[0]);top=fmaxf(top,clip[1]);right=fminf(right,clip[0]+clip[2]);bottom=fminf(bottom,clip[1]+clip[3]);}
++    size_t pw=CGBitmapContextGetWidth(c),ph=CGBitmapContextGetHeight(c),stride=CGBitmapContextGetBytesPerRow(c);
++    int x0=(int)fmax(0,fmin(pw,floor(left*scale))),x1=(int)fmax(0,fmin(pw,ceil(right*scale)));
++    int y0=(int)fmax(0,fmin(ph,floor(top*scale))),y1=(int)fmax(0,fmin(ph,ceil(bottom*scale)));
++    if(x1<=x0||y1<=y0)return true;
++    // Fast exact aligned flat fill. Fractional boundaries and all rims use pixel-centre SDF.
++    float bw=q->border[0];
++    if(!rounded&&bw<=.01f&&floor(left*scale)==left*scale&&floor(top*scale)==top*scale&&floor(right*scale)==right*scale&&floor(bottom*scale)==bottom*scale){
++        CGColorSpaceRef cs=CGBitmapContextGetColorSpace(c);CGColorRef ink=ui_cpu_color(cs,q->fill);
++        if(!ink)return false;CGContextSetFillColorWithColor(c,ink);CGContextFillRect(c,CGRectMake(left,top,right-left,bottom-top));CGColorRelease(ink);
++        return true;
++    }
++    CGContextFlush(c);
++    uint8_t*data=CGBitmapContextGetData(c);float aa=.5f/(float)fmax(scale,1.);
++    for(int j=y0;j<y1;j++)for(int i=x0;i<x1;i++){
++        float pt_x=(i+.5f)/(float)scale,pt_y=(j+.5f)/(float)scale;
++        if(clipped&&(pt_x<clip[0]||pt_x>=clip[0]+clip[2]||pt_y<clip[1]||pt_y>=clip[1]+clip[3]))continue;
++        float dx=pt_x-x-w*.5f,dy=pt_y-y-h*.5f;
++        int ix=dx>0?(dy>0?2:1):(dy>0?3:0);
++        float d=ui_cpu_sdf(dx,dy,w*.5f,h*.5f,q->radii[ix],(q->flags&1)!=0);
++        float fill_cov=rounded?ui_cpu_sat(.5f-d/(2*aa)):((pt_x>=x&&pt_x<x+w&&pt_y>=y&&pt_y<y+h)?1.f:0.f);
++        float ring=(bw>.01f&&q->second_ink[3]>.001f)?ui_cpu_sat(fill_cov-ui_cpu_sat(.5f-(d+bw)/(2*aa))):0;
++        float ba=q->second_ink[3]*ring,src[4];for(int k=0;k<4;k++)src[k]=q->second_ink[k]*ring+q->fill[k]*fmaxf(fill_cov-ba,0);
++        float a=ui_cpu_sat(src[3]);uint8_t*p=data+j*stride+4*i;
++        for(int k=0;k<4;k++)p[k]=(uint8_t)lrintf(ui_cpu_sat(src[k]+(p[k]/255.f)*(1.f-a))*255.f);
++    }
++    return true;
++}
++static inline bool ui_cpu_draw_line(CGContextRef c,CTLineRef l,float x,float y){
++    CFArrayRef runs=CTLineGetGlyphRuns(l);CFIndex count=runs?CFArrayGetCount(runs):0;
++    CGContextSaveGState(c);CGContextTranslateCTM(c,x,y);CGContextScaleCTM(c,1,-1);
++    CGContextSetTextMatrix(c,CGAffineTransformIdentity);
++    for(CFIndex i=0;i<count;i++){
++        CTRunRef r=(CTRunRef)CFArrayGetValueAtIndex(runs,i);
++        CTFontRef f=(CTFontRef)CFDictionaryGetValue(CTRunGetAttributes(r),kCTFontAttributeName);
++        if(!f||(CTFontGetSymbolicTraits(f)&kCTFontColorGlyphsTrait)){CGContextRestoreGState(c);return false;}
++        CFIndex n=CTRunGetGlyphCount(r);
++        CGGlyph glyph[256];CGPoint pos[256];
++        for(CFIndex j=0;j<n;j+=256){CFIndex len=MIN(n-j,256);CTRunGetGlyphs(r,CFRangeMake(j,len),glyph);CTRunGetPositions(r,CFRangeMake(j,len),pos);CTFontDrawGlyphs(f,glyph,pos,len,c);}
++    }
++    CGContextRestoreGState(c);return true;
++}
++static inline bool ui_cpu_text(UiCpuSurface*s,CGContextRef c,const TextRun*r,const uint8_t*text,const ClipRect*clips){
++    CTFontRef f=ui_ct_copy_font(&s->text,r->size_milli,r->face);if(!f)return false;
++    CGContextSaveGState(c);
++    if(r->align&UI_RUN_CLIP_INDEX)ui_cpu_index_clip(c,ui_cpu_run_clip(r),clips);else ui_cpu_set_clip(c,r->clip);
++    CGContextClipToRect(c,ui_cpu_rect(r->rect));
++    CGFloat v[4]={ui_cpu_linear(r->rgba[0]),ui_cpu_linear(r->rgba[1]),ui_cpu_linear(r->rgba[2]),r->rgba[3]/255.f};
++    CGColorRef ink=CGColorCreate(CGBitmapContextGetColorSpace(c),v);
++    if(!ink){CGContextRestoreGState(c);CFRelease(f);return false;}
++    CGContextSetFillColorWithColor(c,ink);CGColorRelease(ink);
++    bool ok=true,trim=(r->align&UI_RUN_TRIM_CAP)!=0;uint8_t al=r->align&3u;
++    if(ui_ct_needs_wrap(r,trim)){
++        CTFrameRef frame=ui_ct_copy_frame(f,r,text+r->byte_off,r->byte_len,NULL);
++        if(!frame)ok=false;
++        else{
++            CFArrayRef lines=CTFrameGetLines(frame);CFIndex n=lines?CFArrayGetCount(lines):0;
++            for(CFIndex i=0;ok&&i<n;i++){
++                CTLineRef l=(CTLineRef)CFArrayGetValueAtIndex(lines,i);CGPoint o;CTFrameGetLineOrigins(frame,CFRangeMake(i,1),&o);
++                float x=0,y=0;ui_ct_wrapped_origin(r,l,o,al,&x,&y);ok=ui_cpu_draw_line(c,l,x,y);
++            }CFRelease(frame);
++        }
++    }else{
++        CFStringRef str=CFStringCreateWithBytes(NULL,text+r->byte_off,r->byte_len,kCFStringEncodingUTF8,false);
++        const void*k[]={kCTFontAttributeName};const void*vals[]={f};
++        CFDictionaryRef attrs=str?CFDictionaryCreate(NULL,k,vals,1,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks):NULL;
++        CTLineRef l=attrs?ui_ct_line_from_string(str,attrs):NULL;
++        if(!l)ok=false;
++        else{
++            CTLineRef draw=l;double w=CTLineGetTypographicBounds(l,NULL,NULL,NULL);
++            if(ui_ct_needs_truncation(r,w,false)){
++                CFStringRef ell=ui_ct_ellipsis_string();CTLineRef cut=ell?ui_ct_copy_truncated(l,r->rect[2],ell,attrs):NULL;
++                if(ell)CFRelease(ell);if(cut){draw=cut;w=CTLineGetTypographicBounds(draw,NULL,NULL,NULL);}
++            }
++            float x=0,y=0;ui_ct_draw_origin(r,draw,draw==l,trim,al,w,CTFontGetAscent(f),CTFontGetDescent(f),CTFontGetCapHeight(f),&x,&y);
++            ok=ui_cpu_draw_line(c,draw,x,y);if(draw!=l)CFRelease(draw);CFRelease(l);
++        }
++        if(attrs)CFRelease(attrs);if(str)CFRelease(str);
++    }
++    CGContextRestoreGState(c);CFRelease(f);return ok;
++}
++static inline uint64_t ui_cpu_render(UiCpuSurface*s,uint32_t w,uint32_t h,double scale,
++ const QuadInst*q,uint64_t qn,const TextRun*r,uint64_t rn,const uint8_t*text,uint64_t tn,
++ const StrokeInst*st,uint64_t sn,const ClipRect*clips,uint64_t cn,uint64_t tris,uint64_t icons,uint64_t images){
++    if(!(scale>=1.0&&scale<=4.0)||w==0||h==0||w*scale>4096||h*scale>4096)return ui_cpu_reject(s,UI_CPU_HOST);
++    size_t pw=(size_t)llround(w*scale),ph=(size_t)llround(h*scale);
++    if(qn>8192||rn>4096||sn>8192||cn>16384||tn>1048576||(qn&&!q)||(rn&&!r)||(sn&&!st)||(cn&&!clips)||(tn&&!text))return ui_cpu_reject(s,UI_CPU_MALFORMED);
++    if(tris||icons||images)return ui_cpu_reject(s,UI_CPU_UNSUPPORTED);
++    for(uint64_t i=0;i<qn;i++){
++        const QuadInst*a=&q[i];
++        if(a->kind||!ui_cpu_half_zero(a->shadow)||(a->flags&~(1u|64u|UI_FLAG_OVERLAY|UI_FLAG_CLIP_INDEX|UI_FLAG_DRAW_BAND_MASK|0xffff0000u))||a->border[1]!=0||a->border[2]!=0||a->border[3]!=0)return ui_cpu_reject(s,UI_CPU_UNSUPPORTED);
++        if(!ui_cpu_rect_ok(a->rect)||!ui_cpu_ink_ok(a->fill)||!ui_cpu_ink_ok(a->second_ink)||!isfinite((float)a->border[0])||a->border[0]<0)return ui_cpu_reject(s,UI_CPU_MALFORMED);
++        for(int k=0;k<4;k++)if(!isfinite((float)a->radii[k])||a->radii[k]<0)return ui_cpu_reject(s,UI_CPU_MALFORMED);
++        if(a->flags&UI_FLAG_CLIP_INDEX){if(!ui_cpu_clip_ok(a->flags>>16,clips,cn)||(a->flags>>16)==UI_NO_CLIP)return ui_cpu_reject(s,UI_CPU_UNSUPPORTED);}
++        else if((a->flags>>16)||!ui_cpu_rect_ok(a->clip))return ui_cpu_reject(s,UI_CPU_MALFORMED);
++    }
++    for(uint64_t i=0;i<rn;i++){
++        const TextRun*a=&r[i];
++        if(a->face>6||(a->align&3)==3||a->shift[0]!=0||a->shift[1]!=0||a->loose!=0||a->fade_y!=0||(a->align&0x30)==0x30)return ui_cpu_reject(s,UI_CPU_UNSUPPORTED);
++        if(!a->size_milli||!ui_cpu_rect_ok(a->rect)||a->byte_off>tn||a->byte_len>tn-a->byte_off)return ui_cpu_reject(s,UI_CPU_MALFORMED);
++        if((a->align&UI_RUN_BANDED)&&!(a->align&UI_RUN_CLIP_INDEX))return ui_cpu_reject(s,UI_CPU_MALFORMED);
++        if(a->align&UI_RUN_CLIP_INDEX){if(!ui_cpu_clip_ok(ui_cpu_run_clip(a),clips,cn))return ui_cpu_reject(s,UI_CPU_UNSUPPORTED);}
++        else if(!ui_cpu_rect_ok(a->clip))return ui_cpu_reject(s,UI_CPU_MALFORMED);
++    }
++    for(uint64_t i=0;i<sn;i++){
++        const StrokeInst*a=&st[i];
++        if(a->meta[3]!=0||a->meta[1]!=255||(a->meta[2]&~(1u|UI_STROKE_OVERLAY|UI_STROKE_BAND_MASK))||a->arc[0]!=0||a->arc[1]!=1||a->arc[2]!=0||a->arc[3]!=0)return ui_cpu_reject(s,UI_CPU_UNSUPPORTED);
++        if(!ui_cpu_finite4(a->ctrl)||!ui_cpu_finite4(a->end_w)||a->end_w[2]<=0||!ui_cpu_ink_ok(a->ink))return ui_cpu_reject(s,UI_CPU_MALFORMED);
++        if(!ui_cpu_clip_ok(a->meta[0],clips,cn))return ui_cpu_reject(s,UI_CPU_UNSUPPORTED);
++    }
++    CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
++    if(!space)return ui_cpu_reject(s,UI_CPU_ALLOC);
++    CGContextRef c=CGBitmapContextCreate(NULL,pw,ph,8,pw*4,space,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
++    if(!c){CGColorSpaceRelease(space);return ui_cpu_reject(s,UI_CPU_ALLOC);}
++    CGContextTranslateCTM(c,0,ph);CGContextScaleCTM(c,scale,-scale);
++    // Backdrop polarity is a GPU subpixel-AA hint; this path deliberately uses grayscale AA.
++    CGContextSetShouldSmoothFonts(c,false);
++    CGContextClearRect(c,CGRectMake(0,0,w,h));
++    for(unsigned layer=0;layer<2;layer++)for(unsigned band=0;band<=UI_MAX_DRAW_BAND;band++){
++        for(uint64_t i=0;i<qn;i++){const QuadInst*a=&q[i];if(!!(a->flags&UI_FLAG_OVERLAY)==layer&&ui_draw_band(a->flags)==band&&!ui_cpu_quad(c,a,clips,scale))goto refuse;}
++        for(uint64_t i=0;i<sn;i++){
++            const StrokeInst*a=&st[i];if(!!(a->meta[2]&UI_STROKE_OVERLAY)!=layer||ui_stroke_band(a)!=band)continue;
++            CGColorRef ink=ui_cpu_color(space,a->ink);if(!ink)goto refuse;
++            CGContextSaveGState(c);ui_cpu_index_clip(c,a->meta[0],clips);CGContextSetStrokeColorWithColor(c,ink);CGColorRelease(ink);
++            CGContextSetLineWidth(c,a->end_w[2]*2);CGContextSetLineCap(c,(a->meta[2]&1)?kCGLineCapRound:kCGLineCapButt);
++            CGContextMoveToPoint(c,a->ctrl[0],a->ctrl[1]);CGContextAddLineToPoint(c,a->end_w[0],a->end_w[1]);CGContextStrokePath(c);CGContextRestoreGState(c);
++        }
++        for(uint64_t i=0;i<rn;i++){const TextRun*a=&r[i];if(!!(a->align&128)==layer&&ui_run_band(a)==band&&a->byte_len&&!ui_cpu_text(s,c,a,text,clips))goto refuse;}
++    }
++    CGImageRef image=CGBitmapContextCreateImage(c);CGColorSpaceRelease(space);
++    if(!image){CGContextRelease(c);return ui_cpu_reject(s,UI_CPU_ALLOC);}
++    if(s->image||s->retained)s->ctx_retires++;
++    if(s->image)CGImageRelease(s->image);if(s->retained)CGContextRelease(s->retained);
++    uint64_t cb=(uint64_t)CGBitmapContextGetBytesPerRow(c)*(uint64_t)CGBitmapContextGetHeight(c);
++    if(cb>s->peak_ctx_bytes)s->peak_ctx_bytes=cb;
++    s->ctx_allocs++;s->last_alloc_token++;
++    s->image=image;s->retained=c;s->pixel_w=pw;s->pixel_h=ph;s->logical_w=w;s->logical_h=h;s->effective_scale=scale;s->accepted++;s->last_result=UI_CPU_ACCEPTED;return UI_CPU_ACCEPTED;
++refuse:
++    CGColorSpaceRelease(space);CGContextRelease(c);return ui_cpu_reject(s,UI_CPU_UNSUPPORTED);
++}
+--- /dev/null
++++ b/pkg/ui/mac/native_text.h
+@@ -0,0 +1,419 @@
++// Native CoreText face cache and uncached measurement; independent of Metal, drawable or atlas.
++// Keep width/shape/glyph cache invalidation in the owning renderer.
++#pragma once
++#import <Foundation/Foundation.h>
++#import <TargetConditionals.h>
++#if TARGET_OS_IOS
++#import <UIKit/UIKit.h>
++#else
++#import <AppKit/AppKit.h>
++#endif
++#import <CoreText/CoreText.h>
++#include <os/lock.h>
++#include <math.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++#define FONT_CACHE_SIZE 256
++// TextRun.face slots 0..6 are the system faces; from FACE_USER on an app registers its own.
++#define FACE_MONO         4
++#define FACE_LIGHT        5
++#define FACE_TABULAR_MONO 6
++#define FACE_USER         16
++#define FACE_SLOTS        256
++typedef struct {
++    uint16_t size_milli;
++    uint8_t  face;
++    CTFontRef font;
++    // The cache's own tick when this face was last asked for, so a full cache evicts the coldest.
++    uint64_t last_use;
++} CachedFont;
++
++// A registered face: the descriptor CoreText makes a font of at any size (NULL for the system face),
++// plus optional per-slot OpenType feature settings (guarded by font_mu).
++typedef struct {
++    CTFontDescriptorRef desc;
++    CFArrayRef          features;
++} FaceSlot;
++
++typedef struct {
++    CachedFont fonts[FONT_CACHE_SIZE];
++    FaceSlot faces[FACE_SLOTS];
++    os_unfair_lock font_mu; // zero-initialized, same as the old UiMetal fields
++    uint32_t font_count;
++    uint64_t font_clock;
++} UiNativeText; // never copy after initializing; owner serializes destruction.
++
++// The CoreText weight trait of system weight w (0 regular, 1 medium, 2 semibold, 3 bold, 5 light).
++static inline CGFloat weight_trait(uint8_t w) {
++    if (w == FACE_LIGHT) return -0.40;
++    return w == 0 ? 0.0 : (w == 1 ? 0.23 : (w == 2 ? 0.30 : 0.40));
++}
++
++// `base` at weight w, or `base` itself when CoreText has no such weight of it.
++static inline CTFontRef with_weight(CTFontRef base, CGFloat pt, uint8_t w) {
++    if (!base || w == 0) return base;
++    CGFloat wval = weight_trait(w);
++    CFNumberRef wn = CFNumberCreate(NULL, kCFNumberCGFloatType, &wval);
++    CFMutableDictionaryRef traits = wn ? CFDictionaryCreateMutable(NULL, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
++    if (traits) CFDictionarySetValue(traits, kCTFontWeightTrait, wn);
++    CFMutableDictionaryRef attrs = traits ? CFDictionaryCreateMutable(NULL, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
++    if (attrs) CFDictionarySetValue(attrs, kCTFontTraitsAttribute, traits);
++    CTFontDescriptorRef desc = attrs ? CTFontDescriptorCreateWithAttributes(attrs) : NULL;
++    CTFontRef weighted = desc ? CTFontCreateCopyWithAttributes(base, pt, NULL, desc) : NULL;
++    if (desc) CFRelease(desc);
++    if (attrs) CFRelease(attrs);
++    if (traits) CFRelease(traits);
++    if (wn) CFRelease(wn);
++    if (weighted) { CFRelease(base); return weighted; }
++    return base;
++}
++
++// Applies monospaced / tabular lining figures (kNumberSpacingType, kMonospacedNumbersSelector)
++// and case-sensitive layout (kCaseSensitiveLayoutType, kCaseSensitiveLayoutOnSelector) so numeric
++// counters and timers never jitter horizontally and ':' sits at digit height instead of dropping.
++static inline CTFontRef with_tabular_digits(CTFontRef base, CGFloat pt) {
++    if (!base) return NULL;
++    static const int types[2] = { kNumberSpacingType, kCaseSensitiveLayoutType };
++    static const int sels[2]  = { kMonospacedNumbersSelector, kCaseSensitiveLayoutOnSelector };
++    CFMutableArrayRef farr = CFArrayCreateMutable(NULL, 2, &kCFTypeArrayCallBacks);
++    for (int i = 0; i < 2 && farr; i++) {
++        int ftype = types[i];
++        int fsel = sels[i];
++        CFNumberRef fn_type = CFNumberCreate(NULL, kCFNumberIntType, &ftype);
++        CFNumberRef fn_sel = CFNumberCreate(NULL, kCFNumberIntType, &fsel);
++        const void *fkeys[2] = { kCTFontFeatureTypeIdentifierKey, kCTFontFeatureSelectorIdentifierKey };
++        const void *fvals[2] = { fn_type, fn_sel };
++        CFDictionaryRef feat = (fn_type && fn_sel) ? CFDictionaryCreate(NULL, fkeys, fvals, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
++        if (feat) CFArrayAppendValue(farr, feat);
++        if (feat) CFRelease(feat);
++        if (fn_sel) CFRelease(fn_sel);
++        if (fn_type) CFRelease(fn_type);
++    }
++    const void *akeys[1] = { kCTFontFeatureSettingsAttribute };
++    const void *avals[1] = { farr };
++    CFDictionaryRef attrs = farr ? CFDictionaryCreate(NULL, akeys, avals, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
++    CTFontDescriptorRef desc = attrs ? CTFontDescriptorCreateWithAttributes(attrs) : NULL;
++    CTFontRef tab = desc ? CTFontCreateCopyWithAttributes(base, pt, NULL, desc) : NULL;
++    if (desc) CFRelease(desc);
++    if (attrs) CFRelease(attrs);
++    if (farr) CFRelease(farr);
++    if (tab) { CFRelease(base); return tab; }
++    return base;
++}
++
++// Applies a CoreText kCTFontFeatureSettingsAttribute array, consuming base on success.
++static inline CTFontRef with_feature_array(CTFontRef base, CGFloat pt, CFArrayRef features) {
++    if (!base || !features || CFArrayGetCount(features) == 0) return base;
++    const void *akeys[1] = { kCTFontFeatureSettingsAttribute };
++    const void *avals[1] = { features };
++    CFDictionaryRef attrs = CFDictionaryCreate(NULL, akeys, avals, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    CTFontDescriptorRef desc = attrs ? CTFontDescriptorCreateWithAttributes(attrs) : NULL;
++    CTFontRef out = desc ? CTFontCreateCopyWithAttributes(base, pt, NULL, desc) : NULL;
++    if (desc) CFRelease(desc);
++    if (attrs) CFRelease(attrs);
++    if (out) { CFRelease(base); return out; }
++    return base;
++}
++
++// Attaches kCTFontOpticalSizeAttribute = pt to a system-face font so SF switches between its
++// Text and Display optical designs at the exact drawn size instead of a fixed default.
++static inline CTFontRef with_optical_size(CTFontRef base, CGFloat pt) {
++    if (!base) return NULL;
++    CTFontDescriptorRef base_desc = CTFontCopyFontDescriptor(base);
++    if (!base_desc) return base;
++    CFNumberRef opt = CFNumberCreate(NULL, kCFNumberCGFloatType, &pt);
++    const void *keys[1] = { kCTFontOpticalSizeAttribute };
++    const void *vals[1] = { opt };
++    CFDictionaryRef attrs = opt ? CFDictionaryCreate(NULL, keys, vals, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
++    CTFontDescriptorRef desc = attrs ? CTFontDescriptorCreateCopyWithAttributes(base_desc, attrs) : NULL;
++    CTFontRef out = desc ? CTFontCreateWithFontDescriptor(desc, pt, NULL) : NULL;
++    if (desc) CFRelease(desc);
++    if (attrs) CFRelease(attrs);
++    if (opt) CFRelease(opt);
++    CFRelease(base_desc);
++    if (out) { CFRelease(base); return out; }
++    return base;
++}
++
++// Caller holds font_mu.
++static inline CTFontRef get_font_locked(UiNativeText *m, uint16_t size_milli, uint8_t face) {
++    // A zero size is the invalid/non-positive sentinel: draw nothing, never clamp up to 6 pt.
++    if (!m || size_milli == 0u) return NULL;
++    for (uint32_t i = 0; i < m->font_count; i++) {
++        if (m->fonts[i].size_milli == size_milli && m->fonts[i].face == face) {
++            m->fonts[i].last_use = ++m->font_clock;
++            return m->fonts[i].font;
++        }
++    }
++    CGFloat pt = (CGFloat)size_milli / 16.0;
++    if (pt < 6.0) pt = 6.0;
++    CTFontRef base = NULL;
++    bool system_face = false;
++    if (m->faces[face].desc) {
++        // A registered face carries its own family and weight; a slot nobody filled is the system face.
++        base = CTFontCreateWithFontDescriptor(m->faces[face].desc, pt, NULL);
++    }
++    if (base) {
++        // Registered and made: nothing more to choose.
++    } else if (face == FACE_MONO) {
++        // monospacedSystemFontOfSize:weight: resolves to SF Mono (.AppleSystemUIFontMonospaced-Regular).
++        // CoreText's fixed-pitch UI font resolves to Menlo on macOS, so use it only as a fallback.
++        // CTFontCreateWithName never answers NULL for a name it lacks: it substitutes another face.
++        system_face = true;
++        @autoreleasepool {
++#if TARGET_OS_IOS
++            UIFont *mono = [UIFont monospacedSystemFontOfSize:pt weight:UIFontWeightRegular];
++            if (mono) base = (__bridge_retained CTFontRef)mono;
++#else
++            NSFont *mono = [NSFont monospacedSystemFontOfSize:pt weight:NSFontWeightRegular];
++            if (mono) base = (__bridge_retained CTFontRef)mono;
++#endif
++        }
++        if (!base) base = CTFontCreateUIFontForLanguage(kCTFontUIFontUserFixedPitch, pt, NULL);
++        if (!base) base = CTFontCreateWithName(CFSTR("Menlo-Regular"), pt, NULL);
++    } else if (face == FACE_LIGHT) {
++        system_face = true;
++        base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, pt, NULL);
++        base = with_weight(base, pt, FACE_LIGHT);
++    } else if (face == FACE_TABULAR_MONO) {
++        system_face = true;
++        base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, pt, NULL);
++        base = with_tabular_digits(base, pt);
++        if (!base) base = CTFontCreateUIFontForLanguage(kCTFontUIFontUserFixedPitch, pt, NULL);
++    } else {
++        system_face = true;
++        base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, pt, NULL);
++        base = with_weight(base, pt, face < FACE_MONO ? face : 0);
++    }
++    if (!base) base = CTFontCreateWithName(CFSTR("Helvetica"), pt, NULL);
++    if (!base) return NULL;
++    if (system_face) base = with_optical_size(base, pt);
++    if (m->faces[face].features) base = with_feature_array(base, pt, m->faces[face].features);
++    // The cache always owns the face it returns: a new one takes a free slot, and a full cache
++    // releases its coldest face before overwriting it, so a frame never adds an uncached +1
++    // reference that nothing ever gives back. Evicting a face leaves the glyph atlas alone: each
++    // CTFontRef is mapped via CFEqual to a monotonic 32-bit font_id (never a raw pointer tag), so
++    // recreating the same face reuses its cached glyphs while a different face never collides.
++    uint32_t slot;
++    if (m->font_count < FONT_CACHE_SIZE) {
++        slot = m->font_count++;
++    } else {
++        slot = 0;
++        for (uint32_t i = 1; i < m->font_count; i++) {
++            if (m->fonts[i].last_use < m->fonts[slot].last_use) slot = i;
++        }
++        if (m->fonts[slot].font) CFRelease(m->fonts[slot].font);
++    }
++    m->fonts[slot] = (CachedFont){ size_milli, face, base, ++m->font_clock };
++    return base;
++}
++
++// Returns a +1 retained CTFontRef so concurrent LRU eviction or face rebinding never frees a
++// borrowed font while a caller is measuring, querying metrics, or shaping a run.
++static inline CTFontRef ui_ct_copy_font_with_meta(UiNativeText *m, uint16_t size_milli, uint8_t face, bool *out_system_mono, bool *out_has_features) {
++    if (out_system_mono) *out_system_mono = false;
++    if (out_has_features) *out_has_features = false;
++    if (!m || size_milli == 0u) return NULL;
++    os_unfair_lock_lock(&m->font_mu);
++    CTFontRef font = get_font_locked(m, size_milli, face);
++    if (font) CFRetain(font);
++    if (out_system_mono) *out_system_mono = (face == FACE_MONO && m->faces[FACE_MONO].desc == NULL);
++    if (out_has_features) *out_has_features = (m->faces[face].features != NULL);
++    os_unfair_lock_unlock(&m->font_mu);
++    return font;
++}
++
++static inline CTFontRef ui_ct_copy_font(UiNativeText *m, uint16_t size_milli, uint8_t face) {
++    return ui_ct_copy_font_with_meta(m, size_milli, face, NULL, NULL);
++}
++
++// Caller holds font_mu. Drops every cached CTFontRef built from slot `face`.
++static inline void evict_cached_fonts_locked(UiNativeText *m, uint8_t face) {
++    uint32_t kept = 0;
++    for (uint32_t i = 0; i < m->font_count; i++) {
++        if (m->fonts[i].face == face) {
++            if (m->fonts[i].font) CFRelease(m->fonts[i].font);
++        } else {
++            m->fonts[kept++] = m->fonts[i];
++        }
++    }
++    for (uint32_t i = kept; i < m->font_count; i++) m->fonts[i] = (CachedFont){ 0 };
++    m->font_count = kept;
++}
++
++// Atomically swaps slot `face`'s descriptor and drops every cached face made from `face` inside
++// `font_mu`, renderer invalidation remains the caller’s responsibility.
++// Preserves `m->faces[face].features` when `desc != NULL`; clears and releases it when
++// `desc == NULL` (failed rebind resetting the slot to the fallback system face).
++static inline void ui_ct_replace_face(UiNativeText *m, uint8_t face, CTFontDescriptorRef desc) {
++    CTFontDescriptorRef old_desc = NULL;
++    CFArrayRef old_features = NULL;
++    os_unfair_lock_lock(&m->font_mu);
++    old_desc = m->faces[face].desc;
++    m->faces[face].desc = desc;
++    if (!desc) {
++        old_features = m->faces[face].features;
++        m->faces[face].features = NULL;
++    }
++    evict_cached_fonts_locked(m, face);
++    os_unfair_lock_unlock(&m->font_mu);
++    if (old_desc) CFRelease(old_desc);
++    if (old_features) CFRelease(old_features);
++}
++
++// A descriptor for the family (or PostScript name) `name` at system weight w, or NULL when no
++// installed font matches.
++static inline CTFontDescriptorRef family_desc(CFStringRef name, uint8_t w) {
++    CTFontDescriptorRef found = NULL;
++    CFStringRef keys[2] = { kCTFontFamilyNameAttribute, kCTFontNameAttribute };
++    for (int k = 0; k < 2 && !found; k++) {
++        CGFloat wval = weight_trait(w);
++        CFNumberRef wn = CFNumberCreate(NULL, kCFNumberCGFloatType, &wval);
++        CFMutableDictionaryRef traits = wn ? CFDictionaryCreateMutable(NULL, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
++        if (traits) CFDictionarySetValue(traits, kCTFontWeightTrait, wn);
++        CFMutableDictionaryRef attrs = traits ? CFDictionaryCreateMutable(NULL, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
++        if (attrs) {
++            CFDictionarySetValue(attrs, keys[k], name);
++            if (k == 0) CFDictionarySetValue(attrs, kCTFontTraitsAttribute, traits);
++        }
++        CTFontDescriptorRef want = attrs ? CTFontDescriptorCreateWithAttributes(attrs) : NULL;
++        if (want) {
++            CFSetRef mandatory = CFSetCreate(NULL, (const void **)&keys[k], 1, &kCFTypeSetCallBacks);
++            found = CTFontDescriptorCreateMatchingFontDescriptor(want, mandatory);
++            if (mandatory) CFRelease(mandatory);
++            CFRelease(want);
++        }
++        if (attrs) CFRelease(attrs);
++        if (traits) CFRelease(traits);
++        if (wn) CFRelease(wn);
++    }
++    return found;
++}
++
++// The first face in the font file at `path` (.ttf, .otf, .ttc), or NULL when it is not one.
++static inline CTFontDescriptorRef file_desc(const uint8_t *path, uint64_t len) {
++    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, path, (CFIndex)len, false);
++    if (!url) return NULL;
++    CFArrayRef all = CTFontManagerCreateFontDescriptorsFromURL(url);
++    CFRelease(url);
++    if (!all) return NULL;
++    CTFontDescriptorRef first = NULL;
++    if (CFArrayGetCount(all) > 0) {
++        first = (CTFontDescriptorRef)CFArrayGetValueAtIndex(all, 0);
++        if (first) CFRetain(first);
++    }
++    CFRelease(all);
++    return first;
++}
++
++// Exact size quantization (INTERFACE §1.4): floor(size_pt * 16 + 0.5), clamped to 1..65535,
++// matching ui.engine.size_pt_to_milli in pkg/ui/gpu/abi.blood bit-for-bit for finite sizes. Invalid/non-finite sizes return 0.
++static inline uint16_t txb_size_milli(float size_pt) {
++    if (!(size_pt > 0.0f) || !isfinite(size_pt)) return 0u;
++    if (size_pt >= 4095.9375f) return 65535u;
++    long long sm = llround((double)size_pt * 16.0);
++    if (sm < 1) sm = 1;
++    return (uint16_t)sm;
++}
++
++// CoreText ascent, descent (positive), leading and cap height in points of slot `face` at
++// exactly `size_pt`, from the same CTFont TextRun drawing uses (unbound FACE_MONO drains its own
++// autorelease pool on a cache miss).
++static inline bool ui_ct_font_metrics(UiNativeText *m, float size_pt, uint32_t face, float out[4]) {
++    if (!m || !out) return false;
++    uint16_t sm = txb_size_milli(size_pt);
++    if (sm == 0u) return false;
++    uint8_t slot = face < FACE_SLOTS ? (uint8_t)face : 0u;
++    CTFontRef font = ui_ct_copy_font(m, sm, slot);
++    if (!font) return false;
++    out[0] = (float)CTFontGetAscent(font);
++    out[1] = (float)CTFontGetDescent(font);
++    out[2] = (float)CTFontGetLeading(font);
++    out[3] = (float)CTFontGetCapHeight(font);
++    CFRelease(font);
++    return true;
++}
++
++static inline void ui_ct_replace_features(UiNativeText *m, uint8_t face, CFArrayRef arr) {
++    CFArrayRef old_features = NULL;
++    os_unfair_lock_lock(&m->font_mu);
++    old_features = m->faces[face].features;
++    m->faces[face].features = arr;
++    evict_cached_fonts_locked(m, face);
++    os_unfair_lock_unlock(&m->font_mu);
++    if (old_features) CFRelease(old_features);
++}
++static inline void ui_ct_destroy(UiNativeText *m) {
++    for (uint32_t i = 0; i < m->font_count; i++) {
++        if (m->fonts[i].font) CFRelease(m->fonts[i].font);
++    }
++    for (uint32_t i = 0; i < FACE_SLOTS; i++) {
++        if (m->faces[i].desc) CFRelease(m->faces[i].desc);
++        m->faces[i].desc = NULL;
++        if (m->faces[i].features) CFRelease(m->faces[i].features);
++        m->faces[i].features = NULL;
++    }
++    memset(m, 0, sizeof *m);
++}
++
++// Returns false where the old uncached path returned before inserting into the width cache.
++static inline bool ui_ct_measure_uncached(UiNativeText *m, const uint8_t *text, uint64_t text_len,
++    uint16_t size_milli, uint32_t weight, const uint8_t *family, uint64_t family_len, float *out) {
++    bool custom_family = family != NULL && family_len > 0 && family_len <= 4096u;
++    uint8_t face = (uint8_t)(weight < FACE_SLOTS ? weight : 0u);
++    CTFontRef font = NULL;
++    if (custom_family) {
++        CGFloat pt = (CGFloat)size_milli / 16.0;
++        if (pt < 6.0) pt = 6.0;
++        CTFontDescriptorRef desc = NULL;
++        if (memchr(family, '/', (size_t)family_len) != NULL) {
++            desc = file_desc(family, family_len);
++        } else {
++            CFStringRef fname = CFStringCreateWithBytes(NULL, family, (CFIndex)family_len, kCFStringEncodingUTF8, false);
++            if (fname) {
++                desc = family_desc(fname, (uint8_t)(weight > 3u ? 3u : weight));
++                CFRelease(fname);
++            }
++        }
++        if (desc) {
++            font = CTFontCreateWithFontDescriptor(desc, pt, NULL);
++            CFRelease(desc);
++            if (font && memchr(family, '/', (size_t)family_len) != NULL && weight > 0u) {
++                font = with_weight(font, pt, (uint8_t)(weight > 3u ? 3u : weight));
++            }
++        }
++        if (!font) font = ui_ct_copy_font(m, size_milli, (uint8_t)(weight <= FACE_MONO ? weight : 0u));
++    } else {
++        font = ui_ct_copy_font(m, size_milli, face);
++    }
++    if (!font) return false;
++
++    CFStringRef str = CFStringCreateWithBytesNoCopy(NULL, text, (CFIndex)text_len, kCFStringEncodingUTF8, false, kCFAllocatorNull);
++    if (!str) {
++        CFRelease(font);
++        return false;
++    }
++    const void *keys[1] = { kCTFontAttributeName };
++    const void *vals[1] = { font };
++    CFDictionaryRef attrs = CFDictionaryCreate(NULL, keys, vals, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    CFAttributedStringRef astr = attrs ? CFAttributedStringCreate(NULL, str, attrs) : NULL;
++    CTLineRef line = astr ? CTLineCreateWithAttributedString(astr) : NULL;
++    double tw = line ? CTLineGetTypographicBounds(line, NULL, NULL, NULL) : 0.0;
++    if (line) CFRelease(line);
++    if (astr) CFRelease(astr);
++    if (attrs) CFRelease(attrs);
++    CFRelease(str);
++    CFRelease(font);
++    *out = tw > 0.0 ? (float)tw : 0.0f;
++    return true;
++
++}
++static inline float ui_ct_measure_text(UiNativeText *m, const uint8_t *text, uint64_t len,
++    float size_pt, uint32_t face, const uint8_t *family, uint64_t family_len) {
++    if (!m || !text || !len || len > 1048576u || !(size_pt > 0.0f) || !isfinite(size_pt)) return 0.0f;
++    float out = 0.0f;
++    (void)ui_ct_measure_uncached(m,text,len,txb_size_milli(size_pt),face,family,family_len,&out);
++    return out;
++}
+--- /dev/null
++++ b/pkg/ui/mac/native_text_layout.h
+@@ -0,0 +1,108 @@
++// Shared CoreText native line/frame construction and logical-point baseline placement.
++// GPU-specific caches, glyph atlases, motion and clip coverage stay in the renderer.
++#pragma once
++#include "native_text.h"
++#include "ui_types.h"
++#include <CoreGraphics/CoreGraphics.h>
++
++static inline void single_line_origin(
++    const TextRun *tr, bool trim_cap, uint8_t al, double tw,
++    float asc, float desc, float cap, float *out_ox, float *out_by
++) {
++    float ox = tr->rect[0];
++    if (al == 1u && tw < (double)tr->rect[2]) ox += (float)(((double)tr->rect[2] - tw) * 0.5);
++    else if (al == 2u && tw < (double)tr->rect[2]) ox += (float)((double)tr->rect[2] - tw);
++    float by = (trim_cap && cap > 0.0f)
++        ? (tr->rect[1] + (tr->rect[3] + cap) * 0.5f)
++        : (tr->rect[1] + (tr->rect[3] + asc - desc) * 0.5f);
++    *out_ox = ox;
++    *out_by = by;
++}
++
++static inline bool ui_ct_needs_wrap(const TextRun *tr, bool trim_cap) {
++    float size_pt = (float)tr->size_milli / 16.0f;
++    return !trim_cap && tr->rect[3] > size_pt * 2.2f;
++}
++static inline bool ui_ct_needs_truncation(const TextRun *tr, double width, bool self_clipped_scroll) {
++    return !self_clipped_scroll && width > (double)tr->rect[2] + 1.0 && tr->rect[2] > 20.0f;
++}
++static inline CTLineRef ui_ct_line_from_string(CFStringRef str, CFDictionaryRef attrs) {
++    CFAttributedStringRef astr = attrs ? CFAttributedStringCreate(NULL, str, attrs) : NULL;
++    CTLineRef line = astr ? CTLineCreateWithAttributedString(astr) : NULL;
++    if (astr) CFRelease(astr);
++    return line;
++}
++static inline CFStringRef ui_ct_ellipsis_string(void) {
++    return CFStringCreateWithCString(NULL, "\xE2\x80\xA6", kCFStringEncodingUTF8);
++}
++static inline CTLineRef ui_ct_copy_truncated(CTLineRef line, float max_w, CFStringRef ell_s, CFDictionaryRef attrs) {
++    CTLineRef tok = ui_ct_line_from_string(ell_s, attrs);
++    CTLineRef trunc = tok ? CTLineCreateTruncatedLine(line, max_w, kCTLineTruncationEnd, tok) : NULL;
++    if (tok) CFRelease(tok);
++    return trunc;
++}
++
++static inline CTFrameRef ui_ct_copy_frame(CTFontRef font, const TextRun *tr, const uint8_t *run_text,
++                                        uint32_t run_len, bool *framesetter_built) {
++    if (framesetter_built) *framesetter_built = false;
++    // The caller lends its text only until present returns. A cached CTFrame
++    // keeps its attributed string, so it needs an owning copy even on ASCII input.
++    CFStringRef str = CFStringCreateWithBytes(NULL, run_text, run_len,
++                                              kCFStringEncodingUTF8, false);
++    if (!str) return NULL;
++    // Match Blood layout's line box: ascent + descent + leading (1.0x metric
++    // height) with no paragraph spacing. CoreText's natural line height rounds up,
++    // which would drop trailing lines from an N-line box.
++    CGFloat line_h = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font);
++    if (!(line_h > 0.0) || !isfinite(line_h)) line_h = (CGFloat)tr->size_milli / 16.0;
++    CGFloat line_mult = 1.0;
++    CGFloat para_space = 0.0;
++    CTParagraphStyleSetting psettings[4] = {
++        { kCTParagraphStyleSpecifierLineHeightMultiple, sizeof(CGFloat), &line_mult },
++        { kCTParagraphStyleSpecifierParagraphSpacing, sizeof(CGFloat), &para_space },
++        { kCTParagraphStyleSpecifierMinimumLineHeight, sizeof(CGFloat), &line_h },
++        { kCTParagraphStyleSpecifierMaximumLineHeight, sizeof(CGFloat), &line_h },
++    };
++    CTParagraphStyleRef pstyle = CTParagraphStyleCreate(psettings, 4);
++    const void *mkeys[2] = { kCTFontAttributeName, kCTParagraphStyleAttributeName };
++    const void *mvals[2] = { font, pstyle };
++    CFDictionaryRef attrs = pstyle ? CFDictionaryCreate(NULL, mkeys, mvals, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks) : NULL;
++    CFAttributedStringRef astr = attrs ? CFAttributedStringCreate(NULL, str, attrs) : NULL;
++    if (attrs) CFRelease(attrs);
++    if (pstyle) CFRelease(pstyle);
++    CFRelease(str);
++    if (!astr) return NULL;
++    CTFramesetterRef fs = CTFramesetterCreateWithAttributedString(astr);
++    if (fs && framesetter_built) *framesetter_built = true;
++    CGMutablePathRef path = fs ? CGPathCreateMutable() : NULL;
++    if (path) CGPathAddRect(path, NULL, CGRectMake(0, 0, tr->rect[2], tr->rect[3]));
++    CTFrameRef frame = (fs && path) ? CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, NULL) : NULL;
++    if (path) CGPathRelease(path);
++    if (fs) CFRelease(fs);
++    CFRelease(astr);
++    return frame;
++}
++static inline void ui_ct_wrapped_origin(const TextRun *tr, CTLineRef ln, CGPoint origin, uint8_t al,
++                                       float *out_bx, float *out_by) {
++    float bx = tr->rect[0] + (float)origin.x;
++    if (al == 1u || al == 2u) {
++        bx += (float)CTLineGetPenOffsetForFlush(ln, al == 1u ? 0.5 : 1.0, (double)tr->rect[2]);
++    }
++    float by = tr->rect[1] + tr->rect[3] - (float)origin.y;
++    *out_bx = bx;
++    *out_by = by;
++}
++static inline void ui_ct_draw_origin(const TextRun *tr, CTLineRef draw_line, bool is_full_line,
++                                     bool trim_cap, uint8_t al, double tw, float asc, float desc,
++                                     float cap, float *out_ox, float *out_by) {
++    float ox = 0.0f, by = 0.0f;
++    single_line_origin(tr, trim_cap, al, tw, asc, desc, cap, &ox, &by);
++    if (al == 1u && tw < tr->rect[2] && trim_cap && is_full_line && tr->byte_len <= 16u) {
++        CGRect gb = CTLineGetBoundsWithOptions(draw_line, kCTLineBoundsUseGlyphPathBounds);
++        if (gb.size.width > 0.0 && gb.size.width < tr->rect[2]) {
++            ox = tr->rect[0] + (float)((tr->rect[2] - gb.size.width) * 0.5 - gb.origin.x);
++        }
++    }
++    *out_ox = ox;
++    *out_by = by;
++}
+--- /dev/null
++++ b/pkg/ui/mac/native_text_offsets.h
+@@ -0,0 +1,343 @@
++// Shared CoreText caret placement and mixed-direction cluster edge resolution.
++#pragma once
++#include "native_text.h"
++#include <stdlib.h>
++
++typedef struct {
++    CFIndex lo;
++    CFIndex hi;
++    double x;
++    double w;
++    size_t vis;
++    bool rtl;
++} UiCtRun;
++
++static inline int ui_ct_run_cmp_lo(const void *a, const void *b) {
++    const UiCtRun *ra = (const UiCtRun *)a;
++    const UiCtRun *rb = (const UiCtRun *)b;
++    return (ra->lo < rb->lo) ? -1 : (ra->lo > rb->lo) ? 1 : 0;
++}
++
++// Resolve CoreText's natural (UAX #9 P2/P3) base direction for a mixed-direction line.
++// Fast-paths common ASCII/Hebrew/Arabic/LRM/RLM scalars outside U+2066..U+2068..U+2069 isolates;
++// falls back to CoreText's own L1 trailing-space direction for any other leading non-ASCII scalar.
++// Returns false if the probe line cannot be built or does not cover the appended space.
++static inline bool ui_ct_line_base_rtl(const uint8_t *text, uint64_t len, NSString *string,
++                                CTFontRef font, bool *out_rtl) {
++    uint32_t iso = 0;
++    uint64_t i = 0;
++    while (i < len) {
++        uint8_t b0 = text[i];
++        if (b0 < 0x80u) {
++            if (iso == 0 && ((b0 >= 'A' && b0 <= 'Z') || (b0 >= 'a' && b0 <= 'z'))) {
++                *out_rtl = false;
++                return true;
++            }
++            i += 1;
++            continue;
++        }
++        uint32_t cp = 0;
++        uint64_t step = 0;
++        if ((b0 & 0xE0u) == 0xC0u && i + 1 < len) {
++            cp = ((uint32_t)(b0 & 0x1Fu) << 6) | (uint32_t)(text[i + 1] & 0x3Fu);
++            step = 2;
++        } else if ((b0 & 0xF0u) == 0xE0u && i + 2 < len) {
++            cp = ((uint32_t)(b0 & 0x0Fu) << 12) | ((uint32_t)(text[i + 1] & 0x3Fu) << 6) |
++                 (uint32_t)(text[i + 2] & 0x3Fu);
++            step = 3;
++        } else if ((b0 & 0xF8u) == 0xF0u && i + 3 < len) {
++            cp = ((uint32_t)(b0 & 0x07u) << 18) | ((uint32_t)(text[i + 1] & 0x3Fu) << 12) |
++                 ((uint32_t)(text[i + 2] & 0x3Fu) << 6) | (uint32_t)(text[i + 3] & 0x3Fu);
++            step = 4;
++        } else {
++            return false;
++        }
++        i += step;
++        if (cp >= 0x2066u && cp <= 0x2068u) {
++            if (iso < UINT32_MAX) iso++;
++            continue;
++        }
++        if (cp == 0x2069u) {
++            if (iso > 0) iso--;
++            continue;
++        }
++        if (iso > 0) continue;
++        if (cp == 0x200Eu) { *out_rtl = false; return true; }
++        if (cp == 0x200Fu) { *out_rtl = true; return true; }
++        if ((cp >= 0x05D0u && cp <= 0x05EAu) ||
++            (cp >= 0x0621u && cp <= 0x063Au) ||
++            (cp >= 0x0641u && cp <= 0x064Au)) {
++            *out_rtl = true;
++            return true;
++        }
++        NSString *probe = [string stringByAppendingString:@" "];
++        NSAttributedString *pattr = probe ? [[NSAttributedString alloc] initWithString:probe
++            attributes:@{ (__bridge NSString *)kCTFontAttributeName: (__bridge id)font }] : nil;
++        CTLineRef pline = pattr ? CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)pattr) : NULL;
++        if (!pline) return false;
++        bool found = false;
++        bool rtl = false;
++        CFIndex target = (CFIndex)string.length;
++        CFArrayRef pruns = CTLineGetGlyphRuns(pline);
++        CFIndex prc = pruns ? CFArrayGetCount(pruns) : 0;
++        for (CFIndex k = 0; k < prc; ++k) {
++            CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(pruns, k);
++            CFRange rng = CTRunGetStringRange(run);
++            if (target >= rng.location && target < rng.location + rng.length) {
++                rtl = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
++                found = true;
++                break;
++            }
++        }
++        CFRelease(pline);
++        if (!found) return false;
++        *out_rtl = rtl;
++        return true;
++    }
++    *out_rtl = false;
++    return true;
++}
++
++// Populate one leading-edge caret offset per UTF-16 code unit in a single
++// CTLineEnumerateCaretOffsets pass (avoiding CoreText's per-call O(N) scan inside
++// CTLineGetOffsetForStringIndex). Callers must pass a zero-initialized `has_lead`
++// bitset of at least (utf16_len + 7) / 8 bytes. CoreText keeps the first leading edge
++// emitted for an index, and resolves mid-cluster units (low surrogates, combining marks,
++// ZWJ clusters, invisible format scalars) to the next following leading edge, or 0.0 if
++// none follows.
++static inline void ui_ct_fill_caret_table(CTLineRef line, CFIndex utf16_len,
++                                   float *caret, uint8_t *has_lead) {
++    if (utf16_len <= 0) return;
++    CTLineEnumerateCaretOffsets(line, ^(double offset, CFIndex charIndex,
++                                        bool leadingEdge, bool *stop) {
++        (void)stop;
++        if (!leadingEdge || charIndex < 0 || charIndex >= utf16_len) return;
++        size_t idx = (size_t)charIndex;
++        uint8_t mask = (uint8_t)(1u << (idx & 7u));
++        if ((has_lead[idx >> 3u] & mask) != 0u) return;
++        has_lead[idx >> 3u] |= mask;
++        caret[idx] = (float)offset;
++    });
++    float next_lead = 0.0f;
++    for (size_t j = (size_t)utf16_len; j-- > 0u; ) {
++        if ((has_lead[j >> 3u] & (uint8_t)(1u << (j & 7u))) != 0u) {
++            next_lead = caret[j];
++        } else {
++            caret[j] = next_lead;
++        }
++    }
++}
++
++/// One shaped line for hit testing, caret placement, selection and reveal. Each
++/// offset names a UTF-8 grapheme boundary, including the end of the line.
++/// On mixed-direction lines, line ends and run boundaries use the lower-level
++/// (enclosing) run edge so single-caret width, selection, and hit-testing match
++/// `pkg/ui/field_offsets.blood` instead of CoreText's split primary offset.
++static inline uint64_t ui_ct_field_offsets(UiNativeText *m, const uint8_t *text, uint64_t len, float size,
++                                uint64_t face, const uint64_t *bytes, uint64_t count,
++                                float *out, uint64_t cap) {
++    if (!m || !text || !len || len > 1048576 || !bytes || !out || !count || count > cap ||
++        !isfinite(size) || size <= 0 || face >= FACE_SLOTS) return 0;
++    uint16_t sm = txb_size_milli(size);
++    if (sm == 0u) return 0;
++    CTFontRef font = ui_ct_copy_font(m, sm, (uint8_t)face);
++    if (!font) return 0;
++    NSString *string = [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding];
++    if (!string) { CFRelease(font); return 0; }
++    NSAttributedString *attr = [[NSAttributedString alloc] initWithString:string
++        attributes:@{ (__bridge NSString *)kCTFontAttributeName: (__bridge id)font }];
++    CTLineRef line = attr ? CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attr) : NULL;
++    if (!line) { CFRelease(font); return 0; }
++
++    // Queries with at most UI_CARET_DIRECT_MAX stops skip the caret table and call
++    // CoreText directly to avoid allocating and filling a per-code-unit buffer for a
++    // single caret or selection pair.
++    enum {
++        UI_CARET_STACK = 512,
++        UI_CARET_DIRECT_MAX = 4,
++    };
++    UiCtRun stack_runs[32];
++    size_t stack_vis[32];
++    float stack_caret[UI_CARET_STACK];
++    uint8_t stack_has[UI_CARET_STACK / 8];
++    _Static_assert(sizeof(stack_has) * 8u == UI_CARET_STACK, "stack_has must cover stack_caret");
++    UiCtRun *heap_runs = NULL;
++    size_t *heap_vis = NULL;
++    float *heap_caret = NULL;
++    uint8_t *heap_has = NULL;
++    UiCtRun *runs = stack_runs;
++    size_t *vis_log = stack_vis;
++    float *caret = stack_caret;
++    uint8_t *has_lead = stack_has;
++    bool caret_ready = false;
++    size_t nruns = 0;
++    double line_x0 = 0.0;
++    double line_x1 = 0.0;
++    bool mixed = false;
++    uint64_t done = 0;
++
++    CFArrayRef ct_runs = CTLineGetGlyphRuns(line);
++    CFIndex rc = ct_runs ? CFArrayGetCount(ct_runs) : 0;
++    if (rc > 1) {
++        bool any_ltr = false;
++        bool any_rtl = false;
++        bool disordered = false;
++        CFIndex prev_lo = 0;
++        CFIndex prev_hi = 0;
++        for (CFIndex k = 0; k < rc; ++k) {
++            CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(ct_runs, k);
++            CFRange rng = CTRunGetStringRange(run);
++            bool rtl = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
++            if (rtl) any_rtl = true; else any_ltr = true;
++            if (k > 0 && (rtl ? (rng.location + rng.length != prev_lo) : (rng.location != prev_hi))) {
++                disordered = true;
++            }
++            prev_lo = rng.location;
++            prev_hi = rng.location + rng.length;
++        }
++        mixed = (any_ltr && any_rtl) || disordered;
++    }
++
++    if (mixed) {
++        size_t need = (size_t)rc;
++        if (need > 32u) {
++            if (need > SIZE_MAX / sizeof(UiCtRun) || need > SIZE_MAX / sizeof(size_t)) goto cleanup;
++            heap_runs = calloc(need, sizeof(UiCtRun));
++            heap_vis = calloc(need, sizeof(size_t));
++            if (!heap_runs || !heap_vis) goto cleanup;
++            runs = heap_runs;
++            vis_log = heap_vis;
++        }
++        double pen = 0.0;
++        for (CFIndex k = 0; k < rc; ++k) {
++            CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(ct_runs, k);
++            CFRange rng = CTRunGetStringRange(run);
++            double rw = CTRunGetTypographicBounds(run, CFRangeMake(0, 0), NULL, NULL, NULL);
++            if (rng.location >= 0 && rng.length > 0) {
++                CFIndex lo = rng.location;
++                CFIndex hi = rng.location + rng.length;
++                bool rtl = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
++                if (nruns > 0 && runs[nruns - 1].rtl == rtl &&
++                    (rtl ? (hi == runs[nruns - 1].lo) : (lo == runs[nruns - 1].hi))) {
++                    if (rtl) runs[nruns - 1].lo = lo; else runs[nruns - 1].hi = hi;
++                    runs[nruns - 1].w += rw;
++                } else {
++                    runs[nruns] = (UiCtRun){ .lo = lo, .hi = hi, .x = pen, .w = rw, .vis = nruns, .rtl = rtl };
++                    nruns++;
++                }
++            }
++            pen += rw;
++        }
++        if (nruns == 0) {
++            mixed = false;
++        } else {
++            // Anchor to CoreText's own typographic caret coordinate (including any RTL trailing-space
++            // shift) rather than positioned glyph coordinates, which can include shaping offsets.
++            CFIndex left_idx = runs[0].rtl ? runs[0].hi : runs[0].lo;
++            CGFloat left_sec = 0.0;
++            CGFloat left_pri = CTLineGetOffsetForStringIndex(line, left_idx, &left_sec);
++            line_x0 = fmin((double)left_pri, (double)left_sec) - runs[0].x;
++            if (line_x0 != 0.0) {
++                for (size_t j = 0; j < nruns; ++j) runs[j].x += line_x0;
++            }
++            line_x1 = line_x0 + pen;
++            qsort(runs, nruns, sizeof(UiCtRun), ui_ct_run_cmp_lo);
++            for (size_t r = 0; r < nruns; ++r) vis_log[runs[r].vis] = r;
++        }
++    }
++
++    CFIndex utf16_len = (CFIndex)string.length;
++    bool have_base = false;
++    bool base_rtl = false;
++    size_t run_cur = 1;
++    uint64_t pos = 0;
++    CFIndex units = 0;
++    CFIndex prev_units = -1;
++    for (uint64_t i = 0; i < count; ++i) {
++        if (bytes[i] < pos || bytes[i] > len) goto cleanup;
++        while (pos < bytes[i]) {
++            uint8_t b = text[pos++];
++            if ((b & 0xC0u) != 0x80u) units += b >= 0xF0u ? 2 : 1;
++        }
++        if (i > 0 && units == prev_units) {
++            out[i] = out[i - 1];
++            continue;
++        }
++        prev_units = units;
++        if (mixed && (units == 0 || units == utf16_len)) {
++            if (!have_base) {
++                if (!ui_ct_line_base_rtl(text, len, string, font, &base_rtl)) goto cleanup;
++                have_base = true;
++            }
++            out[i] = (float)((units == 0) == base_rtl ? line_x1 : line_x0);
++            continue;
++        }
++        bool at_run_boundary = false;
++        if (mixed) {
++            while (run_cur < nruns && runs[run_cur].lo < units) run_cur++;
++            if (run_cur < nruns && runs[run_cur].lo == units && runs[run_cur - 1].hi == units) {
++                const UiCtRun *prev = &runs[run_cur - 1];
++                const UiCtRun *cur = &runs[run_cur];
++                bool override = false;
++                bool use_prev = false;
++                if (prev->rtl != cur->rtl) {
++                    // Under UAX #9 L2, min(lvl(prev), lvl(cur)) is odd iff prev appears right of cur.
++                    bool enc_rtl = prev->vis > cur->vis;
++                    use_prev = (prev->rtl == enc_rtl);
++                    override = true;
++                } else if (prev->vis + 1u != cur->vis && cur->vis + 1u != prev->vis) {
++                    // Same parity and visually separated: any intervening run belongs to the deeper side.
++                    size_t mid_vis = (prev->vis < cur->vis) ? (prev->vis + 1u) : (cur->vis + 1u);
++                    if (vis_log[mid_vis] > run_cur) {
++                        use_prev = true;
++                        override = true;
++                    } else if (vis_log[mid_vis] + 1u < run_cur) {
++                        use_prev = false;
++                        override = true;
++                    }
++                }
++                if (override) {
++                    const UiCtRun *enc = use_prev ? prev : cur;
++                    bool right_edge = use_prev ? !enc->rtl : enc->rtl;
++                    out[i] = (float)(right_edge ? (enc->x + enc->w) : enc->x);
++                    continue;
++                }
++                // Rare same-parity visually adjacent swapped run boundary: keep CoreText's
++                // exact primary caret choice.
++                at_run_boundary = true;
++            }
++        }
++        // End-of-line (at most once after deduplication) and tiny stop queries skip the table.
++        if (at_run_boundary || units >= utf16_len || count <= UI_CARET_DIRECT_MAX) {
++            out[i] = (float)CTLineGetOffsetForStringIndex(line, units, NULL);
++            continue;
++        }
++        if (!caret_ready) {
++            size_t utf16_n = (size_t)utf16_len;
++            size_t has_bytes = (utf16_n + 7u) / 8u;
++            if (utf16_n > UI_CARET_STACK) {
++                if (utf16_n > SIZE_MAX / sizeof(float)) goto cleanup;
++                heap_caret = malloc(utf16_n * sizeof(float));
++                heap_has = calloc(has_bytes, 1u);
++                if (!heap_caret || !heap_has) goto cleanup;
++                caret = heap_caret;
++                has_lead = heap_has;
++            } else {
++                memset(stack_has, 0, has_bytes);
++            }
++            ui_ct_fill_caret_table(line, utf16_len, caret, has_lead);
++            caret_ready = true;
++        }
++        out[i] = caret[units];
++    }
++    done = count;
++
++cleanup:
++    free(heap_caret);
++    free(heap_has);
++    free(heap_runs);
++    free(heap_vis);
++    CFRelease(line);
++    CFRelease(font);
++    return done;
++}
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -6,6 +6,18 @@
+ /// `Runner.next` waits via `ui.WindowHost.wait(wait_ms)` (bounded by timers, `idle_wait_ms`, and
+ /// `DEGRADED_FD_WAIT_MS`) instead of busy-spinning, while `Runner.open_headless` returns without waiting.
+ namespace ui.app
++
++priv const READ_ONLY_CPU_HOST: u64 = 32768u64
++priv const INTERACTIVE_CPU_HOST: u64 = 65536u64
++priv const UI_CPU_PAINT_ACCEPTED: u64 = 2u64
++
++priv fn ev_is_cpu_lifecycle(kind: u32) -> bool {
++    kind == ui.engine.EV_TICK
++        || kind == ui.engine.EV_RESIZE
++        || kind == ui.engine.EV_QUIT
++        || kind == ui.engine.EV_FOCUS
++        || kind == ui.engine.EV_BLUR
++}
+ 
+ @derive(Copy, Eq)
+ priv enum HostVisibility {
+@@ -44,6 +56,14 @@
+     priv mac_identity: Option<ui.MacReceiptIdentity> = .None
+     priv mac_pending: Option<MacPending> = .None
+     priv mac_presented_ns: u64 = 0u64
++    priv cpu_interactive: bool = false
++    priv cpu_paint_gen: u64 = 0u64
++    priv cpu_paint_seq: u64 = 0u64
++    priv cpu_paint_geo: u64 = 0u64
++    priv cpu_paint_px_w: u64 = 0u64
++    priv cpu_paint_px_h: u64 = 0u64
++    priv cpu_paint_scale_milli: u64 = 0u64
++    priv cpu_paint_owner: u64 = 0u64
+ }
+ 
+ priv struct LiveFd {
+@@ -181,6 +201,98 @@
+ @budget(max_heap_allocs: 0)
+ priv fn slot_needs_disarm<WinId, Msg>(lw: ui.app.WindowSlot<WinId, Msg>) -> bool {
+     lw.sh.needs_active_disarm(slot_wants_display_link(lw.session))
++}
++
++priv fn decode_le_u64(raw: [u8], word_ix: u64) -> u64 {
++    let base = word_ix * 8u64
++    let v: u64 = 0u64
++    let b: u64 = 0u64
++    while b < 8u64 {
++        v = v | (raw[base + b].to_u64() << (b * 8u64))
++        b += 1u64
++    }
++    v
++}
++
++priv fn sync_cpu_authority_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>) needs { ui.WindowHost } {
++    if !lw.cpu_interactive { return }
++    // Modal/overlay input is outside the interactive CPU diagnostic. Render
++    // may continue, but do not publish its prepared/held routes.
++    if lw.session.scene.slab.v.decl.has_overlay {
++        lw.cpu_paint_gen=0u64
++        lw.session.scene.cancel_cpu_held_input()
++        lw.session.scene.retire_cpu_routes(true)
++        return
++    }
++    let h = lw.sh.host_handle()
++    if h == 0u64 {
++        lw.cpu_paint_gen = 0u64
++        lw.cpu_paint_seq = 0u64
++        lw.cpu_paint_geo = 0u64
++        lw.cpu_paint_px_w = 0u64
++        lw.cpu_paint_px_h = 0u64
++        lw.cpu_paint_scale_milli = 0u64
++        lw.cpu_paint_owner = 0u64
++        lw.session.scene.retire_cpu_routes(true)
++        return
++    }
++    let raw: [u8; 80] = [0u8; 80]
++    raw[0u64] = 67u8
++    raw[1u64] = 80u8
++    raw[2u64] = 85u8
++    raw[3u64] = 65u8
++    raw[4u64] = 85u8
++    raw[5u64] = 84u8
++    raw[6u64] = 72u8
++    raw[7u64] = 63u8
++    let n = ui.WindowHost.shader_reload_status(h, mut raw)
++    let w0 = if n == 80u64 { decode_le_u64(raw, 0u64) } else { 0u64 }
++    let w1 = if n == 80u64 { decode_le_u64(raw, 1u64) } else { 0u64 }
++    let w2 = if n == 80u64 { decode_le_u64(raw, 2u64) } else { 0u64 }
++    let w3 = if n == 80u64 { decode_le_u64(raw, 3u64) } else { 0u64 }
++    let w4 = if n == 80u64 { decode_le_u64(raw, 4u64) } else { 0u64 }
++    let w5 = if n == 80u64 { decode_le_u64(raw, 5u64) } else { 0u64 }
++    let w6 = if n == 80u64 { decode_le_u64(raw, 6u64) } else { 0u64 }
++    let w7 = if n == 80u64 { decode_le_u64(raw, 7u64) } else { 0u64 }
++    let ok = n == 80u64
++        && w0 == UI_CPU_PAINT_ACCEPTED
++        && w1 != 0u64
++        && w3 > 0u64
++        && w4 > 0u64
++        && w6 != 0u64
++        && w7 == h
++        && w2 != 0u64 && w5 != 0u64
++    if !ok {
++        lw.cpu_paint_gen = 0u64
++        lw.cpu_paint_seq = 0u64
++        lw.cpu_paint_geo = 0u64
++        lw.cpu_paint_px_w = 0u64
++        lw.cpu_paint_px_h = 0u64
++        lw.cpu_paint_scale_milli = 0u64
++        lw.cpu_paint_owner = 0u64
++        lw.session.scene.retire_cpu_routes(false)
++        return
++    }
++    if lw.cpu_paint_gen != 0u64
++        && (lw.cpu_paint_seq != w1
++            || lw.cpu_paint_geo != w2
++            || lw.cpu_paint_px_w != w3
++            || lw.cpu_paint_px_h != w4
++            || lw.cpu_paint_scale_milli != w5
++            || lw.cpu_paint_gen != w6
++            || lw.cpu_paint_owner != w7)
++    {
++        lw.session.scene.cancel_cpu_held_input()
++        lw.session.scene.retire_cpu_routes(false)
++    }
++    lw.cpu_paint_seq = w1
++    lw.cpu_paint_geo = w2
++    lw.cpu_paint_px_w = w3
++    lw.cpu_paint_px_h = w4
++    lw.cpu_paint_scale_milli = w5
++    lw.cpu_paint_gen = w6
++    lw.cpu_paint_owner = w7
++    let _ = lw.session.scene.promote_cpu_routes()
+ }
+ 
+ priv fn mac_identity(host: u64) -> Option<ui.MacReceiptIdentity> needs {ui.MacReceiptHost} {
+@@ -277,7 +389,13 @@
+     mac_sync(mut lw)
+     if lw.mac_pending.is_some() {return}
+     let active = slot_wants_display_link(lw.session)
+-    if !(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit() || lw.sh.needs_active_disarm(active) {
++    let did_submit = !(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit() || lw.sh.needs_active_disarm(active)
++    if did_submit {
++        if lw.cpu_interactive {
++            lw.cpu_paint_gen = 0u64
++            lw.session.scene.cancel_cpu_held_input()
++            lw.session.scene.retire_cpu_routes(false)
++        }
+         let bytes = lw.session.scene.slab.v.decl.bytes.view_of()
+         let sync = (!(kind is ui.engine.FrameKind.Idle) && lw.session.scene.surfaces_changed())
+             || (lw.sh.core.pending_onscreen.pending && lw.sh.core.pending_onscreen.sync_surfaces)
+@@ -305,6 +423,9 @@
+         if lw.mac_receipts {lw.session.invalidate()}
+     }
+     mac_sync(mut lw)
++    if lw.cpu_interactive {
++        sync_cpu_authority_slot(mut lw)
++    }
+ }
+ 
+ priv fn apply_panel_origin<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, pt: ui.app.Point) needs { ui.WindowHost } {
+@@ -517,6 +638,7 @@
+     priv route: ui.engine.RouteDriver = ui.engine.RouteDriver.idle()
+     priv ev_buf: buf<ui.engine.HostEvent>
+     priv ev_win: Vec<u64>
++    priv ev_cpu_gen: Vec<u64>
+     priv carried_wakes: Vec<CarriedWake>
+     priv ev_i: u64 = 0u64
+     priv ev_n: u64 = 0u64
+@@ -538,6 +660,7 @@
+         headless_scale: scale
+         ev_buf: std.buf.filled<ui.engine.HostEvent>(PER_WINDOW_EVENT_CAP, z)
+         ev_win: []
++        ev_cpu_gen: []
+         carried_wakes: []
+     }
+ }
+@@ -652,6 +775,7 @@
+     r.post_route = false
+     r.quit_fired = false
+     r.ev_win.clear()
++    r.ev_cpu_gen.clear()
+     r.ev_i = 0u64
+     r.ev_n = 0u64
+     if r.live.is_empty() {
+@@ -1020,6 +1144,7 @@
+                 clear_closed_by_user(mut r, decl_id)
+                 diff_window_props(mut r.live[ix], shell_title_slice(r.sh, di), decl_spec, on_macos, r.headless)
+                 r.live[ix].has_change = decl_has_change
++                sync_cpu_authority_slot(mut r.live[ix])
+             }
+             .None => {
+                 if is_closed_by_user(r, decl_id) { di += 1u64; continue }
+@@ -1059,7 +1184,16 @@
+                         has_change: decl_has_change
+                         last_info: .None
+                     }
+-                    if std.os.target_os() == OS_MACOS && !r.headless {
++                    // Both native routes share this ordinary Runner. CPU
++                    // publishes route authority from actual current paint only.
++                    if ui.host_capabilities().has(READ_ONLY_CPU_HOST) {
++                        lw.session.scene.routing.read_only_cpu = true
++                        let _=lw.session.scene.a11y.swap_defer_sync(true)
++                    } else if ui.host_capabilities().has(INTERACTIVE_CPU_HOST) && !r.headless {
++                        lw.cpu_interactive = true
++                        lw.session.scene.routing.deferred_cpu_paint = true
++                        let _=lw.session.scene.a11y.swap_defer_sync(true)
++                    } else if std.os.target_os() == OS_MACOS && !r.headless {
+                         lw.mac_receipts=true
+                         lw.session.scene.auto_confirm=false
+                         let _=lw.session.scene.a11y.swap_defer_sync(true)
+@@ -1444,17 +1578,20 @@
+ 
+ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+     let limit = if r.ev_n < r.ev_win.len() { r.ev_n } else { r.ev_win.len() }
++    let has_gens = r.ev_cpu_gen.len() >= limit
+     let k = r.ev_i
+     let write: u64 = 0u64
+     while k < limit {
+         let ev = r.ev_buf.get(k)
+         let seq = r.ev_win[k]
++        let gen = if has_gens { r.ev_cpu_gen[k] } else { 0u64 }
+         if ev.kind == ui.app.FD_WAKE_EVENT_KIND {
+             carry_fd_wake(mut r, seq, ev.a)
+         } else {
+             if write != k {
+                 r.ev_buf.set(write, ev)
+                 r.ev_win[write] = seq
++                if has_gens { r.ev_cpu_gen[write] = gen }
+             }
+             write += 1u64
+         }
+@@ -1462,6 +1599,9 @@
+     }
+     while r.ev_win.len() > write {
+         let _ = vec_pop_opt(mut r.ev_win)
++    }
++    while r.ev_cpu_gen.len() > write {
++        let _ = vec_pop_opt(mut r.ev_cpu_gen)
+     }
+     r.ev_i = 0u64
+     r.ev_n = write
+@@ -2115,6 +2255,7 @@
+     while r.ev_i < r.ev_n {
+         let ev = r.ev_buf.get(r.ev_i)
+         let seq = r.ev_win[r.ev_i]
++        let ev_gen = if r.ev_i < r.ev_cpu_gen.len() { r.ev_cpu_gen[r.ev_i] } else { 0u64 }
+         r.ev_i += 1u64
+         if ev.t_ns > r.last_now_ns { r.last_now_ns = ev.t_ns }
+         if ev.kind == ui.app.FD_WAKE_EVENT_KIND {
+@@ -2123,8 +2264,19 @@
+         }
+         // Match polled event by monotonic window sequence id (safe across removals mid-batch).
+         let .Some(ix) = find_live_seq(r, seq) else { continue }
++        if r.live[ix].cpu_interactive {
++            sync_cpu_authority_slot(mut r.live[ix])
++            if !ev_is_cpu_lifecycle(ev.kind) && (ev_gen == 0u64 || ev_gen != r.live[ix].cpu_paint_gen) {
++                continue
++            }
++        }
+         if ev.kind == ui.engine.EV_QUIT {
+             if r.live[ix].mac_receipts {mac_retire(mut r.live[ix])}
++            if r.live[ix].cpu_interactive {
++                r.live[ix].cpu_paint_gen=0u64
++                r.live[ix].session.scene.cancel_cpu_held_input()
++                r.live[ix].session.scene.retire_cpu_routes(true)
++            }
+             let wid = r.live[ix].id
+             let slot_seq = r.live[ix].seq
+             let close_idx = live_close_msg_idx(r, ix)
+@@ -2159,6 +2311,11 @@
+                     r.live[ix].sh.set_visible(false)
+                     r.live[ix].pending_reveal = false
+                     r.live[ix].host_vis = .Hidden
++                    if r.live[ix].cpu_interactive {
++                        r.live[ix].cpu_paint_gen = 0u64
++                        r.live[ix].session.scene.cancel_cpu_held_input()
++                        r.live[ix].session.scene.retire_cpu_routes(true)
++                    }
+                 }
+                 .Ask => {
+                     if std.os.target_os() == OS_MACOS && !r.headless {
+@@ -2173,6 +2330,11 @@
+             continue
+         }
+         mac_sync(mut r.live[ix])
++        if r.live[ix].cpu_interactive && ev.kind==ui.engine.EV_RESIZE {
++            r.live[ix].cpu_paint_gen=0u64
++            r.live[ix].session.scene.cancel_cpu_held_input()
++            r.live[ix].session.scene.retire_cpu_routes(true)
++        }
+         if r.live[ix].mac_receipts {
+             if ev.kind==ui.engine.EV_RESIZE {
+                 mac_retire(mut r.live[ix])
+@@ -2198,6 +2360,11 @@
+             queue_window_change_for(mut r, ix)
+         } else if ev.kind == ui.engine.EV_BLUR {
+             r.live[ix].focused = false
++            if r.live[ix].cpu_interactive {
++                r.live[ix].cpu_paint_gen = 0u64
++                r.live[ix].session.scene.cancel_cpu_held_input()
++                r.live[ix].session.scene.retire_cpu_routes(false)
++            }
+             queue_window_change_for(mut r, ix)
+         }
+         let (rd, pump) = ui.engine.RouteDriver.begin_step(mut r.live[ix].sh, ev, mut r.live[ix].session.scene)
+@@ -2292,6 +2459,7 @@
+             if !has_tick_covering(r, seq, polled_n, cover_ns) && r.ev_n < r.ev_buf.len() {
+                 r.ev_buf.set(r.ev_n, ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0u32, a: 0i32, b: 0i32, t_ns: eff_now })
+                 r.ev_win.push(seq)
++                r.ev_cpu_gen.push(0u64)
+                 r.ev_n += 1u64
+             }
+         }
+@@ -2333,11 +2501,13 @@
+             return advance_route(mut r)
+         }
+         r.ev_win.clear()
++        r.ev_cpu_gen.clear()
+         r.ev_i = 0u64
+         r.ev_n = 0u64
+         return finish_routing(mut r)
+     }
+     r.ev_win.clear()
++    r.ev_cpu_gen.clear()
+     r.ev_i = 0u64
+     r.ev_n = 0u64
+     if use_host_clock { let _ = sample_host_clock(mut r) }
+@@ -2354,9 +2524,15 @@
+                 r.live[0u64].sh.poll_window(wait_ms, mut into, mut r.live[0u64].session.scene, text, false)
+             }
+             if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
++            sync_cpu_authority_slot(mut r.live[0u64])
+             let seq = r.live[0u64].seq
++            let ev_gen = r.live[0u64].cpu_paint_gen
+             let k: u64 = 0u64
+-            while k < ni { r.ev_win.push(seq); k += 1u64 }
++            while k < ni {
++                r.ev_win.push(seq)
++                r.ev_cpu_gen.push(ev_gen)
++                k += 1u64
++            }
+             r.ev_n = start + ni
+         } else {
+             r.live_handles.clear()
+@@ -2388,9 +2564,15 @@
+                     }
+                 }
+                 if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
++                sync_cpu_authority_slot(mut r.live[wi])
+                 let seq = r.live[wi].seq
++                let ev_gen = r.live[wi].cpu_paint_gen
+                 let k: u64 = 0u64
+-                while k < ni { r.ev_win.push(seq); k += 1u64 }
++                while k < ni {
++                    r.ev_win.push(seq)
++                    r.ev_cpu_gen.push(ev_gen)
++                    k += 1u64
++                }
+                 r.ev_n = start + ni
+                 wi += 1u64
+             }
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -159,6 +159,10 @@
+ }
+ 
+ pub struct Routing {
++    read_only_cpu: bool = false
++    deferred_cpu_paint: bool = false
++    cpu_held_ready: bool = false
++    cpu_held_routes: ui.authority.RouteTable
+     window: u64
+     revision: u64 = 0
+     routes_hash: u64 = 0
+@@ -191,6 +195,12 @@
+             stops: Vec.with_capacity(cap * 8)
+         }
+         pointer_routes: ui.authority.RouteTable {
++            stamp: ui.authority.Stamp { window, rev: 0 }
++            rows: []
++            fields: []
++            stops: []
++        }
++        cpu_held_routes: ui.authority.RouteTable {
+             stamp: ui.authority.Stamp { window, rev: 0 }
+             rows: []
+             fields: []
+@@ -537,6 +547,12 @@
+     }
+     for overlay in r.overlays { r.scratch.rows.push(overlay) }
+     let hover = if pick_hover { ui.authority.pick(r.scratch, .Control, px, py) } else { .None }
++    if r.deferred_cpu_paint {
++        r.cpu_held_routes.stamp = stamp
++        copy_vec(mut r.cpu_held_routes.rows, r.scratch.rows)
++        copy_vec(mut r.cpu_held_routes.fields, r.scratch.fields)
++        copy_vec(mut r.cpu_held_routes.stops, r.scratch.stops)
++    }
+     if !latch.prepare(mut r.scratch) {
+         r.scratch.rows.clear()
+         r.scratch.fields.clear()
+@@ -548,9 +564,11 @@
+         r.staged.keys.clear()
+         r.staged.occluded.clear()
+         r.prepared = .None
++        r.cpu_held_ready = false
+         return .None
+     }
+     r.prepared = .Some(stamp)
++    if r.deferred_cpu_paint { r.cpu_held_ready = true }
+     hover
+ }
+ 
+@@ -607,9 +625,88 @@
+ /// Deferred hosts submit and confirm independently using actual display receipts.
+ @budget(max_heap_allocs: 0)
+ pub fn Routing.publish(mut r: Routing, mut latch: ui.authority.DisplayedLatch) {
++    // Shared by ordinary steps and synchronous live relayout.
++    if r.read_only_cpu || r.deferred_cpu_paint { return }
+     let .Some(stamp) = r.prepared else { return }
+     let receipt = ui.authority.Submission { stamp, device_gen: 0, fence: stamp.rev }
+     if r.submit(mut latch, receipt) { let _ = r.confirm(mut latch, receipt, .Displayed) }
++}
++
++/// Promotes the staged CPU routes once `WM_PAINT` has accepted the matching frame.
++pub fn Routing.promote_cpu(mut r: Routing, mut latch: ui.authority.DisplayedLatch) -> bool {
++    if r.read_only_cpu || !r.deferred_cpu_paint { return false }
++    if r.prepared is .Some(stamp) {
++        let receipt = ui.authority.Submission { stamp, device_gen: 0, fence: stamp.rev }
++        r.cpu_held_ready = false
++        if r.submit(mut latch, receipt) {
++            return r.confirm(mut latch, receipt, .Displayed)
++        }
++        return false
++    }
++    if !r.cpu_held_ready { return false }
++    let cur_rev = latch.routes().stamp.rev
++    let next_rev = if r.revision > cur_rev { r.revision + 1u64 } else { cur_rev + 1u64 }
++    r.revision = next_rev
++    let stamp = ui.authority.Stamp { window: r.window, rev: next_rev }
++    r.scratch.stamp = stamp
++    copy_vec(mut r.scratch.rows, r.cpu_held_routes.rows)
++    copy_vec(mut r.scratch.fields, r.cpu_held_routes.fields)
++    copy_vec(mut r.scratch.stops, r.cpu_held_routes.stops)
++    if !latch.prepare(mut r.scratch) {
++        r.scratch.rows.clear()
++        r.scratch.fields.clear()
++        r.scratch.stops.clear()
++        return false
++    }
++    r.prepared = .Some(stamp)
++    r.cpu_held_ready = false
++    let receipt = ui.authority.Submission { stamp, device_gen: 0, fence: next_rev }
++    if r.submit(mut latch, receipt) {
++        return r.confirm(mut latch, receipt, .Displayed)
++    }
++    false
++}
++
++/// Retires displayed CPU routes immediately on frame submit, resize, hide, scale, or mismatch.
++pub fn Routing.retire_cpu_routes(mut r: Routing, mut latch: ui.authority.DisplayedLatch, clear_held: bool) {
++    if clear_held {
++        r.cpu_held_ready = false
++    }
++    if latch.routes().rows.len() > 0u64 {
++        let cur = latch.routes().stamp
++        let next_rev = if r.revision > cur.rev { r.revision + 1u64 } else { cur.rev + 1u64 }
++        r.revision = next_rev
++        let stamp = ui.authority.Stamp { window: cur.window, rev: next_rev }
++        r.scratch.stamp = stamp
++        r.scratch.rows.clear()
++        r.scratch.fields.clear()
++        r.scratch.stops.clear()
++        if latch.prepare(mut r.scratch) {
++            let receipt = ui.authority.Submission { stamp, device_gen: 0u64, fence: next_rev }
++            if latch.submit(receipt) {
++                let _ = latch.confirm(receipt, .Displayed)
++            }
++        }
++    }
++    r.displayed.block = .None
++    r.displayed.focus = .None
++    r.displayed.focused_field = .None
++    r.displayed.focused_input = .None
++    r.displayed.top_modal = .None
++    r.displayed.tabs.clear()
++    r.displayed.scrolls.clear()
++    r.displayed.editors.clear()
++    r.displayed.fields.clear()
++    r.displayed.drags.clear()
++    r.displayed.inputs.clear()
++    r.displayed.keys.clear()
++    r.displayed.occluded.clear()
++    r.pointer_frozen = false
++    r.pointer_frame.block = .None
++    r.pointer_routes.rows.clear()
++    r.pointer_routes.fields.clear()
++    r.pointer_routes.stops.clear()
++    r.prepared = .None
+ }
+ 
+ namespace ui
+@@ -662,6 +759,22 @@
+ @budget(max_heap_allocs: 0)
+ pub fn Scene.pointer_routes_len<Msg>(w: Scene<Msg>) -> u64 {
+     if w.routing.pointer_frozen { w.routing.pointer_routes.rows.len() } else { w.latch.routes().rows.len() }
++}
++
++pub fn Scene.promote_cpu_routes<Msg>(mut w: Scene<Msg>) -> bool {
++    let ok = w.routing.promote_cpu(mut w.latch)
++    if ok {
++        w.refresh_input_focused_rect(false)
++        if !w.auto_confirm && (w.eph.input_hover is .Some(_) || !w.eph.input_ancestors.is_empty()) && w.eph.pointer is .Hovers
++            && w.eph.pointer_x >= 0.0 && w.eph.pointer_y >= 0.0 {
++            w.refresh_pending_input_leave()
++        }
++    }
++    ok
++}
++
++pub fn Scene.retire_cpu_routes<Msg>(mut w: Scene<Msg>, clear_held: bool) {
++    w.routing.retire_cpu_routes(mut w.latch, clear_held)
+ }
+ 
+ namespace ui.engine
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -588,6 +588,15 @@
+     w.a11y.curr.nodes.len()
+ }
+ 
++/// Cancels held pointer presses, drags, input grips, and active IME preedit on CPU input revocation.
++@budget(max_heap_allocs: 0)
++pub fn Scene.cancel_cpu_held_input<Msg>(mut w: ui.Scene<Msg>) {
++    let _ = w.eph.press_to(ui.Id.none())
++    w.eph.clear_input_state()
++    let _ = w.eph.cancel_preedit()
++    w.eph.pointer = .Away
++}
++
+ /// True when logical focus should render visible focus chrome (keyboard or programmatic
+ /// focus, or a pointer-focused enabled editable field).
+ @budget(max_heap_allocs: 0)

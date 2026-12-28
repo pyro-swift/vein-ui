@@ -1,0 +1,5 @@
+a0b1e797323b43dee09c7ec87f6bcdf7c61c11e6278e09818b714d11e93c7a2c  pkg/ui/mac/shell_mac.m
+7f0804db704242d330cd26020d2866c8d871a3dd90b4e1e0e0de3c952492c858  pkg/ui/mac/ui_abi.h
+51455cccde252080abe3ca6674eb26264c37c950c72597ffc9aef20c55b40401  pkg/ui/app/runner.blood
+ad10cdc2187736fbb3f85b378015d4e641ba35836b1fd53890796dfe1989aef8  pkg/ui/routing/routes.blood
+7621aaa009a7153e093e46bbfcb29415d8eb3b2a8dd30ac6b5e22524e1a084be  pkg/ui/step.blood
