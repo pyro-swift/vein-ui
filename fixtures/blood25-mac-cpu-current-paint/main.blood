@@ -1,0 +1,127 @@
+namespace cpu_runner_probe
+priv extern service Native {
+    fn click(x:f32,y:f32)->u64="fixture_cpu_click"
+}
+@derive(Copy,Eq)
+priv enum Msg {Tick,Press,Replacement}
+priv struct State {presses:u64=0u64,replacements:u64=0u64,ticks:u64=0u64}
+priv fn shell(_s:State,mut sh:ui.app.Shell<ui.app.Main,Msg>) {
+    sh.window(ui.app.MAIN,"Vein 25 CPU owned fixture",420.0,260.0)
+    sh.every("idle-update",std.time.millis(100i64),.Tick)
+}
+priv fn draw(_w:ui.app.Main,s:State,mut v:ui.View<Msg>) {
+    v.col("body",ui.Box {gap:8.0}) {mut v=>
+        // The first accepted press changes both identity and geometry. The
+        // pre-paint queued second click must never activate the replacement.
+        if s.presses==0u64 {
+            v.spacer("top",.Fill,.Fixed(70.0))
+            v.button("owned","Owned",.Press)
+        } else {
+            v.spacer("top",.Fill,.Fixed(66.0))
+            v.button("replacement","Replacement ${s.replacements}",.Replacement)
+        }
+    }
+}
+priv fn update(mut s:State,move e:Msg,mut _cmds:ui.Cmds<Msg>) {
+    match e {.Tick=>s.ticks+=1u64,.Press=>s.presses+=1u64,.Replacement=>s.replacements+=1u64}
+}
+priv fn status(h:u64)->u64 needs {ui.WindowHost} {
+    let raw:[u8;80]=[0u8;80]
+    raw[0]=67u8;raw[1]=80u8;raw[2]=85u8;raw[3]=65u8;raw[4]=85u8;raw[5]=84u8;raw[6]=72u8;raw[7]=63u8
+    ui.WindowHost.shader_reload_status(h,mut raw)
+}
+priv fn run()->u8 needs {ui.WindowHost,ui.MacReceiptHost,Native,std.sys.Stdio} {
+    let r=ui.app.Runner.open<ui.app.Main,Msg>()
+    defer r.close()
+    let s=State {}
+    let h=0u64
+    let until=ui.WindowHost.now_ns()+5000000000u64
+    while ui.WindowHost.now_ns()<until {
+        if !r.next(mut s,shell,draw,update) {return 2u8}
+        h=r.window_handle(ui.app.MAIN)
+        if h!=0u64 && status(h)==80u64 {break}
+    }
+    if h==0u64 || status(h)!=80u64 {std.sys.Stdio.eprintln("no current CPU paint");return 3u8}
+    let .Some(ix)=r.find_slot(ui.app.MAIN) else {return 4u8}
+    let .Some(lw)=r.take_slot(ix) else {return 5u8}
+    let rect=lw.session.scene.rect_of(ui.key("body").child("owned"))
+    let routes=lw.session.scene.pointer_routes_len()
+    let has_control=lw.session.scene.control(ui.key("body").child("owned")).is_some()
+    r.restore_slot(ix,move lw)
+    if !has_control || routes==0u64 {std.sys.Stdio.eprintln("no current CPU route");return 6u8}
+    if ui.WindowHost.post_event(h,ui.engine.EV_DOWN.to_u64(),0u64,100i64,100i64)!=0u64 {return 7u8}
+    let .Some(box)=rect else {return 8u8}
+    let attempts=0u64
+    while s.presses==0u64 && attempts<5u64 {
+        attempts+=1u64
+        if status(h)==80u64 {
+            if Native.click(box.x+box.w/2.0,box.y+box.h/2.0)!=1u64 {return 17u8}
+            if Native.click(box.x+box.w/2.0,box.y+box.h/2.0)!=1u64 {return 17u8}
+        }
+        r.wake_now()
+        if !r.next(mut s,shell,draw,update) {return 9u8}
+    }
+    if s.presses!=1u64 || s.replacements!=0u64 {
+        std.sys.Stdio.eprintln("same-paint stale event admitted: original=${s.presses} replacement=${s.replacements}")
+        return 10u8
+    }
+    // Drain the old batch before a new intentional click. Replacement can
+    // accept input only after its own accepted current bitmap.
+    for _ in 0u64..3u64 {
+        r.wake_now()
+        if !r.next(mut s,shell,draw,update) {return 18u8}
+    }
+    if s.presses!=1u64 || s.replacements!=0u64 {return 19u8}
+    if status(h)!=80u64 {return 20u8}
+    let .Some(lw)=r.take_slot(ix) else {return 21u8}
+    let new_rect=lw.session.scene.rect_of(ui.key("body").child("replacement"))
+    let new_route=lw.session.scene.control(ui.key("body").child("replacement")).is_some()
+    let old_route=lw.session.scene.control(ui.key("body").child("owned")).is_some()
+    r.restore_slot(ix,move lw)
+    if !new_route || old_route {return 22u8}
+    let .Some(new_box)=new_rect else {return 23u8}
+    let attempts=0u64
+    while s.replacements==0u64 && attempts<5u64 {
+        attempts+=1u64
+        if status(h)==80u64 {
+            if Native.click(new_box.x+new_box.w/2.0,new_box.y+new_box.h/2.0)!=1u64 {return 24u8}
+        }
+        r.wake_now()
+        if !r.next(mut s,shell,draw,update) {return 25u8}
+    }
+    if s.replacements!=1u64 || s.presses!=1u64 {return 26u8}
+    let .Some(lw)=r.take_slot(ix) else {return 11u8}
+    lw.sh.set_logical_size(367u32,240u32)
+    let retired=status(h)==0u64
+    r.restore_slot(ix,move lw)
+    if !retired {return 12u8}
+    let until=ui.WindowHost.now_ns()+5000000000u64
+    while ui.WindowHost.now_ns()<until {
+        if !r.next(mut s,shell,draw,update) {return 13u8}
+        if status(h)==80u64 {break}
+    }
+    if status(h)!=80u64 {return 14u8}
+    let .Some(lw)=r.take_slot(ix) else {return 15u8}
+    lw.sh.set_visible(false)
+    let retired=status(h)==0u64
+    r.restore_slot(ix,move lw)
+    if !retired {return 16u8}
+    std.sys.Stdio.eprintln("CPU_OWNED_CURRENT_PAINT_OK routes=${routes} presses=${s.presses} stale_replacement_rejected=1 fresh_replacement=${s.replacements} resize_hide_retired=1")
+    0u8
+}
+priv fn test_caps()->u8 needs {ui.WindowHost,ui.MacReceiptHost,Native,std.sys.Stdio} {
+    let caps=ui.host_capabilities()
+    let ordinary=ui.CAP_UI_SCALE|ui.CAP_SCREEN_SHARE_PRIV|ui.CAP_DOCK_ICON|ui.CAP_HIDE_TO_APP
+    if caps.bits==ui.CAP_ACTIVE_MASK {
+        std.sys.Stdio.eprintln("CPU_CAP_STOCK_OK unchanged=32767")
+        return 0u8
+    }
+    if caps.bits==(ordinary|262144u64) && !caps.has(ui.CAP_EXTERNAL_PUMP) && !caps.has(ui.CAP_REDUCE_MOTION) && !caps.has(ui.CAP_FILE_DROP) {
+        std.sys.Stdio.eprintln("CPU_CAP_READONLY_OK bit=18")
+        return 0u8
+    }
+    if caps.bits!=(ordinary|524288u64) || caps.has(ui.CAP_EXTERNAL_PUMP) || caps.has(ui.CAP_REDUCE_MOTION) || caps.has(ui.CAP_FILE_DROP) {return 27u8}
+    std.sys.Stdio.eprintln("CPU_CAP_INTERACTIVE_OK bit=19")
+    run()
+}
+pub fn main()->u8 needs {std.sys.Stdio} {provide {ui.WindowHost,ui.MacReceiptHost,Native} {test_caps()}}

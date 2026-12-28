@@ -1,0 +1,51 @@
+namespace ui.app
+
+@derive(Copy,Eq)
+priv enum CpuTestMsg {Tick,Original,Replacement}
+priv struct CpuTestState {replaced:bool=false}
+
+priv fn cpu_test_turn(mut r:ui.app.Runner<ui.app.Main,CpuTestMsg>,mut s:CpuTestState)->bool needs {ui.WindowHost,ui.MacReceiptHost} {
+    r.next(mut s,|_s,mut shell| {
+        shell.window(ui.app.MAIN,"Vein CPU unpainted fixture",420.0,260.0)
+        shell.every("pulse",std.time.millis(100i64),CpuTestMsg.Tick)
+    },|_w,_s,mut v|{v.button("original","Original",CpuTestMsg.Original)},|mut _s,move _m,mut _cmds| {})
+}
+
+test "old native CPU paint cannot publish a newly prepared unpainted route" {
+    if std.os.target_os()!=OS_MACOS {return}
+    provide {ui.WindowHost,ui.MacReceiptHost} {
+        assert ui.host_capabilities().has(INTERACTIVE_CPU_HOST)
+        let r=ui.app.Runner.open<ui.app.Main,CpuTestMsg>()
+        defer r.close()
+        let s=CpuTestState {}
+        let until=ui.WindowHost.now_ns()+5000000000u64
+        while ui.WindowHost.now_ns()<until {
+            assert cpu_test_turn(mut r,mut s)
+            if !r.live.is_empty() && r.live[0u64].cpu_paint_gen!=0u64 {break}
+        }
+        assert !r.live.is_empty()
+        let seq=r.live[0u64].cpu_last_admitted_seq
+        assert seq>0u64
+        assert r.live[0u64].session.scene.control(ui.key("original")).is_some()
+        r.live[0u64].session.invalidate()
+        let _=r.live[0u64].session.scene.step_host_with(s,mut r.live[0u64].sh,|_s,mut v|{
+            v.col("body",ui.Box{}) {mut v=>
+                v.spacer("offset",.Fill,.Fixed(48.0))
+                v.button("replacement","Unpainted replacement",CpuTestMsg.Replacement)
+            }
+        })
+        let replacement=ui.key("body").child("replacement")
+        let .Some(stamp)=r.live[0u64].session.scene.cpu_held_stamp() else {assert false;return}
+        // Only the scene has advanced; neither flush nor native paint ran.
+        sync_cpu_authority_slot(mut r.live[0u64],.None)
+        assert r.live[0u64].cpu_paint_gen==0u64
+        assert !r.live[0u64].session.scene.control(replacement).is_some()
+        assert r.live[0u64].session.scene.cpu_held_stamp()==.Some(stamp)
+        // Even supplying this new scene stamp cannot reuse the old accepted
+        // native sequence. Only a subsequent actual flush may grant authority.
+        sync_cpu_authority_slot(mut r.live[0u64],.Some(stamp))
+        assert r.live[0u64].cpu_paint_gen==0u64
+        assert r.live[0u64].cpu_last_admitted_seq==seq
+        assert !r.live[0u64].session.scene.control(replacement).is_some()
+    }
+}
