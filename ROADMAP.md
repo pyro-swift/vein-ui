@@ -6,6 +6,16 @@ Aortask owns product data and decisions. Kit provides the public Blood UI framew
 
 This is the migration target. The first proof is a live Activity table that survives search, sort, keyboard selection, refresh and resize. Native input, performance and release checks still require their own evidence.
 
+## Accepted decision · Activity rendering on macOS
+
+Keep full Metal redraws for changed frames in the CPU-ranked Activity view (A). Skip redundant submissions only when the visual result, backing, semantics and input authority are all unchanged. Preserve sampling cadence and require a fresh accepted frame whenever authority is uncertain.
+
+The [Metal replay](evidence/metal-activity/README.md) changed a median 55.5 of 64 cells per update. A had the lowest median GPU time (166 µs). Defer indirect command caching (B) and clipped texture replay (C). Reconsider separate static and dynamic layers (D) only for a stable layout with measured end-to-end gains. This decision covers the replay workload. Packaged application performance remains unverified.
+
+Prioritize avoiding redundant frames and reducing CPU work in layout, text measurement and data updates. [#211](evidence/mac-cpu-noop/README.md) demonstrated suppression for passive content on the isolated macOS CPU stage only. [#212](evidence/mac-cpu-damage/README.md) ruled out copying the full bitmap for clipped CPU redraws in that experiment.
+
+Before evaluating [#145](https://github.com/pyro-swift/vein-ui/issues/145), resolve [#140](https://github.com/pyro-swift/vein-ui/issues/140) and [#144](https://github.com/pyro-swift/vein-ui/issues/144). Compare the existing commit path with an opt-in latest-value binding on the same fixed-size labels and 60-sample, 1 Hz chart. Keep normal commits for sorting, identity or geometry changes. Adoption requires material CPU savings, equivalent visual and semantic results, and unchanged resource and frame-authority guarantees.
+
 ## P0 · Ordinary desktop behavior
 
 | Start now | Evidence needed |
