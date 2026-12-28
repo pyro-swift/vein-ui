@@ -59,8 +59,16 @@ def renderer_bytes(repo):
     return files
 
 
+def outside_git(path):
+    result = subprocess.run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"],
+                            capture_output=True, text=True)
+    if result.returncode == 0 and result.stdout.strip() == "true":
+        raise ValueError("staging directory cannot be inside a Git worktree")
+
+
 def stage(workspace, renderer_repo):
     root = workspace.resolve()
+    outside_git(root)
     native = root / "pkg/ui/native"
     if native.exists() or native.is_symlink():
         raise ValueError("require a fresh canonical Windows workspace without a native overlay")

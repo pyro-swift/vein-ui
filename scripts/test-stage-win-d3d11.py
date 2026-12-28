@@ -54,8 +54,16 @@ def run(canonical, renderer):
         assert not (wrong / "pkg/ui/native").exists()
         assert (wrong / "pkg/ui/package.blood").read_bytes() == original_manifest
 
+        parent = root / "checkout"
+        parent.mkdir()
+        subprocess.run(["git", "init", "-q", str(parent)], check=True)
+        nested = fresh(parent / "stage")
+        expect_refusal(lambda: mod.stage(nested, renderer))
+        assert not (nested / "pkg/ui/native").exists()
+        assert (nested / "pkg/ui/package.blood").read_bytes() == original_manifest
+
     mod.check(canonical, rows)
-    print("PASS exact D3D11 source/postimage; double-stage, stale canonical, wrong renderer refused; input unchanged")
+    print("PASS exact D3D11 source/postimage; double-stage, stale canonical, wrong renderer and Git worktree refused; input unchanged")
 
 
 if __name__ == "__main__":
