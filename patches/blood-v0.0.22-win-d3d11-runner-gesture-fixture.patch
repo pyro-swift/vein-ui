@@ -1,0 +1,52 @@
+--- a/consumer/main.blood
++++ b/consumer/main.blood
+@@ -9,10 +9,11 @@
+     v.caption("Count: ${s.count}")
+     v.caption("Refresh: ${s.ticks}")
+     v.action("theme","Change theme")
++    v.action("refresh","Refresh once")
+ }
+ pub fn update(mut s:Counter,move event:vein_ui_kit.WindowEvent) {
+     match move event {
+-        .Activated(id)=>{if id=="add" {s.count+=1u64} else if id=="theme" {s.dark=!s.dark}}
++        .Activated(id)=>{if id=="add" {s.count+=1u64} else if id=="theme" {s.dark=!s.dark} else if id=="refresh" {s.ticks+=1u64}}
+         .Edited {key,value}=>{if key=="query" {s.query=move value}}
+         .Refresh=>s.ticks+=1u64
+         _=>{}
+@@ -20,6 +21,6 @@
+ }
+ pub fn initial()->Counter {Counter {}}
+ pub fn window()->vein_ui_kit.WindowSpec {
+-    vein_ui_kit.WindowSpec {title:"Kit window counter",width:460.0,height:280.0,refresh_ms:500u32}
++    vein_ui_kit.WindowSpec {title:"Kit window counter",width:460.0,height:280.0,refresh_ms:0u32}
+ }
+ pub fn theme(s:Counter)->vein_ui_kit.WindowTheme {if s.dark {.Dark} else {.Light}}
+--- a/pkg/ui/win/shell_win.c
++++ b/pkg/ui/win/shell_win.c
+@@ -520,6 +520,13 @@
+         if (ev.kind == EV_DOWN) win_input_note_down(&s->input_authority, generation, sequence, ev.t_ns, ms, left);
+         else generation = win_input_note_up(&s->input_authority, generation, sequence, ev.t_ns, ms, left);
+     }
++    if (ev.kind == EV_DOWN || ev.kind == EV_UP) {
++        fprintf(stderr, "VEIN_CAPTURE %u %llu %llu %llu %llu %llu\n", (unsigned)ev.kind,
++                (unsigned long long)generation, (unsigned long long)sequence,
++                (unsigned long long)s->input_authority.active, (unsigned long long)s->input_authority.pending,
++                (unsigned long long)s->input_authority.release_gen);
++        fflush(stderr);
++    }
+     if (s->head != s->tail) {
+         uint32_t last = (s->tail + INBOX_CAP - 1u) % INBOX_CAP;
+         HostEvent *prev = &s->inbox[last];
+@@ -1188,6 +1195,12 @@
+     }
+ 
+     switch (msg) {
++        case WM_APP + 0x6e7u: {
++            AcquireSRWLockShared(&s->mu);
++            uint64_t generation = s->input_managed ? s->input_authority.active : 0uLL;
++            ReleaseSRWLockShared(&s->mu);
++            return (LRESULT)generation;
++        }
+         case WM_APP_WAKE:
+             ui_shell_wake_clear(&s->core.wake);
+             return 0;
