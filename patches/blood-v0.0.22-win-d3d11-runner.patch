@@ -1,5 +1,5 @@
 diff --git a/pkg/ui/app/runner.blood b/pkg/ui/app/runner.blood
-index b6a8fd3..691a188 100644
+index b6a8fd3..401e3d4 100644
 --- a/pkg/ui/app/runner.blood
 +++ b/pkg/ui/app/runner.blood
 @@ -16,6 +16,13 @@ priv enum HostVisibility {
@@ -16,7 +16,7 @@ index b6a8fd3..691a188 100644
  /// Internal O(1) slot lease used by `@inline` `Runner` methods so `mut` borrows of `sh` and
  /// `session.scene.draft` project from a local variable without indexing `Vec`.
  pub struct WindowSlot<WinId, Msg> {
-@@ -33,6 +40,13 @@ pub struct WindowSlot<WinId, Msg> {
+@@ -33,6 +40,14 @@ pub struct WindowSlot<WinId, Msg> {
      priv last_info: Option<ui.WindowInfo> = .None
      priv hidden_by_user: bool = false
      priv applied_origin: Option<ui.app.Point> = .None
@@ -27,10 +27,11 @@ index b6a8fd3..691a188 100644
 +    priv win_sequence: u64 = 0u64
 +    priv win_held_owner: Option<ui.authority.Owner> = .None
 +    priv win_a11y_dirty: bool = false
++    priv win_retry_used: bool = false
  }
  
  priv struct LiveFd {
-@@ -135,7 +149,7 @@ priv fn bytes_to_str(src: [u8]) -> str {
+@@ -135,7 +150,7 @@ priv fn bytes_to_str(src: [u8]) -> str {
      std.text.from_utf8_lossy(src)
  }
  
@@ -39,7 +40,7 @@ index b6a8fd3..691a188 100644
      if move opt is .Some(w) { w.close() }
  }
  
-@@ -172,7 +186,117 @@ priv fn slot_needs_disarm<WinId, Msg>(lw: ui.app.WindowSlot<WinId, Msg>) -> bool
+@@ -172,7 +187,132 @@ priv fn slot_needs_disarm<WinId, Msg>(lw: ui.app.WindowSlot<WinId, Msg>) -> bool
      lw.sh.needs_active_disarm(slot_wants_display_link(lw.session))
  }
  
@@ -84,6 +85,18 @@ index b6a8fd3..691a188 100644
 +    if h!=0u64 {let _=ui.WinReceiptHost.input_hold(h,0u64)}
 +    win_cancel(mut lw)
 +}
++// A terminal rejection on an idle/static window needs one later draw. A second
++// rejection in the same native epoch stops retrying until an exact confirmed
++// success or a fresh native identity/lifecycle transition.
++priv fn win_retry_session<Msg>(mut session:ui.Session<Msg>, used:bool)->bool {
++    if !used {session.invalidate()}
++    true
++}
++priv fn win_reject<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) needs {ui.WindowHost,ui.WinReceiptHost} {
++    win_retire(mut lw)
++    let used=lw.win_retry_used
++    lw.win_retry_used=win_retry_session(mut lw.session,used)
++}
 +priv fn win_sync_a11y<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>)->bool needs {ui.WindowHost,ui.WinReceiptHost} {
 +    if !lw.sh.has_cap(ui.CAP_A11Y) {return true}
 +    let _=lw.session.scene.a11y.swap_defer_sync(false)
@@ -104,11 +117,13 @@ index b6a8fd3..691a188 100644
 +    if id!=lw.win_identity {
 +        win_retire(mut lw)
 +        lw.win_identity=id
++        lw.win_retry_used=false
 +        if id.is_some() {lw.session.invalidate()}
 +    }
 +    if id.is_none() {return}
 +    if lw.win_generation!=0u64 && ui.WinReceiptHost.input_current(h)!=lw.win_generation {
 +        win_retire(mut lw)
++        lw.win_retry_used=false
 +        lw.session.invalidate()
 +    }
 +    let .Some(p)=lw.win_pending else {return}
@@ -128,16 +143,17 @@ index b6a8fd3..691a188 100644
 +                lw.win_held_owner=.None
 +                if !same {let _=lw.session.scene.eph.cancel_preedit()}
 +                if lw.win_generation!=0u64 && win_identity(h)==.Some(p.identity) && ui.WinReceiptHost.input_current(h)==lw.win_generation && win_sync_a11y(mut lw) {
++                    lw.win_retry_used=false
 +                    return
 +                }
-+                win_retire(mut lw)
++                win_reject(mut lw)
 +                return
 +            }
 +            break
 +        }
 +    }
 +    // Bounded wait. A dropped/unknown frame never opens an input generation.
-+    if settled || (now>p.armed_ns && now-p.armed_ns>500000000u64) {win_retire(mut lw)}
++    if settled || (now>p.armed_ns && now-p.armed_ns>500000000u64) {win_reject(mut lw)}
 +}
 +priv fn win_lifecycle(kind:u32)->bool {
 +    kind==ui.engine.EV_TICK || kind==ui.engine.EV_RESIZE || kind==ui.engine.EV_QUIT || kind==ui.engine.EV_FOCUS || kind==ui.engine.EV_BLUR
@@ -158,7 +174,7 @@ index b6a8fd3..691a188 100644
      let active = slot_wants_display_link(lw.session)
      if !(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit() || lw.sh.needs_active_disarm(active) {
          let bytes = lw.session.scene.slab.v.decl.bytes.view_of()
-@@ -180,6 +304,20 @@ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui
+@@ -180,6 +320,20 @@ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui
              || (lw.sh.core.pending_onscreen.pending && lw.sh.core.pending_onscreen.sync_surfaces)
          let flags = if sync { ui.PRESENT_SYNC_TX } else { 0u64 }
          // `Cmds.after` timers wake via poll timeout + synthetic `EV_TICK`, not the display link.
@@ -174,12 +190,12 @@ index b6a8fd3..691a188 100644
 +                    if lw.session.scene.submit_present(sub) {lw.win_pending=.Some(WinPending {identity:id,submission:sub,armed_ns})}
 +                }
 +            }
-+            if lw.win_pending.is_none() {win_retire(mut lw)}
++            if lw.win_pending.is_none() {win_reject(mut lw)}
 +        }
          let _ = lw.sh.flush_with_anim(bytes, kind, active, active, flags)
      }
      if lw.pending_reveal && kind_visible(lw.spec.kind) && !lw.sh.has_pending_submit() {
-@@ -187,14 +325,15 @@ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui
+@@ -187,14 +341,15 @@ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui
          lw.pending_reveal = false
          lw.host_vis = .Visible
      }
@@ -197,7 +213,7 @@ index b6a8fd3..691a188 100644
      lw.session.set_motion(lw.spec.motion)
      lw.sh.core.sidebar_w = kind_sidebar_w(lw.spec.kind)
      if lw.spec.screen_share_private {
-@@ -237,7 +376,7 @@ priv fn diff_window_props<WinId, Msg>(
+@@ -237,7 +392,7 @@ priv fn diff_window_props<WinId, Msg>(
      spec: ui.app.WindowSpec,
      on_macos: bool,
      headless: bool,
@@ -206,7 +222,7 @@ index b6a8fd3..691a188 100644
      if !bytes_eq(lw.title_bytes.view_of(), title) {
          let h = lw.sh.host_handle()
          if h != 0u64 { let _ = ui.WindowHost.set_title(h, title) }
-@@ -398,6 +537,8 @@ pub struct Runner<WinId, Msg> {
+@@ -398,6 +553,8 @@ pub struct Runner<WinId, Msg> {
      priv measure_passes: u8 = 0u8
      priv route: ui.engine.RouteDriver = ui.engine.RouteDriver.idle()
      priv ev_buf: buf<ui.engine.HostEvent>
@@ -215,7 +231,7 @@ index b6a8fd3..691a188 100644
      priv ev_win: Vec<u64>
      priv carried_wakes: Vec<CarriedWake>
      priv ev_i: u64 = 0u64
-@@ -429,6 +570,13 @@ pub fn Runner.open<WinId, Msg>() -> ui.app.Runner<WinId, Msg> {
+@@ -429,6 +586,13 @@ pub fn Runner.open<WinId, Msg>() -> ui.app.Runner<WinId, Msg> {
      new_runner<WinId, Msg>(false, ui.BackingScale.Retina2x)
  }
  
@@ -229,7 +245,7 @@ index b6a8fd3..691a188 100644
  /// Creates a headless `Runner` backed by `SurfaceMode.Headless` at `scale`.
  pub fn Runner.open_headless<WinId, Msg>(scale: ui.BackingScale = ui.BackingScale.Retina2x) -> ui.app.Runner<WinId, Msg> {
      new_runner<WinId, Msg>(true, scale)
-@@ -436,7 +584,7 @@ pub fn Runner.open_headless<WinId, Msg>(scale: ui.BackingScale = ui.BackingScale
+@@ -436,7 +600,7 @@ pub fn Runner.open_headless<WinId, Msg>(scale: ui.BackingScale = ui.BackingScale
  
  /// Closes any `FdWake` attached to `closed_seq` so it cannot stay orphaned on a destroyed host
  /// handle, keeping its `LiveFd` slot (`watch = .None`) for re-attachment on the next turn.
@@ -238,7 +254,7 @@ index b6a8fd3..691a188 100644
      if closed_seq == 0u64 { return }
      let i: u64 = 0u64
      while i < r.fds.len() {
-@@ -456,7 +604,7 @@ priv fn detach_fds_for_seq<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, closed_
+@@ -456,7 +620,7 @@ priv fn detach_fds_for_seq<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, closed_
      }
  }
  
@@ -247,7 +263,7 @@ index b6a8fd3..691a188 100644
      if r.live[ix].sh.is_open() { return false }
      let sn = r.live[ix].session.now_ns()
      if sn > r.last_now_ns { r.last_now_ns = sn }
-@@ -469,7 +617,7 @@ priv fn finish_closed_live_slot<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ix
+@@ -469,7 +633,7 @@ priv fn finish_closed_live_slot<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ix
      true
  }
  
@@ -256,7 +272,7 @@ index b6a8fd3..691a188 100644
      r.live[ix].sh.close()
      finish_closed_live_slot(mut r, ix)
  }
-@@ -499,7 +647,7 @@ priv fn clear_carried_on_quit<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+@@ -499,7 +663,7 @@ priv fn clear_carried_on_quit<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
  /// When a host rejects `Window.close` (for example `ui.engine.CLOSE_WRONG_THREAD`), that slot stays
  /// in the runner (and the live-relayout pool stays allocated while any slot remains) so the caller
  /// can retry `Runner.close` on the owning thread.
@@ -265,7 +281,7 @@ index b6a8fd3..691a188 100644
      while !r.fds.is_empty() {
          let popped = vec_pop_opt(mut r.fds)
          if move popped is .Some(lf) {
-@@ -533,7 +681,7 @@ pub fn Runner.close<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.Win
+@@ -533,7 +697,7 @@ pub fn Runner.close<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) needs { ui.Win
      r.shell_then_step = false
      r.post_route = false
      r.quit_fired = false
@@ -274,7 +290,7 @@ index b6a8fd3..691a188 100644
      r.ev_i = 0u64
      r.ev_n = 0u64
      if r.live.is_empty() {
-@@ -554,7 +702,7 @@ pub fn Runner.set_idle_wait_ms<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ms:
+@@ -554,7 +718,7 @@ pub fn Runner.set_idle_wait_ms<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, ms:
  }
  
  /// Registers a font face on every live window and remembers it for windows opened later.
@@ -283,7 +299,7 @@ index b6a8fd3..691a188 100644
      r.fonts.add(face, spec, weight)
      let wi: u64 = 0u64
      while wi < r.live.len() {
-@@ -566,7 +714,7 @@ pub fn Runner.font<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, face: u8, spec:
+@@ -566,7 +730,7 @@ pub fn Runner.font<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, face: u8, spec:
  }
  
  /// Installs every font in `fonts` on every live window and remembers them for windows opened later.
@@ -292,7 +308,7 @@ index b6a8fd3..691a188 100644
      r.fonts = move fonts
      let wi: u64 = 0u64
      while wi < r.live.len() {
-@@ -610,7 +758,7 @@ priv fn note_host_now<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, now_ns: u64)
+@@ -610,7 +774,7 @@ priv fn note_host_now<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, now_ns: u64)
      if now_ns > r.last_now_ns { r.last_now_ns = now_ns }
  }
  
@@ -301,7 +317,7 @@ index b6a8fd3..691a188 100644
      let now = ui.WindowHost.now_ns()
      if now == 0u64 {
          r.host_clock_ns = 0u64
-@@ -665,7 +813,7 @@ pub fn Runner.now_ns<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
+@@ -665,7 +829,7 @@ pub fn Runner.now_ns<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
  @budget(max_heap_allocs: 0)
  pub fn Runner.open_count<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 { r.live.len() }
  
@@ -310,7 +326,7 @@ index b6a8fd3..691a188 100644
      if has_open_host(r) || r.live.len() == 0u64 {
          let _ = sample_host_clock(mut r)
      }
-@@ -697,7 +845,7 @@ pub fn Runner.window_handle<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id
+@@ -697,7 +861,7 @@ pub fn Runner.window_handle<WinId: std.Eq, Msg>(r: ui.app.Runner<WinId, Msg>, id
      }
  }
  
@@ -319,7 +335,7 @@ index b6a8fd3..691a188 100644
      match find_live(r, id) {
          .Some(ix) => .Some(slot_window_info(r, ix))
          .None => .None
-@@ -725,7 +873,7 @@ priv fn front_slot<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> Option<u64> {
+@@ -725,7 +889,7 @@ priv fn front_slot<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> Option<u64> {
  }
  
  @budget(max_heap_allocs: 0)
@@ -328,7 +344,7 @@ index b6a8fd3..691a188 100644
      let w = r.live[ix].session.scene.slab.v.vw
      let h = r.live[ix].session.scene.slab.v.vh
      let fallback = if r.headless { backing_scale_f32(r.headless_scale) } else { 1.0 }
-@@ -855,7 +1003,7 @@ priv fn clear_closed_by_user<WinId: std.Eq, Msg>(mut r: ui.app.Runner<WinId, Msg
+@@ -855,7 +1019,7 @@ priv fn clear_closed_by_user<WinId: std.Eq, Msg>(mut r: ui.app.Runner<WinId, Msg
  }
  
  /// Internal turn-machine step 2: diffs `r.sh` against `r.live`, opening, updating, and closing windows.
@@ -337,7 +353,7 @@ index b6a8fd3..691a188 100644
      r.open_errs.clear()
      let ci: u64 = 0u64
      while ci < r.closed_by_user.len() {
-@@ -941,6 +1089,12 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
+@@ -941,6 +1105,12 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
                          has_change: decl_has_change
                          last_info: .None
                      }
@@ -350,7 +366,7 @@ index b6a8fd3..691a188 100644
                      copy_bytes(shell_title_slice(r.sh, di), mut lw.title_bytes)
                      apply_initial_props(mut lw, r.fonts)
                      if position_first {
-@@ -960,9 +1114,11 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
+@@ -960,9 +1130,11 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
      if r.live.len() > 0u64 || (r.sh.quit_msg is .None) { r.quit_fired = false }
  }
  
@@ -363,7 +379,7 @@ index b6a8fd3..691a188 100644
          if !r.live[ix].session.has_work() && !r.live[ix].opened_this_turn && !r.live[ix].sh.has_pending_submit() {
              if slot_needs_disarm(r.live[ix]) {
                  present_slot(mut r.live[ix], ui.engine.FrameKind.Idle)
-@@ -995,7 +1151,7 @@ priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.Tur
+@@ -995,7 +1167,7 @@ priv fn advance_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.Tur
  }
  
  /// Internal turn-machine step 3a: begins stepping dirty/newly opened/pending live windows.
@@ -372,7 +388,7 @@ index b6a8fd3..691a188 100644
      r.shell_then_step = false
      r.cur_slot = 0u64
      r.phase = .Stepping
-@@ -1003,7 +1159,7 @@ pub fn Runner.begin_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app
+@@ -1003,7 +1175,7 @@ pub fn Runner.begin_step<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app
  }
  
  /// Internal turn-machine step 3b: finishes the current window's `draw` and advances to the next.
@@ -381,7 +397,7 @@ index b6a8fd3..691a188 100644
      if !(r.phase is .StepDraw) || r.cur_slot >= r.live.len() {
          r.phase = .Idle
          return .Done
-@@ -1133,7 +1289,7 @@ fn reconcile_shell_timers<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+@@ -1133,7 +1305,7 @@ fn reconcile_shell_timers<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
  
  /// Internal turn-machine step 5: diffs declared `r.sh` FDs against active `ui.FdWake` handles,
  /// re-attaches detached watches after a primary-window close, and rearms fired handles.
@@ -390,7 +406,7 @@ index b6a8fd3..691a188 100644
      if has_open_host(r) || r.live.len() == 0u64 {
          let _ = sample_host_clock(mut r)
      }
-@@ -1242,6 +1398,7 @@ priv fn compute_wait_ms<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
+@@ -1242,6 +1414,7 @@ priv fn compute_wait_ms<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> u64 {
      let best = ui.Wakeup.wait_ms(r.sh.wakeup(), r.now_ns(), cap)
      let i: u64 = 0u64
      while i < r.live.len() {
@@ -398,7 +414,7 @@ index b6a8fd3..691a188 100644
          if r.live[i].session.has_work() || r.live[i].sh.has_pending_submit() {
              return 0u64
          }
-@@ -1325,6 +1482,7 @@ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+@@ -1325,6 +1498,7 @@ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
              if write != k {
                  r.ev_buf.set(write, ev)
                  r.ev_win[write] = seq
@@ -406,7 +422,7 @@ index b6a8fd3..691a188 100644
              }
              write += 1u64
          }
-@@ -1333,6 +1491,7 @@ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+@@ -1333,6 +1507,7 @@ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
      while r.ev_win.len() > write {
          let _ = vec_pop_opt(mut r.ev_win)
      }
@@ -414,7 +430,7 @@ index b6a8fd3..691a188 100644
      r.ev_i = 0u64
      r.ev_n = write
  }
-@@ -1594,7 +1753,7 @@ priv fn fire_due_shell_timers<WinId, Msg: std.Clone>(mut r: ui.app.Runner<WinId,
+@@ -1594,7 +1769,7 @@ priv fn fire_due_shell_timers<WinId, Msg: std.Clone>(mut r: ui.app.Runner<WinId,
      }
  }
  
@@ -423,7 +439,7 @@ index b6a8fd3..691a188 100644
      if ix >= r.live.len() || !r.live[ix].has_change { return }
      let seq = r.live[ix].seq
      let info = slot_window_info(r, ix)
-@@ -1685,7 +1844,7 @@ priv fn queue_carried_changes<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+@@ -1685,7 +1860,7 @@ priv fn queue_carried_changes<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
      r.carried_changes.clear()
  }
  
@@ -432,7 +448,7 @@ index b6a8fd3..691a188 100644
      let i: u64 = 0u64
      while i < r.live.len() {
          queue_window_change_for(mut r, i)
-@@ -1859,7 +2018,7 @@ priv fn handle_quit_request<WinId, Msg: std.Clone>(mut r: ui.app.Runner<WinId, M
+@@ -1859,7 +2034,7 @@ priv fn handle_quit_request<WinId, Msg: std.Clone>(mut r: ui.app.Runner<WinId, M
      }
  }
  
@@ -441,7 +457,7 @@ index b6a8fd3..691a188 100644
      loop {
          let item = pop_pending_shell(mut r)
          match move item {
-@@ -1953,7 +2112,7 @@ priv fn queue_due_windowless_later<WinId, Msg: std.Clone>(mut r: ui.app.Runner<W
+@@ -1953,7 +2128,7 @@ priv fn queue_due_windowless_later<WinId, Msg: std.Clone>(mut r: ui.app.Runner<W
      }
  }
  
@@ -450,7 +466,7 @@ index b6a8fd3..691a188 100644
      sync_open_clocks(mut r)
      queue_carried_closes(mut r)
      queue_carried_wakes(mut r)
-@@ -1981,10 +2140,11 @@ priv fn pump_to_turn<Msg>(slot: u64, move p: ui.engine.Pump<Msg>) -> ui.app.Turn
+@@ -1981,10 +2156,11 @@ priv fn pump_to_turn<Msg>(slot: u64, move p: ui.engine.Pump<Msg>) -> ui.app.Turn
      }
  }
  
@@ -463,7 +479,7 @@ index b6a8fd3..691a188 100644
          r.ev_i += 1u64
          if ev.t_ns > r.last_now_ns { r.last_now_ns = ev.t_ns }
          if ev.kind == ui.app.FD_WAKE_EVENT_KIND {
-@@ -1994,6 +2154,7 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+@@ -1994,6 +2170,7 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
          // Match polled event by monotonic window sequence id (safe across removals mid-batch).
          let .Some(ix) = find_live_seq(r, seq) else { continue }
          if ev.kind == ui.engine.EV_QUIT {
@@ -471,14 +487,14 @@ index b6a8fd3..691a188 100644
              let wid = r.live[ix].id
              let slot_seq = r.live[ix].seq
              let close_idx = live_close_msg_idx(r, ix)
-@@ -2041,6 +2202,28 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+@@ -2041,6 +2218,28 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
              }
              continue
          }
 +        win_sync(mut r.live[ix])
 +        if r.live[ix].win_managed {
 +            if ev.kind==ui.engine.EV_RESIZE || ev.kind==ui.engine.EV_BLUR || ev.kind==ui.engine.EV_FOCUS {
-+                win_retire(mut r.live[ix]);r.live[ix].session.invalidate()
++                win_retire(mut r.live[ix]);r.live[ix].win_retry_used=false;r.live[ix].session.invalidate()
 +            }
 +            // Full IMM32 composition is not qualified in the ordinary adapter.
 +            // Drain only this tagged payload, cancel preedit and do not dispatch.
@@ -500,7 +516,7 @@ index b6a8fd3..691a188 100644
          if ev.kind != ui.engine.EV_TICK && ev.t_ns == 0u64 && r.live[ix].sh.is_open() && r.host_clock_ns > 0u64 && !has_older_pending_tick(r, seq, r.host_clock_ns) {
              ev = ui.engine.HostEvent { t_ns: r.host_clock_ns, ..ev }
          }
-@@ -2052,7 +2235,11 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
+@@ -2052,7 +2251,11 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
              r.live[ix].focused = false
              queue_window_change_for(mut r, ix)
          }
@@ -513,7 +529,7 @@ index b6a8fd3..691a188 100644
          if !(pump is .Done) {
              r.route = move rd
              r.cur_slot = ix
-@@ -2144,6 +2331,7 @@ priv fn queue_due_timer_ticks<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, host
+@@ -2144,6 +2347,7 @@ priv fn queue_due_timer_ticks<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, host
              if !has_tick_covering(r, seq, polled_n, cover_ns) && r.ev_n < r.ev_buf.len() {
                  r.ev_buf.set(r.ev_n, ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0u32, a: 0i32, b: 0i32, t_ns: eff_now })
                  r.ev_win.push(seq)
@@ -521,7 +537,7 @@ index b6a8fd3..691a188 100644
                  r.ev_n += 1u64
              }
          }
-@@ -2164,7 +2352,17 @@ priv fn queue_due_timer_ticks<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, host
+@@ -2164,7 +2368,17 @@ priv fn queue_due_timer_ticks<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, host
  /// parked window (not only window 0) while polling every live window the same way (primary
  /// blocking up to `wait_ms`, others non-blocking, each capped at `PER_WINDOW_EVENT_CAP` so no
  /// sibling starves), and begins routing queued events.
@@ -540,7 +556,7 @@ index b6a8fd3..691a188 100644
      r.fired_fds.clear()
      r.quit_req = false
      let use_host_clock = has_open_host(r) || r.live.len() == 0u64
-@@ -2184,12 +2382,12 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+@@ -2184,12 +2398,12 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
              if !r.quit_flag { queue_carried_changes(mut r) }
              return advance_route(mut r)
          }
@@ -555,7 +571,7 @@ index b6a8fd3..691a188 100644
      r.ev_i = 0u64
      r.ev_n = 0u64
      if use_host_clock { let _ = sample_host_clock(mut r) }
-@@ -2201,10 +2399,11 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+@@ -2201,10 +2415,11 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
          let text = ui.OutlineText {}
          if wn == 1u64 {
              let start = r.ev_n
@@ -568,7 +584,7 @@ index b6a8fd3..691a188 100644
              if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
              let seq = r.live[0u64].seq
              let k: u64 = 0u64
-@@ -2231,7 +2430,7 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+@@ -2231,7 +2446,7 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
                  let h = r.live_handles[wi]
                  let ni = if h == 0u64 {
                      0u64
@@ -577,7 +593,7 @@ index b6a8fd3..691a188 100644
                      let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut r.ev_buf, start, start + PER_WINDOW_EVENT_CAP)
                      if has_parked {
                          ui.WindowHost.poll_live(h, w_ms, mut into, Option<std.ffi.CFn<ui.LiveEventCAbi>>.Some { value: ui.WindowHost.live_relayout_sym() }, pool_id)
-@@ -2239,6 +2438,7 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+@@ -2239,6 +2454,7 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
                          ui.WindowHost.poll(h, w_ms, mut into)
                      }
                  }
@@ -585,7 +601,7 @@ index b6a8fd3..691a188 100644
                  if ni == PER_WINDOW_EVENT_CAP { r.wake_now_flag = true }
                  let seq = r.live[wi].seq
                  let k: u64 = 0u64
-@@ -2270,7 +2470,7 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
+@@ -2270,7 +2486,7 @@ pub fn Runner.poll_and_begin_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut
  }
  
  /// Internal turn-machine step 7b: finishes the current routed event's `draw` or `on` and advances.
@@ -594,7 +610,7 @@ index b6a8fd3..691a188 100644
      if !(r.phase is .RouteEvent) || r.cur_slot >= r.live.len() {
          r.phase = .Idle
          return .Done
-@@ -2278,7 +2478,11 @@ pub fn Runner.after_route_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r:
+@@ -2278,7 +2494,11 @@ pub fn Runner.after_route_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r:
      let ix = r.cur_slot
      let rd0 = move r.route
      r.route = ui.engine.RouteDriver.idle()
@@ -607,7 +623,7 @@ index b6a8fd3..691a188 100644
      if !(pump is .Done) {
          r.route = move rd
          return pump_to_turn(ix, move pump)
-@@ -2404,7 +2608,7 @@ pub fn Runner.abort_turn<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+@@ -2404,7 +2624,7 @@ pub fn Runner.abort_turn<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
      r.windowless_later_floor = r.windowless_later.len()
  }
  
@@ -616,7 +632,7 @@ index b6a8fd3..691a188 100644
      r.post_route = false
      r.shell_dirty = false
      r.shell_then_step = true
-@@ -2414,7 +2618,7 @@ pub fn Runner.begin_pre_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId,
+@@ -2414,7 +2634,7 @@ pub fn Runner.begin_pre_shell<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId,
      advance_shell(mut r)
  }
  
@@ -625,7 +641,7 @@ index b6a8fd3..691a188 100644
      if !r.quit_flag && r.had_any_window && r.live.len() == 0u64 && (r.quit_policy is .LastWindowClosed || r.quit_policy is .Ask) {
          if queue_on_quit_once(mut r) {
              r.shell_then_step = false
-@@ -2440,7 +2644,7 @@ pub fn Runner.begin_post_route<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) { r
+@@ -2440,7 +2660,7 @@ pub fn Runner.begin_post_route<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) { r
  
  pub fn Runner.is_post_route<WinId, Msg>(r: ui.app.Runner<WinId, Msg>) -> bool { r.post_route }
  
@@ -634,7 +650,7 @@ index b6a8fd3..691a188 100644
      r.shell_probe_change = .None
      let reply = r.sh.finish_probe()
      if move reply is .Some(msg) {
-@@ -2478,7 +2682,7 @@ pub fn Runner.begin_on_any<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: O
+@@ -2478,7 +2698,7 @@ pub fn Runner.begin_on_any<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: O
      }
  }
  
@@ -643,7 +659,7 @@ index b6a8fd3..691a188 100644
      match slot {
          .Some(ix) => r.end_on_pump(ix, move sink)
          .None => r.end_windowless_on(move sink)
-@@ -2494,7 +2698,7 @@ pub fn Runner.begin_windowless_on<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>)
+@@ -2494,7 +2714,7 @@ pub fn Runner.begin_windowless_on<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>)
      move sink
  }
  
@@ -652,7 +668,7 @@ index b6a8fd3..691a188 100644
      let q = move sink
      loop {
          let .Some(eff) = q.pop() else { break }
-@@ -2532,7 +2736,7 @@ pub fn Runner.end_windowless_on<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId
+@@ -2532,7 +2752,7 @@ pub fn Runner.end_windowless_on<WinId: std.Copy, Msg>(mut r: ui.app.Runner<WinId
      advance_shell(mut r)
  }
  
@@ -661,7 +677,7 @@ index b6a8fd3..691a188 100644
      if r.cur_slot >= r.live.len() {
          if r.shell_commit is .Quit { r.quit_queued = false }
          r.shell_commit = .None
-@@ -2573,7 +2777,7 @@ priv fn after_shell_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app
+@@ -2573,7 +2793,7 @@ priv fn after_shell_draw<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app
      advance_shell(mut r)
  }
  
@@ -670,7 +686,7 @@ index b6a8fd3..691a188 100644
      match r.phase {
          .StepDraw => r.after_step_draw(),
          .RouteEvent => r.after_route_draw(),
-@@ -2634,7 +2838,7 @@ pub fn Runner.abort_send<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: u64
+@@ -2634,7 +2854,7 @@ pub fn Runner.abort_send<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, slot: u64
  /// Internal to `@inline` `Runner.send`: refreshes `slot`'s session clock from
  /// `ui.WindowHost.now_ns()` once before a send chain (callers must clear any staged draft
  /// afterward via `Runner.take_slot_cmds` or `Runner.abort_send`).
@@ -679,7 +695,7 @@ index b6a8fd3..691a188 100644
      if slot >= r.live.len() || !r.live[slot].sh.is_open() { return }
      let now = sample_host_clock(mut r)
      if now == 0u64 { return }
-@@ -2654,7 +2858,7 @@ pub fn Runner.send<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
+@@ -2654,7 +2874,7 @@ pub fn Runner.send<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
      id: WinId,
      move msg: Msg,
      on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
@@ -688,7 +704,7 @@ index b6a8fd3..691a188 100644
      let (ix, floor) = match r.begin_send(id) {
          .Some(pair) => pair
          .None => return false
-@@ -2683,7 +2887,7 @@ pub fn Runner.next<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
+@@ -2683,7 +2903,7 @@ pub fn Runner.next<WinId: std.Copy + std.Eq + std.Storable, S: std.Storable, Msg
      shell: |S, mut ui.app.Shell<WinId, Msg>| -> (),
      draw: |WinId, S, mut ui.View<Msg>| -> (),
      update: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
@@ -697,7 +713,7 @@ index b6a8fd3..691a188 100644
      if r.should_exit() { return false }
      let clean = false
      defer { if !clean { r.abort_turn() } }
-@@ -2774,7 +2978,7 @@ pub fn run<S, Msg: std.Clone + std.Storable>(
+@@ -2774,7 +2994,7 @@ pub fn run<S, Msg: std.Clone + std.Storable>(
      move state: S,
      draw: |S, mut ui.View<Msg>| -> (),
      on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
@@ -706,7 +722,7 @@ index b6a8fd3..691a188 100644
      let r = ui.app.Runner.open<ui.app.Main, Msg>()
      defer r.close()
      let s = move state
-@@ -2828,3 +3032,24 @@ pub fn run<S, Msg: std.Clone + std.Storable>(
+@@ -2828,3 +3048,44 @@ pub fn run<S, Msg: std.Clone + std.Storable>(
      }
      0u8
  }
@@ -730,6 +746,26 @@ index b6a8fd3..691a188 100644
 +    assert !win_tag_allowed(7u64,5u64,8u64,false,e)
 +    assert !win_tag_allowed(7u64,5u64,7u64,true,e)
 +    assert !win_tag_allowed(9u64,5u64,7u64,false,e)
++}
++
++test "Win terminal rejection schedules one static recovery per epoch" {
++    let session=ui.Session.open<u8>(16u64,100.0,100.0)
++    // Model an idle render session that has no periodic application refresh.
++    session.dirty=false
++    session.scene.pending=.Idle
++    session.scene.staged=false
++    assert !session.has_work()
++    let used=win_retry_session(mut session,false)
++    assert used && session.has_work()
++    // Simulate the scheduled recovery frame being drawn and then rejected.
++    session.dirty=false
++    session.scene.pending=.Idle
++    // Retry also failed: it must not repeatedly invalidate and wake the host.
++    assert win_retry_session(mut session,used)
++    assert !session.has_work()
++    // An exact confirmed success or new native epoch resets the allowance.
++    assert win_retry_session(mut session,false)
++    assert session.has_work()
 +}
 diff --git a/pkg/ui/app/runner_internal_tests.blood b/pkg/ui/app/runner_internal_tests.blood
 index 4b07fc5..ac1af55 100644
