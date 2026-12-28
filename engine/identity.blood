@@ -123,12 +123,16 @@ priv fn NodeTypography.font(t: NodeTypography, scale: f32) -> ui.Font {
     ui.Font.aligned(pt * scale, face, t.align)
 }
 
+@derive(Copy)
+pub struct PageNavigation { home: u64, end: u64, previous: u64, next: u64 }
+
 /// One table-like keyboard stop; row navigation remains consumer-owned.
 @derive(Copy)
 pub struct FocusRegion {
     previous: u64, next: u64, enabled: bool = true
     left: Option<u64> = .None
     right: Option<u64> = .None
+    pages: Option<PageNavigation> = .None
     /// Consumer promises all enclosed actions remain keyboard-accessible.
     sequential_scope: bool = false
 }
@@ -143,6 +147,7 @@ pub struct Node {
     focus_region: Option<FocusRegion> = .None
     flow: Option<ui.FlowOptions> = .None
     semantics: Option<ui.CompositeSem> = .None
+    grid: Option<GridSemantics> = .None
     children: Vec<Node> = []
     /// Nearest matching ancestor shadows outer names, including invalid constraints.
     container_name: Option<str> = .None
@@ -410,6 +415,12 @@ priv fn draw_node_nav(n: Node, space: WidthSpace, mut names: Vec<NamedWidth>, en
         if nav_region.enabled {
             v.on_key(.Up,ui.Mods {},.Action {action:nav_region.previous})
             v.on_key(.Down,ui.Mods {},.Action {action:nav_region.next})
+            if nav_region.pages is .Some(pages) {
+                v.on_key(.Home,ui.Mods {},.Action {action:pages.home})
+                v.on_key(.End,ui.Mods {},.Action {action:pages.end})
+                v.on_key(.PageUp,ui.Mods {},.Action {action:pages.previous})
+                v.on_key(.PageDown,ui.Mods {},.Action {action:pages.next})
+            }
             if nav_region.left is .Some(action) { v.on_key(.Left,ui.Mods {},.Action {action}) }
             if nav_region.right is .Some(action) { v.on_key(.Right,ui.Mods {},.Action {action}) }
         } else { v.describe(ui.DISABLED,"") }
@@ -420,7 +431,7 @@ priv fn draw_node_nav(n: Node, space: WidthSpace, mut names: Vec<NamedWidth>, en
 }
 
 enum Message { Action { action: u64 }, Text { id: ui.Id, value: str }, Semantic { action: u64, event: SemanticAction }, Navigate { id: ui.Id } }
-struct Model { environment: Environment = Environment {}, nodes: Vec<Node> = [], tab_scopes: std.Set<u64> = std.Set.new<u64>(), delivered: Option<u64> = .None, semantic: Option<SemanticAction> = .None, navigate: ui.Id = ui.Id.none(), rev: u64 = 0u64 }
+struct Model { environment: Environment = Environment {}, nodes: Vec<Node> = [], tab_scopes: std.Set<u64> = std.Set.new<u64>(), grid: std.Map<u64,GridSemantics> = std.Map.new<u64,GridSemantics>(), delivered: Option<u64> = .None, semantic: Option<SemanticAction> = .None, navigate: ui.Id = ui.Id.none(), rev: u64 = 0u64 }
 
 /// The underlying retained scene never escapes. Only a validated owned declaration
 /// can change its structure; admitted text edits may change a field value.
@@ -632,6 +643,7 @@ priv fn validate_node(n: Node, parent: ui.Id, depth: u64, mut budget: DeclBudget
     space: WidthSpace, mut names: Vec<NamedWidth>) fails { KeyError } {
     if depth > MAX_DEPTH || budget.nodes == MAX_NODES { fail KeyError.Invalid }
     budget.nodes += 1u64
+    if n.grid is .Some(g) && !g.valid() { fail KeyError.Invalid }
     validate_name(n.key)?
     decl_bytes(mut budget, n.key)?
     let actual_parent = parent_for(n, parent)
@@ -670,6 +682,7 @@ priv fn validate_node(n: Node, parent: ui.Id, depth: u64, mut budget: DeclBudget
     }
     if n.focus_region is .Some(r) {
         if !(n.kind is .Row | .Column | .Stack | .Grid { .. }) || r.previous==0u64 || r.next==0u64 || r.previous==r.next { fail KeyError.Invalid }
+        if r.pages is .Some(p) && (p.home==0u64 || p.end==0u64 || p.previous==0u64 || p.next==0u64) { fail KeyError.Invalid }
         if r.left==.Some(0u64) || r.right==.Some(0u64) { fail KeyError.Invalid }
         if r.sequential_scope && (r.left is .None || r.right is .None) { fail KeyError.Invalid }
     }
@@ -889,13 +902,14 @@ pub fn Tree.commit<S: ui.engine.Backend,T: ui.engine.TextSystem>(mut t: Tree, ex
     t.accept(move permit, mut shell, text)?
 }
 
-priv fn collect_tab_scopes(nodes: Vec<Node>, parent: ui.Id, mut scopes: std.Set<u64>) {
+priv fn collect_projection(nodes: Vec<Node>, parent: ui.Id, mut scopes: std.Set<u64>, mut grid: std.Map<u64,GridSemantics>) {
     for n in nodes {
         let id=parent_for(n,parent).child(n.key)
+        if n.grid is .Some(g) { grid.insert(id.bits,g) }
         if n.focus_region is .Some(r) && r.sequential_scope { let _=scopes.insert(id.bits) }
         let cp=child_parent(n,id)
-        collect_tab_scopes(n.children,cp,mut scopes)
-        collect_tab_scopes(n.wide_children,cp,mut scopes)
+        collect_projection(n.children,cp,mut scopes,mut grid)
+        collect_projection(n.wide_children,cp,mut scopes,mut grid)
     }
 }
 
@@ -904,7 +918,8 @@ pub fn Tree.accept<S: ui.engine.Backend,T: ui.engine.TextSystem>(mut t: Tree, mo
     if window != t.window || revision != t.model.rev { fail KeyError.Stale }
     t.model.nodes = move nodes
     t.model.tab_scopes=std.Set.new<u64>()
-    collect_tab_scopes(t.model.nodes,ui.key(ROOT_KEY).child(CONTENT_KEY),mut t.model.tab_scopes)
+    t.model.grid=std.Map.new<u64,GridSemantics>()
+    collect_projection(t.model.nodes,ui.key(ROOT_KEY).child(CONTENT_KEY),mut t.model.tab_scopes,mut t.model.grid)
     t.witness_retry_used = false
     t.scene.invalidate()
     let _ = t.step_frame(mut shell, text)
@@ -1024,7 +1039,7 @@ pub fn Tree.step_frame<S: ui.engine.Backend,T: ui.engine.TextSystem>(mut t: Tree
     if t.env_pending && !(kind is .Idle) { t.env_stamp = t.scene.prepared_stamp() }
     if !(kind is .Idle) {
         if t.scene.prepared_stamp() is .Some(stamp) {
-            t.snapshots.stage_prepared(capture_snapshot(t.scene, t.model.environment, stamp,t.model.tab_scopes))
+            t.snapshots.stage_prepared(capture_snapshot(t.scene, t.model.environment, stamp,t.model.tab_scopes,t.model.grid))
         }
     }
     kind
@@ -1184,7 +1199,7 @@ pub fn Tree.submit_present(mut t: Tree, receipt: ui.authority.Submission) -> boo
     if !t.model.environment.visible || (t.pending_backing is .Some(_)) || (t.env_pending && t.env_stamp != .Some(receipt.stamp)) { return false }
     if !t.scene.submit_present(receipt) { return false }
     if !t.snapshots.stage_submitted(receipt.stamp) {
-        t.snapshots.force_submitted(capture_snapshot(t.scene, t.model.environment, receipt.stamp,t.model.tab_scopes))
+        t.snapshots.force_submitted(capture_snapshot(t.scene, t.model.environment, receipt.stamp,t.model.tab_scopes,t.model.grid))
     }
     true
 }
@@ -1409,12 +1424,12 @@ pub fn Tree.input(mut t: Tree, ev: ui.Input) {
         t.scene.input_with(mut t.model, .Focus { id: destination }, draw_model, deliver)
     }
     // Let the actual focused child and all ordinary bindings consume first.
-    // A bare arrow that did nothing may resume the enclosing composite's
+    // An unhandled bare navigation key may resume the enclosing composite's
     // existing key route; activate focus through the same confirmed owner gate.
     if ev is .Key {key,mods} && mods==(ui.Mods {}) && !t.scene.key_handled &&
         t.focused()==before_focus && t.model.rev==before_rev && t.model.delivered==before_action {
         let stamp=t.presented_stamp()
-        if t.scope_arrow_target(key,stamp) is .Some(scope) {
+        if t.scope_navigation_target(key,stamp) is .Some(scope) {
             if t.request_focus(stamp,scope) is .Focused {id,..} && id==scope {
                 t.input(.Key {key,mods})
             }

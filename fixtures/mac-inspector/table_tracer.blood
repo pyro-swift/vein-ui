@@ -1,0 +1,228 @@
+namespace vein_mac_inspector
+
+// Independent test consumer, not a Table API. Each synthetic PID is paired
+// with a birth token so a replacement cannot inherit its predecessor's route.
+@derive(Copy,Eq)
+priv struct TaskKey { pid:u32, birth:u32 }
+priv fn TaskKey.bits(k:TaskKey)->u64 { (k.pid.to_u64()<<32u64)|k.birth.to_u64() }
+priv fn task_key(pid:u64)->TaskKey {TaskKey {pid:pid.to_u32(),birth:(pid%17u64+1u64).to_u32()}}
+priv fn task_rows(desc:bool,collapse:bool)->Vec<vein_ui_engine.ListRecord> {
+    let out=Vec.with_capacity<vein_ui_engine.ListRecord>(100000u64)
+    for group in 0u64..100u64 {
+        out.push(vein_ui_engine.ListRecord {key:group+1u64,label:"Group ${group}",detail:"",header:true,estimate:20.0})
+        if collapse && group==0u64 {continue}
+        for at in 1u64..1000u64 {
+            // CPU rank is the local slot. Reverse only sibling order.
+            let slot=if desc {1000u64-at} else {at}
+            let pid=group*1000u64+slot
+            out.push(vein_ui_engine.ListRecord {key:task_key(pid).bits(),label:"task ${pid}",detail:"",estimate:20.0})
+        }
+    }
+    move out
+}
+priv fn io_label(v:Option<u64>)->str {if v is .Some(n) {"${n} B/s"} else {"Unknown"}}
+priv fn text_cell(move key:str,move label:str,w:f32)->vein_ui_engine.Node {
+    vein_ui_engine.Node {key:move key,kind:.Text {label:move label},layout:ui.Box.fixed(w,20.0)}
+}
+priv fn task_cells(r:vein_ui_engine.ListRecord,w:f32,selected:bool,name_w:f32,desc:bool,collapsed:bool,sticky:bool)->Vec<vein_ui_engine.Node> {
+    let name=if r.header {text_cell("label",r.label.clone(),name_w)} else {
+        vein_ui_engine.Node {key:"label",kind:.Button {label:r.label.clone(),action:r.key},
+            layout:ui.Box.fixed(name_w,20.0),semantics:.Some(ui.CompositeSem {role:.Option,selected})}
+    }
+    let cells:Vec<vein_ui_engine.Node>=[move name]
+    let pid=r.key>>32u64
+    let n=if w<550.0 {2u64} else {4u64}
+    let cw=(w-name_w)/n.to_f32()
+    cells.push(text_cell("cpu",if r.header {""} else {"${(pid%1000u64)/10u64}.${pid%10u64}%"},cw))
+    cells.push(text_cell("memory",if r.header {""} else {"${pid%2048u64} MiB"},cw))
+    if n==4u64 {
+        let disk:Option<u64>=if pid%2u64==0u64 {.Some(0u64)} else {.None}
+        let net:Option<u64>=if pid%3u64==0u64 {.Some(pid)} else {.None}
+        cells.push(text_cell("disk",if r.header {""} else {io_label(disk)},cw))
+        cells.push(text_cell("network",if r.header {""} else {io_label(net)},cw))
+    }
+    if !sticky {
+        let group=if r.header {r.key-1u64} else {pid/1000u64}
+        let slot=if r.header {0u64} else if desc {1000u64-pid%1000u64} else {pid%1000u64}
+        let index=(group*1000u64 + slot + 2u64 - if collapsed && group>0u64 {999u64} else {0u64}).to_u32()
+        for col in 0u64..cells.len() {
+            cells[col].grid=if col==0u64 {.Some(.RowHeader {row:index,column:1u32,
+                expanded:if r.header {.Some(!collapsed || group!=0u64)} else {.None}})}
+                else {.Some(.Cell {row:index,column:(col+1u64).to_u32()})}
+        }
+    }
+    move cells
+}
+priv fn task_roots(w:f32,name_w:f32,desc:bool,collapsed:bool)->Vec<vein_ui_engine.Node> {
+    let n=if w<550.0 {2u64} else {4u64}
+    let cw=(w-name_w)/n.to_f32()
+    let head:Vec<vein_ui_engine.Node>=[
+        vein_ui_engine.Node {key:"name",kind:.Button {label:"Name",action:101u64},layout:ui.Box.fixed(name_w,20.0)},
+        vein_ui_engine.Node {key:"cpu",kind:.Button {label:if desc {"CPU descending"} else {"CPU ascending"},action:102u64},layout:ui.Box.fixed(cw,20.0)},
+        text_cell("memory","Memory",cw)]
+    if n==4u64 {head.push(text_cell("disk","Disk I/O",cw));head.push(text_cell("network","Network I/O",cw))}
+    for i in 0u64..head.len() {
+        head[i].grid=.Some(.ColumnHeader {column:(i+1u64).to_u32(),sort:if i!=1u64 {.None} else if desc {.Descending} else {.Ascending}})
+    }
+    [vein_ui_engine.Node {key:"table",kind:.Column,grid:.Some(.Table {rows:if collapsed {99002u32} else {100001u32},columns:(n+1u64).to_u32(),tree:true}),children:[
+     vein_ui_engine.Node {key:"columns",kind:.Row,layout:ui.Box.fixed(w,20.0),children:move head},
+     vein_ui_engine.Node {key:"scope",kind:.Column,layout:ui.Box.fixed(w,180.0),
+        focus_region:.Some(vein_ui_engine.FocusRegion {previous:103u64,next:104u64,left:.Some(106u64),right:.Some(107u64),pages:.Some(vein_ui_engine.PageNavigation {home:108u64,end:109u64,previous:110u64,next:111u64}),sequential_scope:true})},
+     vein_ui_engine.Node {key:"group",kind:.Button {label:if collapsed {"Expand first group"} else {"Collapse first group"},action:105u64},
+        layout:ui.Box.fixed(180.0,20.0),semantics:.Some(ui.CompositeSem {role:.Option,expanded:!collapsed})}]}]
+}
+priv fn table_frame(mut s:MacInspectorHost,mut l:vein_ui_engine.KeyedList,w:f32,name_w:f32,desc:bool,collapsed:bool)->bool
+    needs {ui.WindowHost,ui.MacReceiptHost,std.sys.Stdio} fails {vein_ui_engine.KeyError} {
+    let ct=vein_host_mac.MacCoreTextSystem.capture(s.window,s.tree)
+    l.commit_cells(mut s.tree,task_roots(w,name_w,desc,collapsed),["table","scope"],
+        |r,width,sel,sticky|task_cells(r,width,sel,name_w,desc,collapsed,sticky),mut s.window,ct)?
+    let ev=[ui.engine.HostEvent {kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64};32]
+    if !s.step_and_present_coretext() {log_out("TABLE_NO_SUBMIT submits=${s.cmd_submits} drops=${s.dropped_count}");return false}
+    if pump_until_promoted(mut s,mut ev).is_some() {return true}
+    log_out("TABLE_NO_PROMOTION submits=${s.cmd_submits} drops=${s.dropped_count} status=${s.last_status} flags=${s.last_flags}")
+    false
+}
+priv fn task_click(mut s:MacInspectorHost,id:ui.Id)->Option<u64> {
+    let stamp=s.tree.presented_stamp()
+    let .Ok(g)=s.tree.presented_geometry(id) else {return .None}
+    let x=g.rect.x+g.rect.w/2.0;let y=g.rect.y+g.rect.h/2.0
+    if !s.tree.route_input(stamp,.PointerDown{x,y,button:.Left}).is_delivered()
+        || !s.tree.route_input(stamp,.PointerUp{x,y,button:.Left}).is_delivered() {return .None}
+    s.tree.take_action()
+}
+pub fn task_trace()->u8 needs {ui.WindowHost,ui.MacReceiptHost,std.sys.Stdio} fails {vein_ui_engine.KeyError} {
+    // Frozen test envelope: 180 pt viewport, 20 pt tracks, 40 pt overscan,
+    // at most 32 realized rows x 5 cells. No CPU or footprint threshold.
+    let source_start=std.perf.now_ns()
+    let l=vein_ui_engine.KeyedList.open(task_rows(false,false),700.0,180.0,40.0)?
+    defer vein_ui_engine.KeyedList.close(move l)
+    let source_ns=std.perf.now_ns()-source_start
+    let .Some(s)=MacInspectorHost.open(720.0,300.0,"Vein bounded task table") else {return 10u8}
+    defer MacInspectorHost.close(move s)
+    let _=s.sync_backing()
+    let name_w=180.0
+    let first=task_key(4u64).bits()
+    let primed=false
+    for _ in 0u64..10u64 {
+        if table_frame(mut s,mut l,700.0,name_w,false,false)? {primed=true;break}
+    }
+    if !primed {return 11u8}
+    if task_click(mut s,l.mounted_action(first))!=.Some(first) || !l.select(first) {return 12u8}
+    // Post a wheel tick to this window's own inbox, then consume its decoded
+    // delta against the displayed list geometry. Not a physical mouse test.
+    let before_scroll=l.offset()
+    let .Ok(g)=s.tree.presented_geometry(l.mounted_id()) else {return 48u8}
+    if !s.window.post_event(ui.engine.EV_SCROLL,0u32,0,-960) {return 48u8}
+    let inbox=[ui.engine.HostEvent {kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64};32]
+    for _ in 0u64..20u64 {
+        let count=s.window.poll(2u64,mut inbox)
+        for i in 0u64..count {
+            if inbox[i].kind!=ui.engine.EV_SCROLL {continue}
+            if inbox[i].input(g.rect.x+1.0,g.rect.y+1.0) is .Some(.Wheel {dy,..}) {let _=l.scroll_delta(dy)}
+        }
+        if l.offset()>before_scroll {break}
+    }
+    if l.offset()-before_scroll!=ui.engine.units(60.0) {return 48u8}
+    let visible_start=std.perf.now_ns()
+    if !table_frame(mut s,mut l,700.0,name_w,false,false)? {return 13u8}
+    let visible_ns=std.perf.now_ns()-visible_start
+    let anchor=l.anchor()
+    let scope=vein_ui_engine.group_id("table").child("scope")
+    let columns=vein_ui_engine.group_id("table").child("columns")
+    let row=l.mounted_id().child("row_${first}")
+    let .Some(cpu)=s.tree.presented_rect_of(row.child("cpu")) else {return 14u8}
+    let .Some(head)=s.tree.presented_rect_of(columns.child("cpu")) else {return 15u8}
+    let .Ok(ss)=s.tree.semantic_snapshot() else {return 35u8}
+    let labels=0u64
+    for node in ss.nodes { labels+=node.spoken.len }
+    let nr=l.realized_count()
+    let q=s.window.core.fb.quads.len();let runs=s.window.core.fb.runs.len()
+    if nr>32u64 || ss.nodes.len()>224u64 || q>224u64 || runs>192u64 || labels>32768u64 {return 47u8}
+    log_out("TABLE_ENVELOPE realized=$nr cell_slots=${nr*5u64} semantic=${ss.nodes.len()} quads=$q runs=$runs spoken_bytes=$labels dpi_scale=${s.tree.environment().backing_scale}")
+    let .Some(sn)=ss.node(row.child("cpu")) else {return 36u8}
+    let .Some(rn)=ss.node(row) else {return 37u8}
+    let .Some(hn)=ss.node(columns.child("cpu")) else {return 38u8}
+    if ss.stamp!=s.tree.presented_stamp() || sn.grid!=.Some(.Cell {row:6u32,column:2u32}) ||
+        rn.grid!=.Some(.Row {index:6u32,expanded:.None}) || hn.grid!=.Some(.ColumnHeader {column:2u32,sort:.Ascending}) {return 39u8}
+    let .Some(disk)=ss.node(row.child("disk")) else {return 40u8}
+    let .Some(net)=ss.node(row.child("network")) else {return 40u8}
+    if disk.label!="0 B/s" || net.label!="Unknown" {return 40u8}
+    if cpu.x!=head.x || cpu.w!=head.w || l.realized_count()>32u64 {return 16u8}
+    let .Some(old)=s.tree.control(l.mounted_action(first)) else {return 17u8}
+    let stamp=s.tree.presented_stamp()
+    if task_click(mut s,columns.child("cpu"))!=.Some(102u64) {return 18u8}
+    let reorder_start=std.perf.now_ns()
+    l.replace(task_rows(true,false))?
+    let reorder_ns=std.perf.now_ns()-reorder_start
+    if l.anchor()!=anchor || l.selection()!=.Some(first) {return 19u8}
+    if !l.request(first,.Focus) || !table_frame(mut s,mut l,700.0,name_w,true,false)?
+        || !l.complete_request(mut s.tree) {return 20u8}
+    s.tree.dispatch(old)
+    if s.tree.take_action().is_some() || s.tree.route_input(stamp,.Key {key:.Tab}).is_delivered() {return 21u8}
+    if task_click(mut s,columns.child("name"))!=.Some(101u64) {return 22u8}
+    name_w=std.num.clamp<f32>(name_w+48.0,120.0,240.0)
+    if !table_frame(mut s,mut l,700.0,name_w,true,false)? {return 23u8}
+    let .Some(wide)=s.tree.presented_rect_of(row.child("cpu")) else {return 24u8}
+    if wide.x<=cpu.x || !l.request(first,.Focus) || !table_frame(mut s,mut l,700.0,name_w,true,false)?
+        || !l.complete_request(mut s.tree) {return 25u8}
+    if s.tree.focused()!=l.mounted_action(first) || !s.tree.focus_order().contains(scope) {return 26u8}
+    if !s.tree.route_input(s.tree.presented_stamp(),.Key{key:.Down}).is_delivered()
+        || s.tree.take_action()!=.Some(104u64) || !l.request_step(first,true) {return 27u8}
+    if !table_frame(mut s,mut l,700.0,name_w,true,false)? || !l.complete_request(mut s.tree) {return 28u8}
+    for (key,action) in [(ui.KeyIn.Home,108u64),(.PageDown,111u64),(.End,109u64),(.PageUp,110u64)] {
+        let .Some(from)=l.focused_key(s.tree) else {return 44u8}
+        if !s.tree.route_input(s.tree.presented_stamp(),.Key{key}).is_delivered() || s.tree.take_action()!=.Some(action) {return 45u8}
+        let req=if action==108u64 || action==109u64 {l.request_boundary(action==109u64)} else {l.request_page(from,action==111u64)}
+        if !req || !table_frame(mut s,mut l,700.0,name_w,true,false)? || !l.complete_request(mut s.tree) || l.focused_key(s.tree)==.Some(from) {return 46u8}
+    }
+    if task_click(mut s,vein_ui_engine.group_id("table").child("group"))!=.Some(105u64) {return 29u8}
+    l.replace(task_rows(true,true))?
+    if l.count()!=99001u64 || l.selection().is_some() {return 30u8}
+    let _=l.scroll_delta(-4000000.0)
+    let ev=[ui.engine.HostEvent {kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64};32]
+    s.window.set_logical_size(520u32,300u32)
+    for _ in 0u64..4u64 {let _=s.window.poll(16u64,mut ev)}
+    s.logical_w=520.0
+    s.tree.input(.Resize {width:520.0,height:300.0})
+    if !s.sync_backing() {return 49u8}
+    l.change_layout(500.0,180.0,1u64)?
+    if !table_frame(mut s,mut l,500.0,name_w,true,true)? {return 31u8}
+    if s.tree.presented_node(columns.child("network")).is_some() || !s.tree.presented_node(columns.child("memory")).is_some() {return 32u8}
+    let .Ok(sem)=s.tree.semantic_snapshot() else {return 33u8}
+    if sem.stamp!=s.tree.presented_stamp() || sem.receipt.is_none() || s.last_presented_ns==0u64 {return 34u8}
+    let .Some(cg)=sem.node(l.mounted_id().child("row_1")) else {return 41u8}
+    let .Some(ch)=sem.node(columns.child("cpu")) else {return 42u8}
+    if cg.grid!=.Some(.Row {index:2u32,expanded:.Some(false)}) || ch.grid!=.Some(.ColumnHeader {column:2u32,sort:.Descending}) {return 43u8}
+    let .Ok(ledger)=vein_ui_engine.NativeBackingLedger.open(s.window_id,s.device_gen,s.layer_gen,true) else {return 54u8}
+    ledger.record_os_snapshot(vein_ui_engine.ProcessMemorySnapshot {rss_bytes:std.perf.rss_bytes()})
+    let .Ok(live)=ledger.observe(.Live) else {return 55u8}
+    let .Some(rss)=live.os.rss_bytes else {return 56u8}
+    log_out("TABLE_LEDGER own_process_rss_bytes=$rss other_domains=unmeasured")
+    // Reopen, then replace the entire synthetic dataset on one-second ticks.
+    // Consumer sorting/source replacement and bounded native paint are timed separately.
+    if task_click(mut s,vein_ui_engine.group_id("table").child("group"))!=.Some(105u64) {return 50u8}
+    l.replace(task_rows(false,false))?
+    if !table_frame(mut s,mut l,500.0,name_w,false,false)? || !l.select(first) {return 51u8}
+    s.window.set_visible(true)
+    let anchor_again=l.anchor()
+    let start=std.perf.now_ns()
+    for n in 1u64..4u64 {
+        let due=start+n*1_000_000_000u64
+        while std.perf.now_ns()<due {
+            let count=s.window.poll(8u64,mut ev)
+            for i in 0u64..count { if ev[i].kind==ui.engine.EV_QUIT {return 59u8} }
+        }
+        let t0=std.perf.now_ns()
+        let desc=n%2u64!=0u64
+        l.replace(task_rows(desc,false))?
+        let t1=std.perf.now_ns()
+        if !table_frame(mut s,mut l,500.0,name_w,desc,false)? {log_out("TABLE_TICK_NO_RECEIPT tick=$n source_replace_ns=${t1-t0} submit_to_terminal_ns=${std.perf.now_ns()-t1}");return 52u8}
+        if l.anchor()!=anchor_again {log_out("TABLE_TICK_ANCHOR_CHANGED tick=$n");return 57u8}
+        if l.selection()!=.Some(first) {return 58u8}
+        log_out("TABLE_TICK tick=$n elapsed_ns=${t0-start} replace_ns=${t1-t0} visible_commit_to_receipt_ns=${std.perf.now_ns()-t1}")
+    }
+    l.clear_selection()
+    if !table_frame(mut s,mut l,500.0,name_w,true,false)? || l.selection().is_some() {return 53u8}
+    log_out("TABLE_144_OK records=100000 columns=5 narrow_columns=3 selected_birth_key=${first} source_ns=${source_ns} reorder_ns=${reorder_ns} visible_commit_to_receipt_ns=${visible_ns} realized=${l.realized_count()} presented_nodes=${s.tree.presented_node_count()} semantic_nodes=${sem.nodes.len()} native_receipts=${s.promoted_count}")
+    0u8
+}

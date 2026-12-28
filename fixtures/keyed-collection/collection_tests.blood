@@ -535,3 +535,38 @@ test "malformed composed row tokens and actionable sticky subtrees refuse atomic
         assert t.control(vein_ui_engine.list_action_id(2u64))==old
     }
 }
+
+fn projected_header(sort:vein_ui_engine.GridSort, row:u32)->Vec<vein_ui_engine.Node> {
+    [vein_ui_engine.Node {key:"grid",kind:.Column,grid:.Some(.Table {rows:100000u32,columns:2u32,tree:true}),children:[
+        vein_ui_engine.Node {key:"header",kind:.Button {label:"Quantity",action:70u64},grid:.Some(.ColumnHeader {column:2u32,sort})},
+        vein_ui_engine.Node {key:"value",kind:.Text {label:"42"},grid:.Some(.Cell {row,column:2u32})}]}]
+}
+
+test "grid semantics follow displayed receipt, not a prepared or dropped reorder" {
+    let t=vein_ui_engine.Tree.open(32u64,320.0,180.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let sh=ui.FakeShell {}
+    let root=vein_ui_engine.group_id("grid")
+    let id=root.child("header")
+    t.commit_nodes(t.revision(),projected_header(.Ascending,1000u32),mut sh,ui.OutlineText {})?
+    confirm(mut t,1u64)
+    let .Ok(first)=t.semantic_snapshot() else {assert false;return}
+    let .Some(head)=first.node(id) else {assert false;return}
+    assert head.grid==.Some(.ColumnHeader {column:2u32,sort:.Ascending})
+    t.commit_nodes(t.revision(),projected_header(.Descending,1u32),mut sh,ui.OutlineText {})?
+    let .Some(stamp)=t.prepared_stamp() else {assert false;return}
+    let drop=ui.authority.Submission {stamp,device_gen:1u64,fence:2u64}
+    assert t.submit_present(drop) && t.confirm_present(drop,.Dropped)
+    let .Ok(prior)=t.semantic_snapshot() else {assert false;return}
+    let .Some(cell)=prior.node(root.child("value")) else {assert false;return}
+    assert prior.stamp==first.stamp && cell.grid==.Some(.Cell {row:1000u32,column:2u32})
+    assert !t.route_input(stamp,.Key {key:.Enter}).is_delivered() && t.take_action().is_none()
+    t.commit_nodes(t.revision(),projected_header(.Descending,1u32),mut sh,ui.OutlineText {})?
+    confirm(mut t,3u64)
+    let .Ok(next)=t.semantic_snapshot() else {assert false;return}
+    let .Some(changed)=next.node(id) else {assert false;return}
+    assert next.stamp!=first.stamp && changed.grid==.Some(.ColumnHeader {column:2u32,sort:.Descending})
+    assert vein_ui_engine.semantic_diff(first,next).updated.contains(id)
+    let rejected=try {t.commit_nodes(t.revision(),projected_header(.None,0u32),mut sh,ui.OutlineText {})?;false} catch {_=>true}
+    assert rejected && t.presented_stamp()==next.stamp
+}

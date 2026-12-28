@@ -120,3 +120,16 @@ and actionable header subtrees. This proves generic composition with
 ordinary engine APIs; exact native grid/tree-grid semantic roles, physical
 accessibility, actual on-screen scroll/resize latency, and the full #144
 five-column consumer/gauge qualification remain separate.
+
+### Native five-column consumer
+
+`fixtures/mac-inspector/table_tracer.blood` composes a table from ordinary
+Vein nodes. Its columns, data, sort, disclosure and selection policies are
+fixture code, not a second Table API. An optional `Node.grid` describes
+logical one-based coordinates, column sort and expandable rows. Vein exposes
+these only on the semantic node for the corresponding presented stamp.
+A `FocusRegion` can opt into Home/End and PageUp/PageDown actions; the
+consumer chooses stable keyed destinations.
+
+See the [local native gate and its open 1 Hz blocker](../evidence/native-task-table-144/README.md).
+This is a semantic snapshot test, not an operating-system accessibility bridge.

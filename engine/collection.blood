@@ -281,10 +281,19 @@ priv fn custom_list_row(l: KeyedList, r: ListRecord, sticky: bool, move children
         }
         if !found { fail KeyError.Invalid }
     }
+    // A keyed row with an explicitly declared row header exposes the same
+    // one-based row coordinate as its cells. Pinned copies are decorative.
+    let grid: Option<GridSemantics> = .None
+    for c in children {
+        if !sticky && c.key == "label" && c.grid is .Some(.RowHeader {row,expanded,..}) {
+            grid = .Some(.Row {index:row, expanded})
+            break
+        }
+    }
     Node {
         key: if sticky { sticky_key(r.key) } else { row_key(r.key) },
         kind: .Row, layout: ui.Box { w: .Fixed(l.width), h: .Hug, min_h: MIN_ROW, max_h: MAX_ROW },
-        children: move children
+        grid, children: move children
     }
 }
 

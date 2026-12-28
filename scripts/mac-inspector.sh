@@ -2,7 +2,7 @@
 # A local, network-free 10k-node virtualized Mac inspector gate against Blood v0.0.22.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# != 1 ]]; then echo "usage: $0 <Blood-v0.0.22-directory>" >&2; exit 2; fi
+if [[ $# -lt 1 || $# -gt 2 || ( $# == 2 && $2 != --task-table ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--task-table]" >&2; exit 2; fi
 pin=$(cd "$1" && pwd)
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'BLOCKED: mac-inspector requires an arm64 Mac' >&2; exit 2; }
 archive=blood-0.0.22-macos-arm64.tar.gz
@@ -61,6 +61,11 @@ xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototyp
 "$blood" --db "$out/db" test fixtures/mac-inspector/inspector_10k_tests.blood | tee "$out/inspector_10k_tests.txt"
 "$blood" --db "$out/db" build vein_mac_inspector.main -o "$out/mac_inspector_native" | tee "$out/native_build.txt"
 
+if [[ ${2:-} == --task-table ]]; then
+    VEIN_INSPECTOR_SCENARIO=task-table "$out/mac_inspector_native" | tee "$out/task-table.txt"
+    grep -q '^TABLE_144_OK ' "$out/task-table.txt"
+    exit 0
+fi
 python3 - "$out/mac_inspector_native" <<'PY' | tee "$out/native_run.txt"
 import re
 import resource
@@ -133,6 +138,6 @@ PY
 (cd "$repo" && shasum -a 256 \
     engine/package.blood engine/identity.blood engine/collection.blood engine/presented.blood engine/geometry.blood engine/input.blood engine/focus_modal.blood engine/text_ime.blood engine/pacing.blood \
     host_mac/package.blood host_mac/receipt.blood host_mac/input_bridge.blood host_mac/ime_clipboard.blood \
-    fixtures/mac-inspector/package.blood fixtures/mac-inspector/inspector_10k_tests.blood fixtures/mac-inspector/native_main.blood \
+    fixtures/mac-inspector/package.blood fixtures/mac-inspector/inspector_10k_tests.blood fixtures/mac-inspector/native_main.blood fixtures/mac-inspector/table_tracer.blood \
     scripts/mac-inspector.sh) | tee "$out/sources.sha256"
 (cd "$repo" && shasum -a 256 -c "$out/sources.sha256")
