@@ -28,11 +28,12 @@ Set-Location $ws
 Get-FileHash (Join-Path $root "tick.exe")
 ```
 
-Run the probe **in a logged-in interactive desktop as the ordinary user**. Do not run concurrently with builds or another benchmark. It launches and closes only its own specimen, resizes to the exact client area, toggles the app's own UIA control, and verifies the AMD hardware trace after close.
+Run the probe **in a logged-in interactive desktop as the ordinary user**. Do not run concurrently with builds or another benchmark. It launches and closes only its own specimen, resizes to the exact client area, toggles the app's own UIA control, and verifies the AMD hardware trace after close. Its original “Accepted ticks” label is only the application counter observed through UIA, not a display receipt.
 
 ```powershell
 powershell.exe -NoProfile -File (Join-Path $draft "probe.ps1") -Stage $root -Lane d3d11
 Get-Content (Join-Path $root "proof.json")
+# COMPLETE_DIAGNOSTIC exits 0; BLOCKED exits 2.
 ```
 
 For the stock reference, create a separate fresh workspace with the same commands but omit only the stage overlay call above; run the same probe with `-Lane base`. After it exits, use that same stock executable with `-Lane warp` for the explicit process-local WARP opt-in. Save each proof before repeating a run. No system configuration is altered. Public aggregate results omit device IDs and timestamps; local diagnostic stdout/stderr remain available to the operator.

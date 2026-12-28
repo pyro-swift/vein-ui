@@ -6,7 +6,7 @@ The D3D11 renderer is the work of [vertopolkaLF](https://github.com/vertopolkaLF
 
 ## Reproduction
 
-On Blood v0.0.25 (`427981f4d5a53da52eaa1f70b75170bd23c2de46`), an ordinary Windows UI window at 960×680 physical pixels changes displayed text once per second. UI Automation verifies accepted updates and a real pause. The original Win32 shell, DirectWrite and UIA source are unchanged. Only the renderer/link selection, unavailable shader-reload capability and compatibility of the native renderer with the current ABI are changed.
+On Blood v0.0.25 (`427981f4d5a53da52eaa1f70b75170bd23c2de46`), an ordinary Windows UI window at 960×680 physical pixels updates its counter label once per second. UI Automation observes those label changes and a pause; it does not witness compositor presentation. The original Win32 shell, DirectWrite and UIA source are unchanged. Only the renderer/link selection, unavailable shader-reload capability and compatibility of the native renderer with the current ABI are changed.
 
 | Renderer, same AMD Windows machine | Live CPU (% of one core) | Paused CPU |
 |---|---:|---:|
@@ -23,7 +23,7 @@ The D3D12 hardware lane's dominant thread was outside the window thread. These d
 - [x] Reproduce #8917's renderer-only seam using current .25 and the author's pinned MIT source.
 - [x] Link only the selected native renderer and graphics library; keep original host, text, UIA and ordinary UI application source.
 - [x] Explicitly disable the unsupported async shader-reload capability; the experimental renderer neither accepts reload requests nor invokes readiness callbacks.
-- [x] Verify actual hardware (not WARP), accepted live ticks, pause and clean close.
+- [x] Verify actual hardware (not WARP), UIA-observed live ticks, pause and clean close.
 - [ ] Agree with the author and maintainers on a build-time renderer selector, defaulting to D3D12, with native-source/FFI permission and exact version compatibility checks. The attached reproduction patch manually selects a renderer in an isolated package; it does not invent a public package schema.
 - [ ] Qualify latest-frame readback and alpha/PNG regression, ClearType, DComp gamma-premultiplied transparency, native resize/DPI/recovery, UIA/IME/clipboard, shader capabilities, multi-window lifetime and Intel/NVIDIA/AMD driver coverage before shipping or changing defaults.
 - [ ] Retain renderer authorship and source/license notices in any coordinated integration.

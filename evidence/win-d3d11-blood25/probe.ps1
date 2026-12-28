@@ -88,11 +88,11 @@ try{
 
  ToggleProbe $h 'Start probe';Start-Sleep -Seconds 2
  $before=UIData $h
- if($before.action -ne 'Pause probe' -or $before.count -lt 1){throw 'No initial accepted tick'}
+ if($before.action -ne 'Pause probe' -or $before.count -lt 1){throw 'No initial UIA-observed tick'}
  $live=MeasurePhase $p 'live_1Hz' $ui 12
  $after=UIData $h
  $live.ticks=$after.count-$before.count
- if($live.ticks -lt 10 -or $live.ticks -gt 14){throw '1 Hz accepted UI count out of range'}
+ if($live.ticks -lt 10 -or $live.ticks -gt 14){throw '1 Hz UIA-observed count out of range'}
  ToggleProbe $h 'Pause probe'; Start-Sleep -Seconds 1
  $pauseBefore=UIData $h;$pause=MeasurePhase $p 'paused_visible' $ui 5;$pauseAfter=UIData $h;$pause.ticks=$pauseAfter.count-$pauseBefore.count
  if($pauseAfter.action -ne 'Start probe' -or $pause.ticks -ne 0){throw 'Pause witness did not hold'}
@@ -111,3 +111,6 @@ try{
 
 }catch{$proof.error=$_.Exception.Message}
 finally{if($p -and !$p.HasExited){$p.Kill();$p.WaitForExit()};$proof|ConvertTo-Json -Depth 8 -Compress|Set-Content -Encoding UTF8 (Join-Path $Stage 'proof.json')}
+
+if($proof.status -eq 'COMPLETE_DIAGNOSTIC'){exit 0}
+exit 2

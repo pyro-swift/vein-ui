@@ -9,22 +9,22 @@
   "stock_d3d12": {
     "live_core_pct": 93.54,
     "paused_core_pct": 97.33,
-    "accepted_live_ticks": 12,
-    "accepted_paused_ticks": 0
+    "uia_observed_live_ticks": 12,
+    "uia_observed_paused_ticks": 0
   },
   "stock_d3d12_warp": {
     "live_core_pct": 6.11,
     "paused_core_pct": 0.0,
-    "accepted_live_ticks": 12,
-    "accepted_paused_ticks": 0
+    "uia_observed_live_ticks": 12,
+    "uia_observed_paused_ticks": 0
   },
   "d3d11_hardware": {
     "live_seconds": 12.0158569,
     "paused_seconds": 5.0079054,
     "live_core_pct_measured": 0.0,
     "paused_core_pct_measured": 0.0,
-    "accepted_live_ticks": 13,
-    "accepted_paused_ticks": 0,
+    "uia_observed_live_ticks": 13,
+    "uia_observed_paused_ticks": 0,
     "live_rss_mib": 42.9765625,
     "paused_rss_mib": 43.05078125,
     "live_private_ws_mib": 21.75,
