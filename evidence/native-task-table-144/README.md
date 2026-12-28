@@ -5,7 +5,7 @@ Local Apple Silicon, macOS 26.5.2, Blood 0.0.22, on top of Vein
 process names, records, or counters from a running task manager are used.
 
 Run `scripts/mac-inspector.sh <blood-0.0.22-pin> --task-table`. It must
-return zero and print `TABLE_144_OK` to pass. [Last native
+return zero and print `TABLE_144_OK` to pass. [Original native
 run](native.txt): **exit 52**. Do not close #144.
 
 | Check | Result |
