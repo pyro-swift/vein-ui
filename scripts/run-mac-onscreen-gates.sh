@@ -26,6 +26,11 @@ GATES=(
   scripts/framework-exam-native.sh
 )
 
+# The optional Blood .25 CPU experiment uses a separate disposable stage.
+if [[ ${2:-} == --cpu-invalidation ]]; then
+  GATES=(scripts/mac-cpu-invalidation.sh)
+fi
+
 for gate in "${GATES[@]}"; do
   echo "=== [SERIAL MAC ONSCREEN GATE] $gate ==="
   "$gate" "$PIN"

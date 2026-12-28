@@ -1,0 +1,65 @@
+namespace cpu_runner_probe
+priv extern service Native {
+    fn metric(h:u64, i:u64)->u64="fixture_cpu_metric"
+}
+@derive(Copy,Eq)
+priv enum Msg { Sample }
+priv struct State { value:u64=0u64, samples:u64=0u64, mode:u64=0u64 }
+priv fn shell(_s:State,mut sh:ui.app.Shell<ui.app.Main,Msg>) {
+    sh.window(ui.app.MAIN,"Vein CPU invalidation",420.0,260.0)
+}
+priv fn draw(_w:ui.app.Main,s:State,mut v:ui.View<Msg>) {
+    if s.mode!=0u64 {
+        v.text("value","Count ${s.value}",ui.StyleId.none())
+        if s.mode==2u64 {v.decorative()}
+    }
+}
+priv fn update(mut s:State,move _e:Msg,mut _cmds:ui.Cmds<Msg>) {
+    s.samples+=1u64
+}
+priv fn run()->u8 needs {ui.WindowHost,ui.MacReceiptHost,Native,std.sys.Stdio} {
+    let r=ui.app.Runner.open<ui.app.Main,Msg>()
+    defer r.close()
+    let s=State {}
+    for phase in 0u64..6u64 {
+        if phase==1u64 {s.mode=1u64}
+        if phase==5u64 {s.mode=1u64}
+        r.invalidate_all()
+        r.wake_now()
+        if !r.next(mut s,shell,draw,update) {return 2u8}
+        let h=r.window_handle(ui.app.MAIN)
+        let a=Native.metric(h,0u64)
+        let b=Native.metric(h,1u64)
+        let c=Native.metric(h,2u64)
+        let d=Native.metric(h,3u64)
+        if a==0u64 || b==0u64 || c==0u64 || d==0u64 || d==18446744073709551615u64 {return 3u8}
+        let before=Native.metric(h,4u64)
+        let n=if phase==2u64 {1000u64} else {10u64}
+        let submits=Native.metric(h,5u64)
+        let calls=Native.metric(h,6u64)
+        let start=s.samples
+        for _ in 0u64..n {
+            if phase==4u64 {s.mode=if s.mode==1u64 {2u64} else {1u64}}
+            if phase==5u64 && Native.metric(h,7u64)!=1u64 {return 8u8}
+            if phase==3u64 {s.value+=1u64}
+            if phase>=2u64 {
+                if !r.send(mut s,ui.app.MAIN,.Sample,update) {return 4u8}
+            }
+            r.wake_now()
+            if !r.next(mut s,shell,draw,update) {return 5u8}
+        }
+        let alloc=Native.metric(h,0u64)-a
+        let raster=Native.metric(h,1u64)-b
+        let paint=Native.metric(h,2u64)-c
+        let install=Native.metric(h,3u64)-d
+        let changed=Native.metric(h,4u64)!=before
+        let attempts=Native.metric(h,5u64)-submits
+        let draws=Native.metric(h,6u64)-calls
+        std.sys.Stdio.eprintln("phase=${phase} n=${n} submit_calls=${attempts} raster_calls=${draws} alloc=${alloc} accepted=${raster} paint=${paint} install=${install} pixels_changed=${changed}")
+        if phase>=2u64 && s.samples-start!=n {return 6u8}
+        if phase>=3u64 && (alloc!=n || raster!=n || paint!=n || install!=n) {return 9u8}
+        if changed!=(phase==3u64) {return 7u8}
+    }
+    0u8
+}
+pub fn main()->u8 needs {std.sys.Stdio} {provide {ui.WindowHost,ui.MacReceiptHost,Native} {run()}}

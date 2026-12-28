@@ -1,0 +1,156 @@
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -60,6 +60,7 @@
+     priv mac_presented_ns: u64 = 0u64
+     priv cpu_interactive: bool = false
+     priv cpu_paint_gen: u64 = 0u64
++    priv cpu_passive: bool = false
+     // Never reset this accepted sequence while the same slot owns the host.
+     priv cpu_last_admitted_seq: u64 = 0u64
+     priv cpu_paint_seq: u64 = 0u64
+@@ -402,6 +403,24 @@
+     !lw.mac_receipts || mac_lifecycle(ev.kind) || (lw.mac_identity.is_some()
+        && lw.mac_pending.is_none() && lw.mac_presented_ns>0u64
+        && ev.t_ns >= lw.mac_presented_ns && lw.focused)
++}
++
++// Generic Msg has no equality constraint. Never infer binding identity
++// from equal pixels. Keep the full path for actions, editors and overlays.
++priv fn passive_cpu<Msg>(scene:ui.Scene<Msg>)->bool {
++    let d=scene.slab.v.decl
++    !d.has_routes && !d.has_overlay && d.keys.is_empty() && d.marks.is_empty()
++        && d.surfaces.is_empty() && scene.slab.v.fields.is_empty()
++        && scene.routing.cpu_held_routes.rows.is_empty()
++}
++
++priv fn same_cpu_packet<WinId,Msg>(lw:ui.app.WindowSlot<WinId,Msg>)->bool needs {ui.MacReceiptHost} {
++    let fb=lw.sh.core.fb
++    if !fb.tris.is_empty() || !fb.images.is_empty() || !fb.icons.is_empty()
++        || !fb.glyphs.is_empty() || !fb.text.is_empty() {return false}
++    ui.MacReceiptHost.cpu_matches(lw.sh.host_handle(),lw.cpu_paint_seq,lw.cpu_paint_gen,
++        fb.quads.view_of(),fb.runs.view_of(),lw.session.scene.slab.v.decl.bytes.view_of(),
++        fb.strokes.view_of(),fb.clips.view_of())==1u64
+ }
+ 
+ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui.engine.FrameKind) needs { ui.WindowHost, ui.MacReceiptHost } {
+@@ -412,6 +431,19 @@
+     let cpu_submitted:Option<ui.authority.Stamp>=.None
+     if did_submit {
+         let cpu_stamp:Option<ui.authority.Stamp>=if lw.cpu_interactive && !(kind is ui.engine.FrameKind.Idle) {lw.session.scene.cpu_held_stamp()} else {.None}
++        let passive=cpu_stamp.is_some() && !active && passive_cpu(lw.session.scene)
++        if passive && lw.cpu_passive && !lw.pending_reveal && !lw.sh.needs_active_disarm(active)
++            && lw.cpu_paint_owner==lw.sh.host_handle() && !lw.sh.core.fullscreen && !lw.sh.core.pending_onscreen.sync_surfaces
++            && !lw.session.scene.surfaces_changed() && lw.session.scene.a11y.update.is_empty()
++            && same_cpu_packet(lw) {
++            // Discard only the unsubmitted draft. Keep the previous native
++            // sequence, displayed stamp and binding authority untouched.
++            lw.session.scene.routing.cpu_held_ready=false
++            lw.session.scene.routing.prepared=.None
++            lw.sh.core.clear_submit(0u64)
++            return
++        }
++        lw.cpu_passive=passive
+         if lw.cpu_interactive {
+             lw.cpu_paint_gen = 0u64
+             lw.session.scene.cancel_cpu_held_input()
+--- a/pkg/ui/host/abi.blood
++++ b/pkg/ui/host/abi.blood
+@@ -556,6 +556,9 @@
+ /// Mac-only native presentation receipt service (`blood_mac_receipt_*` in `pkg/ui/mac/{shell_mac,metal_mac}.m`).
+ @derive(abi.C)
+ pub extern service MacReceiptHost {
++    fn cpu_matches(host:u64, seq:u64, generation:u64, quads:[ui.engine.QuadInst],
++        runs:[ui.engine.TextRun], text:[u8], strokes:[ui.engine.StrokeInst],
++        clips:[ui.engine.ClipRect])->u64 = "blood_mac_cpu_matches"
+     fn identity(host: u64, mut out: [ui.MacReceiptIdentity]) -> u64 = "blood_mac_receipt_identity"
+     fn arm(host: u64, window_id: u64, stamp_rev: u64) -> u64 = "blood_mac_receipt_arm"
+     fn poll(host: u64, mut out: [ui.MacReceiptRecord]) -> u64 = "blood_mac_receipt_poll"
+--- a/pkg/ui/mac/native_cpu_raster.h
++++ b/pkg/ui/mac/native_cpu_raster.h
+@@ -15,10 +15,14 @@
+     uint32_t logical_w,logical_h;double effective_scale;
+     uint64_t painted_frame,painted_generation;
+     uint64_t ctx_allocs,ctx_retires,peak_ctx_bytes,last_alloc_token;
++    // Last accepted command bytes, never an additional bitmap.
++    uint8_t *packet;
++    size_t lengths[5];
+     bool show_requested;
+ } UiCpuSurface;
+ 
+ static inline void ui_cpu_retire(UiCpuSurface*s){
++    free(s->packet);s->packet=NULL;
+     if(s->image||s->retained)s->ctx_retires++;
+     if(s->image)CGImageRelease(s->image);
+     if(s->retained)CGContextRelease(s->retained);
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -3807,7 +3807,50 @@
+ static _Thread_local bool tl_test_last_present_sync_tx = false;
+ static _Thread_local uint32_t tl_test_present_seq = 0u;
+ #endif
++
++// Only the static CPU subset. Reject oversized comparisons and allocation
++// failures without changing rendering or native admission.
++static bool cpu_packet(UiCpuSurface *c, bool save,
++    const QuadInst *q,uint64_t nq,const TextRun *r,uint64_t nr,
++    const uint8_t *text,uint64_t nt,const StrokeInst *st,uint64_t ns,
++    const ClipRect *clips,uint64_t nc) {
++    const void *parts[]={q,r,text,st,clips};
++    const uint64_t counts[]={nq,nr,nt,ns,nc};
++    const size_t stride[]={sizeof(*q),sizeof(*r),1,sizeof(*st),sizeof(*clips)};
++    size_t sizes[5], total=0;
++    for(size_t i=0;i<5;i++){
++        if(counts[i]>(1048576-total)/stride[i] || (counts[i]&&!parts[i]))return false;
++        sizes[i]=counts[i]*stride[i];
++        total+=sizes[i];
++    }
++    if(save){
++        c->packet=malloc(total?total:1);
++        memcpy(c->lengths,sizes,sizeof sizes);
++    }
++    if(!c->packet||memcmp(c->lengths,sizes,sizeof sizes))return false;
++    uint8_t *pos=c->packet;
++    for(size_t i=0;i<5;i++){
++        if(!sizes[i])continue;
++        if(save)memcpy(pos,parts[i],sizes[i]);
++        else if(memcmp(pos,parts[i],sizes[i]))return false;
++        pos+=sizes[i];
++    }
++    return true;
++}
+ 
++uint64_t blood_mac_cpu_matches(uint64_t host,uint64_t seq,uint64_t generation,
++    const QuadInst *q,uint64_t nq,const TextRun *r,uint64_t nr,
++    const uint8_t *text,uint64_t nt,const StrokeInst *st,uint64_t ns,
++    const ClipRect *clips,uint64_t nc) {
++    BORROW_SHELL(s,host);
++    if(!s||!cpu_current_paint(s)||shell_has_sibling_above_metal(s)||
++       s->metal_view.layer.contents!=(__bridge id)s->cpu->image)return 0;
++    pthread_mutex_lock(&s->mu);
++    bool current=generation&&generation==s->cpu_input_gen&&seq==s->cpu->accepted;
++    pthread_mutex_unlock(&s->mu);
++    return current&&cpu_packet(s->cpu,false,q,nq,r,nr,text,nt,st,ns,clips,nc);
++}
++
+ // Every slice is lent for this call only: ui_metal_render_frame copies them, and keeps no pointer.
+ uint64_t blood_ui_present_frame(
+     uint64_t host,
+@@ -3830,6 +3873,8 @@
+             ui_cpu_reject(s->cpu,UI_CPU_HOST);return 0;
+         }
+         uint64_t begin=shell_now_ns(s);
++        free(s->cpu->packet);
++        s->cpu->packet=NULL;
+         uint64_t status=ui_cpu_render(s->cpu,s->w_pt,s->h_pt,s->scale*s->ui_scale,quads,quad_count,
+            runs,run_count,text_bytes,text_len,strokes,stroke_count,clips,clip_count,tri_count,icon_count,image_count);
+         if(status!=UI_CPU_ACCEPTED)return 0;
+@@ -3839,6 +3884,9 @@
+         [s->metal_view.layer displayIfNeeded];
+         if(s->cpu->painted_frame!=s->cpu->accepted||s->cpu->painted_generation!=s->cpu->generation)return 0;
+         if(s->cpu->show_requested&&!s->window.isVisible)(void)blood_ui_set_visible(host,1);
++        if(s->cpu_interactive&&!tri_count&&!icon_count&&!image_count)
++            (void)cpu_packet(s->cpu,true,quads,quad_count,runs,run_count,text_bytes,text_len,
++                             strokes,stroke_count,clips,clip_count);
+         cpu_publish_paint(s);
+         uint64_t end=shell_now_ns(s);
+         return end>begin?MAX((end-begin)/1000u,1u):1u;

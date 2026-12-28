@@ -1,0 +1,10 @@
+Package {
+    name: "cpu_runner_probe"
+    entry: "cpu_runner_probe.main"
+    caps:[.Stdio]
+    deps:[Dep{name:"ui",allow_ffi:true},Dep{name:"ui.app",allow_ffi:true}]
+    ffi: .Some {value:Ffi {
+        symbols:["fixture_cpu_metric"]
+        macos:Link {c_sources:["metrics.m"],c_flags:["-fobjc-arc"],frameworks:["AppKit"]}
+    }}
+}

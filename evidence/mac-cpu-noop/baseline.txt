@@ -1,0 +1,6 @@
+phase=0 n=10 submit_calls=1 raster_calls=1 alloc=1 accepted=1 paint=1 install=1 pixels_changed=false
+phase=1 n=10 submit_calls=0 raster_calls=0 alloc=0 accepted=0 paint=0 install=0 pixels_changed=false
+phase=2 n=1000 submit_calls=1000 raster_calls=1000 alloc=1000 accepted=1000 paint=1000 install=1000 pixels_changed=false
+phase=3 n=10 submit_calls=10 raster_calls=10 alloc=10 accepted=10 paint=10 install=10 pixels_changed=true
+phase=4 n=10 submit_calls=10 raster_calls=10 alloc=10 accepted=10 paint=10 install=10 pixels_changed=false
+phase=5 n=10 submit_calls=20 raster_calls=20 alloc=10 accepted=10 paint=10 install=10 pixels_changed=false
