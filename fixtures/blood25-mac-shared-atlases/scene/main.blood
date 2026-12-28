@@ -1,0 +1,60 @@
+namespace fixture
+
+priv enum Msg { StartLive, Tick(u64), WaitDrain(u64) }
+priv struct NativeProbe {text:bool,steps:u64=0u64,complete:bool=false,started:bool=false}
+priv fn native_draw(s:NativeProbe,mut v:ui.View<Msg>) {
+    v.col("root",ui.Box {w:.Fill,h:.Fill}) {mut v=>
+        let rgb=if s.steps%2u64==0u64 {0x204060u32} else {0x305070u32}
+        let style=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(rgb,1.0))})
+        v.rect("same-rectangle",ui.Box {w:.Fixed(200.0),h:.Fixed(80.0),style})
+        if s.text {v.label("Synthetic text ${s.steps}")}
+    }
+}
+priv fn native_on(mut s:NativeProbe,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> needs {std.sys.Stdio} {
+    if msg is .StartLive && !s.started {
+        s.started=true;std.sys.Stdio.eprintln("BEGIN")
+        cmds.after(std.time.seconds(6i64),.Tick(1u64))
+    }
+    if msg is .Tick(id) && id==1u64 && s.steps<12u64 {
+        s.steps+=1u64
+        let bytes=std.perf.heap_bytes();let allocs=std.perf.heap_allocs();let copies=std.perf.buffer_copies()
+        std.sys.Stdio.eprintln("STEP n=${s.steps} bytes=${std.perf.heap_bytes()-bytes} allocs=${std.perf.heap_allocs()-allocs} copies=${std.perf.buffer_copies()-copies}")
+        if s.steps==12u64 {cmds.after(std.time.millis(1000i64),.WaitDrain(12u64))}
+        else {cmds.after(std.time.seconds(1i64),.Tick(1u64))}
+    }
+    if msg is .WaitDrain(id) && id==12u64 {s.complete=true;std.sys.Stdio.eprintln("END n=${s.steps}");cmds.quit()}
+    move cmds
+}
+pub fn main()->u8 needs {std.sys.Env,std.sys.Stdio} {
+    let args=std.os.args()
+    let pixels=args==["text-pixel"] || args==["rect-pixel"]
+    if args!=["rect"] && args!=["text"] && !pixels {return 2u8}
+    provide {ui.WindowHost} {
+        let s=NativeProbe {text:args==["text"] || args==["text-pixel"]}
+        let r=ui.app.Runner.open_headless<ui.app.Main,Msg>()
+        defer r.close()
+        r.sample_clock()
+        loop {
+            let alive=r.next(mut s,
+                |state,mut shell| {
+                    let spec=ui.app.WindowSpec.standard(320.0,160.0)
+                    shell.window_with(ui.app.MAIN,"Synthetic renderer probe",ui.app.WindowSpec {motion:.Instant,..spec})
+                    if !state.started {shell.at("live-on-launch",0u64,.StartLive)}
+                },
+                |_win,state,mut v| {native_draw(state,mut v)},
+                |mut state,move msg,mut sink| {
+                    let out=native_on(mut state,move msg,ui.Cmds.new<Msg>())
+                    out.drain(|move effect|sink.push(move effect))
+                })
+            if r.open_error_count()>0u64 && r.open_count()==0u64 {return 2u8}
+            if pixels && r.open_count()>0u64 {
+                let ok=r.with_window(ui.app.MAIN,|mut w| {let _=w.screenshot("glyph-reference.png")})
+                if !ok {return 8u8}
+                return 0u8
+            }
+            if !alive {break}
+        }
+        if !s.complete || s.steps!=12u64 {return 7u8}
+        0u8
+    }
+}

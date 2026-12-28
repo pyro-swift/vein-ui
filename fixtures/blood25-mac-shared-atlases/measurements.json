@@ -1,0 +1,126 @@
+{
+  "scope": "Synthetic native headless Apple Silicon; separate owned children; 320x160 pt at 2x; six seconds idle, 12 updates at 1Hz; physical footprint and RSS independently sampled; each pair compares identical binary with a scratch-only path selector where indicated; no product evidence",
+  "blood_release": "v0.0.25",
+  "blood_tag": "427981f4d5a53da52eaa1f70b75170bd23c2de46",
+  "glyph_patch_sha256": "7e207e4d8dfb575776c1932893501584688426857137f532e7826629c44d90cf",
+  "glyph_pair": {
+    "default": {
+      "renders": 14,
+      "drops": 0,
+      "blit_encoders": 10,
+      "gpu_glyph_uploads": 20,
+      "cpu_glyph_uploads": 0,
+      "live": {
+        "count": 47,
+        "rss_p95_mib": 27.688,
+        "footprint_median_mib": 273.079,
+        "footprint_p95_mib": 273.329,
+        "footprint_peak_mib": 273.329,
+        "core_cpu_pct": 0.106
+      }
+    },
+    "shared": {
+      "renders": 14,
+      "drops": 0,
+      "blit_encoders": 0,
+      "gpu_glyph_uploads": 0,
+      "cpu_glyph_uploads": 20,
+      "live": {
+        "count": 47,
+        "rss_p95_mib": 31.375,
+        "footprint_median_mib": 165.532,
+        "footprint_p95_mib": 165.751,
+        "footprint_peak_mib": 165.751,
+        "core_cpu_pct": 0.106
+      }
+    }
+  },
+  "icon_churn_pair": {
+    "text": {
+      "renders": 13,
+      "drops": 0,
+      "blit_encoders": 0,
+      "gpu_icon_uploads": 0,
+      "cpu_icon_uploads": 0,
+      "live": {
+        "count": 47,
+        "rss_p95_mib": 27.734,
+        "footprint_median_mib": 162.751,
+        "footprint_p95_mib": 162.876,
+        "footprint_peak_mib": 162.876,
+        "core_cpu_pct": 0.143
+      },
+      "capacity_max_bytes": {
+        "glyph": 786432,
+        "icon": 0,
+        "glyph_used": 7436,
+        "icon_used": 0
+      }
+    },
+    "icons": {
+      "renders": 13,
+      "drops": 0,
+      "blit_encoders": 13,
+      "gpu_icon_uploads": 13,
+      "cpu_icon_uploads": 0,
+      "live": {
+        "count": 48,
+        "rss_p95_mib": 45.266,
+        "footprint_median_mib": 274.282,
+        "footprint_p95_mib": 274.641,
+        "footprint_peak_mib": 274.641,
+        "core_cpu_pct": 0.378
+      },
+      "capacity_max_bytes": {
+        "glyph": 786432,
+        "icon": 786432,
+        "glyph_used": 7436,
+        "icon_used": 20736
+      }
+    }
+  },
+  "icon_fix_pair": {
+    "blit": {
+      "renders": 13,
+      "drops": 0,
+      "blit_encoders": 13,
+      "gpu_icon_uploads": 13,
+      "cpu_icon_uploads": 0,
+      "live": {
+        "count": 47,
+        "rss_p95_mib": 45.453,
+        "footprint_median_mib": 274.516,
+        "footprint_p95_mib": 274.829,
+        "footprint_peak_mib": 274.829,
+        "core_cpu_pct": 0.278
+      },
+      "capacity_max_bytes": {
+        "glyph": 786432,
+        "icon": 786432,
+        "glyph_used": 7436,
+        "icon_used": 20736
+      }
+    },
+    "shared": {
+      "renders": 13,
+      "drops": 0,
+      "blit_encoders": 0,
+      "gpu_icon_uploads": 0,
+      "cpu_icon_uploads": 13,
+      "live": {
+        "count": 47,
+        "rss_p95_mib": 45.094,
+        "footprint_median_mib": 169.61,
+        "footprint_p95_mib": 170.032,
+        "footprint_peak_mib": 170.032,
+        "core_cpu_pct": 0.245
+      },
+      "capacity_max_bytes": {
+        "glyph": 786432,
+        "icon": 786432,
+        "glyph_used": 7436,
+        "icon_used": 20736
+      }
+    }
+  }
+}
