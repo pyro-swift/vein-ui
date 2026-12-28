@@ -17,8 +17,7 @@ priv fn native_on(mut s:NativeProbe,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmd
     }
     if msg is .Tick(id) && id==1u64 && s.steps<12u64 {
         s.steps+=1u64
-        let bytes=std.perf.heap_bytes();let allocs=std.perf.heap_allocs();let copies=std.perf.buffer_copies()
-        std.sys.Stdio.eprintln("STEP n=${s.steps} bytes=${std.perf.heap_bytes()-bytes} allocs=${std.perf.heap_allocs()-allocs} copies=${std.perf.buffer_copies()-copies}")
+        std.sys.Stdio.eprintln("STEP n=${s.steps}")
         if s.steps==12u64 {cmds.after(std.time.millis(1000i64),.WaitDrain(12u64))}
         else {cmds.after(std.time.seconds(1i64),.Tick(1u64))}
     }
@@ -48,8 +47,9 @@ pub fn main()->u8 needs {std.sys.Env,std.sys.Stdio} {
                 })
             if r.open_error_count()>0u64 && r.open_count()==0u64 {return 2u8}
             if pixels && r.open_count()>0u64 {
-                let ok=r.with_window(ui.app.MAIN,|mut w| {let _=w.screenshot("glyph-reference.png")})
-                if !ok {return 8u8}
+                let saved=false
+                let found=r.with_window(ui.app.MAIN,|mut w| {saved=w.screenshot("glyph-reference.png")})
+                if !found || !saved {return 8u8}
                 return 0u8
             }
             if !alive {break}

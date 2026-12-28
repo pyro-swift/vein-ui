@@ -1,6 +1,6 @@
 # Blood v0.0.25 Mac atlas upload workaround
 
-Tracks [Vein #201](https://github.com/pyro-swift/vein-ui/issues/201) and [#204](https://github.com/pyro-swift/vein-ui/issues/204); reference upstream [Blood #5989](https://github.com/anomalyco/blood/issues/5989). The two patch files are independently reviewable against official Blood `v0.0.25` (`427981f4d5a53da52eaa1f70b75170bd23c2de46`). This is an explicit separate source stage, not a new Vein/Kit/Aortask engine pin, and does not change the existing v0.0.22 default. Delete each workaround when its upstream equivalent is released and the corresponding native regression passes against that release; #204 remains open until then.
+Tracks [Vein #201](https://github.com/pyro-swift/vein-ui/issues/201) and [#204](https://github.com/pyro-swift/vein-ui/issues/204); reference upstream [Blood #5989](https://github.com/anomalyco/blood/issues/5989). The two patch files are independently reviewable against official Blood `v0.0.25` (`427981f4d5a53da52eaa1f70b75170bd23c2de46`). This is an explicit separate source stage, not a new Vein/Kit/Aortask engine pin, and does not change the existing v0.0.22 default. Delete each workaround when its upstream equivalent is released and the corresponding native regression passes against that release; #204 remains open until then. The icon overlay’s preimage is the glyph overlay’s postimage. If upstream ships only the glyph fix, rebase and retest the remaining icon overlay against that release before deleting the glyph overlay.
 
 ## What and why
 

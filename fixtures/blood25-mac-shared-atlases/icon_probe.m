@@ -23,7 +23,7 @@ int main(int argc,char**argv){
         if(!frame(m,icons,0))return 4;
         fprintf(stderr,"BEGIN\n");sleep(6);
         for(uint32_t i=1;i<=12;i++){@autoreleasepool {
-            fprintf(stderr,"STEP n=%u bytes=0 allocs=0 copies=0\n",i);
+            fprintf(stderr,"STEP n=%u\n",i);
             if(!frame(m,icons,i))return 4;sleep(1);
         }}
         fprintf(stderr,"END n=12\n");
