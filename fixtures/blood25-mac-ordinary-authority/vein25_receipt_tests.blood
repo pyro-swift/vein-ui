@@ -21,7 +21,12 @@ test "Mac receipt exact identity rejects zero time, stale generation, dropped an
     assert mac_displayed(p,good,120u64)
     assert !mac_displayed(p,ui.MacReceiptRecord {presented_ns:0u64,..good},120u64)
     assert !mac_displayed(p,ui.MacReceiptRecord {presented_ns:99u64,..good},120u64)
-    assert !mac_displayed(p,good,109u64)
+    // A callback delivered between a pre-poll clock read and the drain
+    // remains valid against the post-poll snapshot; future records still fail.
+    let before_poll=109u64
+    let after_poll=110u64
+    assert !mac_displayed(p,good,before_poll)
+    assert mac_displayed(p,good,after_poll)
     assert !mac_displayed(p,ui.MacReceiptRecord {layer_gen:8u64,..good},120u64)
     assert !mac_displayed(p,ui.MacReceiptRecord {submit_serial:10u64,..good},120u64)
     assert !mac_displayed(p,ui.MacReceiptRecord {status:ui.MAC_RECEIPT_DROPPED,..good},120u64)
