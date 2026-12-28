@@ -1,0 +1,45 @@
+diff --git a/kit_window_root/main.blood b/kit_window_root/main.blood
+index df7372a..b723163 100644
+--- a/kit_window_root/main.blood
++++ b/kit_window_root/main.blood
+@@ -7,13 +7,16 @@ priv extern service Chrome {
+     fn visibility()->u8 = "kit_native_window_visibility";
+ }
+ 
++priv fn proof_line() needs {std.sys.Stdio} {try {let _=std.sys.Stdio.write_out("WIN_RUNNER_REAL_RECEIPT_PROMOTED\n")?} catch {_=>{}}}
++
+ pub fn main()->u8 {
+     let titlebar=provide {Chrome} {Chrome.top()}
+-    provide {ui.WindowHost} {
++    provide {ui.WindowHost,ui.WinReceiptHost,std.sys.SystemStdio} {
+         let s=Session {model:kit_window_counter.initial()}
+         let spec=kit_window_counter.window()
+-        let r=ui.app.Runner.open<ui.app.Main,vein_ui_kit.WindowEvent>()
++        let r=ui.app.Runner.open_win_receipts<ui.app.Main,vein_ui_kit.WindowEvent>()
+         r.sample_clock()
++        let witnessed=false
+         loop {
+             let alive=r.next(mut s,
+                 |state,mut shell| {
+@@ -58,6 +61,10 @@ pub fn main()->u8 {
+                         if !(msg is .Ignored) && !(msg is .ModalTab(_)) {kit_window_counter.update(mut state.model,move msg)}
+                     }
+                 })
++            if !witnessed && r.window_handle(ui.app.MAIN)!=0u64 && ui.WinReceiptHost.input_current(r.window_handle(ui.app.MAIN))>0u64 {
++                witnessed=true
++                proof_line()
++            }
+             if r.open_error_count()>0u64 && r.open_count()==0u64 {r.close();return 2u8}
+             if !alive {break}
+         }
+diff --git a/kit_window_root/package.blood b/kit_window_root/package.blood
+index 06a308e..60aa704 100644
+--- a/kit_window_root/package.blood
++++ b/kit_window_root/package.blood
+@@ -1,5 +1,6 @@
+ Package {
+     name: "kit_window_root"
++    caps: [.Stdio]
+     ffi: .Some {value:Ffi {
+         symbols:["kit_native_titlebar_top","kit_native_window_visibility"]
+         macos:Link {c_sources:["chrome.m"],c_flags:["-fobjc-arc"],frameworks:["AppKit"]}

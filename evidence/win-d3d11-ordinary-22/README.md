@@ -55,3 +55,5 @@ The ordinary Kit counter accepted one actual native UIA button invocation, conti
 ## Admission
 
 GO for the opt-in diagnostic. Production Aortask measurement, other GPU vendors, physical input/display, strict native custody, and Blood .25 remain separate.
+
+The separate optional [ordinary receipt Runner](RUNNER.md) binds these native receipts to the Kit-only window event path.
