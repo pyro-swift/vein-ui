@@ -79,10 +79,11 @@ timer callbacks:
 Direct context retirements 1000 vs 0. Nominal per-context backing
 1,747,200 bytes; no claim about independent physical/compositor copies.
 
-Exact final fixtures also verify a changed Every update, an At callback
-whose queued effect is delivered, semantic binding replacement and a
-visual change each receive new paint, and an unchanged direct update
-with an effect still executes. Ordinary next_distinct input/lifecycle
+Exact final fixtures verify delivery of the changed Every update and the
+At callback’s queued effect, with a combined positive accepted-paint delta.
+The semantic binding toggle pair advances paint; the first toggle is not
+independently isolated from the preceding timer arm. Visual changes and
+an unchanged direct update with a queued effect also advance paint. Ordinary next_distinct input/lifecycle
 checks reject same-paint stale replacement, accept a fresh click and
 retire authority on resize/hide. Baseline exits 53; candidate exits 0.
 Existing #208 native stale-paint regression 1/1 and #207 stock Metal
