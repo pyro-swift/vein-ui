@@ -3,6 +3,6 @@ Package {
     version: "0.1.0"
     entry: "vein_resource_gauges.main"
     caps: [.Stdio, .Env]
-    deps: [Dep { name: "vein_ui_engine" }, Dep { name: "ui.authority" }]
+    deps: [Dep { name: "gpu" }, Dep { name: "vein_ui_engine" }, Dep { name: "ui.authority" }]
     test_deps: [Dep { name: "verify" }]
 }
