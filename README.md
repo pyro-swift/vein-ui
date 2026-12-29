@@ -27,6 +27,13 @@ The portable engine targets Blood `v0.0.26` (source `5e39bf1df33b6f948a10ad29dc8
 
 Run `scripts/identity.sh <pin>` or `scripts/keyed-collection.sh <pin>` on Linux x86-64 or macOS arm64. Both stage the portable package and verify exact source preimages. Native Mac and Windows qualification is separate; this portable update does not qualify a new desktop renderer or enable CPU diagnostics.
 
+Optional native qualification profiles:
+
+- Mac Metal: run `scripts/stage-blood26-mac-host.sh <workspace>` after the portable stage. See [receipt fixtures](fixtures/blood26-mac-receipts/).
+- Windows D3D11: run `scripts/stage-win-d3d11.py <workspace> <renderer> --blood-version 0.0.26` before the portable stage. See the [same-hardware comparator](evidence/win-d3d11-blood26/summary.md).
+
+Neither optional profile silently selects a renderer or claims native product qualification.
+
 The last native integrator pin remains Blood 0.0.25. Run those matching scripts and fixtures from the frozen checkout:
 
 ```sh
