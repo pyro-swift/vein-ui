@@ -166,11 +166,12 @@ async function rawCanary(page, gpu) {
     frame.clipCount=65537;
   });
   almost((await shotPixels(page,'#raw-canary',[[6,6]]))[0],[255,255,0],'last admitted native clip');
-  const rejected=await page.evaluate(()=>{
+  const rejected=await page.evaluate(gpu=>{
     const {frame,draw,t,close}=window.rawCanary;
     const cases=[
       ['gradient',()=>{t.setUint16(32,0,true)},()=>{t.setUint16(32,0x3c00,true)}],
       ['flag',()=>{t.setUint32(52,0x40,true)},()=>{t.setUint32(52,4,true)}],
+      ...(!gpu?[['flag',()=>{t.setUint32(52,8,true)},()=>{t.setUint32(52,4,true)}]]:[]),
       ['clip',()=>{t.setUint32(48,65537,true)},()=>{t.setUint32(48,0xffffffff,true)}],
       ['clip',()=>{t.setUint32(48,16384,true)},()=>{t.setUint32(48,0xffffffff,true)}],
       ['clip',()=>{t.setUint32(48,65536,true)},()=>{t.setUint32(48,0xffffffff,true)}],
@@ -182,8 +183,80 @@ async function rawCanary(page, gpu) {
       alter();let err='';try{draw(frame,96,64,1)}catch(e){err=e.message}finally{reset()}
       return [name,err,before[0]===triangleWitness.submits&&before[1]===triangleWitness.canvasFills];
     });close();return errors;
-  });
+  },gpu);
   for(const [name,error,unpainted] of rejected){assert(error.toLowerCase().includes(name),name+' did not refuse: '+error);assert(unpainted,name+' painted before refusal');}
+}
+
+// #228: two translucent all-sharp faces sharing an exact diagonal. GPU native
+// rasterization must cover the interior once. Verify the bounded Canvas path
+// approximation against its own expected alpha, including fractional geometry.
+async function sharpEdgeCanary(page, gpu, dpr) {
+  const result=await page.evaluate(async({gpu,dpr})=>{
+    const {renderer}=await import('/render.js');
+    const {STRIDE,QUAD,QUAD_KIND,NO_CLIP}=await import('/abi.js');
+    const host=document.createElement('div');
+    host.id='sharp-canary';
+    host.style.cssText='position:fixed;z-index:9999;top:0;left:0;width:80px;height:64px;background:black';
+    const c=document.createElement('canvas');c.width=Math.round(80*dpr);c.height=Math.round(64*dpr);c.style.cssText='width:80px;height:64px';
+    host.append(c);document.body.append(host);
+    const [kind,draw,close]=await renderer(c,()=>{},null,!gpu);
+    const H=0x3c00,A=0x3800;
+    const put=(d,o,arr)=>arr.forEach((v,i)=>d.setFloat32(o+i*4,v,true));
+    const ink=(d,o,arr)=>arr.forEach((v,i)=>d.setUint16(o+i*2,v,true));
+    const quads=new Uint8Array(STRIDE.quad),q=new DataView(quads.buffer);
+    put(q,QUAD.rect,[0,0,80,64]);put(q,QUAD.clip,[0,0,80,64]);
+    q.setUint32(QUAD.kind,QUAD_KIND.rect,true);ink(q,QUAD.fill,[0,0,0,H]);
+    const tris=new Uint8Array(3*STRIDE.tri),t=new DataView(tris.buffer);
+    const add=(i,xy,flags,color,clip=NO_CLIP)=>{
+      const o=i*STRIDE.tri;put(t,o,xy);for(const k of [24,32,40])ink(t,o+k,color);
+      t.setUint32(o+48,clip,true);t.setUint32(o+52,flags,true);
+    };
+    add(0,[8,8,56,8,8,56],0x38,[0,0,A,A],0);
+    add(1,[56,8,56,56,8,56],0x38,[0,0,A,A],0);
+    add(2,[62,8,78,8,62,24],0,[H,H,H,H]);
+    const clips=new Uint8Array(STRIDE.clip),v=new DataView(clips.buffer);
+    put(v,0,[12,12,40,40]); // admitted interior and independently clipped border
+    const frame={quads,count:1,tris,triCount:3,clips,clipCount:1,strokes:new Uint8Array(),strokeCount:0,controls:[],runs:[],focus:0n};
+    let err='';
+    try {
+      draw(frame,80,64,dpr);
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    } catch(e) {err=e.message}
+    window.drawShiftedSharp=async()=>{
+      // Exercise each legal partial combination on the native WGSL backend.
+      // Canvas 2D retains its partial-edge refusal.
+      if(gpu) {
+        for(const flags of [8,16,32,24,40,48]) {
+          t.setUint32(52,flags,true);draw(frame,80,64,dpr);
+        }
+        t.setUint32(52,0x38,true);
+      }
+      put(t,0,[8.23,8.31,56.77,8.31,8.23,50.62]);
+      put(t,STRIDE.tri,[56.77,8.31,56.77,50.62,8.23,50.62]);
+      draw(frame,80,64,dpr);
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    };
+    window.closeSharpCanary=()=>{close();host.remove()};
+    return {kind,err};
+  },{gpu,dpr});
+  try {
+    assert.equal(result.kind,gpu?'WebGPU':'Canvas 2D');
+    assert.equal(result.err,'','all-sharp solid faces must be admitted');
+    const blue=gpu?188:128;
+    const pixels=await shotPixels(page,'#sharp-canary',[[20,42],[20,43],[20,44],[28,35],[35,28],[43,20],[9,20],[64,10]]);
+    for(const [i,p] of pixels.slice(0,6).entries())almost(p,[0,0,blue],'single coverage along shared diagonal '+i,4);
+    almost(pixels[6],[0,0,0],'all-sharp clip excludes outside');
+    almost(pixels[7],[255,255,255],'ordinary glyph retained alongside all-sharp faces');
+    console.log('sharp',result.kind,dpr,JSON.stringify(pixels));
+    await page.evaluate(()=>window.drawShiftedSharp());
+    const grid=[];
+    for(let y=14;y<48;y++)for(let x=14;x<50;x++)grid.push([x,y]);
+    const shifted=await shotPixels(page,'#sharp-canary',grid);
+    let maxDelta=0;
+    for(const p of shifted)maxDelta=Math.max(maxDelta,Math.abs(p[2]-blue),p[0],p[1]);
+    assert(maxDelta<=4,'shifted shared edge creates a gap or double-alpha stripe: '+maxDelta);
+    console.log('sharp shifted',result.kind,dpr,'interior samples',grid.length,'max channel delta',maxDelta);
+  } finally { await page.evaluate(()=>window.closeSharpCanary()) }
 }
 
 async function verifyDeviceLoss(browser, origin) {
@@ -265,6 +338,7 @@ async function exercise(browser, origin, lane, dpr) {
     const r2=await count2.boundingBox();await page.mouse.click(r2.x+r2.width/2,r2.y+r2.height/2);
     await page.getByRole('button',{name:'Count 3',exact:true}).waitFor();
     if(dpr===1&&lane!=='rejection'&&!rawOnly)await rawCanary(page,gpu);
+    if(lane!=='rejection'&&!rawOnly)await sharpEdgeCanary(page,gpu,dpr);
     const final=await page.evaluate(()=>({frames:triangleWitness.frames,submits:triangleWitness.submits,writes:triangleWitness.writes,writeBytes:triangleWitness.writeBytes,canvasFills:triangleWitness.canvasFills,memoryBytes:triangleWitness.memoryBytes,liveBufferBytes:triangleWitness.liveBufferBytes,peakBufferBytes:triangleWitness.peakBufferBytes}));
     await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:false})));
     await page.waitForFunction(()=>triangleWitness.closes===1);
