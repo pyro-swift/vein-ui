@@ -1,0 +1,113 @@
+// This fixture deliberately imports no Vein types. It also compiles in pristine Blood 0.0.26.
+namespace ui
+
+priv enum AuditMsg { Pick(u64), Scroll }
+priv struct AuditState {
+    first:u64=1000u64
+    reversed:bool=false
+    removed:bool=false
+    actions:u64=0u64
+    selected:Option<u64>=.None
+}
+priv fn audit_draw(s:AuditState,mut v:ui.View<AuditMsg>) {
+    let width=v.width()
+    let root=v.open_col("audit",ui.Box.fill())
+    let list=v.open_list("rows",ui.Box.fixed(width,120.0),
+        ui.ListAt {first:s.first,end:s.first+5u64,anchor:s.first,top:0.0,sticky:.None,count:100000u64})
+    for i in s.first..s.first+5u64 {
+        let key=if s.reversed && i==1000u64 {1001u64}
+                else if s.reversed && i==1001u64 {1000u64}
+                else {i}
+        let id=if s.removed && key==1000u64 {999u64} else {key}
+        v.button_box("r-${id}","Row ${id}",.Fixed(width),.Fixed(24.0),ui.StyleId.none(),.Pick(id))
+    }
+    v.end(move list)
+    v.on_input(|move e|{if e.kind is .Wheel {dy,..} && dy>0.0 {return .Send(AuditMsg.Scroll)};.Pass})
+    v.end(move root)
+}
+priv fn audit_on(mut s:AuditState,move e:AuditMsg,move cmds:ui.Cmds<AuditMsg>)->ui.Cmds<AuditMsg> {
+    match move e {
+        .Pick(id)=>{s.selected=.Some(id);s.actions+=1u64}
+        .Scroll=>{s.first+=1u64}
+    }
+    cmds
+}
+priv fn audit_accept(mut w:ui.Scene<AuditMsg>,serial:u64) {
+    let .Some(stamp)=w.prepared_stamp() else {assert false;return}
+    let r=ui.authority.Submission {stamp,device_gen:1u64,fence:serial}
+    assert w.submit_present(r) && w.confirm_present(r,.Displayed)
+}
+
+test "ordinary Blood Scene retains keyed focus and admits only confirmed bounded list input" {
+    let s=AuditState {}
+    let w=ui.Scene.open<AuditMsg>(32u64,320.0,180.0)
+    defer w.close()
+    w.auto_confirm=false
+    w.prefer(.Instant)
+    let sh=ui.FakeShell {}
+    let list=ui.key("audit").child("rows")
+    let a=list.child("r-1000")
+    let b=list.child("r-1001")
+    let _=w.step_with(s,mut sh,ui.OutlineText{},audit_draw)
+    assert w.control(a).is_none()
+    audit_accept(mut w,1u64)
+    let .Some(initial)=w.control(a) else {assert false;return}
+    let .Some(ra)=w.rect_of(a) else {assert false;return}
+    let .Some(rb)=w.rect_of(b) else {assert false;return}
+    assert ra.y<rb.y && ra.w==320.0
+    assert w.rect_of(list.child("r-1005")).is_none()
+    w.input_with(mut s,.Focus{id:a},audit_draw,audit_on)
+    assert w.focused()==a
+    s.reversed=true
+    w.invalidate()
+    let _=w.step_with(s,mut sh,ui.OutlineText{},audit_draw)
+    assert w.control(a)==.Some(initial)
+    audit_accept(mut w,2u64)
+    let .Some(reordered)=w.control(a) else {assert false;return}
+    let .Some(ra2)=w.rect_of(a) else {assert false;return}
+    let .Some(rb2)=w.rect_of(b) else {assert false;return}
+    assert rb2.y<ra2.y && reordered.target.owner==initial.target.owner && w.focused()==a
+    w.input_with(mut s,.Key{key:.Space},audit_draw,audit_on)
+    assert s.selected==.Some(1000u64) && s.actions==1u64
+    // A new viewport and backing scale reflow logical geometry; no bitmap scaling.
+    w.input_with(mut s,.Resize{width:240.0,height:180.0},audit_draw,audit_on)
+    w.set_pixel_scale(2.0)
+    let _=w.step_with(s,mut sh,ui.OutlineText{},audit_draw)
+    audit_accept(mut w,3u64)
+    let .Some(resized)=w.rect_of(a) else {assert false;return}
+    assert resized.w==240.0 && w.focused()==a
+    // Remove/reinsert the same key: the old accepted owner must not activate.
+    s.removed=true
+    w.invalidate()
+    let _=w.step_with(s,mut sh,ui.OutlineText{},audit_draw)
+    audit_accept(mut w,4u64)
+    assert w.control(a).is_none()
+    s.removed=false
+    w.invalidate()
+    let _=w.step_with(s,mut sh,ui.OutlineText{},audit_draw)
+    audit_accept(mut w,5u64)
+    let .Some(replacement)=w.control(a) else {assert false;return}
+    assert replacement.target.owner.gen!=reordered.target.owner.gen
+    w.dispatch_pick_with(mut s,reordered,audit_draw,audit_on)
+    assert s.actions==1u64
+    w.dispatch_pick_with(mut s,replacement,audit_draw,audit_on)
+    assert s.actions==2u64 && s.selected==.Some(1000u64)
+    // Scroll through the actual input route. Keep the selected stable domain key.
+    w.input_with(mut s,.Wheel{x:10.0,y:10.0,dx:0.0,dy:24.0,precise:true},audit_draw,audit_on)
+    assert s.first==1001u64 && s.selected==.Some(1000u64)
+    s.reversed=false
+    w.invalidate()
+    let _=w.step_with(s,mut sh,ui.OutlineText{},audit_draw)
+    audit_accept(mut w,6u64)
+    assert w.control(a).is_none() && w.rect_of(list.child("r-1005")).is_some()
+}
+
+test "ordinary Blood VList has a bounded direct realization for 100000 rows" {
+    let heights:Vec<i64>=Vec.filled(100000u64,ui.engine.units(24.0))
+    let heads:Vec<bool>=Vec.filled(100000u64,false)
+    let l=ui.VList.from(100000u64,0u64,heights,heads,120.0,48.0)
+    assert l.scroll_to(ui.engine.units(24000.0))
+    let at=l.shown()
+    assert at.anchor==1000u64 && at.first==998u64 && at.end==1008u64
+    assert l.len()==100000u64 && l.offset()==ui.engine.units(24000.0)
+}
