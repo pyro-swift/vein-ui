@@ -1,0 +1,2 @@
+# Preserve exact upstream license bytes, including CRLF and original spacing.
+IBMPlexMono-LICENSE.txt -text whitespace=-blank-at-eol

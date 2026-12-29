@@ -1,0 +1,61 @@
+diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
+index f303630..6e786e4 100644
+--- a/pkg/ui/mac/metal_mac.m
++++ b/pkg/ui/mac/metal_mac.m
+@@ -1256,6 +1256,47 @@ static CTFontDescriptorRef file_desc(const uint8_t *path, uint64_t len) {
+     return first;
+ }
+ 
++// File descriptors already carry the selected family; for variable fonts only,
++// use the same requested weight on the wght axis instead of ignoring it.
++static CTFontDescriptorRef variable_file_weight(CTFontDescriptorRef desc, uint32_t weight) {
++    if (!desc) return NULL;
++    CTFontRef font = CTFontCreateWithFontDescriptor(desc, 16, NULL);
++    if (!font) return desc;
++    CFArrayRef axes = CTFontCopyVariationAxes(font);
++    CFRelease(font);
++    if (!axes) return desc; // Preserve the existing static-file registration behavior.
++    const uint32_t target = 400u + 100u * (weight > 3u ? 3u : weight);
++    CTFontDescriptorRef result = NULL;
++    for (CFIndex i = 0; i < CFArrayGetCount(axes); ++i) {
++        CFDictionaryRef axis = CFArrayGetValueAtIndex(axes, i);
++        CFNumberRef identifier = CFDictionaryGetValue(axis, kCTFontVariationAxisIdentifierKey);
++        int32_t tag = 0;
++        if (!identifier || !CFNumberGetValue(identifier, kCFNumberSInt32Type, &tag) || tag != 0x77676874) continue;
++        double lo = 0, hi = 0;
++        CFNumberRef min = CFDictionaryGetValue(axis, kCTFontVariationAxisMinimumValueKey);
++        CFNumberRef max = CFDictionaryGetValue(axis, kCTFontVariationAxisMaximumValueKey);
++        if (min && max && CFNumberGetValue(min, kCFNumberDoubleType, &lo) &&
++            CFNumberGetValue(max, kCFNumberDoubleType, &hi) && target >= lo && target <= hi) {
++            result = CTFontDescriptorCreateCopyWithVariation(desc, identifier, target);
++            CTFontRef selected = result ? CTFontCreateWithFontDescriptor(result, 16, NULL) : NULL;
++            CFDictionaryRef variations = selected ? CTFontCopyVariation(selected) : NULL;
++            CFNumberRef actual = variations ? CFDictionaryGetValue(variations, identifier) : NULL;
++            // CoreText omits default-valued axes from CTFontCopyVariation.
++            CFNumberRef resolved = actual ? actual : CFDictionaryGetValue(axis, kCTFontVariationAxisDefaultValueKey);
++            double value = 0;
++            bool exact = selected && resolved && CFNumberGetValue(resolved, kCFNumberDoubleType, &value) && value == target;
++            if (variations) CFRelease(variations);
++            if (selected) CFRelease(selected);
++            if (!exact && result) { CFRelease(result); result = NULL; }
++        }
++        CFRelease(axes);
++        CFRelease(desc);
++        return result;
++    }
++    CFRelease(axes);
++    return desc;
++}
++
+ bool ui_metal_register_face(UiMetal *m, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
+     if (!m || face < FACE_USER || face >= FACE_SLOTS || !spec || spec_len == 0 || spec_len > 4096) return false;
+     if (memchr(spec, 0, (size_t)spec_len) != NULL) return false;
+@@ -1263,7 +1304,7 @@ bool ui_metal_register_face(UiMetal *m, uint32_t face, const uint8_t *spec, uint
+     bool is_path = memchr(spec, '/', (size_t)spec_len) != NULL;
+     CTFontDescriptorRef desc = NULL;
+     if (is_path) {
+-        desc = file_desc(spec, spec_len);
++        desc = variable_file_weight(file_desc(spec, spec_len), weight);
+     } else {
+         CFStringRef name = CFStringCreateWithBytes(NULL, spec, (CFIndex)spec_len, kCFStringEncodingUTF8, false);
+         if (name) {

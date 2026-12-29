@@ -1,0 +1,35 @@
+/// The same small measured scene on native and browser hosts.
+namespace preview
+
+@derive(Copy)
+enum Msg { Toggle }
+struct Model { wide: bool = false, scale: f32 = 1.0 }
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let paper = ui.Color.from_rgb(0xffffffu32,1.0)
+    let ink = ui.Color.from_rgb(0x151515u32,1.0)
+    let root = v.style(ui.Style { bg:.Some(paper), pad:ui.Insets.all(16.0) })
+    v.col("root",ui.Box {w:.Fill,h:.Fill,gap:7.0,style:root}, |mut v| {
+        let r=v.style(ui.Style {color:.Some(ink),font:ui.Font.sized(18.0*s.scale,16u8)})
+        let m=v.style(ui.Style {color:.Some(ink),font:ui.Font.sized(18.0*s.scale,17u8)})
+        let c=v.style(ui.Style {color:.Some(ink),font:ui.Font.sized(18.0*s.scale,18u8)})
+        let n=v.style(ui.Style {color:.Some(ink),font:ui.Font.sized(18.0*s.scale,19u8)})
+        let a=v.style(ui.Style {color:.Some(ink),font:ui.Font.aligned(18.0*s.scale,16u8,.Right)})
+        let stock=v.style(ui.Style {color:.Some(ink),font:ui.Font.sized(18.0*s.scale,ui.FACE_REGULAR)})
+        v.text("regular","MmmmW",r)
+        v.text("medium","MmmmW",m)
+        v.text("code","code 0123",c)
+        v.text("numeric",if s.wide {"88.88%"} else {"11.11%"},n)
+        v.text_box("fixed","AV 中文 👩‍💻",.Fixed(220.0),.Fixed(36.0),a)
+        v.text("mixed","Latin 中文 👩‍💻",r)
+        v.row("adjacent", ui.Box {w:.Hug,h:.Hug,gap:0.0}, |mut v| {
+            v.button_box("tight","jÅ",.Hug,.Hug,r,.Toggle)
+            v.text("neighbor","Next",r)
+        })
+        v.text("stock","System stock",stock)
+    })
+}
+pub fn on(mut s:Model,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match msg {.Toggle => s.wide = !s.wide}
+    cmds
+}
