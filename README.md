@@ -74,6 +74,8 @@ Historical platform host gates (run in the 0.0.22 checkout above):
 
 ## Documentation
 
+Start with the [repository map](docs/README.md) to find source packages, fixtures, scripts and evidence.
+
 - Core contracts: [native tracer](docs/native-tracer-contract.md), [identity & ownership](docs/identity-contract.md), [nested declarations](docs/nested-declarations.md), [geometry & input](docs/geometry-input-contract.md), [focus & modal](docs/focus-modal.md), [text & IME](docs/text-ime.md)
 - Layout & collections: [constraint flow](docs/constraint-flow.md), [responsive grid](docs/responsive-grid.md), [anchored overlays](docs/anchored-overlays.md), [keyed collections](docs/keyed-collections.md), [environment](docs/environment.md), [framework exam budgets](docs/framework-exam-budgets.md)
 - Rendering & spatial canvas: [render replay](docs/render-replay.md), [render parity](docs/render-parity.md), [static assets](docs/static-assets-contract.md), [spatial paint](docs/spatial-paint.md), [spatial viewport](docs/spatial-viewport.md), [spatial picking](docs/spatial-pick.md), [web spatial](docs/web-spatial.md)

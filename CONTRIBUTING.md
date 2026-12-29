@@ -1,5 +1,7 @@
 # Contributing
 
+Use the [repository map](docs/README.md) to locate engine contracts, tests and evidence. The [local verification index](scripts/README.md) identifies the gate and its supported toolchain.
+
 ## Checks before opening a PR
 
 Run the static invariants script locally:

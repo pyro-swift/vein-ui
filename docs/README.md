@@ -1,0 +1,39 @@
+# Documentation
+
+The engine is a portable retained UI contract over Blood. [Vein UI Kit](https://github.com/pyro-swift/vein-ui-kit) owns application widgets and themes.
+
+## Repository map
+
+| Path | Purpose |
+|---|---|
+| [engine/](../engine/) | Portable package: identity, layout, input, rendering contracts, resources and collections |
+| [host_mac/](../host_mac/), [host_win/](../host_win/), [host_linux/](../host_linux/) | Native window, input, accessibility and presentation adapters |
+| [fixtures/](../fixtures/README.md) | Small independent consumers and regression tests |
+| [scripts/](../scripts/README.md) | Local tests and pinned build/staging helpers |
+| [patches/](../patches/README.md) | Version-bound changes to Blood's UI package |
+| [evidence/](../evidence/README.md) | Recorded qualification results and reproducible evidence |
+| [assets/](../assets/) | Reference assets used by fixtures |
+
+## Engine contracts
+
+- [Identity and ownership](identity-contract.md), [native tracer](native-tracer-contract.md), [nested declarations](nested-declarations.md), [composite semantics](composite-semantics.md)
+- [Constraint flow](constraint-flow.md), [responsive grid](responsive-grid.md), [anchored overlays](anchored-overlays.md), [keyed collections](keyed-collections.md), [environment](environment.md)
+- [Geometry and input](geometry-input-contract.md), [focus and modal](focus-modal.md), [text and IME](text-ime.md), [pacing and motion](pacing-motion.md)
+- [Resource lifetime](resource-lifetime.md), [resource gauges](resource-gauges.md), [framework exam and budgets](framework-exam-budgets.md)
+
+## Rendering and assets
+
+- [Rendering capabilities](rendering-capability-spec.md), [render replay](render-replay.md), [render parity](render-parity.md)
+- [Spatial paint](spatial-paint.md), [viewport](spatial-viewport.md), [picking](spatial-pick.md), [Web spatial](web-spatial.md)
+- [Static assets](static-assets-contract.md), [async assets](async-assets-contract.md), [GIF](gif-assets-contract.md), [APNG](apng-assets-contract.md), [WebP](webp-assets-contract.md), [SVG motion](svg-motion-contract.md), [native asset qualification](native-assets-qualification.md)
+
+## Platform integration
+
+- macOS: [receipts](mac-receipts.md), [accepted-frame trace](accepted-frame-observation-research.md), [accessibility](mac-a11y.md), [text quality](mac-text-quality.md), [inspector](mac-inspector.md)
+- Windows: [host](win-host.md), [rendering](win-rendering.md), [IME/UIA](win-ime-uia.md), [signal retirement](windows-signal-retirement-design.md)
+- Linux: [host](linux-host.md), [rendering](linux-rendering.md), [IME/AT-SPI](linux-ime-atspi.md), [Wayland owner](linux-wayland-content-owner.md), [DPI buffer](linux-dpi-buffer-plan.md)
+- Web: [preview](web-preview-tracer.md), [tree](web-tree-host.md), [assets](web-asset-host.md), [managed budget](web-managed-budget.md)
+
+## Roadmap and qualification
+
+[Roadmap](../ROADMAP.md), [desktop release readiness](desktop-release-readiness.md), [compatibility matrix](compatibility-matrix.md), [historical pin and rollback](release-pin-rollback.md). The last two record older toolchain results, not current-platform qualification. See the [current verification map](../scripts/README.md) before choosing a gate.
