@@ -1,0 +1,18 @@
+namespace ui
+test "native headless Mac identity exposes layer zero without arming or polling display authority" {
+    provide {ui.WindowHost,ui.MacReceiptHost} {
+        let w=ui.Window.open(240.0,160.0,"headless control",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {})
+        assert w.is_open()
+        let h=w.host_handle()
+        let ident=[ui.MacReceiptIdentity.default()]
+        let ok=ui.MacReceiptHost.identity(h,mut ident)
+        let serial=ui.MacReceiptHost.arm(h,123u64,1u64)
+        let rec=[ui.MacReceiptRecord.default()]
+        let polled=ui.MacReceiptHost.poll(h,mut rec)
+        w.close()
+        assert h>0u64 && ok==1u64
+        assert ident[0u64].host_handle==h && ident[0u64].device_gen>0u64 && ident[0u64].layer_gen==0u64
+        assert serial==0u64 && polled==0u64
+        assert ui.MacReceiptHost.identity(h,mut ident)==0u64
+    }
+}
