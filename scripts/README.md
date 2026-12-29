@@ -13,6 +13,7 @@ Run gates from the repository root. Most scripts are tied to a specific Blood re
 | [win-uia-incarnation.ps1](win-uia-incarnation.ps1) | Optional Blood 0.0.26 UIA stale-provider regression (native, no window) |
 | [stage-win-d3d11.py](stage-win-d3d11.py) | Optional Windows D3D11 renderer stage with an explicit version and source |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) | Serial native Mac gates; select the matching pin and mode |
+| [web-triangles26.sh](web-triangles26.sh) | Optional Blood 0.0.26 WebGPU / Canvas 2D solid triangle repair and browser fixture |
 
 Use [fixtures](../fixtures/README.md) to find the input to a gate, [patches](../patches/README.md) to inspect its dependencies, and [evidence](../evidence/README.md) for recorded results.
 
