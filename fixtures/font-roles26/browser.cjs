@@ -80,16 +80,17 @@ try{
       const bounds=ancestor?[x,y+5,w,6]:[0,0,0,0];
       const got=make();labels(got,[{text,font,face:17,size:13,x,y,w,h:height,align:0,ink:'#000',bounds,scaleY}],320,100,dpr);
       const a=ref.getImageData(0,0,ref.canvas.width,ref.canvas.height).data,b=got.getImageData(0,0,got.canvas.width,got.canvas.height).data;
-      let lit=0,strong=0,missingStrong=0,missing=0,outs=0,fringe=0;
+      let lit=0,strong=0,missingStrong=0,missing=0,outs=0,fringe=0,interiorLoss=0,gained=0;
       for(let i=3;i<a.length;i+=4){
         const px=((i-3)/4)%ref.canvas.width,py=Math.floor((i-3)/4/ref.canvas.width);
         const clipY=ancestor?y+5:y,clipH=ancestor?6:height;
         if(a[i])lit++;
         if(a[i]>=160){strong++;if(!b[i])missingStrong++}
-        if(a[i]>b[i]){missing++;fringe+=a[i]-b[i]}
+        if(a[i]>b[i]){missing++;fringe+=a[i]-b[i];if(py>Math.floor(clipY*dpr)&&py<Math.ceil((clipY+clipH)*dpr)-1)interiorLoss++}
+        if(b[i]>a[i])gained++;
         if(b[i]&&(px<Math.floor(x*dpr)||px>=Math.ceil((x+w)*dpr)||py<Math.floor(clipY*dpr)||py>=Math.ceil((clipY+clipH)*dpr)))outs++;
       }
-      results.push({text,height,scaleY,undersized,ancestor,lit,strong,missingStrong,missing,fringe,outs,ascent:m.fontBoundingBoxAscent,descent:m.fontBoundingBoxDescent,inkA:m.actualBoundingBoxAscent,inkD:m.actualBoundingBoxDescent,cy});
+      results.push({text,height,scaleY,undersized,ancestor,lit,strong,missingStrong,missing,fringe,outs,interiorLoss,gained,ascent:m.fontBoundingBoxAscent,descent:m.fontBoundingBoxDescent,inkA:m.actualBoundingBoxAscent,inkD:m.actualBoundingBoxDescent,cy});
     }
     return results;
   },dpr);
@@ -102,10 +103,22 @@ try{
       // At the exact 16-point line box, hinted antialias fringe can exceed the
       // measured ink by one backing pixel. Larger allocations must be exact.
       if(r.height!==16||!r.text.startsWith('jÅ'))assert.equal(r.missing,0,JSON.stringify(r));
+      else assert(r.interiorLoss===0&&r.missing<=7&&r.fringe<=103,JSON.stringify(r));
+      assert.equal(r.gained,0,JSON.stringify(r));
     }
   }
   await p.screenshot({path:path.join(out,'font233-'+lane+'-'+dpr+'.png')});
-  const button=p.locator('#surface').getByLabel('jÅ',{exact:true});await button.waitFor();const br=await button.boundingBox();await p.mouse.click(br.x+br.width/2,br.y+br.height/2);
+  const button=p.locator('#surface').getByLabel('jÅ',{exact:true});await button.waitFor();
+  await p.keyboard.press('Tab');await button.focus();
+  // Engine-owned focus suppresses the CSS fallback; verify the actual host
+  // fallback in isolation as well, even if this scene emits a focus shape.
+  const focus=await button.evaluate(el=>{
+    const parent=el.parentElement, previous=parent.classList.contains('no-shapes');parent.classList.add('no-shapes');
+    try {const s=getComputedStyle(el);return {visible:el.matches(':focus-visible'),style:s.outlineStyle,offset:s.outlineOffset,width:s.outlineWidth}}
+    finally {if(!previous)parent.classList.remove('no-shapes')}
+  });
+  assert(focus.visible&&focus.style==='solid'&&focus.offset==='-1px'&&parseFloat(focus.width)>0,JSON.stringify(focus));
+  const br=await button.boundingBox();await p.mouse.click(br.x+br.width/2,br.y+br.height/2);
   await p.waitForFunction(()=>fontPaints.some(x=>x[0]==='88.88%'));
   const second=(await measure()).find(r=>r.face===19);
   assert.equal(second.box,numeric.box);assert.equal(second.advance,numeric.advance);

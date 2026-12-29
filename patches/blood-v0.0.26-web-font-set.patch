@@ -1,5 +1,5 @@
 diff --git a/pkg/ui/web/js/host.js b/pkg/ui/web/js/host.js
-index f1953a1..74b9d8b 100644
+index f1953a1..bacdceb 100644
 --- a/pkg/ui/web/js/host.js
 +++ b/pkg/ui/web/js/host.js
 @@ -1,6 +1,6 @@
@@ -10,6 +10,15 @@ index f1953a1..74b9d8b 100644
  import { load, renderer } from './render.js'
  
  // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
+@@ -53,7 +53,7 @@ const HOST_STYLE_CSS = `@layer blood-ui-host {
+   #surface > :is(canvas, #access, #access-overlay),
+   :is(#access, #access-overlay) button { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+   :is(#access, #access-overlay) button { margin: 0; background: none; border: 0; padding: 0; color: transparent; border-radius: 6px; }
+-  :is(#access, #access-overlay) button:focus-visible { outline: 1.5px solid #dee2e7; outline-offset: -5px; border-radius: 12px; }
++  :is(#access, #access-overlay) button:focus-visible { outline: 1.5px solid #dee2e7; outline-offset: -1px; border-radius: 12px; }
+   :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; margin: 0; pointer-events: auto; user-select: text; touch-action: auto; background: transparent; border: 0; padding: 0 10px; font: 13px system-ui; color: #efeff1; caret-color: #b9d5ff; border-radius: 6px; min-width: 0; box-sizing: border-box; outline: none; }
+   :is(#access, #access-overlay):not(.blood-focus) input:focus-visible,
+   :is(#access, #access-overlay).no-shapes input:focus-visible { outline: 1.5px solid #dee2e7; outline-offset: 2px; }
 @@ -837,6 +837,7 @@ export async function start(opts = {}) {
    const ink = labelsEl.getContext('2d')
    const { overlayBack, overlayLabels, accessOverlay, createdIds: createdOverlayIds } = ensureOverlayCanvases(surface, access)
