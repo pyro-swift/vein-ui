@@ -38,7 +38,7 @@ async function witness(page, lane) {
     CanvasRenderingContext2D.prototype.fill=function(...a){w.canvasFills++;return fill.apply(this,a)};
     const instantiate=WebAssembly.instantiate.bind(WebAssembly);
     WebAssembly.instantiate=async (...args)=>{
-      const r=await instantiate(...args), e=r.instance?.exports;
+      const r=await instantiate(...args), e=(r.instance??r)?.exports;
       if(!e?.read_surface_tris)return r;
       const env={...e};
       env.step_surface=(...a)=>{w.frames++;return e.step_surface(...a)};
@@ -57,7 +57,7 @@ async function witness(page, lane) {
         }
         return got;
       };
-      return {module:r.module,instance:{exports:env}};
+      return r.instance ? {module:r.module,instance:{exports:env}} : {exports:env};
     };
     if(navigator.gpu){
       const request=navigator.gpu.requestAdapter.bind(navigator.gpu);
@@ -171,7 +171,7 @@ async function rawCanary(page, gpu) {
     const cases=[
       ['gradient',()=>{t.setUint16(32,0,true)},()=>{t.setUint16(32,0x3c00,true)}],
       ['flag',()=>{t.setUint32(52,0x40,true)},()=>{t.setUint32(52,4,true)}],
-      ...(!gpu?[['flag',()=>{t.setUint32(52,8,true)},()=>{t.setUint32(52,4,true)}]]:[]),
+      ...(!gpu?[['flag',()=>{t.setUint32(3*64+52,8,true)},()=>{t.setUint32(3*64+52,0,true)}]]:[]),
       ['clip',()=>{t.setUint32(48,65537,true)},()=>{t.setUint32(48,0xffffffff,true)}],
       ['clip',()=>{t.setUint32(48,16384,true)},()=>{t.setUint32(48,0xffffffff,true)}],
       ['clip',()=>{t.setUint32(48,65536,true)},()=>{t.setUint32(48,0xffffffff,true)}],
@@ -224,7 +224,7 @@ async function sharpEdgeCanary(page, gpu, dpr) {
     } catch(e) {err=e.message}
     window.drawShiftedSharp=async()=>{
       // Exercise each legal partial combination on the native WGSL backend.
-      // Canvas 2D retains its partial-edge refusal.
+      // Translucent partial edges remain refused in Canvas 2D.
       if(gpu) {
         for(const flags of [8,16,32,24,40,48]) {
           t.setUint32(52,flags,true);draw(frame,80,64,dpr);
@@ -233,6 +233,14 @@ async function sharpEdgeCanary(page, gpu, dpr) {
       }
       put(t,0,[8.23,8.31,56.77,8.31,8.23,50.62]);
       put(t,STRIDE.tri,[56.77,8.31,56.77,50.62,8.23,50.62]);
+      draw(frame,80,64,dpr);
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    };
+    window.drawOpaqueMixed=async()=>{
+      // Exact shared diagonal, soft fractional outer edges. Same two
+      // faces and clip/band order; opaque Canvas uses path rasterization.
+      add(0,[8.23,8.31,56.77,8.31,8.23,50.62],16,[H,H,H,H]);
+      add(1,[56.77,8.31,56.77,50.62,8.23,50.62],32,[H,H,H,H]);
       draw(frame,80,64,dpr);
       await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
     };
@@ -256,6 +264,27 @@ async function sharpEdgeCanary(page, gpu, dpr) {
     for(const p of shifted)maxDelta=Math.max(maxDelta,Math.abs(p[2]-blue),p[0],p[1]);
     assert(maxDelta<=4,'shifted shared edge creates a gap or double-alpha stripe: '+maxDelta);
     console.log('sharp shifted',result.kind,dpr,'interior samples',grid.length,'max channel delta',maxDelta);
+    await page.evaluate(()=>window.drawOpaqueMixed());
+    const mixed=await shotPixels(page,'#sharp-canary',grid);
+    // Opaque interiors agree. Native GPU owns sharp edges exactly; Canvas
+    // fill approximation may differ at the shared seam but must remain visible.
+    const interiorMin=Math.min(...mixed.map(p=>Math.min(...p.slice(0,3))));
+    assert(interiorMin>=(gpu?251:180),'mixed-edge interior seam: '+interiorMin);
+    const png=await page.locator('#sharp-canary').screenshot({scale:'device'});
+    const edgePixels=await page.evaluate(async({png,dpr})=>{
+      const b=await createImageBitmap(await (await fetch('data:image/png;base64,'+png)).blob());
+      const c=new OffscreenCanvas(b.width,b.height), ctx=c.getContext('2d');
+      ctx.drawImage(b,0,0);const data=ctx.getImageData(0,0,c.width,c.height).data;
+      let aa=0;
+      for(let y=Math.ceil(16*dpr);y<Math.floor(44*dpr);y++) {
+        for(let x=Math.floor(7*dpr);x<Math.ceil(10*dpr);x++) {
+          const v=data[(y*c.width+x)*4];if(v>0&&v<255)aa++;
+        }
+      }
+      return aa;
+    },{png:png.toString('base64'),dpr});
+    assert(edgePixels>0,'mixed outer edges have no physical-pixel antialias coverage');
+    console.log('opaque mixed',result.kind,dpr,'interior minimum',interiorMin,'edge AA pixels',edgePixels);
   } finally { await page.evaluate(()=>window.closeSharpCanary()) }
 }
 

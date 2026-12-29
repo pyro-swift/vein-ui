@@ -1,0 +1,126 @@
+diff --git a/pkg/ui/linux/shaders.wgsl.inc b/pkg/ui/linux/shaders.wgsl.inc
+index e3183d5..eb9bc1e 100644
+--- a/pkg/ui/linux/shaders.wgsl.inc
++++ b/pkg/ui/linux/shaders.wgsl.inc
+@@ -813,29 +813,58 @@ fn image_fs(in: ImageVOut) -> @location(0) vec4<f32> {
+     return out_col;
+ }
+ 
+-// Premultiplied linear corner colors. Fixed-function rasterization owns shared
+-// edges; a diagonal never double blends when a gradient spans two triangles.
++// Match Metal/D3D analytical triangle AA for soft edges. Keep native
++// fixed-function coverage on all-sharp faces (e.g. paired chart fills).
+ @group(0) @binding(8) var<storage, read> triangles: array<TriInst>;
+-struct TriVOut {
+-    @builtin(position) pos: vec4f,
+-    @location(0) pt: vec2f,
+-    @location(1) color: vec4f,
+-    @location(2) @interpolate(flat) clip_ix: u32,
++
++fn tri_cross(a: vec2f, b: vec2f) -> f32 { return a.x*b.y - a.y*b.x; }
++fn tri_edge_cov(d: f32, e: vec2f, sign: f32, aa: f32, sharp: bool) -> f32 {
++    if (!sharp) { return clamp(0.5 + d/(2.0*aa), 0.0, 1.0); }
++    let dir = e*sign;
++    let tl = dir.y < 0.0 || (dir.y == 0.0 && dir.x > 0.0);
++    return select(0.0, 1.0, d > 0.0 || (d == 0.0 && tl));
+ }
++
+ @vertex
+-fn tri_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> TriVOut {
+-    let t = triangles[i];
+-    let pt = array<vec2f,3>(t.a,t.b,t.c)[v];
+-    let color = array<vec2u,3>(t.ink_a,t.ink_b,t.ink_c)[v];
+-    return TriVOut(to_ndc(pt),pt,f16x4(color),t.info.x);
++fn tri_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> QuadVOut {
++    let t = triangles[iid];
++    var pt: vec2f;
++    if ((t.info.y & 56u) == 56u) {
++        // Same first triangle, followed by a degenerate face.
++        pt = array<vec2f,3>(t.a,t.b,t.c)[select(0u,vid,vid<3u)];
++    } else {
++        let lo = min(t.a, min(t.b, t.c)) - vec2f(1.5);
++        let hi = max(t.a, max(t.b, t.c)) + vec2f(1.5);
++        pt = mix(lo,hi,unit_quad(vid));
++    }
++    return QuadVOut(to_ndc(pt),pt,iid);
+ }
++
+ @fragment
+-fn tri_fs(in: TriVOut) -> @location(0) vec4f {
+-    let slot = in.clip_ix & 0xffffu;
+-    var clip_cov = 1.0;
+-    if (in.clip_ix != 0xffffffffu && slot < arrayLength(&clips)) {
+-        clip_cov = clip_coverage(clips[slot], frag_pt(in.pos.xy), 0.5 / max(u.scale, 1.0));
+-        if (clip_cov <= 0.0005) { discard; }
++fn tri_fs(in: QuadVOut) -> @location(0) vec4f {
++    let t = triangles[in.iid];
++    let pt = frag_pt(in.pos.xy);
++    let aa = 0.5 / max(u.scale, 1.0);
++    let slot = t.info.x & 0xffffu;
++    var cov = 1.0;
++    if (t.info.x != 0xffffffffu && slot < arrayLength(&clips)) {
++        cov = clip_coverage(clips[slot], pt, aa);
++        if (cov <= 0.0005) { discard; }
++    }
++    let fl = t.info.y;
++    if ((fl & 56u) != 56u) {
++        let e0=t.b-t.a;
++        let e1=t.c-t.b;
++        let e2=t.a-t.c;
++        let area2=tri_cross(e0,t.c-t.a);
++        if (abs(area2)<1e-5) { discard; }
++        let sign=select(-1.0,1.0,area2>=0.0);
++        let c0=tri_edge_cov(sign*tri_cross(e0,pt-t.a)/max(length(e0),1e-5),e0,sign,aa,(fl&8u)!=0u);
++        let c1=tri_edge_cov(sign*tri_cross(e1,pt-t.b)/max(length(e1),1e-5),e1,sign,aa,(fl&16u)!=0u);
++        let c2=tri_edge_cov(sign*tri_cross(e2,pt-t.c)/max(length(e2),1e-5),e2,sign,aa,(fl&32u)!=0u);
++        cov *= min(c0,min(c1,c2));
+     }
+-    return in.color * clip_cov;
++    if (cov <= 0.0005) { discard; }
++    // Host admission currently accepts solid premultiplied ink only.
++    return f16x4(t.ink_a)*cov;
+ }
+diff --git a/pkg/ui/web/js/render.js b/pkg/ui/web/js/render.js
+index c2f6776..ea687e0 100644
+--- a/pkg/ui/web/js/render.js
++++ b/pkg/ui/web/js/render.js
+@@ -301,10 +301,9 @@ function scanBanded(view, count, stride, readFlags) {
+ 
+ const TRI_ALL_SHARP = TRI_SHARP_AB | TRI_SHARP_BC | TRI_SHARP_CA
+ 
+-// The existing native WGSL rasterizes actual triangles with fixed-function
+-// shared-edge coverage for the known sharp flags. Canvas 2D uses its existing
+-// path fill: all-sharp solid faces are a bounded visual approximation (not
+-// exact external-edge or alpha parity); partially sharp faces are unqualified.
++// The Canvas fallback uses standard path coverage, not analytical flag
++// parity. Admit opaque mixed-edge faces only; translucent partial-sharp
++// primitives still require the exact WebGPU coverage rule.
+ function scanSolidTris(frame, clipCount, allowPartialSharp = false) {
+   const count = validCount(frame.tris, frame.triCount, STRIDE.tri)
+   if (count !== (frame.triCount ?? 0)) throw Error('Invalid triangle plane count')
+@@ -318,7 +317,6 @@ function scanSolidTris(frame, clipCount, allowPartialSharp = false) {
+     const flags = readFlags(data, off)
+     const sharp = flags & TRI_ALL_SHARP
+     if (flags & ~(QUAD_OVERLAY | QUAD_OVERLAY_BAND_MASK | TRI_ALL_SHARP)) throw Error('Unsupported triangle flags')
+-    if (sharp !== 0 && sharp !== TRI_ALL_SHARP && !allowPartialSharp) throw Error('Unsupported partial sharp triangle flags in Canvas 2D')
+     // Match the native clip cap before either renderer indexes the table.
+     // Otherwise WGSL's 16-bit slot mask could alias a malformed high index.
+     const clipIx = data.getUint32(off + TRI.meta, true)
+@@ -328,6 +326,8 @@ function scanSolidTris(frame, clipCount, allowPartialSharp = false) {
+     if (ink !== data.getBigUint64(off + TRI.inkB, true) || ink !== data.getBigUint64(off + TRI.inkC, true)) throw Error('Unsupported triangle gradient')
+     const a = decodeHalf(data.getUint16(off + TRI.inkA + 6, true))
+     if (!(a >= 0 && a <= 1)) throw Error('Invalid triangle alpha')
++    if (!allowPartialSharp && sharp !== 0 && sharp !== TRI_ALL_SHARP && a !== 1)
++      throw Error('Unsupported translucent partial sharp triangle flags in Canvas 2D')
+     for (let j = 0; j < 6; j += 2) {
+       const c = decodeHalf(data.getUint16(off + TRI.inkA + j, true))
+       if (!(c >= 0 && c <= a)) throw Error('Invalid triangle premultiplied color')
+@@ -1631,7 +1631,7 @@ async function shapePass(device, code, format) {
+         pass.setBindGroup(0, pending.kind === 'quad' ? group : pending.kind === 'tri' ? triGroup : strokeGroup)
+         activeKind = pending.kind
+       }
+-      pass.draw(pending.kind === 'tri' ? 3 : 6, pending.count, 0, pending.first)
++      pass.draw(6, pending.count, 0, pending.first)
+       pending = null
+     }
+     const queue = (kind, first, count) => {
