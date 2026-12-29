@@ -31,7 +31,7 @@ The engine is a portable retained UI contract over Blood. [Vein UI Kit](https://
 
 ## Platform integration
 
-- macOS: [receipts](mac-receipts.md), [accepted-frame trace](accepted-frame-observation-research.md), [accessibility](mac-a11y.md), [text quality](mac-text-quality.md), [inspector](mac-inspector.md)
+- macOS: [receipts](mac-receipts.md), [accepted-frame trace](accepted-frame-observation-research.md), [image retirement](mac-image-retirement26.md), [accessibility](mac-a11y.md), [text quality](mac-text-quality.md), [inspector](mac-inspector.md)
 - Windows: [host](win-host.md), [rendering](win-rendering.md), [IME/UIA](win-ime-uia.md), [signal retirement](windows-signal-retirement-design.md)
 - Linux: [host](linux-host.md), [rendering](linux-rendering.md), [IME/AT-SPI](linux-ime-atspi.md), [Wayland owner](linux-wayland-content-owner.md), [DPI buffer](linux-dpi-buffer-plan.md)
 - Web: [Blood 0.0.26 triangles](web-triangles26.md), [preview](web-preview-tracer.md), [tree](web-tree-host.md), [assets](web-asset-host.md), [managed budget](web-managed-budget.md)

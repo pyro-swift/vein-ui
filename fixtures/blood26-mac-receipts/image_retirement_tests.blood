@@ -1,0 +1,151 @@
+namespace ui.app
+
+@derive(Copy,Eq)
+priv enum ImageMsg { Tick }
+priv struct ImageState { binding: Option<ui.app.MacImageBinding> = .None, show: bool = false }
+
+priv fn image_turn(mut r:ui.app.Runner<ui.app.Main,ImageMsg>,mut state:ImageState)->bool needs {ui.WindowHost,ui.MacReceiptHost} {
+    r.next(mut state,|_s,mut shell| {
+        shell.window_with(ui.app.MAIN,"Vein #242 owned image fixture",ui.app.WindowSpec {theme:.Light,motion:.Instant,..ui.app.WindowSpec.standard(280.0,180.0)})
+        shell.every("fixture-turn",std.time.millis(80i64),ImageMsg.Tick)
+    },|_w,s,mut v| {
+        v.col("sample",ui.Box {w:.Fill,h:.Fill,pad:ui.Insets.all(24.0)}) {mut v=>
+            if s.show && s.binding is .Some(b) {v.image("thumb",ui.Size {w:16.0,h:16.0},b.image());v.decorative()}
+            else {v.spacer("empty",.Fixed(16.0),.Fixed(16.0))}
+            v.text("label","Owned image fixture",ui.StyleId.none())
+        }
+    },|mut _s,move _m,mut _cmds| {})
+}
+
+priv fn image_until(mut r:ui.app.Runner<ui.app.Main,ImageMsg>,mut s:ImageState,b:ui.app.MacImageBinding,want:bool,after:u64=0u64)->u64 needs {ui.WindowHost,ui.MacReceiptHost} {
+    let deadline=ui.WindowHost.now_ns()+4000000000u64
+    while ui.WindowHost.now_ns()<deadline {
+        assert image_turn(mut r,mut s)
+        if r.image_accepted(ui.app.MAIN,b) is .Some(a) && a.referenced==want && a.serial>after {return a.serial}
+    }
+    0u64
+}
+
+priv fn image_pixels(red:bool)->[u8;1024] {
+    let rgba:[u8;1024]=[0u8;1024]
+    for y in 0u64..16u64 {for x in 0u64..16u64 {
+        let at=(y*16u64+x)*4u64
+        rgba[at]=if red {255u8} else {0u8}
+        rgba[at+1u64]=if red {0u8} else {255u8}
+        rgba[at+3u64]=if x<4u64 {0u8} else if x<8u64 {128u8} else {255u8}
+    }}
+    rgba
+}
+
+// Diagnostic readback is distinct from the genuine accepted presentation receipt.
+// Scan only the fixture’s own synthetic window, whose label/background are neutral.
+priv fn image_readback(mut r:ui.app.Runner<ui.app.Main,ImageMsg>,kind:u8,path:str) needs {ui.WindowHost} {
+    let .Some(info)=r.window(ui.app.MAIN) else {assert false;return}
+    assert r.with_window(ui.app.MAIN,|mut win| {
+        assert win.screenshot(path)
+        let px=win.pixel_size();let size=px.byte_len()
+        assert size>0u64 && size<=16u64*1024u64*1024u64
+        let pixels=Vec.filled<u8>(size,0u8)
+        assert win.read_pixels(mut pixels)==size
+        let red:u64=0u64;let green:u64=0u64;let half:u64=0u64
+        for i in 0u64..size/4u64 {
+            let at=i*4u64;let b=pixels[at];let g=pixels[at+1u64];let r=pixels[at+2u64];let a=pixels[at+3u64]
+            if r>240u8 && g<20u8 && b<20u8 && a>240u8 {red+=1u64}
+            if g>240u8 && r<20u8 && b<20u8 && a>240u8 {green+=1u64}
+            if a>=115u8 && a<=140u8 && ((kind==1u8 && r>100u8 && g<20u8 && b<20u8)
+                || (kind==2u8 && g>100u8 && r<20u8 && b<20u8)) {half+=1u64}
+        }
+        // Transparent stripe, sampled at its center; the fixture has no opaque backing.
+        let sx=(26.0*px.w.to_f32()/info.w).to_u64()
+        let sy=(32.0*px.h.to_f32()/info.h).to_u64()
+        assert pixels[(sy*px.w.to_u64()+sx)*4u64+3u64]==0u8
+        let _=dbg("image pixels red=${red} green=${green} half=${half}")
+        if kind==1u8 {assert red>=96u64 && green==0u64 && half>=32u64}
+        else if kind==2u8 {assert green>=96u64 && red==0u64 && half>=32u64}
+        else {assert green==0u64 && red==0u64}
+    })
+}
+
+priv fn image_upload(mut r:ui.app.Runner<ui.app.Main,ImageMsg>,mut s:ImageState,rgba:[u8])->Option<MacImageBinding> needs {ui.WindowHost,ui.MacReceiptHost} {
+    let binding:Option<MacImageBinding>=.None
+    let deadline=ui.WindowHost.now_ns()+4000000000u64
+    while binding.is_none() && ui.WindowHost.now_ns()<deadline {
+        assert image_turn(mut r,mut s)
+        binding=r.upload_image_binding(ui.app.MAIN,rgba,16u64,16u64)
+    }
+    binding
+}
+
+test "ordinary Mac image retirement requires accepted unbind before same slot reuse" {
+    provide {ui.WindowHost,ui.MacReceiptHost} {
+        let r=ui.app.Runner.open<ui.app.Main,ImageMsg>()
+        defer r.close()
+        let s=ImageState {}
+        let red=image_pixels(true)
+        let .Some(a)=image_upload(mut r,mut s,red) else {assert false;return}
+        s.binding=.Some(a);s.show=true;r.invalidate(ui.app.MAIN)
+        let displayed=image_until(mut r,mut s,a,true)
+        assert displayed>0u64
+        image_readback(mut r,1u8,"image-retirement-red.png")
+        let .Some(retire)=r.begin_image_retirement(ui.app.MAIN,a) else {assert false;return}
+        assert r.finish_image_retirement(ui.app.MAIN,retire) is .Deferred
+        // A visible accepted frame still referring to the image is not enough.
+        r.invalidate(ui.app.MAIN)
+        assert image_until(mut r,mut s,a,true,displayed)>displayed
+        assert r.finish_image_retirement(ui.app.MAIN,retire) is .Deferred
+        s.binding=.None;s.show=false;r.invalidate(ui.app.MAIN)
+        assert r.finish_image_retirement(ui.app.MAIN,retire) is .Deferred
+        let clear=image_until(mut r,mut s,a,false,displayed)
+        assert clear>displayed
+        image_readback(mut r,0u8,"image-retirement-clear.png")
+        // Resize changes layer identity; hiding removes receipt authority. Neither is a release proof.
+        assert r.with_window(ui.app.MAIN,|mut win| {win.set_logical_size(296u32,188u32)})
+        assert r.finish_image_retirement(ui.app.MAIN,retire) is .Deferred
+        let resized=image_until(mut r,mut s,a,false,clear)
+        assert resized>clear
+        assert r.with_window(ui.app.MAIN,|mut win| {win.set_visible(false)})
+        assert r.finish_image_retirement(ui.app.MAIN,retire) is .Deferred
+        assert r.with_window(ui.app.MAIN,|mut win| {win.set_visible(true)})
+        r.invalidate(ui.app.MAIN)
+        let restored=image_until(mut r,mut s,a,false,resized)
+        assert restored>resized
+        assert r.finish_image_retirement(ui.app.MAIN,retire) is .Retired
+        let green=image_pixels(false)
+        let .Some(b)=r.upload_image_binding(ui.app.MAIN,green,16u64,16u64) else {assert false;return}
+        assert a.image()==b.image()
+        assert r.finish_image_retirement(ui.app.MAIN,retire) is .Stale
+        assert r.begin_image_retirement(ui.app.MAIN,a).is_none()
+        assert r.image_accepted(ui.app.MAIN,a).is_none()
+        // The prior clear receipt names a numeric slot, not this later allocation.
+        assert r.image_accepted(ui.app.MAIN,b).is_none()
+        s.binding=.Some(b);s.show=true;r.invalidate(ui.app.MAIN)
+        let decoy=image_until(mut r,mut s,b,true,restored)
+        assert decoy>restored
+        image_readback(mut r,2u8,"image-retirement-green.png")
+        let _=dbg("accepted serials displayed=${displayed} clear=${clear} resized=${resized} restored=${restored} decoy=${decoy}")
+        let .Some(last)=r.begin_image_retirement(ui.app.MAIN,b) else {assert false;return}
+        r.close()
+        assert r.finish_image_retirement(ui.app.MAIN,last) is .Stale
+        // A separate ordinary window may reuse the same raw slot number. An old owner's token must not free it.
+        let other=ui.app.Runner.open<ui.app.Main,ImageMsg>()
+        defer other.close()
+        let other_state=ImageState {}
+        let .Some(foreign)=image_upload(mut other,mut other_state,green) else {assert false;return}
+        assert foreign.image()==b.image()
+        assert other.begin_image_retirement(ui.app.MAIN,b).is_none()
+        assert other.finish_image_retirement(ui.app.MAIN,last) is .Stale
+        other_state.binding=.Some(foreign);other_state.show=true;other.invalidate(ui.app.MAIN)
+        assert image_until(mut other,mut other_state,foreign,true)>0u64
+        image_readback(mut other,2u8,"image-retirement-foreign.png")
+    }
+}
+
+test "headless ordinary Runner cannot mint a Mac displayed image binding" {
+    provide {ui.WindowHost,ui.MacReceiptHost} {
+        let r=ui.app.Runner.open_headless<ui.app.Main,ImageMsg>()
+        defer r.close()
+        let s=ImageState {}
+        assert image_turn(mut r,mut s)
+        assert r.upload_image_binding(ui.app.MAIN,image_pixels(true),16u64,16u64).is_none()
+    }
+}
