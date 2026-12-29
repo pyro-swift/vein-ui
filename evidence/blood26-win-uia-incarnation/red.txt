@@ -1,0 +1,2 @@
+old_after_recreate=0x00000000 stale_action_calls=1 current=0x00000000 current_action_calls=1
+exit=12

@@ -1,0 +1,197 @@
+diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
+--- a/pkg/ui/win/uia_win.c
++++ b/pkg/ui/win/uia_win.c
+@@ -157,6 +157,7 @@
+ // -----------------------------------------------------------------------------
+ typedef struct UiWinA11yEntry {
+     UiA11yNode node;
++    uint64_t incarnation;
+     wchar_t   *label;
+     wchar_t   *value;
+     int32_t    parent_ix;   // -1 => direct child of window root
+@@ -179,6 +180,7 @@
+     UiWinA11yEntry   *entries;
+     uint32_t          len;
+     uint32_t          cap;
++    uint64_t          last_incarnation;
+     // O(1) open-addressed id -> entry index hash table & root child pointers.
+     int32_t          *id_hash;
+     uint32_t          id_hash_cap;
+@@ -435,7 +437,7 @@
+     return 0;
+ }
+ 
+-static HRESULT a11y_dispatch_action_if(UiWinA11y *a, uint32_t action, uint64_t node_id, bool (*pred)(uint8_t)) {
++static HRESULT a11y_dispatch_action_if(UiWinA11y *a, uint32_t action, uint64_t node_id, uint64_t incarnation, bool (*pred)(uint8_t)) {
+     if (!a) return UIA_E_ELEMENTNOTAVAILABLE;
+     AcquireSRWLockShared(&a->mu);
+     if (a->detached) {
+@@ -443,7 +445,7 @@
+         return UIA_E_ELEMENTNOTAVAILABLE;
+     }
+     int32_t ix = find_entry_locked(a, node_id);
+-    if (ix < 0) {
++    if (ix < 0 || incarnation == 0uLL || a->entries[ix].incarnation != incarnation) {
+         ReleaseSRWLockShared(&a->mu);
+         return UIA_E_ELEMENTNOTAVAILABLE;
+     }
+@@ -469,8 +471,8 @@
+     return S_OK;
+ }
+ 
+-static HRESULT a11y_dispatch_action(UiWinA11y *a, uint32_t action, uint64_t node_id) {
+-    return a11y_dispatch_action_if(a, action, node_id, NULL);
++static HRESULT a11y_dispatch_action(UiWinA11y *a, uint32_t action, uint64_t node_id, uint64_t incarnation) {
++    return a11y_dispatch_action_if(a, action, node_id, incarnation, NULL);
+ }
+ 
+ // -----------------------------------------------------------------------------
+@@ -493,7 +495,16 @@
+     LONG                        refs;
+     UiWinA11y                  *tree;
+     uint64_t                    node_id;
++    uint64_t                    incarnation;
+ } UiWinUiaNode;
++
++// The caller holds the tree lock. A provider for a removed entry must not
++// regain authority just because the application later reuses its node ID.
++static int32_t find_provider_entry_locked(const UiWinA11y *a, const UiWinUiaNode *provider) {
++    int32_t ix = find_entry_locked(a, provider->node_id);
++    return ix >= 0 && provider->incarnation != 0uLL &&
++           a->entries[ix].incarnation == provider->incarnation ? ix : -1;
++}
+ 
+ static UiWinUiaRoot *uia_root_create(UiWinA11y *tree);
+ static UiWinUiaNode *uia_node_create(UiWinA11y *tree, uint64_t node_id);
+@@ -841,7 +852,7 @@
+     bool match = false;
+     AcquireSRWLockShared(&a->mu);
+     if (!a->detached) {
+-        int32_t ix = find_entry_locked(a, self->node_id);
++        int32_t ix = find_provider_entry_locked(a, self);
+         if (ix >= 0) match = pred(a->entries[ix].node.role);
+     }
+     ReleaseSRWLockShared(&a->mu);
+@@ -923,7 +934,7 @@
+     bool ok = false;
+     HRESULT hr = S_OK;
+     if (!a->detached) {
+-        int32_t ix = find_entry_locked(a, self->node_id);
++        int32_t ix = find_provider_entry_locked(a, self);
+         if (ix >= 0) {
+             ok = true;
+             const UiWinA11yEntry *e = &a->entries[ix];
+@@ -1044,7 +1055,7 @@
+     uint64_t target_id = 0uLL;
+     AcquireSRWLockShared(&a->mu);
+     if (!a->detached) {
+-        int32_t ix = find_entry_locked(a, self->node_id);
++        int32_t ix = find_provider_entry_locked(a, self);
+         if (ix >= 0) {
+             found_self = true;
+             const UiWinA11yEntry *e = &a->entries[ix];
+@@ -1113,7 +1124,7 @@
+     bool ok = false;
+     AcquireSRWLockShared(&a->mu);
+     if (!a->detached) {
+-        int32_t ix = find_entry_locked(a, self->node_id);
++        int32_t ix = find_provider_entry_locked(a, self);
+         if (ix >= 0) {
+             ok = true;
+             const UiA11yNode *n = &a->entries[ix].node;
+@@ -1147,7 +1158,7 @@
+ }
+ static HRESULT STDMETHODCALLTYPE node_frag_set_focus(IRawElementProviderFragment *p) {
+     UiWinUiaNode *self = CONTAINER_OF(p, UiWinUiaNode, frag);
+-    return a11y_dispatch_action(self->tree, UI_A11Y_ACT_FOCUS, self->node_id);
++    return a11y_dispatch_action(self->tree, UI_A11Y_ACT_FOCUS, self->node_id, self->incarnation);
+ }
+ static HRESULT STDMETHODCALLTYPE node_frag_get_root(IRawElementProviderFragment *p, IRawElementProviderFragmentRoot **pRetVal) {
+     if (!pRetVal) return E_POINTER;
+@@ -1171,7 +1182,7 @@
+ }
+ static HRESULT STDMETHODCALLTYPE node_invoke_invoke(IInvokeProvider *p) {
+     UiWinUiaNode *self = CONTAINER_OF(p, UiWinUiaNode, invoke);
+-    return a11y_dispatch_action_if(self->tree, UI_A11Y_ACT_PRESS, self->node_id, role_is_invokable);
++    return a11y_dispatch_action_if(self->tree, UI_A11Y_ACT_PRESS, self->node_id, self->incarnation, role_is_invokable);
+ }
+ 
+ static const IRawElementProviderSimpleVtbl g_node_simple_vtbl = {
+@@ -1214,7 +1225,7 @@
+     HRESULT hr = UIA_E_ELEMENTNOTAVAILABLE;
+     AcquireSRWLockShared(&a->mu);
+     if (!a->detached) {
+-        int32_t ix = find_entry_locked(a, self->node_id);
++        int32_t ix = find_provider_entry_locked(a, self);
+         if (ix >= 0) {
+             const UiA11yNode *n = &a->entries[ix].node;
+             if (!role_supports_value(n->role)) {
+@@ -1239,7 +1250,7 @@
+     HRESULT hr = UIA_E_ELEMENTNOTAVAILABLE;
+     AcquireSRWLockShared(&a->mu);
+     if (!a->detached) {
+-        int32_t ix = find_entry_locked(a, self->node_id);
++        int32_t ix = find_provider_entry_locked(a, self);
+         if (ix >= 0) {
+             const UiWinA11yEntry *e = &a->entries[ix];
+             if (!role_supports_value(e->node.role)) {
+@@ -1267,7 +1278,7 @@
+     HRESULT hr = UIA_E_ELEMENTNOTAVAILABLE;
+     AcquireSRWLockShared(&a->mu);
+     if (!a->detached) {
+-        int32_t ix = find_entry_locked(a, self->node_id);
++        int32_t ix = find_provider_entry_locked(a, self);
+         if (ix >= 0) {
+             const UiA11yNode *n = &a->entries[ix].node;
+             if (!role_supports_value(n->role)) {
+@@ -1294,7 +1305,7 @@
+ }
+ static HRESULT STDMETHODCALLTYPE node_toggle_toggle(IToggleProvider *p) {
+     UiWinUiaNode *self = CONTAINER_OF(p, UiWinUiaNode, toggle);
+-    return a11y_dispatch_action_if(self->tree, UI_A11Y_ACT_PRESS, self->node_id, role_supports_toggle);
++    return a11y_dispatch_action_if(self->tree, UI_A11Y_ACT_PRESS, self->node_id, self->incarnation, role_supports_toggle);
+ }
+ static HRESULT STDMETHODCALLTYPE node_toggle_get_state(IToggleProvider *p, enum ToggleState *pRetVal) {
+     if (!pRetVal) return E_POINTER;
+@@ -1305,7 +1316,7 @@
+     HRESULT hr = UIA_E_ELEMENTNOTAVAILABLE;
+     AcquireSRWLockShared(&a->mu);
+     if (!a->detached) {
+-        int32_t ix = find_entry_locked(a, self->node_id);
++        int32_t ix = find_provider_entry_locked(a, self);
+         if (ix >= 0) {
+             const UiWinA11yEntry *e = &a->entries[ix];
+             if (!role_supports_toggle(e->node.role)) {
+@@ -1357,6 +1368,11 @@
+     a11y_addref(tree);
+     n->tree = tree;
+     n->node_id = node_id;
++    // Callers construct providers after releasing the tree lock.
++    AcquireSRWLockShared(&tree->mu);
++    int32_t ix = tree->detached ? -1 : find_entry_locked(tree, node_id);
++    if (ix >= 0) n->incarnation = tree->entries[ix].incarnation;
++    ReleaseSRWLockShared(&tree->mu);
+     return n;
+ }
+ 
+@@ -1558,6 +1574,12 @@
+         int32_t ix = find_entry_locked(a, n->id);
+         bool is_new = (ix < 0);
+         if (is_new) {
++            if (a->last_incarnation == UINT64_MAX) {
++                (void)a11y_rebuild_links_locked(a);
++                ReleaseSRWLockExclusive(&a->mu);
++                uia_prop_buf_free(&pb);
++                return false;
++            }
+             if (a->len == a->cap) {
+                 if (a->cap > (uint32_t)INT32_MAX / 2u) {
+                     (void)a11y_rebuild_links_locked(a);
+@@ -1578,6 +1600,7 @@
+             }
+             ix = (int32_t)a->len++;
+             memset(&a->entries[ix], 0, sizeof(UiWinA11yEntry));
++            a->entries[ix].incarnation = ++a->last_incarnation;
+             structure_changed = true;
+         }
+         UiWinA11yEntry *e = &a->entries[ix];

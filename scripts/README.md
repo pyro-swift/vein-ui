@@ -10,6 +10,7 @@ Run gates from the repository root. Most scripts are tied to a specific Blood re
 | [prepare-blood26-portable.sh](prepare-blood26-portable.sh), [stage-blood26-portable.sh](stage-blood26-portable.sh) | Verified toolchain setup and portable compatibility stage |
 | [stage-blood26-mac-host.sh](stage-blood26-mac-host.sh), [mac-accepted-frame.sh](mac-accepted-frame.sh) | Optional Metal receipt stage and native tracer |
 | [mac-ordinary-text.sh](mac-ordinary-text.sh) | Headless Mac ordinary Runner text geometry and readback (0.0.26) |
+| [win-uia-incarnation.ps1](win-uia-incarnation.ps1) | Optional Blood 0.0.26 UIA stale-provider regression (native, no window) |
 | [stage-win-d3d11.py](stage-win-d3d11.py) | Optional Windows D3D11 renderer stage with an explicit version and source |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) | Serial native Mac gates; select the matching pin and mode |
 
