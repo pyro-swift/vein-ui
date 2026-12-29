@@ -50,13 +50,14 @@ git -C $Out apply --check $Patch
 if ($LASTEXITCODE -ne 0) { throw "Patch preimage failed" }
 git -C $Out apply $Patch
 if ($LASTEXITCODE -ne 0) { throw "Patch apply failed" }
-Assert-Hash $Native "2d2e0daa55972ae4f5835790b7a0f504de04d270a57741d479546fbb34fd56e4"
+Assert-Hash $Native "fe84df1f67b7eb7ca8fc1d8c345f27c26010c41be652e4b6664e8dedb4d72256"
 Compile-Local $Fixture $Probe @("-DVEIN_TEST_UIA_INCARNATION=1")
 $Green = & $Probe
 $GreenExit = $LASTEXITCODE
 $Green | Tee-Object -FilePath (Join-Path $Out "green.txt")
 if ($GreenExit -ne 0 -or ($Green -join " ") -notmatch "old_after_recreate=0x80040201 stale_action_calls=0" -or
-    ($Green -join " ") -notmatch "counter_exhaustion_refused=1 existing_entry_stable=1") {
+    ($Green -join " ") -notmatch "counter_exhaustion_refused=1 existing_entry_stable=1" -or
+    ($Green -join " ") -notmatch "stale_target_refused=1 root_navigation=1 child_navigation=1 hit=1 focus=1") {
     throw "Patched regression failed"
 }
 Compile-Local (Join-Path $Ui "win/smoke_uia_win.c") $Smoke

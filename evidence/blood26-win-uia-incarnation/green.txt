@@ -1,3 +1,4 @@
 old_after_recreate=0x80040201 stale_action_calls=0 current=0x00000000 current_action_calls=1
+stale_target_refused=1 root_navigation=1 child_navigation=1 hit=1 focus=1
 counter_exhaustion_refused=1 existing_entry_stable=1
 exit=0

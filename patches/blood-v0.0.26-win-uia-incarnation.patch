@@ -46,13 +46,13 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
  }
  
  // -----------------------------------------------------------------------------
-@@ -493,7 +495,16 @@
+@@ -493,10 +495,34 @@
      LONG                        refs;
      UiWinA11y                  *tree;
      uint64_t                    node_id;
 +    uint64_t                    incarnation;
  } UiWinUiaNode;
-+
+ 
 +// The caller holds the tree lock. A provider for a removed entry must not
 +// regain authority just because the application later reuses its node ID.
 +static int32_t find_provider_entry_locked(const UiWinA11y *a, const UiWinUiaNode *provider) {
@@ -60,10 +60,113 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
 +    return ix >= 0 && provider->incarnation != 0uLL &&
 +           a->entries[ix].incarnation == provider->incarnation ? ix : -1;
 +}
- 
++
  static UiWinUiaRoot *uia_root_create(UiWinA11y *tree);
- static UiWinUiaNode *uia_node_create(UiWinA11y *tree, uint64_t node_id);
-@@ -841,7 +852,7 @@
+-static UiWinUiaNode *uia_node_create(UiWinA11y *tree, uint64_t node_id);
++typedef struct UiUiaTarget { uint64_t id, incarnation; } UiUiaTarget;
++
++// Targets are selected while holding the original relationship/geometry
++// snapshot lock. Never resolve an ID to a newer incarnation in the factory.
++static UiUiaTarget uia_entry_target(const UiWinA11yEntry *e) {
++    return (UiUiaTarget){e->node.id, e->incarnation};
++}
++static UiUiaTarget uia_target_locked(const UiWinA11y *tree, uint64_t id) {
++    int32_t ix = tree->detached ? -1 : find_entry_locked(tree, id);
++    return ix < 0 ? (UiUiaTarget){0} : uia_entry_target(&tree->entries[ix]);
++}
++static int32_t uia_target_index_locked(const UiWinA11y *tree, UiUiaTarget target) {
++    int32_t ix = tree->detached ? -1 : find_entry_locked(tree, target.id);
++    return ix >= 0 && target.incarnation && tree->entries[ix].incarnation == target.incarnation ? ix : -1;
++}
++static HRESULT uia_node_create_bound(UiWinA11y *tree, UiUiaTarget target, UiWinUiaNode **out);
+ 
+ #define CONTAINER_OF(ptr, Type, member) \
+     ((Type *)((uint8_t *)(ptr) - offsetof(Type, member)))
+@@ -634,21 +660,22 @@
+     UiWinUiaRoot *self = CONTAINER_OF(p, UiWinUiaRoot, frag);
+     UiWinA11y *a = self->tree;
+     if (!a) return UIA_E_ELEMENTNOTAVAILABLE;
+-    uint64_t target_id = 0uLL;
++    UiUiaTarget target = {0};
+     AcquireSRWLockShared(&a->mu);
+     bool detached = a->detached;
+     if (!detached) {
+         if (dir == NavigateDirection_FirstChild && a->root_first_child >= 0) {
+-            target_id = a->entries[a->root_first_child].node.id;
++            target = uia_entry_target(&a->entries[a->root_first_child]);
+         } else if (dir == NavigateDirection_LastChild && a->root_last_child >= 0) {
+-            target_id = a->entries[a->root_last_child].node.id;
++            target = uia_entry_target(&a->entries[a->root_last_child]);
+         }
+     }
+     ReleaseSRWLockShared(&a->mu);
+     if (detached) return UIA_E_ELEMENTNOTAVAILABLE;
+-    if (target_id != 0uLL) {
+-        UiWinUiaNode *child = uia_node_create(a, target_id);
+-        if (!child) return E_OUTOFMEMORY;
++    if (target.id != 0uLL) {
++        UiWinUiaNode *child = NULL;
++        HRESULT hr = uia_node_create_bound(a, target, &child);
++        if (FAILED(hr)) return hr;
+         *pRetVal = &child->frag;
+     }
+     return S_OK;
+@@ -719,7 +746,7 @@
+     UiWinUiaRoot *self = CONTAINER_OF(p, UiWinUiaRoot, root);
+     UiWinA11y *a = self->tree;
+     if (!a) return UIA_E_ELEMENTNOTAVAILABLE;
+-    uint64_t hit_id = 0uLL;
++    UiUiaTarget hit = {0};
+     AcquireSRWLockShared(&a->mu);
+     bool detached = a->detached;
+     if (!detached) {
+@@ -747,16 +774,17 @@
+                 if (!found_hit || area <= best_area) {
+                     found_hit = true;
+                     best_area = area;
+-                    hit_id = n->id;
++                    hit = uia_entry_target(&a->entries[i]);
+                 }
+             }
+         }
+     }
+     ReleaseSRWLockShared(&a->mu);
+     if (detached) return UIA_E_ELEMENTNOTAVAILABLE;
+-    if (hit_id != 0uLL) {
+-        UiWinUiaNode *node = uia_node_create(a, hit_id);
+-        if (!node) return E_OUTOFMEMORY;
++    if (hit.id != 0uLL) {
++        UiWinUiaNode *node = NULL;
++        HRESULT hr = uia_node_create_bound(a, hit, &node);
++        if (FAILED(hr)) return hr;
+         *pRetVal = &node->frag;
+     } else {
+         InterlockedIncrement(&self->refs);
+@@ -772,17 +800,18 @@
+     UiWinUiaRoot *self = CONTAINER_OF(p, UiWinUiaRoot, root);
+     UiWinA11y *a = self->tree;
+     if (!a) return UIA_E_ELEMENTNOTAVAILABLE;
+-    uint64_t fid = 0uLL;
++    UiUiaTarget focus = {0};
+     AcquireSRWLockShared(&a->mu);
+     bool detached = a->detached;
+     if (!detached && a->has_focus && a->focus_id != 0uLL && find_entry_locked(a, a->focus_id) >= 0) {
+-        fid = a->focus_id;
++        focus = uia_target_locked(a, a->focus_id);
+     }
+     ReleaseSRWLockShared(&a->mu);
+     if (detached) return UIA_E_ELEMENTNOTAVAILABLE;
+-    if (fid != 0uLL) {
+-        UiWinUiaNode *node = uia_node_create(a, fid);
+-        if (!node) return E_OUTOFMEMORY;
++    if (focus.id != 0uLL) {
++        UiWinUiaNode *node = NULL;
++        HRESULT hr = uia_node_create_bound(a, focus, &node);
++        if (FAILED(hr)) return hr;
+         *pRetVal = &node->frag;
+     }
+     return S_OK;
+@@ -841,7 +870,7 @@
      bool match = false;
      AcquireSRWLockShared(&a->mu);
      if (!a->detached) {
@@ -72,7 +175,7 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
          if (ix >= 0) match = pred(a->entries[ix].node.role);
      }
      ReleaseSRWLockShared(&a->mu);
-@@ -923,7 +934,7 @@
+@@ -923,7 +952,7 @@
      bool ok = false;
      HRESULT hr = S_OK;
      if (!a->detached) {
@@ -81,8 +184,12 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
          if (ix >= 0) {
              ok = true;
              const UiWinA11yEntry *e = &a->entries[ix];
-@@ -1044,7 +1055,7 @@
-     uint64_t target_id = 0uLL;
+@@ -1041,29 +1070,29 @@
+     if (!a) return UIA_E_ELEMENTNOTAVAILABLE;
+     bool return_root = false;
+     bool found_self = false;
+-    uint64_t target_id = 0uLL;
++    UiUiaTarget target = {0};
      AcquireSRWLockShared(&a->mu);
      if (!a->detached) {
 -        int32_t ix = find_entry_locked(a, self->node_id);
@@ -90,7 +197,45 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
          if (ix >= 0) {
              found_self = true;
              const UiWinA11yEntry *e = &a->entries[ix];
-@@ -1113,7 +1124,7 @@
+             switch (dir) {
+                 case NavigateDirection_Parent:
+                     if (e->parent_ix < 0) return_root = true;
+-                    else target_id = a->entries[e->parent_ix].node.id;
++                    else target = uia_entry_target(&a->entries[e->parent_ix]);
+                     break;
+                 case NavigateDirection_FirstChild:
+-                    if (e->first_child >= 0) target_id = a->entries[e->first_child].node.id;
++                    if (e->first_child >= 0) target = uia_entry_target(&a->entries[e->first_child]);
+                     break;
+                 case NavigateDirection_LastChild:
+-                    if (e->last_child >= 0) target_id = a->entries[e->last_child].node.id;
++                    if (e->last_child >= 0) target = uia_entry_target(&a->entries[e->last_child]);
+                     break;
+                 case NavigateDirection_NextSibling:
+-                    if (e->next_sib >= 0) target_id = a->entries[e->next_sib].node.id;
++                    if (e->next_sib >= 0) target = uia_entry_target(&a->entries[e->next_sib]);
+                     break;
+                 case NavigateDirection_PreviousSibling:
+-                    if (e->prev_sib >= 0) target_id = a->entries[e->prev_sib].node.id;
++                    if (e->prev_sib >= 0) target = uia_entry_target(&a->entries[e->prev_sib]);
+                     break;
+                 default:
+                     break;
+@@ -1076,9 +1105,10 @@
+         UiWinUiaRoot *r = uia_root_create(a);
+         if (!r) return E_OUTOFMEMORY;
+         *pRetVal = &r->frag;
+-    } else if (target_id != 0uLL) {
+-        UiWinUiaNode *n = uia_node_create(a, target_id);
+-        if (!n) return E_OUTOFMEMORY;
++    } else if (target.id != 0uLL) {
++        UiWinUiaNode *n = NULL;
++        HRESULT hr = uia_node_create_bound(a, target, &n);
++        if (FAILED(hr)) return hr;
+         *pRetVal = &n->frag;
+     }
+     return S_OK;
+@@ -1113,7 +1143,7 @@
      bool ok = false;
      AcquireSRWLockShared(&a->mu);
      if (!a->detached) {
@@ -99,7 +244,7 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
          if (ix >= 0) {
              ok = true;
              const UiA11yNode *n = &a->entries[ix].node;
-@@ -1147,7 +1158,7 @@
+@@ -1147,7 +1177,7 @@
  }
  static HRESULT STDMETHODCALLTYPE node_frag_set_focus(IRawElementProviderFragment *p) {
      UiWinUiaNode *self = CONTAINER_OF(p, UiWinUiaNode, frag);
@@ -108,7 +253,7 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
  }
  static HRESULT STDMETHODCALLTYPE node_frag_get_root(IRawElementProviderFragment *p, IRawElementProviderFragmentRoot **pRetVal) {
      if (!pRetVal) return E_POINTER;
-@@ -1171,7 +1182,7 @@
+@@ -1171,7 +1201,7 @@
  }
  static HRESULT STDMETHODCALLTYPE node_invoke_invoke(IInvokeProvider *p) {
      UiWinUiaNode *self = CONTAINER_OF(p, UiWinUiaNode, invoke);
@@ -117,7 +262,7 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
  }
  
  static const IRawElementProviderSimpleVtbl g_node_simple_vtbl = {
-@@ -1214,7 +1225,7 @@
+@@ -1214,7 +1244,7 @@
      HRESULT hr = UIA_E_ELEMENTNOTAVAILABLE;
      AcquireSRWLockShared(&a->mu);
      if (!a->detached) {
@@ -126,7 +271,7 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
          if (ix >= 0) {
              const UiA11yNode *n = &a->entries[ix].node;
              if (!role_supports_value(n->role)) {
-@@ -1239,7 +1250,7 @@
+@@ -1239,7 +1269,7 @@
      HRESULT hr = UIA_E_ELEMENTNOTAVAILABLE;
      AcquireSRWLockShared(&a->mu);
      if (!a->detached) {
@@ -135,7 +280,7 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
          if (ix >= 0) {
              const UiWinA11yEntry *e = &a->entries[ix];
              if (!role_supports_value(e->node.role)) {
-@@ -1267,7 +1278,7 @@
+@@ -1267,7 +1297,7 @@
      HRESULT hr = UIA_E_ELEMENTNOTAVAILABLE;
      AcquireSRWLockShared(&a->mu);
      if (!a->detached) {
@@ -144,7 +289,7 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
          if (ix >= 0) {
              const UiA11yNode *n = &a->entries[ix].node;
              if (!role_supports_value(n->role)) {
-@@ -1294,7 +1305,7 @@
+@@ -1294,7 +1324,7 @@
  }
  static HRESULT STDMETHODCALLTYPE node_toggle_toggle(IToggleProvider *p) {
      UiWinUiaNode *self = CONTAINER_OF(p, UiWinUiaNode, toggle);
@@ -153,7 +298,7 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
  }
  static HRESULT STDMETHODCALLTYPE node_toggle_get_state(IToggleProvider *p, enum ToggleState *pRetVal) {
      if (!pRetVal) return E_POINTER;
-@@ -1305,7 +1316,7 @@
+@@ -1305,7 +1335,7 @@
      HRESULT hr = UIA_E_ELEMENTNOTAVAILABLE;
      AcquireSRWLockShared(&a->mu);
      if (!a->detached) {
@@ -162,19 +307,108 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
          if (ix >= 0) {
              const UiWinA11yEntry *e = &a->entries[ix];
              if (!role_supports_toggle(e->node.role)) {
-@@ -1357,6 +1368,11 @@
+@@ -1344,10 +1374,15 @@
+     .get_ToggleState = node_toggle_get_state,
+ };
+ 
+-static UiWinUiaNode *uia_node_create(UiWinA11y *tree, uint64_t node_id) {
+-    if (!tree || node_id == 0uLL) return NULL;
++static HRESULT uia_node_create_bound(UiWinA11y *tree, UiUiaTarget target, UiWinUiaNode **out) {
++    *out = NULL;
++    if (!tree || target.id == 0uLL || target.incarnation == 0uLL) return UIA_E_ELEMENTNOTAVAILABLE;
+     UiWinUiaNode *n = calloc(1u, sizeof(UiWinUiaNode));
+-    if (!n) return NULL;
++    if (!n) return E_OUTOFMEMORY;
++    AcquireSRWLockShared(&tree->mu);
++    bool valid = uia_target_index_locked(tree, target) >= 0;
++    ReleaseSRWLockShared(&tree->mu);
++    if (!valid) { free(n); return UIA_E_ELEMENTNOTAVAILABLE; }
+     n->simple.lpVtbl = (IRawElementProviderSimpleVtbl *)&g_node_simple_vtbl;
+     n->frag.lpVtbl = (IRawElementProviderFragmentVtbl *)&g_node_frag_vtbl;
+     n->invoke.lpVtbl = (IInvokeProviderVtbl *)&g_node_invoke_vtbl;
+@@ -1356,8 +1391,20 @@
+     n->refs = 1;
      a11y_addref(tree);
      n->tree = tree;
-     n->node_id = node_id;
-+    // Callers construct providers after releasing the tree lock.
+-    n->node_id = node_id;
+-    return n;
++    n->node_id = target.id;
++    n->incarnation = target.incarnation;
++    *out = n;
++    return S_OK;
++}
++
++// Standalone native smoke helpers request an explicitly fresh provider by ID.
++[[maybe_unused]] static UiWinUiaNode *uia_node_create(UiWinA11y *tree, uint64_t node_id) {
++    if (!tree || node_id == 0uLL) return NULL;
 +    AcquireSRWLockShared(&tree->mu);
-+    int32_t ix = tree->detached ? -1 : find_entry_locked(tree, node_id);
-+    if (ix >= 0) n->incarnation = tree->entries[ix].incarnation;
++    UiUiaTarget target = uia_target_locked(tree, node_id);
 +    ReleaseSRWLockShared(&tree->mu);
-     return n;
++    UiWinUiaNode *n = NULL;
++    return SUCCEEDED(uia_node_create_bound(tree, target, &n)) ? n : NULL;
  }
  
-@@ -1558,6 +1574,12 @@
+ // -----------------------------------------------------------------------------
+@@ -1407,7 +1454,7 @@
+ 
+ enum { UIA_PROP_CHANGE_INLINE = 64 };
+ 
+-typedef struct UiUiaPropChange { uint64_t id; bool name; bool value; bool toggle; } UiUiaPropChange;
++typedef struct UiUiaPropChange { uint64_t id; bool name; bool value; bool toggle; uint64_t incarnation; } UiUiaPropChange;
+ 
+ typedef struct UiUiaPropBuf {
+     UiUiaPropChange  inline_items[UIA_PROP_CHANGE_INLINE];
+@@ -1426,7 +1473,7 @@
+     b->items = b->inline_items; b->len = 0u; b->cap = (uint32_t)UIA_PROP_CHANGE_INLINE;
+ }
+ 
+-static void uia_record_prop_change(
++static UiUiaPropChange *uia_record_prop_change(
+     UiUiaPropBuf *b, bool *structure_changed, uint64_t id, bool name_chg, bool val_chg, bool tog_chg
+ ) {
+     for (uint32_t i = 0u; i < b->len; i++) {
+@@ -1434,23 +1481,24 @@
+             b->items[i].name = b->items[i].name || name_chg;
+             b->items[i].value = b->items[i].value || val_chg;
+             b->items[i].toggle = b->items[i].toggle || tog_chg;
+-            return;
+-        }
+-    }
+-    if (b->oom) return;
++            return &b->items[i];
++        }
++    }
++    if (b->oom) return NULL;
+     if (b->len == b->cap) {
+         if (b->cap > (uint32_t)INT32_MAX / 2u || (size_t)(b->cap * 2u) > SIZE_MAX / sizeof(UiUiaPropChange)) {
+-            b->oom = true; *structure_changed = true; return;
++            b->oom = true; *structure_changed = true; return NULL;
+         }
+         uint32_t next_cap = b->cap * 2u;
+         size_t bytes = (size_t)next_cap * sizeof(UiUiaPropChange);
+         bool on_stack = (b->items == b->inline_items);
+         UiUiaPropChange *grown = (UiUiaPropChange *)(on_stack ? malloc(bytes) : realloc(b->items, bytes));
+-        if (!grown) { b->oom = true; *structure_changed = true; return; }
++        if (!grown) { b->oom = true; *structure_changed = true; return NULL; }
+         if (on_stack) memcpy(grown, b->inline_items, (size_t)b->len * sizeof(UiUiaPropChange));
+         b->items = grown; b->cap = next_cap;
+     }
+-    b->items[b->len++] = (UiUiaPropChange){ id, name_chg, val_chg, tog_chg };
++    b->items[b->len++] = (UiUiaPropChange){ id, name_chg, val_chg, tog_chg, 0uLL };
++    return &b->items[b->len - 1u];
+ }
+ 
+ static bool uia_is_attached(UiWinA11y *a) {
+@@ -1510,7 +1558,7 @@
+     if (removed_count > 0uLL && !removed) return false;
+ 
+     bool emit_focus_event = false;
+-    uint64_t new_focus_id = 0uLL;
++    UiUiaTarget new_focus = {0};
+     bool has_hwnd = false;
+     bool structure_changed = false;
+     UiUiaPropBuf pb;
+@@ -1558,6 +1606,12 @@
          int32_t ix = find_entry_locked(a, n->id);
          bool is_new = (ix < 0);
          if (is_new) {
@@ -187,7 +421,7 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
              if (a->len == a->cap) {
                  if (a->cap > (uint32_t)INT32_MAX / 2u) {
                      (void)a11y_rebuild_links_locked(a);
-@@ -1578,6 +1600,7 @@
+@@ -1578,6 +1632,7 @@
              }
              ix = (int32_t)a->len++;
              memset(&a->entries[ix], 0, sizeof(UiWinA11yEntry));
@@ -195,3 +429,66 @@ diff --git a/pkg/ui/win/uia_win.c b/pkg/ui/win/uia_win.c
              structure_changed = true;
          }
          UiWinA11yEntry *e = &a->entries[ix];
+@@ -1595,7 +1650,8 @@
+             bool tog_chg = (n->role == UI_A11Y_ROLE_SWITCH && old_role == UI_A11Y_ROLE_SWITCH)
+                 && (switch_toggle_state(old_flags, e->value) != switch_toggle_state(n->flags, new_value));
+             if (a->hwnd != NULL && (name_chg || val_chg || tog_chg)) {
+-                uia_record_prop_change(&pb, &structure_changed, n->id, name_chg, val_chg, tog_chg);
++                UiUiaPropChange *change = uia_record_prop_change(&pb, &structure_changed, n->id, name_chg, val_chg, tog_chg);
++                if (change) change->incarnation = e->incarnation;
+             }
+         }
+         free(e->label);
+@@ -1619,7 +1675,7 @@
+             a->has_focus = next_has;
+             a->focus_id = next_focus;
+             emit_focus_event = next_has;
+-            new_focus_id = next_focus;
++            new_focus = uia_target_locked(a, next_focus);
+         }
+     }
+     has_hwnd = (a->hwnd != NULL);
+@@ -1640,6 +1696,7 @@
+             if (pb.len > 0u && api->raise_property_changed) {
+                 for (uint32_t ci = 0u; ci < pb.len; ci++) {
+                     const UiUiaPropChange *ch = &pb.items[ci];
++                    UiUiaTarget target = { ch->id, ch->incarnation };
+                     BSTR nb = NULL;
+                     BSTR vb = NULL;
+                     LONG ts = 0;
+@@ -1651,7 +1708,7 @@
+                     AcquireSRWLockShared(&a->mu);
+                     detached = a->detached || (a->hwnd == NULL);
+                     if (!detached) {
+-                        int32_t cix = find_entry_locked(a, ch->id);
++                        int32_t cix = uia_target_index_locked(a, target);
+                         if (cix >= 0) {
+                             const UiWinA11yEntry *ce = &a->entries[cix];
+                             // Emit VT_BSTR(L"") when cleared to NULL (rather than VT_EMPTY, VT_EMPTY).
+@@ -1667,8 +1724,8 @@
+ 
+                     if (detached) { uia_prop_buf_free(&pb); return true; }
+                     if (emit_name || emit_value || emit_toggle) {
+-                        UiWinUiaNode *pn = uia_node_create(a, ch->id);
+-                        if (pn) {
++                        UiWinUiaNode *pn = NULL;
++                        if (SUCCEEDED(uia_node_create_bound(a, target, &pn))) {
+                             bool sent = false;
+                             if (emit_name) {
+                                 VARIANT v; VariantInit(&v); v.vt = VT_BSTR; v.bstrVal = nb; nb = NULL;
+@@ -1699,11 +1756,12 @@
+             }
+             if (emit_focus_event && api->raise_event) {
+                 AcquireSRWLockShared(&a->mu);
+-                bool still_focused = !a->detached && a->hwnd != NULL && a->has_focus && a->focus_id == new_focus_id;
++                bool still_focused = !a->detached && a->hwnd != NULL && a->has_focus &&
++                    a->focus_id == new_focus.id && uia_target_index_locked(a, new_focus) >= 0;
+                 ReleaseSRWLockShared(&a->mu);
+                 if (still_focused) {
+-                    UiWinUiaNode *fn = uia_node_create(a, new_focus_id);
+-                    if (fn) {
++                    UiWinUiaNode *fn = NULL;
++                    if (SUCCEEDED(uia_node_create_bound(a, new_focus, &fn))) {
+                         (void)api->raise_event(&fn->simple, UI_UIA_AutomationFocusChangedEventId);
+                         (void)node_release_impl(fn);
+                     }
