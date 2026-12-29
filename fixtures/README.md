@@ -9,6 +9,7 @@ Fixtures are small independent consumers of the engine. They demonstrate the und
 | Environment, semantics and resources | [environment/](environment/), [composite-semantics/](composite-semantics/), [resource-gauges/](resource-gauges/) |
 | Native window receipts and text on Blood 0.0.26 | [blood26-mac-receipts/](blood26-mac-receipts/README.md), [blood26-ordinary-text/](blood26-ordinary-text/README.md) |
 | Native input and rendering reference | [tracer/](tracer/), [framework-exam/](framework-exam/), [render-replay/](render-replay/) (historical gates) |
+| Current Web triangle host | [web-triangle26/](web-triangle26/) (0.0.26; isolated optional gate) |
 | Spatial and Web reference | [spatial-paint/](spatial-paint/), [spatial-viewport/](spatial-viewport/), [spatial-pick/](spatial-pick/), [web-preview/](web-preview/), [web-tree/](web-tree/) (historical gates) |
 
 For other fixtures, start with the matching named script in [scripts](../scripts/README.md). The scripts own toolchain and host selection.

@@ -1,0 +1,25 @@
+namespace preview
+
+test "unchanged native fixture retains the triangle plane and action identity" {
+    let surface=ui.web.Surface.open<Msg>(320.0,240.0,true)
+    surface.win.prefer(.Instant)
+    let model=Model{}
+    let first=surface.step_with(mut model,1000u64,0u32,0u32,0,0,draw,on)
+    assert first.tris==5u32
+    assert first.controls==1u32
+    assert surface.shell.core.fb.tris.len()==5u64
+    let id=surface.controls[0].id
+    let x=((surface.controls[0].x+surface.controls[0].w*0.5)*16.0).to_i32()
+    let y=((surface.controls[0].y+surface.controls[0].h*0.5)*16.0).to_i32()
+    let ink=surface.shell.core.fb.tris[0].ink_a
+    let _=surface.step_with(mut model,2000u64,ui.engine.EV_DOWN,0u32,x,y,draw,on)
+    let refreshed=surface.step_with(mut model,2100u64,ui.engine.EV_UP,0u32,x,y,draw,on)
+    assert model.count==1u64
+    assert refreshed.tris==5u32
+    assert surface.controls[0].id==id
+    assert std.simd.boolx4.any(surface.shell.core.fb.tris[0].ink_a!=ink)
+    let resized=surface.step_with(mut model,3000u64,ui.engine.EV_RESIZE,0u32,240*16,240*16,draw,on)
+    assert resized.tris==5u32
+    assert surface.controls[0].id==id
+    assert model.count==1u64
+}
