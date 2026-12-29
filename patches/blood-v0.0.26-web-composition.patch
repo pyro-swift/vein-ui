@@ -1,0 +1,157 @@
+diff --git a/pkg/ui/linux/shaders.wgsl.inc b/pkg/ui/linux/shaders.wgsl.inc
+index eb9bc1e..21559fc 100644
+--- a/pkg/ui/linux/shaders.wgsl.inc
++++ b/pkg/ui/linux/shaders.wgsl.inc
+@@ -259,8 +259,7 @@ fn quad_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
+     return out;
+ }
+ 
+-@fragment
+-fn quad_fs(in: QuadVOut) -> @location(0) vec4<f32> {
++fn quad_linear(in: QuadVOut) -> vec4<f32> {
+     let q = quads[in.iid];
+     let fill = f16x4(q.fill);
+     let aa = 0.5 / max(u.scale, 1.0);
+@@ -639,8 +638,7 @@ fn bezier_t_for_s(a: vec2<f32>, b: vec2<f32>, total: f32, s_norm: f32) -> f32 {
+     return t;
+ }
+ 
+-@fragment
+-fn stroke_fs(in: StrokeVOut) -> @location(0) vec4<f32> {
++fn stroke_linear(in: StrokeVOut) -> vec4<f32> {
+     let s = strokes[in.iid];
+     let hw = s.end_w.z;
+     let len = s.end_w.w;
+@@ -840,8 +838,7 @@ fn tri_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) ->
+     return QuadVOut(to_ndc(pt),pt,iid);
+ }
+ 
+-@fragment
+-fn tri_fs(in: QuadVOut) -> @location(0) vec4f {
++fn tri_linear(in: QuadVOut) -> vec4f {
+     let t = triangles[in.iid];
+     let pt = frag_pt(in.pos.xy);
+     let aa = 0.5 / max(u.scale, 1.0);
+@@ -868,3 +865,33 @@ fn tri_fs(in: QuadVOut) -> @location(0) vec4f {
+     // Host admission currently accepts solid premultiplied ink only.
+     return f16x4(t.ink_a)*cov;
+ }
++
++
++// WebGPU canvas alpha is premultiplied in the canvas's encoded sRGB space.
++// Convert straight linear RGB, then premultiply; never encode premultiplied RGB.
++// Quantize source RGBA once to the eight-bit presentation format so a transparent
++// band copied through drawImage has the same source precision as direct blending.
++fn web_premul_srgb(c: vec4<f32>) -> vec4<f32> {
++    if (c.a <= 0.0) { return vec4<f32>(0.0); }
++    let linear = clamp(c.rgb / c.a, vec3<f32>(0.0), vec3<f32>(1.0));
++    let encoded = select(1.055 * pow(linear, vec3<f32>(1.0/2.4)) - 0.055, linear * 12.92, linear <= vec3<f32>(0.0031308));
++    return round(vec4<f32>(encoded * c.a, c.a) * 255.0) / 255.0;
++}
++
++@fragment
++fn quad_fs(in: QuadVOut) -> @location(0) vec4<f32> { return quad_linear(in); }
++
++@fragment
++fn web_quad_fs(in: QuadVOut) -> @location(0) vec4<f32> { return web_premul_srgb(quad_linear(in)); }
++
++@fragment
++fn stroke_fs(in: StrokeVOut) -> @location(0) vec4<f32> { return stroke_linear(in); }
++
++@fragment
++fn web_stroke_fs(in: StrokeVOut) -> @location(0) vec4<f32> { return web_premul_srgb(stroke_linear(in)); }
++
++@fragment
++fn tri_fs(in: QuadVOut) -> @location(0) vec4f { return tri_linear(in); }
++
++@fragment
++fn web_tri_fs(in: QuadVOut) -> @location(0) vec4f { return web_premul_srgb(tri_linear(in)); }
+diff --git a/pkg/ui/web/js/render.js b/pkg/ui/web/js/render.js
+index 0dff169..715a1fe 100644
+--- a/pkg/ui/web/js/render.js
++++ b/pkg/ui/web/js/render.js
+@@ -929,15 +929,17 @@ export async function renderer(back, fail, overlay = null, forceCanvas2D = false
+       device = await adapter.requestDevice()
+       if (!device) throw Error('No WebGPU device')
+       const format = navigator.gpu.getPreferredCanvasFormat()
+-      const target = format + '-srgb'
++      // The canvas and 2D labels composite encoded premultiplied sRGB.
++      // Blend the Web fragments in that same space, not an sRGB view.
++      const target = format
+       passApi = await shapePass(device, await (await load(new URL('ui.wgsl', import.meta.url))).text(), target)
+       gpu = back.getContext('webgpu')
+       if (!gpu) throw Error('No WebGPU context')
+-      gpu.configure({ device, format, viewFormats: [target], alphaMode: 'premultiplied' })
++      gpu.configure({ device, format, alphaMode: 'premultiplied' })
+       if (overlay) {
+         overlayGpu = overlay.getContext('webgpu')
+         if (!overlayGpu) throw Error('No WebGPU overlay context')
+-        overlayGpu.configure({ device, format, viewFormats: [target], alphaMode: 'premultiplied' })
++        overlayGpu.configure({ device, format, alphaMode: 'premultiplied' })
+       }
+       device.lost?.then?.(() => {
+         if (!destroyed) fail(Error('Graphics device lost. Reload to reconnect.'))
+@@ -1434,7 +1436,8 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
+   return runs
+ }
+ 
+-// Identical shader, uniforms, instance stride and blend to pkg/ui/linux/wgpu_linux.c.
++// Shared shape shader, uniforms and instance stride with Linux; Web fragment
++// entry points encode premultiplied sRGB for the browser canvas.
+ // Storage and clip buffers double on demand and upload directly from Wasm linear memory
+ // when quads, triangles and strokes are base-before-overlay in ascending draw bands and every indexed
+ // clip fits in the frame's clips (staging interleaved or band-decreasing frames in stable
+@@ -1445,17 +1448,17 @@ async function shapePass(device, code, format) {
+   const pipeline = await device.createRenderPipelineAsync({
+     layout: 'auto',
+     vertex: { module, entryPoint: 'quad_vs' },
+-    fragment: { module, entryPoint: 'quad_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
++    fragment: { module, entryPoint: 'web_quad_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
+   })
+   const triPipeline = await device.createRenderPipelineAsync({
+     layout: 'auto',
+     vertex: { module, entryPoint: 'tri_vs' },
+-    fragment: { module, entryPoint: 'tri_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
++    fragment: { module, entryPoint: 'web_tri_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
+   })
+   const strokePipeline = await device.createRenderPipelineAsync({
+     layout: 'auto',
+     vertex: { module, entryPoint: 'stroke_vs' },
+-    fragment: { module, entryPoint: 'stroke_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
++    fragment: { module, entryPoint: 'web_stroke_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
+   })
+   const allocate = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
+   const uniforms = allocate(STRIDE.uniforms, GPUBufferUsage.UNIFORM)
+diff --git a/pkg/ui/web/js/window_render_test.js b/pkg/ui/web/js/window_render_test.js
+index 31ec89a..3c7bc60 100644
+--- a/pkg/ui/web/js/window_render_test.js
++++ b/pkg/ui/web/js/window_render_test.js
+@@ -8689,6 +8689,7 @@ function makeMockWindow() {
+             kind: 'pipe',
+             entry: desc.vertex?.entryPoint,
+             frag: desc.fragment?.entryPoint,
++            target: desc.fragment?.targets?.[0]?.format,
+             getBindGroupLayout(i) { return { pipeline: pipe.entry, index: i } },
+           }
+           pipelines.push(pipe)
+@@ -8796,7 +8797,8 @@ function makeMockWindow() {
+         useGpu(env)
+         const [kind, draw, destroy] = await renderer(env.makeCanvas('base'), () => assert.fail('unexpected fail'), env.makeCanvas('ov'))
+         assert.equal(kind, 'WebGPU')
+-        assert.deepEqual(env.pipelines.map(p => [p.entry, p.frag]), [['quad_vs', 'quad_fs'], ['tri_vs', 'tri_fs'], ['stroke_vs', 'stroke_fs']])
++        assert.deepEqual(env.pipelines.map(p => [p.entry, p.frag]), [['quad_vs', 'web_quad_fs'], ['tri_vs', 'web_tri_fs'], ['stroke_vs', 'web_stroke_fs']])
++        assert.ok(env.pipelines.every(p => p.target === 'bgra8unorm'))
+         assert.equal(env.buffers.length, 4)
+         assert.equal(env.bindGroups.length, 1)
+         assert.deepEqual(bindingList(env.bindGroups[0]), [0, 1, 3, 9])
+@@ -8855,8 +8857,8 @@ function makeMockWindow() {
+           }
+           return [...out].sort((a, b) => a - b)
+         }
+-        assert.deepEqual(bindingList(env.bindGroups[0]), usedBindings(['quad_vs', 'quad_fs']))
+-        assert.deepEqual(bindingList(sgroup), usedBindings(['stroke_vs', 'stroke_fs']))
++        assert.deepEqual(bindingList(env.bindGroups[0]), usedBindings(['quad_vs', 'web_quad_fs']))
++        assert.deepEqual(bindingList(sgroup), usedBindings(['stroke_vs', 'web_stroke_fs']))
+         const tp = env.writes.find(w => w.bufferId === 3)
+         assert.deepEqual([...new Float32Array(tp.copy.buffer)], [125, 27])
+         const sw = env.writes.find(w => w.bufferId === 4)
