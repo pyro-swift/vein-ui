@@ -12,7 +12,7 @@ Run the static invariants script locally:
 
 CI runs this script on every pull request and push to `main`.
 
-If your change touches `engine/`, `host_*`, `web/`, or `patches/`, run the relevant gate scripts against the pinned Blood `v0.0.22` toolchain (`0d07ddcf89721ce27cff19f8a346029fc0f28937`) described in [README.md](README.md). On macOS, run onscreen AppKit/WindowServer timing gates serially via `scripts/run-mac-onscreen-gates.sh <pin>`.
+For changes in `engine/`, `host_*` or `patches/`, choose the relevant [verification gate](scripts/README.md) and matching [toolchain](docs/toolchains.md). The portable gate uses Blood 0.0.26; older native gates require their exact frozen pin. On macOS, run onscreen AppKit/WindowServer timing gates serially via `scripts/run-mac-onscreen-gates.sh <pin>`.
 
 ## Pull request guidelines
 
