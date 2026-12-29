@@ -1,0 +1,90 @@
+diff --git a/pkg/ui/app/runner.blood b/pkg/ui/app/runner.blood
+index 02315eb..3a5e473 100644
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -224,6 +224,7 @@ priv fn mac_sync<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) needs {ui.Windo
+             settled=true
+             if mac_displayed(p,x,now) && lw.mac_identity == .Some(p.identity) {
+                 if lw.session.scene.confirm_present(p.submission,.Displayed) {
++                    ui.MacReceiptHost.trace_accepted(h,x.device_gen,x.layer_gen,x.window_id,x.stamp_rev,x.submit_serial,x.presented_ns)
+                     lw.mac_presented_ns=x.presented_ns
+                     accepted=true
+                 }
+diff --git a/pkg/ui/host/abi.blood b/pkg/ui/host/abi.blood
+index 55ca1c0..04fb93a 100644
+--- a/pkg/ui/host/abi.blood
++++ b/pkg/ui/host/abi.blood
+@@ -580,6 +580,7 @@ pub extern service MacReceiptHost {
+     fn identity(host: u64, mut out: [ui.MacReceiptIdentity]) -> u64 = "blood_mac_receipt_identity"
+     fn arm(host: u64, window_id: u64, stamp_rev: u64) -> u64 = "blood_mac_receipt_arm"
+     fn poll(host: u64, mut out: [ui.MacReceiptRecord]) -> u64 = "blood_mac_receipt_poll"
++    fn trace_accepted(host: u64, device: u64, layer: u64, window: u64, rev: u64, serial: u64, presented_ns: u64) = "blood_mac_trace_accepted"
+     fn test_inject(
+         host: u64,
+         host_handle: u64,
+diff --git a/pkg/ui/mac/shell_mac.m b/pkg/ui/mac/shell_mac.m
+index 9e5971b..bea00c2 100644
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -89,6 +89,9 @@ static OSType mac_next_hotkey_signature(void) {
+ typedef struct MacShell {
+     bool               headless;
+     bool               custom_headless;
++    // Only used by the opt-in receipt tracer. A new arm replaces the old one.
++    uint64_t trace_serial;
++    double trace_backing;
+     const char        *png_path;
+     int                script_step;
+     // How many events the headless script runs before it quits.
+@@ -5350,10 +5353,25 @@ uint64_t blood_mac_receipt_identity(uint64_t host, UiMacReceiptIdentity *out, ui
+     return ui_metal_receipt_identity(s->metal, out) ? 1uLL : 0uLL;
+ }
+ 
++static bool vein_trace_accepted(void) {
++    static dispatch_once_t once;
++    static bool enabled;
++    dispatch_once(&once, ^{
++        const char *v = getenv("VEIN_TRACE_ACCEPTED_FRAME");
++        enabled = v && !strcmp(v, "1");
++    });
++    return enabled;
++}
++
+ uint64_t blood_mac_receipt_arm(uint64_t host, uint64_t window_id, uint64_t stamp_rev) {
+     BORROW_SHELL(s, host);
+     if (!s || !s->metal || s->headless || !s->window || !s->window.isVisible || s->window.isMiniaturized) return 0uLL;
+-    return ui_metal_receipt_arm(s->metal, host, window_id, stamp_rev);
++    uint64_t serial = ui_metal_receipt_arm(s->metal, host, window_id, stamp_rev);
++    if (vein_trace_accepted()) {
++        s->trace_serial = serial;
++        s->trace_backing = s->window.backingScaleFactor;
++    }
++    return serial;
+ }
+ 
+ uint64_t blood_mac_receipt_poll(uint64_t host, UiMacReceipt *out, uint64_t out_len) {
+@@ -5363,6 +5381,24 @@ uint64_t blood_mac_receipt_poll(uint64_t host, UiMacReceipt *out, uint64_t out_l
+     return ui_metal_receipt_poll(s->metal, out, out_len);
+ }
+ 
++// Called only after mac_sync accepted an exact native displayed receipt.
++void blood_mac_trace_accepted(uint64_t host, uint64_t dev, uint64_t layer, uint64_t window,
++                              uint64_t revision, uint64_t serial, uint64_t presented_ns) {
++    if (!vein_trace_accepted()) return;
++    BORROW_SHELL(s, host);
++    if (!s || !s->metal || !s->window || !s->window.screen || s->headless
++        || !s->window.isVisible || s->window.isMiniaturized || !serial || s->trace_serial != serial) return;
++    s->trace_serial = 0;
++    UiMacReceiptIdentity current = {0};
++    if (!ui_metal_receipt_identity(s->metal, &current) || current.host_handle != host
++        || current.device_gen != dev || current.layer_gen != layer) return;
++    double backing = s->window.backingScaleFactor;
++    if (!isfinite(backing) || backing <= 0 || backing != s->trace_backing) return;
++    fprintf(stderr, "VEIN_FRAME backend=metal source=presentedTime window=%llu device=%llu layer=%llu rev=%llu serial=%llu presented_ns=%llu backing=%.9g\n",
++            (unsigned long long)window, (unsigned long long)dev, (unsigned long long)layer,
++            (unsigned long long)revision, (unsigned long long)serial, (unsigned long long)presented_ns, backing);
++}
++
+ uint64_t blood_mac_receipt_test_inject(
+     uint64_t host,
+     uint64_t host_handle,

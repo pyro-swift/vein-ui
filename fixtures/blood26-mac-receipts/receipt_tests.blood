@@ -28,14 +28,25 @@ test "Mac receipt exact identity rejects zero time, stale generation, dropped an
     assert !mac_displayed(p,good,before_poll)
     assert mac_displayed(p,good,after_poll)
     assert !mac_displayed(p,ui.MacReceiptRecord {layer_gen:8u64,..good},120u64)
+    assert !mac_displayed(p,ui.MacReceiptRecord {host_handle:8u64,..good},120u64)
+    assert !mac_displayed(p,ui.MacReceiptRecord {device_gen:8u64,..good},120u64)
+    assert !mac_displayed(p,ui.MacReceiptRecord {window_id:8u64,..good},120u64)
+    assert !mac_displayed(p,ui.MacReceiptRecord {stamp_rev:8u64,..good},120u64)
     assert !mac_displayed(p,ui.MacReceiptRecord {submit_serial:10u64,..good},120u64)
     assert !mac_displayed(p,ui.MacReceiptRecord {status:ui.MAC_RECEIPT_DROPPED,..good},120u64)
     assert !mac_displayed(p,ui.MacReceiptRecord {flags:ui.MAC_RECEIPT_FLAG_PRESENTED_TIME | ui.MAC_RECEIPT_FLAG_INJECTED,..good},120u64)
 }
 
 test "native ordinary Mac Runner waits for owned drawable receipt and retires on resize and hide" {
-    if std.os.target_os()!=OS_MACOS {return}
-    provide {ui.WindowHost,ui.MacReceiptHost} {
+    provide {ui.WindowHost,ui.MacReceiptHost} {owned_receipt_turns(true)}
+}
+
+test "owned Mac accepted frame tracer observes resize and rejects offscreen and hidden windows" {
+    provide {ui.WindowHost,ui.MacReceiptHost} {owned_receipt_turns(false)}
+}
+
+priv fn owned_receipt_turns(check_click:bool) needs {ui.WindowHost,ui.MacReceiptHost} {
+    if std.os.target_os()==OS_MACOS {
         let r=ui.app.Runner.open<ui.app.Main,RcptMsg>()
         defer r.close()
         let state=RcptState {}
@@ -54,20 +65,22 @@ test "native ordinary Mac Runner waits for owned drawable receipt and retires on
         let old=r.live[0u64].mac_identity
         let stale=ui.engine.HostEvent {kind:ui.engine.EV_DOWN,mods:0u32,a:16,b:16,t_ns:initial-1u64}
         assert !mac_can_route(r.live[0u64],stale)
-        // Positive input travels the ordinary native queue, scoped to this
-        // process's owned host. It is not physical user input.
-        assert r.live[0u64].focused
-        let .Some(rect)=r.live[0u64].session.scene.rect_of(ui.key("owned")) else {assert false;return}
-        let x=((rect.x+rect.w/2.0)*16.0).to_i64()
-        let y=((rect.y+rect.h/2.0)*16.0).to_i64()
-        let h=r.live[0u64].sh.host_handle()
-        assert ui.WindowHost.post_event(h,ui.engine.EV_DOWN.to_u64(),0u64,x,y)==1u64
-        assert ui.WindowHost.post_event(h,ui.engine.EV_UP.to_u64(),0u64,x,y)==1u64
-        let click_deadline=ui.WindowHost.now_ns()+2000000000u64
-        while state.presses==0u64 && ui.WindowHost.now_ns()<click_deadline {
-            assert rcpt_turn(mut r,mut state)
+        if check_click {
+            // Positive input travels the ordinary native queue, scoped to this
+            // process's owned host. It is not physical user input.
+            assert r.live[0u64].focused
+            let .Some(rect)=r.live[0u64].session.scene.rect_of(ui.key("owned")) else {assert false;return}
+            let x=((rect.x+rect.w/2.0)*16.0).to_i64()
+            let y=((rect.y+rect.h/2.0)*16.0).to_i64()
+            let h=r.live[0u64].sh.host_handle()
+            assert ui.WindowHost.post_event(h,ui.engine.EV_DOWN.to_u64(),0u64,x,y)==1u64
+            assert ui.WindowHost.post_event(h,ui.engine.EV_UP.to_u64(),0u64,x,y)==1u64
+            let click_deadline=ui.WindowHost.now_ns()+2000000000u64
+            while state.presses==0u64 && ui.WindowHost.now_ns()<click_deadline {
+                assert rcpt_turn(mut r,mut state)
+            }
+            assert state.presses==1u64
         }
-        assert state.presses==1u64
         let settle_deadline=ui.WindowHost.now_ns()+3000000000u64
         while r.live[0u64].mac_pending.is_some() && ui.WindowHost.now_ns()<settle_deadline {
             assert rcpt_turn(mut r,mut state)
@@ -107,7 +120,7 @@ test "native ordinary Mac Runner waits for owned drawable receipt and retires on
         mac_sync(mut r.live[0u64])
         assert r.live[0u64].mac_identity.is_none() && r.live[0u64].mac_presented_ns==0u64
         assert !mac_can_route(r.live[0u64],ui.engine.HostEvent {kind:ui.engine.EV_UP,mods:0u32,a:16,b:16,t_ns:ui.WindowHost.now_ns()})
-        assert state.presses==1u64
+        assert state.presses==(if check_click {1u64} else {0u64})
     }
 }
 

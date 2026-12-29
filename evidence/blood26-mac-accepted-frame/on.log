@@ -1,0 +1,7 @@
+query-v2 test scope=reaching
+ui.app.owned Mac accepted frame tracer observes resize and rejects offscreen and hidden windows (depth 0, Direct) native
+  pass cases=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=2 serial=1 presented_ns=1888267594274375 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=3 serial=2 presented_ns=1888267652607751 backing=2
+
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
