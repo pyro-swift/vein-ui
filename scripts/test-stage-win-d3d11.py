@@ -139,7 +139,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("canonical", type=Path)
     p.add_argument("renderer", nargs="?", type=Path)
-    p.add_argument("--blood-version", choices=("0.0.22", "0.0.25"), default="0.0.22")
+    p.add_argument("--blood-version", choices=("0.0.22", "0.0.25", "0.0.26"), default="0.0.22")
     p.add_argument("--runner-receipts-only", action="store_true")
     a = p.parse_args()
     if a.runner_receipts_only:
