@@ -10,4 +10,4 @@ Evidence records are immutable snapshots, not generated source or current status
 
 ## Historical qualification
 
-The [compatibility matrix](../docs/compatibility-matrix.md), [desktop readiness](../docs/desktop-release-readiness.md) and [pin and rollback guide](../docs/release-pin-rollback.md) index the older records. Preserve existing paths, hashes and issue references. New experiments should record the actual commands, pin, backend, test scope and failures instead of replacing historical results.
+The [compatibility matrix](../docs/compatibility-matrix.md), [desktop readiness](../docs/desktop-release-readiness.md) and [pin and rollback guide](../docs/release-pin-rollback.md) index the older records. Preserve existing paths, hashes and issue references. The repository retains checked-in logs, screenshots, manifests and fixture inputs as evidence. Temporary build outputs and caches belong under the ignored build directory or a temporary workspace. New experiments should record the actual commands, pin, backend, test scope and failures instead of replacing historical results.
