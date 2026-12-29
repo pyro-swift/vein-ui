@@ -1,0 +1,265 @@
+diff --git a/pkg/ui/web/js/host.js b/pkg/ui/web/js/host.js
+index f1953a1..164001c 100644
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -200,6 +200,34 @@ const press = A11Y_ACT.press, focus = A11Y_ACT.focus
+ const el = id => document.getElementById(id)
+ const setText = (id, text) => { const n = el(id); if (n) n.textContent = text }
+ const posFinite = v => Number.isFinite(v) && v > 0 ? v : 0
++
++// Budget for RGBA8 backing planes, not a report of browser/driver resident memory.
++// Four full-window planes fit 3840×2160 within 128 MiB; pinch cannot grow them unbounded.
++const MAX_BACKING_PIXELS = (128 * 1024 * 1024) / 4
++export function backingScale(w, h, dpr, pinch, maxDimension, planes) {
++  const base = posFinite(dpr) || 1
++  const zoom = Math.max(1, posFinite(pinch) || 1)
++  // Preserve exact page zoom/DPR. Quantize compositor pinch only, to avoid reallocating on each gesture sample.
++  const requested = zoom > 1 ? Math.max(base, Math.round(base * zoom * 4) / 4) : base
++  const limit = Math.floor(posFinite(maxDimension) || 8192)
++  const pixels = Math.floor(MAX_BACKING_PIXELS / Math.max(1, planes))
++  const upper = Math.min(requested, limit / w, limit / h, Math.sqrt(pixels / (w * h)))
++  const extent = scale => [Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))]
++  const fits = scale => { const [x,y] = extent(scale); return x <= limit && y <= limit && x * y <= pixels }
++  let scale = upper
++  // Rounded endpoint dimensions may exceed the area budget by one pixel. Only the capped edge needs a search.
++  if (!fits(scale)) {
++    let lo = 0, hi = scale
++    for (let i = 0; i < 24; i++) {
++      const mid = (lo + hi) / 2
++      if (fits(mid)) lo = mid; else hi = mid
++    }
++    scale = lo
++  }
++  const [pxW,pxH] = extent(scale)
++  return { scale, pxW, pxH, limited: scale < requested }
++}
++
+ const clampI32 = v => v > 0x7fffffff ? 0x7fffffff : v < -0x80000000 ? -0x80000000 : (Math.round(v) || 0)
+ const isInputElement = node => !!node && (typeof HTMLInputElement !== 'undefined' ? node instanceof HTMLInputElement : node.tagName === 'INPUT')
+ const isEditableTarget = node => isInputElement(node) || (!!node && (node.tagName === 'TEXTAREA' || !!node.isContentEditable))
+@@ -874,9 +902,9 @@ export async function start(opts = {}) {
+   if (renRes.status === 'rejected') { removeCreatedOverlays(); throw renRes.reason }
+   if (startupLoss) { destroyRenderer(); removeCreatedOverlays(); throw startupLoss }
+   const bytes = wasmRes.value
+-  const [kind, draw] = renRes.value
++  const [kind, draw, , maxTextureDimension] = renRes.value
+   let width = 0, height = fixedHeight || posFinite(surface.clientHeight) || 134
+-  let scale = 1, serial = 0, sendSeq = 0, raf = 0, timer = 0, pointer = null, pointerCaptured = false
++  let scale = 1, serial = 0, sendSeq = 0, raf = 0, scaleRaf = 0, timer = 0, pointer = null, pointerCaptured = false
+   let detachWindowPointer = null, observer = null, sync = null, tornDown = false
+   let lastInputWasPointer = false, lastFrame = null, lastStepNow = 0
+   let showShapes = el('back-toggle')?.checked !== false, showLabels = el('labels-toggle')?.checked !== false, lastInterleaved = false
+@@ -953,6 +981,7 @@ export async function start(opts = {}) {
+     lastInterleaved = false
+     releasePointer()
+     observer?.disconnect()
++    if (scaleRaf) { cancelAnimationFrame(scaleRaf); scaleRaf = 0 }
+     clearSchedule()
+     sync?.destroy()
+     while (cleanups.length) cleanups.pop()()
+@@ -1032,20 +1061,47 @@ export async function start(opts = {}) {
+   }
+ 
+   function resize() {
+-    if (tornDown || ui.dead) return
++    if (tornDown || ui.dead || document.hidden) return
+     const nextW = posFinite(surface.clientWidth)
+     const nextH = fixedHeight || posFinite(surface.clientHeight)
+-    const rawDpr = typeof devicePixelRatio === 'number' ? posFinite(devicePixelRatio) : 0
+-    const nextS = Math.min(rawDpr || 1, 3)
+-    if (!nextW || !nextH || (nextW === width && nextH === height && nextS === scale)) return
++    if (!nextW || !nextH) return
++    const canvases = surface.querySelectorAll('canvas')
++    const rawDpr = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1
++    const target = backingScale(nextW, nextH, rawDpr, window.visualViewport?.scale, maxTextureDimension, canvases.length)
++    const layoutChanged = nextW !== width || nextH !== height
++    const limited = target.limited ? 'true' : 'false'
++    if (surface.dataset.backingScaleLimited !== limited) surface.dataset.backingScaleLimited = limited
++    if (!layoutChanged && target.scale === scale) return
+     width = nextW
+     height = nextH
+-    scale = nextS
+-    for (const canvas of surface.querySelectorAll('canvas')) {
+-      canvas.width = Math.round(width * scale)
+-      canvas.height = Math.round(height * scale)
+-    }
+-    send(ev.resize, 0, Math.round(width * 16), Math.round(height * 16))
++    scale = target.scale
++    try {
++      for (const canvas of canvases) {
++        if (canvas.width !== target.pxW) canvas.width = target.pxW
++        if (canvas.height !== target.pxH) canvas.height = target.pxH
++      }
++      // Pixel density does not change the accepted logical geometry or interaction basis.
++      if (!layoutChanged && lastFrame) paint(lastFrame)
++      else send(ev.resize, 0, Math.round(width * 16), Math.round(height * 16))
++    } catch (err) { failRuntime(err, true) }
++  }
++
++  function scheduleScaleResize() {
++    if (tornDown || ui.dead || document.hidden || scaleRaf) return
++    scaleRaf = requestAnimationFrame(() => { scaleRaf = 0; resize() })
++  }
++
++  let dprQuery = null
++  function watchDpr() {
++    dprQuery?.removeEventListener?.('change', onDpr)
++    const dpr = typeof devicePixelRatio === 'number' ? posFinite(devicePixelRatio) : 0
++    dprQuery = matchMedia(`(resolution: ${dpr || 1}dppx)`)
++    dprQuery?.addEventListener?.('change', onDpr)
++  }
++  function onDpr() {
++    if (tornDown) return
++    watchDpr()
++    scheduleScaleResize()
+   }
+ 
+   function readPoint(e) {
+@@ -1235,6 +1291,10 @@ export async function start(opts = {}) {
+     observer = new ResizeObserver(resize)
+     observer.observe(surface)
+     listen(window, 'resize', resize)
++    if (window.visualViewport) listen(window.visualViewport, 'resize', scheduleScaleResize)
++    if (typeof document.addEventListener === 'function') listen(document, 'visibilitychange', scheduleScaleResize)
++    watchDpr()
++    cleanups.push(() => { dprQuery?.removeEventListener?.('change', onDpr); dprQuery = null })
+     listen(window, 'pagehide', e => {
+       if (e.persisted) return
+       teardown()
+diff --git a/pkg/ui/web/js/render.js b/pkg/ui/web/js/render.js
+index ea687e0..0dff169 100644
+--- a/pkg/ui/web/js/render.js
++++ b/pkg/ui/web/js/render.js
+@@ -1101,7 +1101,7 @@ export async function renderer(back, fail, overlay = null, forceCanvas2D = false
+         try { device?.destroy?.() } catch {}
+         device = null
+       }
+-      return ['WebGPU', draw, destroy]
++      return ['WebGPU', draw, destroy, device.limits?.maxTextureDimension2D]
+     } catch (err) {
+       destroyed = true
+       try { overlayGpu?.unconfigure?.() } catch {}
+@@ -1296,7 +1296,8 @@ export async function renderer(back, fail, overlay = null, forceCanvas2D = false
+     }
+     return baseInterleave || ovInterleave || crossLayer
+   }
+-  return ['Canvas 2D', draw, () => {}]
++  // Canvas 2D exposes no texture limit query; keep a conservative maximum side.
++  return ['Canvas 2D', draw, () => {}, 8192]
+ }
+ 
+ function paintRun(ink, r, scale) {
+diff --git a/pkg/ui/web/js/window_render_test.js b/pkg/ui/web/js/window_render_test.js
+index ca01a68..31ec89a 100644
+--- a/pkg/ui/web/js/window_render_test.js
++++ b/pkg/ui/web/js/window_render_test.js
+@@ -12,7 +12,19 @@ import { openWindow } from './window.js'
+ import { decodeHalf, drawQuads2d, hasOverlayQuads, isSuppressedQuad, labels, readRuns, partitionQuads, renderer } from './render.js'
+ import { decodeTrap, formatTrap } from './trap.js'
+ import { bindEditor } from './editor.js'
+-import { MAX_TIMEOUT_MS, clampTimeoutMs, ensureOverlayCanvases, ensureHostStyle, ensureLiveRegions, createAnnouncer, semantics, start } from './host.js'
++import { MAX_TIMEOUT_MS, clampTimeoutMs, backingScale, ensureOverlayCanvases, ensureHostStyle, ensureLiveRegions, createAnnouncer, semantics, start } from './host.js'
++
++// Resolution follows actual dimensions and the aggregate canvas budget, including rounding.
++{
++  assert.deepEqual(backingScale(380,260,4,1,8192,4), {scale:4,pxW:1520,pxH:1040,limited:false})
++  assert.deepEqual(backingScale(760,520,2,1.5,8192,4), {scale:3,pxW:2280,pxH:1560,limited:false})
++  assert.deepEqual(backingScale(760,520,2.5,1,8192,4), {scale:2.5,pxW:1900,pxH:1300,limited:false})
++  assert.deepEqual(backingScale(760,520,0,NaN,8192,4), {scale:1,pxW:760,pxH:520,limited:false})
++  const d=backingScale(1900,1000,4,2,4096,4)
++  assert(d.limited && d.pxW<=4096 && d.pxH<=4096 && d.pxW*d.pxH*4<=33554432)
++  const area=backingScale(5000,5000,3,2,8192,4)
++  assert(area.limited && area.pxW*area.pxH*4<=33554432 && area.scale<3)
++}
+ 
+ function makeFakeWasm(overrides = {}) {
+   const memory = new WebAssembly.Memory({ initial: 4 })
+@@ -4472,15 +4484,24 @@ function makeMockWindow() {
+   await runHost({}, async ({ hDoc, body, html, surface, hAccess, hOv, extBtn, extLink, extArea, extInp, extDiv, fake, winObj, triggerResize, setScrollMax }) => {
+     const [innerBtnA, innerBtnB, innerInp] = hAccess.children
+ 
+-    // DPR clamped to 3 (5 -> 3), supports fractional 1.25 and falls back to 1 for 0/NaN.
+-    assert.equal(hDoc.getElementById('back').width, 600)
+-    assert.equal(hDoc.getElementById('back').height, 300)
++    // DPR follows the backing budget (5 fits this surface), supports fractional 1.25 and falls back to 1 for 0/NaN.
++    assert.equal(hDoc.getElementById('back').width, 1000)
++    assert.equal(hDoc.getElementById('back').height, 500)
++    assert.equal(surface.dataset.backingScaleLimited, 'false')
++    const acceptedSteps = fake.calls.steps.length
++    // Exercise the actual host's cap diagnostic without allocating giant browser textures.
++    globalThis.devicePixelRatio = 1000; triggerResize()
++    const capped = hDoc.getElementById('back')
++    assert.equal(surface.dataset.backingScaleLimited, 'true')
++    assert(capped.width <= 8192 && capped.height <= 8192 && capped.width*capped.height*4 <= 33554432)
+     globalThis.devicePixelRatio = 1.25; triggerResize()
+     assert.equal(hDoc.getElementById('back').width, 250)
++    assert.equal(surface.dataset.backingScaleLimited, 'false')
+     globalThis.devicePixelRatio = 0; triggerResize()
+     assert.equal(hDoc.getElementById('back').width, 200)
+     globalThis.devicePixelRatio = NaN; triggerResize()
+     assert.equal(hDoc.getElementById('back').width, 200)
++    assert.equal(fake.calls.steps.length, acceptedSteps, 'scale-only raster does not change the accepted logical frame')
+ 
+     // wheel listener is registered with { passive: false }.
+     const [wheelFn] = [...surface.listeners.get('wheel')]
+@@ -7231,8 +7252,14 @@ function makeMockWindow() {
+   }
+ 
+   // --- 30h. host.js start() banded frame, DOM order, pixel occlusion, and toggle repaints ---
+-  const runPixelHost = async ({ frame, backChecked = true, labelsChecked = true, duringOpen }, fn) => {
++  const runPixelHost = async ({ frame, backChecked = true, labelsChecked = true, duringOpen, gpuLimit }, fn) => {
++    const gpuEnv = gpuLimit ? makeGpuEnv(60, 40) : null
++    if (gpuEnv) gpuEnv.device.limits = { maxTextureDimension2D: gpuLimit }
+     const getCtx = (node, kind) => {
++      if (kind === 'webgpu' && gpuEnv) return {
++        configure() {}, unconfigure() {},
++        getCurrentTexture() { return { createView() { return { canvas: node } } } },
++      }
+       assert.equal(kind, '2d')
+       if (!node._ctx) node._ctx = makePixelCtx(node)
+       return node._ctx
+@@ -7291,16 +7318,17 @@ function makeMockWindow() {
+     const orig = {
+       doc: globalThis.document, win: globalThis.window, mm: globalThis.matchMedia,
+       ro: globalThis.ResizeObserver, dpr: globalThis.devicePixelRatio, fetch: globalThis.fetch,
+-      gpu: Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, 'gpu'),
++      gpu: Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, 'gpu'), usage: globalThis.GPUBufferUsage,
+     }
+     const winObj = makeMockWindow()
+     globalThis.document = doc
+     globalThis.window = winObj
+     globalThis.matchMedia = () => ({ matches: true })
+-    globalThis.devicePixelRatio = 1
++    globalThis.devicePixelRatio = gpuEnv ? 3 : 1
+     globalThis.ResizeObserver = class { observe() {} disconnect() {} }
+-    globalThis.fetch = async () => ({ ok: true, async arrayBuffer() { return new Uint8Array(0).buffer } })
+-    Object.defineProperty(globalThis.navigator, 'gpu', { configurable: true, value: undefined })
++    globalThis.fetch = async () => ({ ok: true, async arrayBuffer() { return new Uint8Array(0).buffer }, async text() { return '' } })
++    if (gpuEnv) globalThis.GPUBufferUsage = { UNIFORM: 1, STORAGE: 2, COPY_DST: 4 }
++    Object.defineProperty(globalThis.navigator, 'gpu', { configurable: true, value: gpuEnv?.gpu })
+     try {
+       await withMockWasm(fake.exports, async () => {
+         let startPromise
+@@ -7334,11 +7362,22 @@ function makeMockWindow() {
+       if (orig.ro === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = orig.ro
+       if (orig.dpr === undefined) delete globalThis.devicePixelRatio; else globalThis.devicePixelRatio = orig.dpr
+       globalThis.fetch = orig.fetch
++      if (orig.usage === undefined) delete globalThis.GPUBufferUsage; else globalThis.GPUBufferUsage = orig.usage
+       if (orig.gpu) Object.defineProperty(globalThis.navigator, 'gpu', orig.gpu)
+       else delete globalThis.navigator.gpu
+     }
+   }
+ 
++  // A constrained WebGPU device must drive the host cap, not the Canvas fallback limit.
++  await runPixelHost({ frame: bandedFrame, gpuLimit: 128 }, async ({ doc, surface }) => {
++    assert.match(doc.getElementById('renderer').textContent, /^WebGPU /)
++    assert.equal(surface.dataset.backingScaleLimited, 'true')
++    for (const canvas of surface.querySelectorAll('canvas')) {
++      assert.equal(canvas.width, 128)
++      assert.equal(canvas.height, 85)
++    }
++  })
++
+   await runPixelHost({ frame: bandedFrame }, async ({ doc, surface, backToggle, labelsToggle }) => {
+     const backEl = doc.getElementById('back')
+     const labelsEl = doc.getElementById('labels')
