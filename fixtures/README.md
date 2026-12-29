@@ -7,7 +7,7 @@ Fixtures are small independent consumers of the engine. They demonstrate the und
 | Identity and ownership | [identity/](identity/), [identity gate](../scripts/identity.sh) |
 | Layout and collections | [constraint-flow/](constraint-flow/), [responsive-grid/](responsive-grid/), [anchored-overlays/](anchored-overlays/), [keyed-collection/](keyed-collection/), [portable suite](../scripts/keyed-collection.sh) |
 | Environment, semantics and resources | [environment/](environment/), [composite-semantics/](composite-semantics/), [resource-gauges/](resource-gauges/) |
-| Native window receipts on Blood 0.0.26 | [blood26-mac-receipts/](blood26-mac-receipts/README.md) |
+| Native window receipts and text on Blood 0.0.26 | [blood26-mac-receipts/](blood26-mac-receipts/README.md), [blood26-ordinary-text/](blood26-ordinary-text/README.md) |
 | Native input and rendering reference | [tracer/](tracer/), [framework-exam/](framework-exam/), [render-replay/](render-replay/) (historical gates) |
 | Spatial and Web reference | [spatial-paint/](spatial-paint/), [spatial-viewport/](spatial-viewport/), [spatial-pick/](spatial-pick/), [web-preview/](web-preview/), [web-tree/](web-tree/) (historical gates) |
 
