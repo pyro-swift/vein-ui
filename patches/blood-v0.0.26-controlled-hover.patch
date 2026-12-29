@@ -1,0 +1,49 @@
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -204,6 +204,8 @@
+     surfaces_dirty: bool = false
+     /// Set when wheel or pan changed a scroll offset so the next paint re-picks hover against post-scroll hits.
+     scroll_moved: bool = false
++    /// A handled wheel message may change controlled list geometry in the next layout.
++    controlled_wheel_repick: bool = false
+     /// At most one deferred `Effect.Focus` request waiting for a newly mounted route in this update.
+     pending_focus: Option<ui.authority.Target> = .None
+     /// At most one unresolved `Effect.Focus` key queued before a draw (e.g. `Session.next_send`).
+@@ -1639,6 +1641,8 @@
+     text: T,
+     ctx: StepCtx,
+ ) -> ui.engine.FrameKind needs { ui.engine.HostTextOps } {
++    let controlled_wheel_repick = w.controlled_wheel_repick
++    w.controlled_wheel_repick = false
+     let kind = ctx.kind
+     let hover_only = (ctx.flags & STEP_FLAG_HOVER_ONLY) != 0u8
+     let did_fullscreen = (ctx.flags & STEP_FLAG_FULLSCREEN) != 0u8
+@@ -1732,7 +1736,8 @@
+             // Whatever moved on its own may have left a hovering pointer, or come under it.
+             // Call `show()` unconditionally so `SpringBook.moved` resets even while not hovering.
+             let slid = w.slab.v.springs.show()
+-            let repick = (scrolled || slid) && w.eph.pointer is .Hovers
++            let repick = (scrolled || slid || (controlled_wheel_repick && layout && w.eph.drag.is_none()
++                && w.eph.grip.is_none() && w.eph.input_grip.is_none())) && w.eph.pointer is .Hovers
+                 && w.eph.pointer_x >= 0.0 && w.eph.pointer_y >= 0.0
+             ui.engine.project(w.slab.v.decl, w.slab.shown, projects_paint, mut w.slab.out)
+             let picked_hover = w.routing.prepare_at(mut w.latch, w.members, w.slab.v.decl, w.slab.laid, w.slab.shown,
+@@ -2580,6 +2585,7 @@
+ /// dispatching callbacks (shared by `input_begin(.Cancel)` and stashed-cancel teardown on
+ /// abort or quit).
+ priv fn release_stashed_cancel<Msg>(mut w: ui.Scene<Msg>) -> ui.engine.FrameKind {
++    w.controlled_wheel_repick = false
+     w.eph.drag = .None
+     let released = w.eph.press_to(ui.Id.none())
+     let left = w.eph.hover_to(ui.Id.none())
+@@ -3828,6 +3834,10 @@
+                             dx, dy, phase: wp, momentum_phase: mp, ..
+                         }) {
+                             ui.finish_handled_wheel(mut w, wp, mp, dx, dy, d.input_meta.time_ns)
++                            if reply.is_some() && ui.has_wheel_delta(dx, dy) && w.eph.pointer is .Hovers
++                                && w.eph.drag.is_none() && w.eph.grip.is_none() && w.eph.input_grip.is_none() {
++                                w.controlled_wheel_repick = true
++                            }
+                             if wheel_ends_stretch(wp, mp) && w.eph.stretch_release_all(w.now_ns) {
+                                 d.need = d.need.join(ui.engine.FrameKind.Paint)
+                             }
