@@ -2,8 +2,8 @@
 # A local, network-free replay gate against a release archive and its matching source checkout.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# != 1 ]]; then echo "usage: $0 <Blood-v0.0.25-directory>" >&2; exit 2; fi
-source "$repo/scripts/prepare-blood25-portable.sh"
+if [[ $# != 1 ]]; then echo "usage: $0 <Blood-v0.0.26-directory>" >&2; exit 2; fi
+source "$repo/scripts/prepare-blood26-portable.sh"
 mkdir "$out/ws/fixtures"
 cp -R "$repo/fixtures/identity" "$out/ws/fixtures/identity"
 cp -R "$repo/engine" "$out/ws/engine"
