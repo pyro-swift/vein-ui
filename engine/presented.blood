@@ -186,7 +186,7 @@ fn capture_snapshot<Msg>(scene: ui.Scene<Msg>, env: Environment, stamp: ui.autho
         let input_owner = false
         if aligned_i {
             while mark_ix < decl.marks.len() && decl.marks[mark_ix].node.to_u64() <= i {
-                if decl.marks[mark_ix].node.to_u64() == i && decl.marks[mark_ix].input_handler { input_owner=true }
+                if decl.marks[mark_ix].node.to_u64() == i && decl.marks[mark_ix].input_mask != 0u16 { input_owner=true }
                 if decl.marks[mark_ix].node.to_u64() == i && i >= disabled_until
                     && (decl.marks[mark_ix].flags & ui.DISABLED) != 0u8 && i < decl.end.len() {
                     disabled_until = decl.end[i].to_u64()

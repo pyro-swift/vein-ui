@@ -887,7 +887,7 @@ test "owned typography lowers distinct sizes faces and alignment to actual runs"
                 let ix=len.to_u64()-1u64
                 let pts=[12.0f32,13.0,22.0,28.0]
                 let face=[ui.FACE_LIGHT,ui.FACE_REGULAR,ui.FACE_SEMIBOLD,ui.FACE_BOLD]
-                assert run.size_milli==(pts[ix]*scale*16.0).to_u16()
+                assert run.size_milli==(pts[ix]*scale*64.0).to_u16()
                 assert run.face==face[ix]
                 assert run.align&3u8==[0u8,0u8,1u8,2u8][ix]
                 found+=1u64

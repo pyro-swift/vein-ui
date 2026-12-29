@@ -1,0 +1,2701 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -670,6 +670,42 @@
+     }
+ }
+ 
++/// A root-layer panel keeps the nearest emitted semantic ancestor of its
++/// logical anchor as parent. A modal's occluded trigger is not emitted, so do
++/// not fabricate a parent or expose the background just to attach a panel.
++@budget(max_heap_allocs: 0)
++priv fn anchor_sem_parent(decl: ui.engine.Decl, shown: ui.engine.Shown, ids: Vec<ui.Id>, i: u64) -> Option<(ui.Id, ui.Rect)> {
++    for a in decl.anchors {
++        if a.gate_only || a.policy is .None || a.node.to_u64() != i { continue }
++        let .Some(anchor) = decl.find(a.anchor) else { return .None }
++        let p = anchor
++        while p != ui.NO_NODE && p.to_u64() < i {
++            let u = p.to_u64()
++            let cid = decl.id[u]
++            if ids.contains(cid) {
++                let in_scroll = false
++                let in_inner_clip = false
++                let anc = decl.parent[u]
++                while anc != ui.NO_NODE {
++                    let au = anc.to_u64()
++                    if decl.kind[au] is ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } {
++                        in_scroll = true
++                        break
++                    }
++                    if decl.clips_children(au) { in_inner_clip = true }
++                    anc = decl.parent[au]
++                }
++                let r = a11y_local_area(decl, shown, u, in_scroll, in_inner_clip)
++                if r.w > 0.0 && r.h > 0.0 {
++                    return .Some((cid, ui.Rect.new(r.x, r.y, 0.0, 0.0)))
++                }
++            }
++            p = decl.parent[u]
++        }
++    }
++    .None
++}
++
+ /// Visible bounds of node `i` using the active top frame of `clips` (borrowed by `view`).
+ /// Exact `f64` edges avoid `f32` width round-trip drift and match `a11y_local_area` on overflow.
+ @budget(max_heap_allocs: 0)
+@@ -1150,6 +1186,10 @@
+             } else {
+                 a11y_emitted_ancestor_overflow(decl, shown, a.curr.ids, p, origins)
+             }
++            if anchor_sem_parent(decl, shown, a.curr.ids, i) is .Some((owner, origin)) {
++                sem_parent = owner
++                o = origin
++            }
+             let (lat, llen) = if label_len != 0u32 { put_text(mut a.curr, decl.bytes, label_at, label_len) } else { (0u32, 0u32) }
+             let (vstart, vcopied) = if vlen == 0u32 { (0u32, 0u32) } else { put_text(mut a.curr, decl.bytes, vat, vlen) }
+             let pos: u64 = if seat is ui.engine.Seat.Row { pos, of: _ } { pos } else { 0 }
+--- a/pkg/ui/gpu/encode.blood
++++ b/pkg/ui/gpu/encode.blood
+@@ -58,7 +58,9 @@
+ /// and steps unstyled buttons across `ui.Theme` `bg` / `surface` / `border`.
+ @budget(max_heap_allocs: 0)
+ fn resolve_quad_fill(st: ui.Style, is_button: bool, state: u8, theme: ui.tokens.Theme) -> ui.Color {
+-    match pick_state_color(st.bg, st.hover_bg, st.pressed_bg, state) {
++    // Exact subtree hover does not imply focus/press coloration.
++    let fill_state = if st.hover_subtree { state & ui.engine.HOVER } else { state }
++    match pick_state_color(st.bg, st.hover_bg, st.pressed_bg, fill_state) {
+         .Some(fc) => fc
+         .None => if !is_button {
+             ui.Color.clear()
+@@ -499,7 +501,9 @@
+         && at.x - pad < clip.x + clip.w && at.x + at.w + pad > clip.x
+ }
+ 
+-const FOCUS_OUTSET: f32 = 3.5
++@inline
++@budget(max_heap_allocs: 0)
++priv fn ring_outset(st: ui.Style) -> f32 { st.focus_ring_width + st.focus_ring_offset }
+ priv const FOCUS_STATE_LAYER_ALPHA: f32 = 0.10
+ 
+ /// Metal's quad_vs pads by 1.5 pt, or 2.4 blur radii + |dy| + 2 pt
+@@ -508,7 +512,7 @@
+ @budget(max_heap_allocs: 0)
+ fn quad_reach(st: ui.Style, focus: bool) -> f32 {
+     let pad: f32 = 1.5
+-    if focus { pad += FOCUS_OUTSET }
++    if focus { pad += ring_outset(st) }
+     let sblur = half_border_w(st.shadow_blur)
+     if ui.nonneg_f32(st.shadow_alpha) > 0.0 && sblur > 0.0 {
+         let dy = half_signed(st.shadow_dy).abs()
+@@ -929,7 +933,7 @@
+ /// `f16`-quantized drop shadow reach.
+ @budget(max_heap_allocs: 0)
+ priv fn surface_reach(st: ui.Style, at: ui.Rect, alpha: f32, focus: FocusRing, body: SurfaceBody) -> ui.Rect {
+-    let reach = if focus is .On { at.inset(-FOCUS_OUTSET) } else { at }
++    let reach = if focus is .On { at.inset(-ring_outset(st)) } else { at }
+     let is_glass = is_glass_style(st)
+     if body is .Present && !st.vibrancy && (st.gradient is .Some(_) || !is_glass) {
+         if has_visible_shadow(st, alpha) {
+@@ -991,13 +995,13 @@
+     let flags: u32 = (if eff_squircle { ui.engine.QUAD_SQUIRCLE } else { 0u32 })
+         | quad_band_flags(mut bands, overlay, reach, clip, alpha > 0.0)
+     if draw_focus {
+-        // Leave two points of the surface between the control and its
+-        // 1.5 pt ring. Both contours have the same corner centers.
+-        let inset = FOCUS_OUTSET
++        // Both contours have the same corner centers; the ring's inner
++        // edge is separated from the control by the declared offset.
++        let inset = ring_outset(shown.style[i])
+         let base_ink = theme_palette(theme).text
+-        let ink = ui.Color { a: 0.80, ..base_ink }
++        let ink = if shown.style[i].focus_ring_color is .Some(c) { c } else { ui.Color { a: 0.80, ..base_ink } }
+         let fq = ui.engine.quad(at.inset(-inset), clip, ui.engine.QUAD_RECT, flags, eff_radius + inset,
+-            1.5, clear, ink, 0.0, 0.0, 0.0, alpha)
++            shown.style[i].focus_ring_width, clear, ink, 0.0, 0.0, 0.0, alpha)
+         let fq2 = if asym {
+             fq.with_radii(eff_radii[0u64] + inset, eff_radii[1u64] + inset, eff_radii[2u64] + inset, eff_radii[3u64] + inset)
+         } else { fq }
+--- a/pkg/ui/host/layout.blood
++++ b/pkg/ui/host/layout.blood
+@@ -160,5 +160,6 @@
+ ) needs { ui.WindowHost } {
+     let text = laid.begin_host(sh)
+     defer laid.end_host()
++    reserve_flow(d, mut laid)
+     place_frame_host_text(d, vw, vh, text, motion, now, mut sizes, mut laid)
+ }
+--- a/pkg/ui/routing/projection.blood
++++ b/pkg/ui/routing/projection.blood
+@@ -388,10 +388,16 @@
+     base_op: f32, p_alpha: f32, show_focus: bool, mut hover_ix: u64, mut press_ix: u64) -> (u8, f32, bool, bool) {
+     let inh = st.inherit_hover
+     let has_hop = st.hover_opacity is .Some(_) || st.pressed_opacity is .Some(_)
+-    let has_fx = inh || has_hop
++    let has_fx = inh || has_hop || st.hover_subtree
+     let node_state = eph.state(decl.id[i])
+     let eff_op = base_op
+     if has_fx {
++        if st.hover_subtree {
++            if hover_ix == std.u64.MAX { hover_ix = resolve_id_ix(decl, eph.hover, limit) }
++            let end = std.num.min<u64>(decl.end[i].to_u64(), limit)
++            let hovered = hover_ix >= i && hover_ix < end && !(has_any_disabled(decl) && is_disabled_node(decl, i))
++            node_state = (node_state & (255u8 ^ ui.engine.HOVER)) | (if hovered { ui.engine.HOVER } else { 0u8 })
++        }
+         if inh {
+             if hover_ix == std.u64.MAX { hover_ix = resolve_id_ix(decl, eph.hover, limit) }
+             if press_ix == std.u64.MAX { press_ix = resolve_id_ix(decl, eph.press, limit) }
+@@ -419,6 +425,111 @@
+         && std.f32.is_finite(anchor_y)
+ }
+ 
++
++/// Sparse opt-in anchor for one overlay root. Its logical Id is unchanged.
++@derive(Copy)
++pub struct AnchorAt {
++    node: u32, anchor: ui.Id, spec: ui.AnchorSpec, gate_only: bool
++    policy: Option<ui.OverlayPolicy> = .None
++}
++
++@budget(max_heap_allocs: 0)
++priv fn fixed_rect(r: ui.Rect) -> ui.PtRect {
++    ui.PtRect {
++        x: ui.tokens.Pt64.from_f32(r.x).raw, y: ui.tokens.Pt64.from_f32(r.y).raw
++        w: ui.tokens.Pt64.from_f32(r.w).raw, h: ui.tokens.Pt64.from_f32(r.h).raw
++    }
++}
++
++/// A positive AABB intersection can still lie entirely outside a rounded
++/// corner. Check the farthest-inward point of the intersected area against
++/// that corner's arc (the same inherited clip/radii used by paint and hits).
++@budget(max_heap_allocs: 0)
++priv fn corner_hides(clip: ui.Rect, rs: [f32; 4], area: ui.Rect) -> bool {
++    for c in 0..4u64 {
++        let radius = rs[c]
++        if !(radius > 0.0) { continue }
++        let left = c == 0u64 || c == 3u64
++        let top = c == 0u64 || c == 1u64
++        let dx = if left { clip.x + radius - area.right() } else { area.x - (clip.right() - radius) }
++        let dy = if top { clip.y + radius - area.bottom() } else { area.y - (clip.bottom() - radius) }
++        if dx >= 0.0 && dy >= 0.0 && dx.to_f64() * dx.to_f64() + dy.to_f64() * dy.to_f64() >= radius.to_f64() * radius.to_f64() {
++            return true
++        }
++    }
++    false
++}
++
++/// A later portal cannot jump above a visible modal merely by being declared
++/// later. Its anchor must be inside that modal, or inside a previously shown
++/// portal transitively owned by the modal. Node indices descend on every
++/// owner hop, with at most the admitted 32 markers.
++@budget(max_heap_allocs: 0)
++priv fn anchor_within_modal(decl: Decl, shown: Shown, id: ui.Id, before: u64) -> bool {
++    let modal = ui.NO_NODE
++    for a in decl.anchors {
++        let n = a.node.to_u64()
++        if a.gate_only || n >= before || n >= shown.alpha.len() || !(shown.alpha[n] > 0.0) { continue }
++        let .Some(pol) = a.policy else { continue }
++        if !pol.modal { continue }
++        let area = clip_to(shown.clip[n], shown.presented[n])
++        if area.w > 0.0 && area.h > 0.0 && (modal == ui.NO_NODE || a.node > modal) { modal = a.node }
++    }
++    if modal == ui.NO_NODE { return true }
++    let target = id
++    for hop in 0..32u64 {
++        let .Some(node) = decl.find(target) else { return false }
++        let n = node.to_u64()
++        if n >= before || n >= shown.alpha.len() || !(shown.alpha[n] > 0.0) { return false }
++        if node >= modal && node < decl.end[modal.to_u64()] { return true }
++        let owner = ui.NO_NODE
++        let owner_anchor = ui.Id.none()
++        for a in decl.anchors {
++            let p = a.node.to_u64()
++            if a.gate_only || a.policy is .None || p > n || n >= decl.end[p] ||
++                p >= shown.alpha.len() || !(shown.alpha[p] > 0.0) { continue }
++            if owner == ui.NO_NODE || a.node > owner {
++                owner = a.node
++                owner_anchor = a.anchor
++            }
++        }
++        if owner == ui.NO_NODE { return false }
++        let .Some(owner_node) = decl.find(owner_anchor) else { return false }
++        if owner_node >= owner { return false }
++        target = owner_anchor
++    }
++    false
++}
++
++/// Uses only already-projected nodes in the current preorder, never a prior Shown.
++@budget(max_heap_allocs: 0)
++priv fn anchor_visible(decl: Decl, shown: Shown, id: ui.Id, before: u64, vp: ui.Rect) -> Option<ui.Rect> {
++    if !anchor_within_modal(decl, shown, id, before) { return .None }
++    let .Some(node) = decl.find(id) else { return .None }
++    let i = node.to_u64()
++    if i >= before || i >= shown.presented.len() || i >= shown.alpha.len() || !(shown.alpha[i] > 0.0) { return .None }
++    let clip = shown.clip[i]
++    let area = clip_to(vp, clip_to(clip, shown.presented[i]))
++    if !(area.w > 0.0 && area.h > 0.0) || corner_hides(clip, shown.clip_radii_at(i), area) { return .None }
++    .Some(area)
++}
++
++/// Clamp the panel to its chosen available side then resolve exactly once more.
++@budget(max_heap_allocs: 0)
++priv fn anchor_rect(a: ui.engine.AnchorAt, target: ui.Rect, placed: ui.Rect, viewport: ui.Rect) -> Option<ui.Rect> {
++    let spec = ui.AnchorSpec { anchor: fixed_rect(target), ..a.spec }
++    let size = fixed_rect(placed)
++    let vp = fixed_rect(viewport)
++    let first = ui.resolve_anchor(spec, size.w, size.h, vp)
++    let w = std.num.min<i64>(size.w, first.available_w)
++    let h = std.num.min<i64>(size.h, first.available_h)
++    if w <= 0 || h <= 0 { return .None }
++    let final_pos = ui.resolve_anchor(ui.AnchorSpec { placement: first.placement, flip: false, ..spec }, w, h, vp)
++    if !final_pos.fits { return .None }
++    .Some(ui.Rect { x: ui.tokens.Pt64.from_raw(final_pos.x).to_f32(), y: ui.tokens.Pt64.from_raw(final_pos.y).to_f32(),
++        w: ui.tokens.Pt64.from_raw(w).to_f32(), h: ui.tokens.Pt64.from_raw(h).to_f32() })
++}
++
+ /// Collects up to `MAX_CARDS` disjoint live nodes with a claimable rotation at `t_ns`, skipping
+ /// descendants of each picked node so nested rotations are not double-counted. Checks the interned
+ /// style palette and active tracks first so unrotated frames skip scanning.
+@@ -792,6 +903,43 @@
+         r.h *= total_y
+         shown.scales.push(total)
+         shown.scales_y.push(total_y)
++        // The anchor owns the current transformed visibility. A portal is positioned in
++        // viewport space instead of inheriting the anchor's scroller/clip. A gate-only
++        // wrapper keeps its backdrop at viewport size while sharing anchor visibility.
++        for a in decl.anchors {
++            if a.node.to_u64() != i { continue }
++            let vp = if laid.target.len() > 0u64 { laid.target[0] } else { ui.Rect.zero() }
++            if p_alpha > 0.0 && anchor_visible(decl, shown, a.anchor, i, vp) is .Some(target) {
++                if a.gate_only {
++                    // A viewport modal backdrop cannot remain when its panel has
++                    // no available side. Gate the wrapper using the same panel solver.
++                    let panel_fits = false
++                    for q in decl.anchors {
++                        let j = q.node.to_u64()
++                        if !q.gate_only && q.anchor == a.anchor && decl.parent[j] == a.node {
++                            if anchor_rect(q, target, laid.target[j], vp) is .Some(_) { panel_fits = true }
++                        }
++                    }
++                    if panel_fits {
++                        p_clip = vp
++                        p_clip_radii = [0.0, 0.0, 0.0, 0.0]
++                    } else {
++                        p_alpha = 0.0
++                        p_clip = empty_clip()
++                    }
++                } else if anchor_rect(a, target, r, vp) is .Some(placed) {
++                    r = placed
++                    p_clip = vp
++                    p_clip_radii = [0.0, 0.0, 0.0, 0.0]
++                } else {
++                    p_alpha = 0.0
++                    p_clip = empty_clip()
++                }
++            } else {
++                p_alpha = 0.0
++                p_clip = empty_clip()
++            }
++        }
+         shown.presented.push(r)
+         shown.clip.push(p_clip)
+         shown.clip_radii.push(p_clip_radii)
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -164,6 +164,8 @@
+     priv focused_field_layer: Option<DisplayedKey> = .None
+     focused_input: Option<FocusedInputRoute> = .None
+     top_modal: Option<u32> = .None
++    dismissals: ui.DismissStack = ui.DismissStack.with_capacity(0)
++    overlay_scopes: Vec<ui.OverlayScope> = []
+     tabs: Vec<ui.authority.Target>
+     scrolls: Vec<ScrollRange>
+     editors: Vec<EditorTarget>
+@@ -202,6 +204,8 @@
+     f.inputs.clear()
+     f.keys.clear()
+     f.occluded.clear()
++    f.dismissals.reset()
++    f.overlay_scopes.clear()
+ }
+ 
+ @budget(max_heap_allocs: 0)
+@@ -542,8 +546,35 @@
+         r.staged.focused_field_layer = .Some(layer)
+     }
+     r.staged.focused_input = focused_offscreen_input(r.window, m, d, shown, focus, use_m_index)
++    if aligned && d.anchors.len() > 0u64 {
++        // Anchor mark order can differ from declaration order, so build the stack
++        // in actual paint/hit order. The entries are staged with the route receipt.
++        for i in 0..d.len() {
++            for a in d.anchors {
++                if a.node.to_u64() != i || a.gate_only { continue }
++                let .Some(pol) = a.policy else { continue }
++                if !(shown.alpha[i] > 0.0) { continue }
++                let area = clip_to(shown.clip[i], shown.presented[i])
++                if !(area.w > 0.0 && area.h > 0.0) { continue }
++                let parent_id: Option<u32> = .None
++                let .Some(anchor_node) = d.find(a.anchor) else { continue }
++                for previous in r.staged.overlay_scopes {
++                    let .Some(parent_node) = d.find(previous.id) else { continue }
++                    if anchor_node >= parent_node && anchor_node < d.end[parent_node.to_u64()] {
++                        parent_id = .Some(parent_node)
++                    }
++                }
++                r.staged.dismissals.push(ui.DismissEntry {
++                    id: a.node, node: a.node, parent_id,
++                    bounds: fixed_rect(area), tier: if pol.modal { .Modal } else { .Popover },
++                    modal: pol.modal, dismiss_on_escape: pol.dismiss_on_escape, dismiss_on_outside: pol.dismiss_on_outside
++                })
++                r.staged.overlay_scopes.push(ui.OverlayScope { id: d.id[i], anchor: a.anchor, modal: pol.modal })
++            }
++        }
++    }
++    r.staged.top_modal = top_modal
+     if r.current is .Some(_) && d.keys.len() > 0 && aligned {
+-        r.staged.top_modal = top_modal
+         for k in d.keys {
+             let is_owned = !k.owner.is_none()
+             let ref_id = if is_owned { k.owner } else { k.scope }
+@@ -559,7 +590,7 @@
+                             && finite_rect(shown.presented[u])
+                             && shown.presented[u].w > 0.0 && shown.presented[u].h > 0.0
+                         )
+-                        if visible {
++                        if visible && (d.anchors.len() == 0u64 || (u < shown.alpha.len() && shown.alpha[u] > 0.0)) {
+                             node = ix
+                             overlay = shown.style[u].overlay
+                             if !is_owned && r.backdrops.len() > 0
+@@ -1104,3 +1135,31 @@
+         cursor = idx
+     }
+ }
++
++
++namespace ui
++
++/// Policy associated with a projected panel and captured with its route receipt.
++@derive(Copy)
++pub struct OverlayPolicy { modal: bool = false, dismiss_on_escape: bool = true, dismiss_on_outside: bool = true }
++
++@derive(Copy)
++pub struct OverlayScope { id: ui.Id, anchor: ui.Id, modal: bool }
++
++pub fn Scene.overlay_scope_count<Msg>(w: Scene<Msg>) -> u64 { w.routing.displayed.overlay_scopes.len() }
++
++pub fn Scene.overlay_scope<Msg>(w: Scene<Msg>, ix: u64) -> Option<ui.OverlayScope> {
++    if ix < w.routing.displayed.overlay_scopes.len() { .Some(w.routing.displayed.overlay_scopes[ix]) } else { .None }
++}
++
++/// Does not expose staged scopes or fabricate a pick.
++pub fn Scene.overlay_outside_pending<Msg>(w: Scene<Msg>, x: f32, y: f32) -> bool {
++    if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return false }
++    w.routing.displayed.dismissals.on_pointer_down(ui.tokens.Pt64.from_f32(x).raw, ui.tokens.Pt64.from_f32(y).raw) is .Some(_)
++}
++
++
++// True only when the most recently generated route revision is the confirmed one.
++pub fn Scene.overlay_semantics_current<Msg>(w: Scene<Msg>) -> bool {
++    w.routing.revision == w.latch.routes().stamp.rev
++}
+--- a/pkg/ui/slab/layout.blood
++++ b/pkg/ui/slab/layout.blood
+@@ -117,6 +117,14 @@
+     let inner = ui.nonneg_f32(h - pad_y(pad))
+     let c0 = j + 1
+     match kind {
++        ui.engine.Kind.Row { align } if row_wrap(decl, j) => {
++            let (_, line_h, up) = flow_line_cross(decl, heights, laid, j, c0, end, align, .Some(inner))
++            if align == .Baseline { pt + up } else {
++                let ch = flow_cross_height(decl, heights, laid, j, c0, align, .Some(inner), .Some(line_h))
++                let off = match align { .Center => (line_h - ch) / 2.0, .End => line_h - ch, _ => 0.0 }
++                pt + off + resolved_base_at(decl, heights, laid, c0, ch, true)
++            }
++        }
+         ui.engine.Kind.Row { align } => if align == ui.Align.Baseline {
+             let u: f32 = 0.0
+             let d: f32 = 0.0
+@@ -154,6 +162,7 @@
+             sy0 + pt + resolved_base_at(decl, heights, laid, c0, ch, true)
+         }
+         ui.engine.Kind.Grid { at: _, cols } => {
++            if j < decl.grid_plans.len() && decl.grid_plans[j] is .Some(_) { return pt }
+             let n = cols.to_u64()
+             let ch = clamp_h(decl, c0, if n > 0 && heights[c0] is .Fill {
+                 grid_row_h(grid_row(decl, c0, end, n, laid), c0, c0, end, inner)
+@@ -257,11 +266,24 @@
+ 
+ @inline(always)
+ @budget(max_heap_allocs: 0)
++fn flow_at(decl: Decl, i: u64) -> Option<ui.FlowOptions> {
++    if i < decl.flow.len() { decl.flow[i] } else { .None }
++}
++
++@inline(always)
++@budget(max_heap_allocs: 0)
+ priv fn clamp_axis(decl: ui.engine.Decl, i: u64, val: f32, horizontal: bool) -> f32 {
+     let v = ui.nonneg_f32(val)
+     let (lo, hi) = effective_bounds_axis(decl, i, horizontal)
+     let capped = if hi > 0.0 && v > hi { hi } else { v }
+-    if lo > 0.0 && capped < lo { lo } else { capped }
++    let legacy = if lo > 0.0 && capped < lo { lo } else { capped }
++    if flow_at(decl, i) is .Some(o) {
++        let low = (if horizontal { o.bounds.min_w } else { o.bounds.min_h }).to_f32() / 64.0
++        let high = if horizontal { o.bounds.max_w } else { o.bounds.max_h }
++        let got = if high == ui.LAYOUT_UNBOUNDED { legacy } else { std.num.min<f32>(legacy, high.to_f32() / 64.0) }
++        return std.num.max<f32>(low, got)
++    }
++    legacy
+ }
+ 
+ @inline(always)
+@@ -503,6 +525,186 @@
+     total + gaps(decl, i, count) + pad_y(pad_of(decl, i))
+ }
+ 
++// Extended grids share the current Decl/Laid and width-first placement sweeps.
++// Fixed, intrinsic, bounded and fractional tracks use the same stored widths
++// through every row. Extra row storage is temporary, reused for each grid.
++@budget(max_heap_allocs: 0)
++priv fn grid_child_count(decl: Decl, i: u64) -> u64 {
++    let end = decl.end[i].to_u64()
++    let count = 0u64
++    loop (j: u64 = i + 1u64) {
++        if j >= end { break count }
++        count += 1u64
++        continue(decl.end[j].to_u64())
++    }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn fit_column_count(plan: ui.GridPlan, room: f32, gap: f32, count: u64) -> u64 {
++    if plan.max_fit is .Some(cap) {
++        if count == 0u64 { return 0u64 }
++        let n = 1u64
++        while n < cap && n < count {
++            if (n + 1u64).to_f64() * plan.columns[0].min.to_f64() + n.to_f64() * gap.to_f64() > room.to_f64() { break }
++            n += 1u64
++        }
++        return n
++    }
++    plan.columns.len()
++}
++
++@budget(max_heap_allocs: 0)
++priv fn grid_span(values: Vec<f32>, start: u64, count: u64, gap: f32) -> f32 {
++    let total = 0.0f32
++    for c in start..(start + count) { total += values[c] }
++    total + (if count > 1u64 { (count - 1u64).to_f32() * gap } else { 0.0 })
++}
++
++@budget(max_heap_allocs: 0)
++priv fn track_room(c: ui.GridColumn, current: f32) -> f32 {
++    if c.max is .Some(maximum) { ui.nonneg_f32(maximum - current) } else { ui.nonneg_f32(ui.MAX_LAYOUT_F32 - current) }
++}
++
++// Saturating bounded distribution; every round either consumes the remainder
++// or freezes a track at its max. Natural span deficits use equal increments;
++// free parent room uses fraction weights.
++@budget(max_heap_allocs: 0)
++priv fn expand_tracks(plan: ui.GridPlan, at: u64, first: u64, count: u64,
++    amount: f32, fractional: bool, mut laid: Laid) {
++    let remaining = amount
++    for _ in 0u64..(count + 1u64) {
++        if remaining <= 0.0001 { break }
++        let weights = 0.0f64
++        for c in first..(first + count) {
++            let spec = plan.column(c)
++            let weight = if fractional { spec.fraction } else if spec.intrinsic || spec.fraction > 0.0 { 1.0 } else { 0.0 }
++            if track_room(spec, laid.track_w[at + c]) > 0.0 { weights += weight.to_f64() }
++        }
++        if weights <= 0.0 { break }
++        let used = 0.0f32
++        for c in first..(first + count) {
++            let spec = plan.column(c)
++            let weight = if fractional { spec.fraction } else if spec.intrinsic || spec.fraction > 0.0 { 1.0 } else { 0.0 }
++            if weight > 0.0 {
++                let current = laid.track_w[at + c]
++                let share = ((remaining.to_f64() * weight.to_f64()) / weights).to_f32()
++                let extra = std.num.min<f32>(share, track_room(spec, current))
++                laid.track_w[at + c] = current + extra
++                used += laid.track_w[at + c] - current
++            }
++        }
++        if used <= 0.0001 { break }
++        remaining = ui.nonneg_f32(remaining - used)
++    }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn planned_tracks(decl: Decl, i: u64, at: u64, n: u64, plan: ui.GridPlan,
++    mut laid: Laid) -> f32 {
++    if n == 0u64 { return 0.0 }
++    for c in 0u64..n { laid.track_w[at + c] = plan.column(c).min }
++    let gap = gap_of(decl, i)
++    let end = decl.end[i].to_u64()
++    // Single-span intrinsic contributions before multi-column deficits.
++    for phase in 0u64..2u64 {
++        let ordinal = 0u64
++        loop (j: u64 = i + 1u64) {
++            if j >= end { break () }
++            let cell = plan.cell(ordinal, n)
++            if (phase == 0u64 && cell.col_span == 1u64) || (phase == 1u64 && cell.col_span > 1u64) {
++                let want = laid.nat[j].w
++                let have = grid_span(laid.track_w, at + cell.col, cell.col_span, gap)
++                if want > have { expand_tracks(plan, at, cell.col, cell.col_span, want - have, false, mut laid) }
++            }
++            ordinal += 1u64
++            continue(decl.end[j].to_u64())
++        }
++    }
++    grid_span(laid.track_w, at, n, gap)
++}
++
++@budget(max_heap_allocs: 0)
++priv fn place_planned_width(decl: Decl, widths: Vec<ui.Sizing>, i: u64, at: u64,
++    plan: ui.GridPlan, inner: f32, x0: f32, mut laid: Laid) {
++    let gap = gap_of(decl, i)
++    let n = fit_column_count(plan, inner, gap, grid_child_count(decl, i))
++    if n == 0u64 { return }
++    let min_content = planned_tracks(decl, i, at, n, plan, mut laid)
++    let left = ui.nonneg_f32(inner - min_content)
++    expand_tracks(plan, at, 0u64, n, left, true, mut laid)
++    let ordinal = 0u64
++    let end = decl.end[i].to_u64()
++    loop (j: u64 = i + 1u64) {
++        if j >= end { break () }
++        let cell = plan.cell(ordinal, n)
++        let tw = grid_span(laid.track_w, at + cell.col, cell.col_span, gap)
++        let off = grid_span(laid.track_w, at, cell.col, gap) + (if cell.col > 0u64 { gap } else { 0.0 })
++        laid.target[j].x = x0 + off
++        laid.target[j].w = clamp_w(decl, j, preferred_width(decl, widths, laid, i, j, tw, across_len(widths[j], tw, laid.nat[j].w)))
++        ordinal += 1u64
++        continue(decl.end[j].to_u64())
++    }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn planned_rows(decl: Decl, i: u64, n: u64, plan: ui.GridPlan,
++    mut laid: Laid) -> f32 {
++    laid.grid_rows.clear()
++    if n == 0u64 { return 0.0 }
++    let rows = 0u64
++    let end = decl.end[i].to_u64()
++    let ordinal = 0u64
++    loop (j: u64 = i + 1u64) {
++        if j >= end { break () }
++        let cell = plan.cell(ordinal, n)
++        rows = std.num.max<u64>(rows, cell.row + cell.row_span)
++        ordinal += 1u64
++        continue(decl.end[j].to_u64())
++    }
++    if rows == 0u64 { return 0.0 }
++    for _ in 0u64..rows { laid.grid_rows.push(0.0) }
++    let gap = gap_of(decl, i)
++    for phase in 0u64..2u64 {
++        let ordinal = 0u64
++        loop (j: u64 = i + 1u64) {
++            if j >= end { break () }
++            let cell = plan.cell(ordinal, n)
++            if (phase == 0u64 && cell.row_span == 1u64) || (phase == 1u64 && cell.row_span > 1u64) {
++                let want = laid.nat[j].h
++                let have = grid_span(laid.grid_rows, cell.row, cell.row_span, gap)
++                if want > have {
++                    let extra = (want - have) / cell.row_span.to_f32()
++                    for r in cell.row..(cell.row + cell.row_span) { laid.grid_rows[r] += extra }
++                }
++            }
++            ordinal += 1u64
++            continue(decl.end[j].to_u64())
++        }
++    }
++    grid_span(laid.grid_rows, 0u64, rows, gap)
++}
++
++@budget(max_heap_allocs: 0)
++priv fn place_planned_height(decl: Decl, heights: Vec<ui.Sizing>, i: u64,
++    plan: ui.GridPlan, y0: f32, mut laid: Laid) {
++    let gap = gap_of(decl, i)
++    let n = fit_column_count(plan, ui.nonneg_f32(laid.target[i].w - pad_x(pad_of(decl, i))), gap, grid_child_count(decl, i))
++    if n == 0u64 { return }
++    let _ = planned_rows(decl, i, n, plan, mut laid)
++    let ordinal = 0u64
++    let end = decl.end[i].to_u64()
++    loop (j: u64 = i + 1u64) {
++        if j >= end { break () }
++        let cell = plan.cell(ordinal, n)
++        let th = grid_span(laid.grid_rows, cell.row, cell.row_span, gap)
++        let off = grid_span(laid.grid_rows, 0u64, cell.row, gap) + (if cell.row > 0u64 { gap } else { 0.0 })
++        laid.target[j].y = y0 + off
++        laid.target[j].h = clamp_h(decl, j, across_len(heights[j], th, laid.nat[j].h))
++        ordinal += 1u64
++        continue(decl.end[j].to_u64())
++    }
++}
++
+ /// Grid `i`'s natural width. Leaves each `Fr` entry in `laid.track_w` at its raw widest-cell width
+ /// (used by `grow_w` as the unnarrowed floor) while returning `fixed + auto + gaps` plus
+ /// `max(track_w / weight) * sum(weight)` over positive `Fr` tracks (with `0fr` contributing `0.0`)
+@@ -515,6 +717,10 @@
+     cols: u64,
+     mut laid: ui.engine.Laid,
+ ) -> f32 {
++    if i < decl.grid_plans.len() && decl.grid_plans[i] is .Some(plan) {
++        let n = fit_column_count(plan, 0.0, gap_of(decl, i), grid_child_count(decl, i))
++        return planned_tracks(decl, i, at, n, plan, mut laid)
++    }
+     for c in 0..cols {
+         laid.track_w[at + c] = if decl.tracks[at + c] is .Fixed { pt } {
+             ui.nonneg_f32(pt)
+@@ -573,6 +779,67 @@
+     GlyphMetrics { w: 0.0, h: ui.nonneg_f32(raw.h), base: ui.nonneg_f32(raw.base), cap: ui.nonneg_f32(raw.cap) }
+ }
+ 
++@budget(max_heap_allocs: 0)
++priv fn break_space(c: u8) -> bool {
++    c == ' ' || c == '\n' || c == '\r' || c == '\t'
++}
++
++/// Host-neutral min-content policy: ASCII whitespace boundaries never split UTF-8.
++/// If a text would require >120 probes, use its already measured max-content as
++/// a conservative floor rather than overflow the existing u8 probe receipt.
++priv fn min_text_width<T: TextSystem>(decl: Decl, i: u64, t: T, mut laid: Laid, fallback: f32) -> f32 needs { HostTextOps } {
++    let first = decl.text_at[i].to_u64()
++    let end = first + decl.text_len[i].to_u64()
++    let start = first
++    let count: u64 = 0u64
++    let max_w: f32 = 0.0
++    let font = layout_font(decl, i)
++    for k in first..end + 1u64 {
++        if k == end || break_space(decl.bytes[k]) {
++            if k > start {
++                if count >= 120u64 { return fallback }
++                let m = text_line(t, font, decl.bytes, start.to_u32(), (k - start).to_u32())
++                laid.probes[i] += 1u8
++                max_w = more(max_w, m.w)
++                count += 1u64
++            }
++            start = k + 1u64
++        }
++    }
++    max_w
++}
++
++@budget(max_heap_allocs: 0)
++priv fn wants_intrinsic_min(decl: Decl, i: u64) -> bool {
++    let j = i
++    loop {
++        if flow_at(decl, j) is .Some(o) {
++            if o.intrinsic_w is .MinContent | .FitContent { return true }
++        }
++        if j == 0u64 { return false }
++        let p = decl.parent[j].to_u64()
++        if p >= j { return false }
++        j = p
++    }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn min_children_width(decl: Decl, laid: Laid, i: u64) -> f32 {
++    let end = decl.end[i].to_u64()
++    let sum: f32 = 0.0
++    let max_w: f32 = 0.0
++    let count: u64 = 0u64
++    loop (j: u64 = i + 1u64) {
++        if j >= end { break () }
++        let value = laid.intrinsic_min[j]
++        sum += value
++        max_w = more(max_w, value)
++        count += 1u64
++        continue(decl.end[j].to_u64())
++    }
++    if decl.kind[i] is .Row(_) && !row_wrap(decl, i) { sum + gaps(decl, i, count) } else { max_w }
++}
++
+ /// Pass 1 up: node `i`'s natural width from its children's (and, for a leaf, its height too).
+ priv fn fit_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Sizing>, heights: Vec<ui.Sizing>, i: u64, t: T, mut laid: ui.engine.Laid) needs { HostTextOps } {
+     let end = decl.end[i].to_u64()
+@@ -637,7 +904,28 @@
+         ui.engine.Kind.Grid { at, cols } => fit_tracks(decl, i, at.to_u64(), cols.to_u64(), mut laid) + px
+         ui.engine.Kind.Col { align: _ } | ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } | ui.engine.Kind.Stack => widest(decl, i, laid) + px
+     }
+-    laid.nat[i].w = clamp_w(decl, i, fixed_or(widths[i], content))
++    let ordinary = clamp_w(decl, i, fixed_or(widths[i], content))
++    let min_w = ordinary
++    if !laid.intrinsic_min.is_empty() {
++        if wants_intrinsic_min(decl, i) {
++            let own_min = match decl.kind[i] {
++                .Text => min_text_width(decl, i, t, mut laid, laid.line[i]) + px
++                .Row(_) | .Col(_) | .Stack | .List(_) | .Scroll => min_children_width(decl, laid, i) + px
++                _ => content
++            }
++            let explicit = flow_at(decl, i) is .Some(o) && !(o.intrinsic_w is .Legacy)
++            min_w = clamp_w(decl, i, if explicit { own_min } else { fixed_or(widths[i], own_min) })
++        }
++        laid.intrinsic_min[i] = min_w
++    }
++    laid.nat[i].w = match flow_at(decl, i) {
++        .Some(o) => match o.intrinsic_w {
++            .MinContent => min_w
++            .MaxContent | .FitContent => clamp_w(decl, i, content)
++            .Legacy => ordinary
++        }
++        .None => ordinary
++    }
+ }
+ 
+ @budget(max_heap_allocs: 0)
+@@ -686,9 +974,273 @@
+ @budget(max_heap_allocs: 0)
+ priv fn text_wraps(decl: ui.engine.Decl, width: ui.Sizing, laid: ui.engine.Laid, i: u64, assigned_w: f32) -> bool {
+     let (_, max_w) = effective_bounds_axis(decl, i, true)
++    let padding = pad_x(pad_of(decl, i))
++    // Min-content and opt-in bounds can lower nat.w before the width-down
++    // pass. Equality of assigned_w and that reduced nat.w is not evidence
++    // that the full text fit. Compare the actual measured extent in this case.
++    let reduced = if flow_at(decl, i) is .Some(o) {
++        (o.intrinsic_w == .MinContent || o.bounds.max_w != ui.LAYOUT_UNBOUNDED)
++            && assigned_w < laid.line[i] + padding
++    } else { false }
+     decl.styles[decl.style[i].to_u64()].text_trim != ui.TextTrim.Cap
+-        && !unnarrowed_w(width, assigned_w, laid.nat[i].w, max_w)
+-        && ui.nonneg_f32(assigned_w - pad_x(pad_of(decl, i))) < laid.line[i]
++        && (reduced || !unnarrowed_w(width, assigned_w, laid.nat[i].w, max_w))
++        && ui.nonneg_f32(assigned_w - padding) < laid.line[i]
++}
++
++/// A content-dependent Hug ancestor is indefinite even though it has a provisional rectangle.
++/// The root and explicit Fixed ancestors are definite; a Fill or percent can inherit definiteness.
++@budget(max_heap_allocs: 0)
++priv fn axis_definite(decl: Decl, sizes: Vec<ui.Sizing>, i: u64, horizontal: bool) -> bool {
++    let j = i
++    loop {
++        if j == 0 || sizes[j] is .Fixed { return true }
++        if sizes[j] is .Hug {
++            let .Some(o) = flow_at(decl, j) else { return false }
++            if (if horizontal { o.percent_w } else { o.percent_h }) is .None { return false }
++        }
++        let p = decl.parent[j].to_u64()
++        if p >= j { return false }
++        j = p
++    }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn percent_len(decl: Decl, sizes: Vec<ui.Sizing>, parent: u64, j: u64, room: f32, horizontal: bool) -> Option<f32> {
++    if flow_at(decl, j) is .Some(o) {
++        if (if horizontal { o.percent_w } else { o.percent_h }) is .Some(p) {
++            if axis_definite(decl, sizes, parent, horizontal) { return .Some(ui.nonneg_f32((room.to_f64() * p.to_f64()).to_f32())) }
++        }
++    }
++    .None
++}
++
++@budget(max_heap_allocs: 0)
++priv fn preferred_width(decl: Decl, widths: Vec<ui.Sizing>, laid: Laid, parent: u64, j: u64, room: f32, legacy: f32) -> f32 {
++    if percent_len(decl, widths, parent, j, room, true) is .Some(v) { return v }
++    if flow_at(decl, j) is .Some(o) {
++        match o.intrinsic_w {
++            .MinContent | .MaxContent => return laid.nat[j].w
++            .FitContent => return more(laid.intrinsic_min[j], std.num.min<f32>(room, laid.nat[j].w))
++            .Legacy => ()
++        }
++    }
++    legacy
++}
++
++@budget(max_heap_allocs: 0)
++priv fn preferred_height(decl: Decl, heights: Vec<ui.Sizing>, laid: Laid, i: u64, natural: f32) -> f32 {
++    if heights[i] is .Hug && flow_at(decl, i) is .Some(o) {
++        if o.bounds.has_aspect() {
++            return ui.nonneg_f32((laid.target[i].w.to_f64() * o.bounds.aspect_den.to_f64() / o.bounds.aspect_num.to_f64()).to_f32())
++        }
++    }
++    fixed_or(heights[i], natural)
++}
++
++/// Whether this row opted into weighted flow rather than legacy Fill/Hug placement.
++@budget(max_heap_allocs: 0)
++priv fn flow_row(decl: Decl, i: u64) -> bool {
++    if decl.flow.is_empty() { return false }
++    if flow_at(decl, i) is .Some(_) { return true }
++    let end = decl.end[i].to_u64()
++    loop (j: u64 = i + 1) {
++        if j >= end { break false }
++        if flow_at(decl, j) is .Some(_) { break true }
++        continue(decl.end[j].to_u64())
++    }
++}
++
++@derive(Copy)
++struct FlowItem {
++    node: u64
++    base: f32
++    value: f32
++    weight: f64
++    frozen: bool
++}
++
++@budget(max_heap_allocs: 0)
++priv fn row_wrap(decl: Decl, i: u64) -> bool {
++    if flow_at(decl, i) is .Some(o) { o.bounds.wrap == .Wrap } else { false }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn cross_gap(decl: Decl, i: u64) -> f32 {
++    if flow_at(decl, i) is .Some(o) {
++        if o.cross_gap is .Some(v) { return v }
++    }
++    gap_of(decl, i)
++}
++
++/// Adjust clamped bases once per saturation round, at most one round per child plus final placement.
++/// Negative room intentionally overflows when every child is at its minimum.
++priv fn place_flow_line(decl: Decl, widths: Vec<ui.Sizing>, i: u64, inner_w: f32, x0: f32,
++    mut items: Vec<FlowItem>, first: u64, after: u64, line: u32, horizontal: bool, mut laid: Laid) {
++    let gap = gap_of(decl, i)
++    let count = after - first
++    let total: f64 = 0.0
++    for k in first..after { total += items[k].value.to_f64() }
++    let available = inner_w.to_f64() - gaps(decl, i, count).to_f64()
++    let positive = total <= available
++    for k in first..after {
++        let j = items[k].node
++        let opt = match flow_at(decl, j) { .Some(v) => v, .None => ui.FlowOptions { grow: if widths[j] is .Fill { 1.0 } else { 0.0 } } }
++        items[k].weight = if positive { opt.grow.to_f64() } else { opt.shrink.to_f64() * items[k].base.to_f64() }
++        items[k].frozen = items[k].weight == 0.0
++    }
++    for _ in 0..count + 1 {
++        let free = available - total
++        let weights: f64 = 0.0
++        for k in first..after {
++            let e = items[k]
++            if !e.frozen { weights = weights + e.weight }
++        }
++        if weights == 0.0 || (positive && free <= 0.0) || (!positive && free >= 0.0) { break }
++        let saturated = false
++        // Freeze clamped items first; do not distribute to unsaturated items
++        // until the saturation subtractions have been applied.
++        for k in first..after {
++            let e = items[k]
++            if e.frozen { continue }
++            let proposed = (e.value.to_f64() + free * (e.weight / weights)).to_f32()
++            let got = clamp_axis(decl, e.node, proposed, horizontal)
++            if proposed != got {
++                items[k].value = got
++                items[k].frozen = true
++                total = total + (got.to_f64() - e.value.to_f64())
++                saturated = true
++            }
++        }
++        if !saturated {
++            for k in first..after {
++                let e = items[k]
++                if !e.frozen { items[k].value = clamp_axis(decl, e.node, (e.value.to_f64() + free * (e.weight / weights)).to_f32(), horizontal) }
++            }
++            break
++        }
++    }
++    let used: f32 = gaps(decl, i, count)
++    for k in first..after { used = used + items[k].value }
++    let (lead, extra) = justify_offsets(decl.justify[i], inner_w.to_f64(), used.to_f64(), count)
++    let x = x0 + lead.to_f32()
++    for k in first..after {
++        let e = items[k]
++        if horizontal {
++            laid.target[e.node].x = x
++            laid.target[e.node].w = e.value
++            laid.flow_line[e.node] = line
++        } else {
++            laid.target[e.node].y = x
++            laid.target[e.node].h = e.value
++        }
++        x = x + e.value + gap + extra.to_f32()
++    }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn flow_col(decl: Decl, i: u64) -> bool {
++    if decl.flow.is_empty() { return false }
++    let end = decl.end[i].to_u64()
++    loop (j: u64 = i + 1) {
++        if j >= end { break false }
++        if flow_at(decl, j) is .Some(o) {
++            if o.basis is .Some(_) || o.percent_h is .Some(_) || o.grow > 0.0 || o.shrink > 0.0 { break true }
++        }
++        continue(decl.end[j].to_u64())
++    }
++}
++
++priv fn place_weighted_stack(decl: Decl, sizes: Vec<ui.Sizing>, i: u64, room: f32, origin: f32, horizontal: bool, mut laid: Laid) {
++    let end = decl.end[i].to_u64()
++    let items = std.mem.replace(mut laid.flow_items, [])
++    items.clear()
++    defer { laid.flow_items = move items }
++    loop (j: u64 = i + 1) {
++        if j >= end { break () }
++        let opt = match flow_at(decl, j) { .Some(v) => v, .None => ui.FlowOptions {} }
++        let natural = if horizontal { laid.nat[j].w } else { laid.nat[j].h }
++        let base = match opt.basis {
++            .Some(v) => v
++            .None => if horizontal { preferred_width(decl, sizes, laid, i, j, room, natural) } else {
++                match percent_len(decl, sizes, i, j, room, false) { .Some(v) => v, .None => natural }
++            }
++        }
++        let value = clamp_axis(decl, j, base, horizontal)
++        items.push(FlowItem { node: j, base, value, weight: 0.0, frozen: false })
++        continue(decl.end[j].to_u64())
++    }
++    if items.is_empty() { return }
++    if !horizontal || !row_wrap(decl, i) {
++        place_flow_line(decl, sizes, i, room, origin, mut items, 0u64, items.len(), 0u32, horizontal, mut laid)
++        return
++    }
++    let gap = gap_of(decl, i)
++    let first: u64 = 0u64
++    let used: f64 = 0.0
++    let line: u32 = 0u32
++    for k in 0..items.len() {
++        let width = items[k].value.to_f64()
++        let add = if k == first { width } else { width + gap.to_f64() }
++        if k > first && used + add > room.to_f64() {
++            place_flow_line(decl, sizes, i, room, origin, mut items, first, k, line, true, mut laid)
++            first = k
++            line += 1u32
++            used = width
++        } else { used += add }
++    }
++    place_flow_line(decl, sizes, i, room, origin, mut items, first, items.len(), line, true, mut laid)
++}
++
++/// A wrapped child's final cross height is shared by measurement and placement.
++/// Percentages resolve against known parent content height (never line height).
++/// Baseline alignment preserves intrinsic cross height for Fill children, rather
++/// than feeding stretch back into the ascent/descent calculation.
++@budget(max_heap_allocs: 0)
++priv fn flow_cross_height(decl: Decl, heights: Vec<ui.Sizing>, laid: Laid, parent: u64, child: u64,
++    align: ui.Align, room: Option<f32>, line_h: Option<f32>) -> f32 {
++    if room is .Some(h) {
++        if percent_len(decl, heights, parent, child, h, false) is .Some(v) { return clamp_h(decl, child, v) }
++    }
++    let natural = laid.nat[child].h
++    if line_h is .Some(h) {
++        if align != .Baseline { return clamp_h(decl, child, across_len(heights[child], h, natural)) }
++    }
++    clamp_h(decl, child, natural)
++}
++
++
++/// Cross-axis metrics of the exact line membership assigned in the width pass.
++@budget(max_heap_allocs: 0)
++priv fn flow_line_cross(decl: Decl, heights: Vec<ui.Sizing>, laid: Laid, parent: u64, first: u64, end: u64, align: ui.Align, room: Option<f32>) -> (u64, f32, f32) {
++    let line = laid.flow_line[first]
++    let up: f32 = 0.0
++    let down: f32 = 0.0
++    let tall: f32 = 0.0
++    let next = loop (j: u64 = first) {
++        if j >= end || laid.flow_line[j] != line { break j }
++        let h = flow_cross_height(decl, heights, laid, parent, j, align, room, .None)
++        let base = if align == .Baseline { resolved_base_at(decl, heights, laid, j, h, true) } else { laid.base[j] }
++        up = more(up, base)
++        down = more(down, h - base)
++        tall = more(tall, h)
++        continue(decl.end[j].to_u64())
++    }
++    (next, if align == .Baseline { up + down } else { tall }, up)
++}
++
++/// Mirror physical inline placement after the ordinary allocator has chosen
++/// widths and lines/tracks. Descendants are still visited in logical preorder.
++@budget(max_heap_allocs: 0)
++priv fn mirror_inline_children(decl: ui.engine.Decl, i: u64, x0: f32, room: f32, mut laid: ui.engine.Laid) {
++    if !decl.style_of(i).mirror_inline { return }
++    let end = decl.end[i].to_u64()
++    loop (j: u64 = i + 1u64) {
++        if j >= end { break () }
++        let r = laid.target[j]
++        let x = x0.to_f64() + room.to_f64() - (r.x.to_f64() - x0.to_f64()) - r.w.to_f64()
++        laid.target[j].x = x.to_f32()
++        continue(decl.end[j].to_u64())
++    }
+ }
+ 
+ /// Pass 1 down: node `i` has its width; text narrower than its line wraps (the second probe),
+@@ -713,6 +1265,11 @@
+             }
+         }
+         ui.engine.Kind.Row { align: _ } => {
++            if flow_row(decl, i) {
++                place_weighted_stack(decl, widths, i, inner_w, x0, true, mut laid)
++                mirror_inline_children(decl, i, x0, inner_w, mut laid)
++                return
++            }
+             let fixed_total: f32 = 0.0
+             let hug_wanted: f32 = 0.0
+             let hug_min_total: f64 = 0.0
+@@ -828,8 +1385,14 @@
+                     }
+                 }
+             }
++            mirror_inline_children(decl, i, x0, inner_w, mut laid)
+         }
+         ui.engine.Kind.Grid { at, cols } => {
++            if i < decl.grid_plans.len() && decl.grid_plans[i] is .Some(plan) {
++                place_planned_width(decl, widths, i, at.to_u64(), plan, inner_w, x0, mut laid)
++                mirror_inline_children(decl, i, x0, inner_w, mut laid)
++                return
++            }
+             let a = at.to_u64()
+             let n = cols.to_u64()
+             let fixed: f32 = 0.0
+@@ -868,14 +1431,17 @@
+                     }
+                 }
+             }
++            mirror_inline_children(decl, i, x0, inner_w, mut laid)
+         }
+         ui.engine.Kind.Col { align } => {
+             let room = if unnarrowed && px > 0.0 { more(inner_w, widest(decl, i, laid)) } else { inner_w }
+             stretch_w(decl, widths, i, x0, room, align, mut laid)
++            mirror_inline_children(decl, i, x0, room, mut laid)
+         }
+         ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } | ui.engine.Kind.Stack => {
+             let room = if unnarrowed && px > 0.0 { more(inner_w, widest(decl, i, laid)) } else { inner_w }
+             stretch_w(decl, widths, i, x0, room, ui.Align.Start, mut laid)
++            mirror_inline_children(decl, i, x0, room, mut laid)
+         }
+         ui.engine.Kind.Button => {
+             if !(heights[i] is ui.Sizing.Fixed { pt: _ }) && decl.text_len[i] != 0u32 && is_multiline_field(decl, i) {
+@@ -907,7 +1473,8 @@
+     let end = decl.end[i].to_u64()
+     loop (j: u64 = i + 1) {
+         if j >= end { break () } else {
+-            let cw = clamp_w(decl, j, across_len(widths[j], room, laid.nat[j].w))
++            let raw = preferred_width(decl, widths, laid, i, j, room, across_len(widths[j], room, laid.nat[j].w))
++            let cw = clamp_w(decl, j, raw)
+             let off = match align {
+                 ui.Align.Center => (room - cw) / 2.0
+                 ui.Align.End => room - cw
+@@ -956,7 +1523,29 @@
+     let pad = pad_of(decl, i)
+     let py = pad_y(pad)
+     let natural = match decl.kind[i] {
+-        ui.engine.Kind.Text | ui.engine.Kind.Button | ui.engine.Kind.Spacer | ui.engine.Kind.Icon | ui.engine.Kind.Surface { slot: _ } => return
++        ui.engine.Kind.Text | ui.engine.Kind.Button | ui.engine.Kind.Spacer | ui.engine.Kind.Icon | ui.engine.Kind.Surface { slot: _ } => {
++            laid.nat[i].h = clamp_h(decl, i, preferred_height(decl, heights, laid, i, laid.nat[i].h))
++            return
++        }
++        ui.engine.Kind.Row { align } if row_wrap(decl, i) => {
++            // A fixed/root cross extent is already known on the upward sweep.
++            // Other extents are content-dependent until the height-down sweep.
++            let room: Option<f32> = if i == 0u64 {
++                .Some(ui.nonneg_f32(clamp_h(decl, i, laid.target[i].h) - py))
++            } else if heights[i] is .Fixed { pt } {
++                .Some(ui.nonneg_f32(clamp_h(decl, i, pt) - py))
++            } else { .None }
++            let total: f32 = 0.0
++            let lines: u64 = 0u64
++            loop (j: u64 = i + 1) {
++                if j >= end { break () }
++                let (next, h, _) = flow_line_cross(decl, heights, laid, i, j, end, align, room)
++                total += h
++                lines += 1u64
++                continue(next)
++            }
++            total + (if lines > 0 { (lines - 1u64).to_f32() * cross_gap(decl, i) } else { 0.0 }) + py
++        }
+         ui.engine.Kind.Row { align } => {
+             let up: f32 = 0.0
+             let down: f32 = 0.0
+@@ -972,19 +1561,24 @@
+             (if align == ui.Align.Baseline { up + down } else { tall }) + py
+         }
+         ui.engine.Kind.Grid { at: _, cols } => {
+-            let n = cols.to_u64()
+-            let total: f32 = 0.0
+-            let rows: u64 = 0
+-            if n > 0 {
+-                loop (j: u64 = i + 1) {
+-                    if j >= end { break () }
+-                    let row = grid_row(decl, j, end, n, laid)
+-                    total = total + row.h
+-                    rows = rows + 1
+-                    continue(row.next)
++            if i < decl.grid_plans.len() && decl.grid_plans[i] is .Some(plan) {
++                let n = fit_column_count(plan, ui.nonneg_f32(laid.target[i].w - pad_x(pad)), gap_of(decl, i), grid_child_count(decl, i))
++                planned_rows(decl, i, n, plan, mut laid) + py
++            } else {
++                let n = cols.to_u64()
++                let total: f32 = 0.0
++                let rows: u64 = 0
++                if n > 0 {
++                    loop (j: u64 = i + 1) {
++                        if j >= end { break () }
++                        let row = grid_row(decl, j, end, n, laid)
++                        total = total + row.h
++                        rows = rows + 1
++                        continue(row.next)
++                    }
+                 }
++                total + gaps(decl, i, rows) + py
+             }
+-            total + gaps(decl, i, rows) + py
+         }
+         ui.engine.Kind.Stack => {
+             let tall: f32 = 0.0
+@@ -997,7 +1591,7 @@
+         }
+         ui.engine.Kind.Col { align: _ } | ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } => content_h(decl, i, laid.nat)
+     }
+-    let h = clamp_h(decl, i, fixed_or(heights[i], natural))
++    let h = clamp_h(decl, i, preferred_height(decl, heights, laid, i, natural))
+     laid.nat[i].h = h
+     laid.base[i] = if end > i + 1 { resolved_base_at(decl, heights, laid, i, h, false) } else { ui.nonneg_f32(pad.top) }
+ }
+@@ -1036,7 +1630,10 @@
+     let inner_h = ui.nonneg_f32(r.h - pad_y(pad))
+     let y0 = r.y + ui.nonneg_f32(pad.top)
+     match decl.kind[i] {
+-        ui.engine.Kind.Col { align: _ } => stack_h(decl, heights, i, mut laid, y0, inner_h, true, decl.justify[i])
++        ui.engine.Kind.Col { align: _ } => {
++            if flow_col(decl, i) { place_weighted_stack(decl, heights, i, inner_h, y0, false, mut laid) }
++            else { stack_h(decl, heights, i, mut laid, y0, inner_h, true, decl.justify[i]) }
++        }
+         ui.engine.Kind.Scroll => {
+             let (sy0, view_h) = inset_span(r.y, r.h, border_w_of(decl, i))
+             stack_h(decl, heights, i, mut laid, sy0 + ui.nonneg_f32(pad.top), ui.nonneg_f32(view_h - pad_y(pad)), true, ui.Justify.Start)
+@@ -1077,11 +1674,32 @@
+                 }
+             }
+         }
++        ui.engine.Kind.Row { align } if row_wrap(decl, i) => {
++            let y = y0
++            loop (first: u64 = i + 1) {
++                if first >= end { break () }
++                let (next, line_h, base) = flow_line_cross(decl, heights, laid, i, first, end, align, .Some(inner_h))
++                loop (j: u64 = first) {
++                    if j >= next { break () }
++                    let h = flow_cross_height(decl, heights, laid, i, j, align, .Some(inner_h), .Some(line_h))
++                    laid.target[j].h = h
++                    laid.target[j].y = match align {
++                        .Start => y
++                        .Center => y + (line_h - h) / 2.0
++                        .End => y + line_h - h
++                        .Baseline => y + base - resolved_base_at(decl, heights, laid, j, h, true)
++                    }
++                    continue(decl.end[j].to_u64())
++                }
++                y += line_h + cross_gap(decl, i)
++                continue(next)
++            }
++        }
+         ui.engine.Kind.Row { align } => {
+             let row_base: f32 = if align == ui.Align.Baseline { resolved_base_at(decl, heights, laid, i, r.h, false) } else { 0.0 }
+             loop (j: u64 = i + 1) {
+                 if j >= end { break () }
+-                let h = clamp_h(decl, j, across_len(heights[j], inner_h, laid.nat[j].h))
++                let h = clamp_h(decl, j, match percent_len(decl, heights, i, j, inner_h, false) { .Some(v) => v, .None => across_len(heights[j], inner_h, laid.nat[j].h) })
+                 laid.target[j].h = h
+                 laid.target[j].y = match align {
+                     ui.Align.Start => y0
+@@ -1096,12 +1714,16 @@
+             loop (j: u64 = i + 1) {
+                 if j >= end { break () } else {
+                     laid.target[j].y = y0
+-                    laid.target[j].h = clamp_h(decl, j, across_len(heights[j], inner_h, laid.nat[j].h))
++                    laid.target[j].h = clamp_h(decl, j, match percent_len(decl, heights, i, j, inner_h, false) { .Some(v) => v, .None => across_len(heights[j], inner_h, laid.nat[j].h) })
+                     continue(decl.end[j].to_u64())
+                 }
+             }
+         }
+         ui.engine.Kind.Grid { at: _, cols } => {
++            if i < decl.grid_plans.len() && decl.grid_plans[i] is .Some(plan) {
++                place_planned_height(decl, heights, i, plan, y0, mut laid)
++                return
++            }
+             let n = cols.to_u64()
+             if n > 0 {
+                 let y = y0
+@@ -1236,11 +1858,13 @@
+ /// Phase 2: widths up and down, then heights up and down, from the viewport. Reads `decl`,
+ /// writes only `laid`.
+ pub fn place<T: ui.engine.TextSystem>(decl: ui.engine.Decl, vw: f32, vh: f32, t: T, mut laid: ui.engine.Laid) {
++    reserve_flow(decl, mut laid)
+     provide { NoHostText } { place_with(decl, vw, vh, t, mut laid) }
+ }
+ 
+ /// Internal to `pkg/ui` (bare `Vis.Public` only because `priv` is file-scoped in Blood; do not call outside `pkg/ui`).
+ fn place_host_text(decl: ui.engine.Decl, vw: f32, vh: f32, text: HostText, mut laid: ui.engine.Laid) needs { ui.WindowHost } {
++    reserve_flow(decl, mut laid)
+     provide { LiveHostText(text) } { place_with(decl, vw, vh, NoText {}, mut laid) }
+ }
+ 
+@@ -1258,9 +1882,9 @@
+ 
+ /// The scheduler and native live resize take exactly the same input path.
+ /// No length copies or per-cell override lookups on an ordinary layout.
+-@budget(max_heap_allocs: 0)
+ pub fn place_frame<T: TextSystem>(d: Decl, vw: f32, vh: f32, text: T,
+     motion: Tracks, now: u64, mut sizes: SizeInputs, mut laid: Laid) {
++    reserve_flow(d, mut laid)
+     provide { NoHostText } { place_frame_with(d, vw, vh, text, motion, now, mut sizes, mut laid) }
+ }
+ 
+@@ -1271,6 +1895,28 @@
+     provide { LiveHostText(text) } { place_frame_with(d, vw, vh, NoText {}, motion, now, mut sizes, mut laid) }
+ }
+ 
++/// Optional flow scratch is warmed outside the zero-allocation placement phase.
++fn reserve_flow(decl: Decl, mut laid: Laid) {
++    if !decl.grid_plans.is_empty() {
++        laid.grid_rows.clear()
++        laid.grid_rows.reserve(ui.GRID_MAX_ROWS)
++        laid.track_w.clear()
++        laid.track_w.reserve(decl.tracks.len())
++    }
++    if decl.flow.is_empty() { return }
++    let n = decl.len()
++    laid.flow_items.clear()
++    laid.flow_line.clear()
++    laid.intrinsic_min.clear()
++    laid.flow_items.reserve(n)
++    laid.flow_line.reserve(n)
++    let need_min = false
++    for item in decl.flow {
++        if item is .Some(o) && o.intrinsic_w is .MinContent | .FitContent { need_min = true; break }
++    }
++    if need_min { laid.intrinsic_min.reserve(n) }
++}
++
+ fn init_axes(decl: Decl, mut laid: Laid) {
+     let n = decl.len()
+     laid.nat.clear()
+@@ -1281,6 +1927,16 @@
+     laid.cap.clear()
+     laid.line_h.clear()
+     laid.track_w.clear()
++    laid.flow_line.clear()
++    laid.intrinsic_min.clear()
++    if !decl.flow.is_empty() {
++        for _ in 0..n { laid.flow_line.push(0u32) }
++        let need_min = false
++        for item in decl.flow {
++            if item is .Some(o) && o.intrinsic_w is .MinContent | .FitContent { need_min = true; break }
++        }
++        if need_min { for _ in 0..n { laid.intrinsic_min.push(0.0) } }
++    }
+     laid.cell_medium = false
+     laid.viewport_w = 0.0
+     laid.viewport_h = 0.0
+--- a/pkg/ui/slab/memo_layout.blood
++++ b/pkg/ui/slab/memo_layout.blood
+@@ -333,6 +333,7 @@
+ }
+ 
+ priv fn solve_regions_if_ready_with<Msg, T: TextSystem>(mut m: MemoBook<Msg>, d: Decl, vw: f32, vh: f32, text: T, mut l: Laid) -> bool needs { HostTextOps } {
++    if d.flow.len() > 0 || d.grid_plans.len() > 0 { return false }
+     let .Some(src) = active_host_memo_source(l.memo) else { return false }
+     if src is .Outline(_) {
+         l.memo.next = l.memo.limit
+@@ -352,6 +353,7 @@
+ 
+ /// Internal to `pkg/ui` (bare `Vis.Public` only because `priv` is file-scoped in Blood; do not call outside `pkg/ui`).
+ fn View.place_regions_with<Msg, T: ui.engine.TextSystem>(mut v: View<Msg>, text: T, mut l: ui.engine.Laid) -> bool needs { ui.engine.HostTextOps } {
++    if v.decl.anchors.len() > 0u64 { return false }
+     ui.engine.solve_regions_if_ready_with(mut v.memo, v.decl, v.vw, v.vh, text, mut l)
+ }
+ 
+--- a/pkg/ui/slab/slab.blood
++++ b/pkg/ui/slab/slab.blood
+@@ -264,6 +264,7 @@
+     /// Conservative latch: `true` once any `Style` with `overlay == true` is interned since `clear`.
+     /// Private-tail truncation never clears it; `Decl.clear` resets it to `false`.
+     has_overlay: bool = false
++    anchors: Vec<ui.engine.AnchorAt> = []
+     /// Duration scale for the Android keyboard-focus state-layer fade (`<= 0` snaps).
+     pub focus_fade_scale: f32 = 1.0
+     /// Nodes whose fixed axes participate in placement springs, in declaration order.
+@@ -271,6 +272,9 @@
+     /// Owner generation paired with this declaration; zero for unowned decoration.
+     /// Empty in trees with no controls.
+     owner_gen: Vec<u64>
++    /// Sparse opt-in flow parameters. Absent columns preserve ordinary layout.
++    flow: Vec<Option<ui.FlowOptions>> = []
++    grid_plans: Vec<Option<ui.GridPlan>> = []
+ }
+ 
+ /// Node `node` shows uploaded image `image`, stretched over its rect.
+@@ -452,9 +456,12 @@
+     d.keys.clear()
+     d.has_routes = false
+     d.has_overlay = false
++    d.anchors.clear()
+     d.focus_fade_scale = 1.0
+     d.sprung.clear()
+     d.owner_gen.clear()
++    d.flow.clear()
++    d.grid_plans.clear()
+     d.styles.push(ui.Style.plain())
+ }
+ 
+@@ -474,6 +481,11 @@
+     priv cell_medium: bool = false
+     priv viewport_w: f32 = 0.0
+     priv viewport_h: f32 = 0.0
++    /// Layout-only scratch: line ordinal for children of an opt-in row.
++    flow_line: Vec<u32> = []
++    intrinsic_min: Vec<f32> = []
++    flow_items: Vec<FlowItem> = []
++    grid_rows: Vec<f32> = []
+ }
+ 
+ pub fn Laid.new(cap: u64) -> ui.engine.Laid {
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -214,6 +214,7 @@
+     sidecars: ui.engine.SidecarCaps = ui.engine.SidecarCaps {}
+     /// True iff the pending `.Paint` came solely from updating hover.
+     priv hover_only_paint: bool = false
++    priv environment_remeasure: bool = false
+     /// Pose generation of `slab.shown` (`0` before the first commit or after an external step).
+     priv shown_pose_gen: u64 = 0u64
+     /// Pose generation of `slab.prev` rotated from `slab.shown`.
+@@ -457,6 +458,89 @@
+     w.pending = w.pending.join(.Rebuild { cause: .Msg })
+ }
+ 
++/// Only paint-token values; no geometry, fonts, opacity, ownership or action changes.
++@derive(Copy)
++pub struct PalettePaint {
++    bg: Option<ui.Color> = .None
++    color: Option<ui.Color> = .None
++    hover_bg: Option<ui.Color> = .None
++}
++
++/// Rebind style palette slots on the live declaration without executing draw
++/// or measuring text. Intern copies rather than mutating shared slots.
++pub fn Scene.repaint_palette<Msg>(mut w: ui.Scene<Msg>, colors: std.Map<u64, ui.PalettePaint>) {
++    if w.staged || w.pending is .Rebuild { w.invalidate(); return }
++    let d = w.slab.v.decl.len()
++    for i in 0..d {
++        if colors.get_cloned(w.slab.v.decl.id[i].bits) is .Some(p) {
++            let old = w.slab.v.decl.style_of(i)
++            let style = ui.Style {
++                bg: if p.bg is .Some(_) { p.bg } else { old.bg },
++                color: if p.color is .Some(_) { p.color } else { old.color },
++                hover_bg: if p.hover_bg is .Some(_) { p.hover_bg } else { old.hover_bg },
++                ..old
++            }
++            if style != old {
++                let slot = w.slab.v.decl.intern_style(ui.engine.NO_SLOT, style)
++                w.slab.v.decl.style[i] = slot
++            }
++        }
++    }
++    w.hover_only_paint = false
++    w.pending = w.pending.join(.Paint)
++}
++
++/// Narrow retained paint update for a realized plain button. Composite
++/// navigation declarations must rebuild because their neighbor bindings change.
++pub fn Scene.set_plain_enabled<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, enabled: bool) -> bool {
++    if w.staged || w.pending is .Rebuild { return false }
++    let .Some(node) = w.slab.v.decl.find(id) else { return false }
++    let i = node.to_u64()
++    if !(w.slab.v.decl.kind[i] is .Button) || w.slab.v.decl.msg[i] is .None { return false }
++    let marked = false
++    for m in mut w.slab.v.decl.marks {
++        if m.node != node { continue }
++        if m.composite is .Some(_) || m.field_label is .Some(_) || m.is_switch || m.input_mask != 0u16 { return false }
++    }
++    for key in w.slab.v.decl.keys { if key.owner == id { return false } }
++    for m in mut w.slab.v.decl.marks {
++        if m.node != node { continue }
++        marked = true
++        if enabled { m.flags &= ~ui.DISABLED } else { m.flags |= ui.DISABLED }
++    }
++    if !enabled && !marked {
++        ui.engine.insert_mark_sorted(mut w.slab.v.decl, ui.engine.Mark { node, flags: ui.DISABLED, value_at: 0u32, value_len: 0u32 })
++    }
++    w.members.sync(mut w.authority, w.routing.window, w.slab.v.decl, w.slab.v.fields)
++    w.slab.v.decl.owner_gen.clear()
++    w.members.apply_blocks(mut w.slab.v.decl)
++    w.live_routes_hash = members_fingerprint(w.members, w.slab.v.fields.view_of())
++    // Paint-only frames retain the resident binding block; View.msgs was moved at draw.
++    let _ = w.release_unmounted()
++    validate_pending_focus(mut w)
++    w.hover_only_paint = false
++    w.pending = w.pending.join(.Paint)
++    true
++}
++
++@derive(Copy)
++pub struct FrameWork { builds: u64 = 0u64, layouts: u64 = 0u64, probes: u64 = 0u64, paints: u64 = 0u64 }
++
++/// Counts actual executed phases, including an anchor-cap remeasure. Probes
++/// are the retained measurement count of the last layout pass, never the old
++/// pass's cached count on a paint-only frame.
++pub fn Scene.frame_work<Msg>(w: ui.Scene<Msg>) -> ui.FrameWork {
++    let r = ui.FrameWork {}
++    for phase in w.slab.ran {
++        if phase == ui.engine.Phase.Build { r.builds += 1u64 }
++        if phase == ui.engine.Phase.Layout { r.layouts += 1u64 }
++        if phase == ui.engine.Phase.Paint { r.paints += 1u64 }
++    }
++    if w.environment_remeasure { r.layouts += 1u64 }
++    if r.layouts > 0u64 { r.probes = w.slab.laid.all_probes() }
++    r
++}
++
+ /// Internal to `pkg/ui` (bare `Vis.Public` only because `priv` is file-scoped in Blood):
+ /// advances `trim_gen` when `Scene.trim` shrinks rotating sidecars.
+ @budget(max_heap_allocs: 0)
+@@ -1205,6 +1289,7 @@
+         hover_only = false
+     }
+     w.slab.ran.clear()
++    w.environment_remeasure = false
+     w.a11y.begin()
+     let build = kind is ui.engine.FrameKind.Rebuild { cause: _ }
+     let did_fullscreen = w.fullscreen
+@@ -1481,6 +1566,54 @@
+     }
+ }
+ 
++@derive(Copy)
++priv struct AnchorCapSaved { node: u64, w: ui.Sizing, h: ui.Sizing, min_w: f32, max_w: f32, min_h: f32, max_h: f32 }
++
++/// The first projection yields the side-specific available size, after scroll/clip
++/// transforms. Reuse the same layout kernel once for capped panels. No third
++/// pass: subsequent residual collision is clipped by projection and cannot feed
++/// back into the base. Motion tracks keep the original projection-only path.
++priv fn Scene.remeasure_anchored_once<Msg,T: ui.engine.TextSystem>(mut w: Scene<Msg>, text: T) -> bool needs { ui.engine.HostTextOps } {
++    if w.slab.v.decl.anchors.len() == 0u64 || !(w.motion.pref is .Instant) ||
++        w.motion.items.len() > 0u64 || w.motion.handoffs.len() > 0u64 { return false }
++    let adjusted: Vec<AnchorCapSaved> = []
++    for a in w.slab.v.decl.anchors {
++        if a.gate_only { continue }
++        let i = a.node.to_u64()
++        if i >= w.slab.shown.presented.len() || !(w.slab.shown.alpha[i] > 0.0) { continue }
++        let r = w.slab.shown.presented[i]
++        let desired = w.slab.laid.target[i]
++        if !(r.w < desired.w || r.h < desired.h) { continue }
++        adjusted.push(AnchorCapSaved { node: i,
++            w: w.slab.v.decl.w[i], h: w.slab.v.decl.h[i],
++            min_w: w.slab.v.decl.min_w[i], max_w: w.slab.v.decl.max_w[i],
++            min_h: w.slab.v.decl.min_h[i], max_h: w.slab.v.decl.max_h[i] })
++        if r.w < desired.w {
++            w.slab.v.decl.w[i] = .Fixed { pt: r.w }
++            w.slab.v.decl.min_w[i] = 0.0
++            w.slab.v.decl.max_w[i] = r.w
++        }
++        if r.h < desired.h {
++            w.slab.v.decl.h[i] = .Fixed { pt: r.h }
++            w.slab.v.decl.min_h[i] = 0.0
++            w.slab.v.decl.max_h[i] = r.h
++        }
++    }
++    if adjusted.len() == 0u64 { return false }
++    ui.engine.place_frame_with(w.slab.v.decl, w.slab.v.vw, w.slab.v.vh, text,
++        w.motion, w.now_ns, mut w.slab.sizes, mut w.slab.laid)
++    for a in adjusted {
++        w.slab.v.decl.w[a.node] = a.w
++        w.slab.v.decl.h[a.node] = a.h
++        w.slab.v.decl.min_w[a.node] = a.min_w
++        w.slab.v.decl.max_w[a.node] = a.max_w
++        w.slab.v.decl.min_h[a.node] = a.min_h
++        w.slab.v.decl.max_h[a.node] = a.max_h
++    }
++    ui.engine.commit(w.slab.v.decl, w.slab.laid, w.eph, w.slab.prev, mut w.motion, .Relayout, w.now_ns, mut w.slab.shown)
++    true
++}
++
+ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem>(
+     mut w: ui.Scene<Msg>,
+     mut shell: S,
+@@ -1497,9 +1630,12 @@
+     if flushed_deferred_selection {
+         kind = kind.join(ui.engine.FrameKind.Paint)
+     }
+-    let layout = build || kind is ui.engine.FrameKind.Relayout
++    let layout = build || kind is ui.engine.FrameKind.Relayout ||
++        (w.slab.v.decl.anchors.len() > 0u64 && !(kind is ui.engine.FrameKind.Idle)
++            && (w.scroll_moved || w.eph.scroll_busy(w.now_ns) || w.slab.prev.scrolling))
+     let paint = !(kind is ui.engine.FrameKind.Idle)
+     if layout {
++        ui.engine.reserve_flow(w.slab.v.decl, mut w.slab.laid)
+         if !build || w.motion.sizing || !w.slab.v.place_regions_with(text, mut w.slab.laid) {
+             ui.engine.place_frame_with(w.slab.v.decl, w.slab.v.vw, w.slab.v.vh, text,
+                 w.motion, w.now_ns, mut w.slab.sizes, mut w.slab.laid)
+@@ -1557,6 +1693,7 @@
+             w.slab.swap_shown()
+             w.prev_pose_gen = old_shown_gen
+             ui.engine.commit(w.slab.v.decl, w.slab.laid, w.eph, w.slab.prev, mut w.motion, kind, w.now_ns, mut w.slab.shown)
++            w.environment_remeasure = w.remeasure_anchored_once(text)
+             w.surfaces_dirty = ui.engine.surfaces_differ(w.slab.prev.surfaces.view_of(), w.slab.shown.surfaces.view_of())
+             let focus_before = w.eph.focus
+             let vis_before = w.slab.shown.focus_visible
+@@ -4111,6 +4248,7 @@
+         let layer = layers[i]
+         let behind = is_behind_modal(top_modal, layer)
+         if !k.binding.owner.is_none() { continue }
++        if !k.binding.scope.is_none() && layer.node == ui.NO_NODE { continue }
+         if behind || layer.occluded { continue }
+         let p = ui.authority.Pick { stamp, target }
+         if ui.authority.admit(w.authority, p) is .None { continue }
+@@ -4186,8 +4324,32 @@
+ 
+ namespace ui
+ 
++/// Resolve a dismiss scope by confirmed frame node index, then admit the exact
++/// retained shortcut target. A caller cannot name a slot or target arbitrarily.
++priv fn overlay_dismiss_slot<Msg>(w: Scene<Msg>, scope: u32) -> Option<(u64, u32)> {
++    let .Some(b) = w.routing.displayed.block else { return .None }
++    let layers = w.routing.displayed.keys
++    let entries = w.bindings[b].keys
++    if layers.len() != entries.len() { return .None }
++    let stamp = w.latch.routes().stamp
++    for i in 0..entries.len() {
++        let k = entries[i]
++        if k.binding.key != .Escape || k.binding.mods != (ui.Mods {}) || !k.binding.owner.is_none() { continue }
++        if layers[i].node != scope || layers[i].occluded { continue }
++        let .Some(target) = k.target else { continue }
++        if ui.authority.admit(w.authority, ui.authority.Pick { stamp, target }) is .Some(_) {
++            return .Some((b, k.binding.msg))
++        }
++    }
++    .None
++}
++
+ fn bound_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32)> {
+     if bound_owned_key_slot(w, key, mods) is .Some(slot) { return .Some(slot) }
++    if key == .Escape && mods == (ui.Mods {}) && !w.routing.displayed.dismissals.is_empty() {
++        let .Some(scope) = w.routing.displayed.dismissals.on_escape_key(w.eph.preedit is .Some(_)) else { return .None }
++        return overlay_dismiss_slot(w, scope)
++    }
+     let slot = bound_scope_key_slot(w, key, mods)?
+     if ui.engine.focused_field_claims_key(w, key, mods) { return .None }
+     .Some(slot)
+@@ -4717,10 +4879,8 @@
+                         // Content moved while an edge was stretched (e.g. new rows arrived); release it.
+                         let _ = w.eph.stretch_release(id, w.now_ns)
+                     }
+-                    if !(s.overscroll is ui.Overscroll.Stretch) {
+-                        rem = 0.0
+-                        break ()
+-                    }
++                    // Vein nested viewports conserve residual at a clamped boundary;
++                    // retain upstream .26 exact edge and rounding admission.
+                     let left = rem - used
+                     let clamped = (rem > 0.0 && before + rem > s.most && after >= s.most
+                         && left > 0.0)
+@@ -5117,3 +5277,24 @@
+     }
+     done = true
+ }
++
++
++namespace ui
++
++// Dismissal from a pointer uses the confirmed overlay stack and the same admitted
++// scoped shortcut slot as Escape. The caller must cancel prior capture first.
++pub fn Scene.dismiss_outside_with<A, Msg: std.Clone + std.Storable>(
++    mut w: Scene<Msg>, mut app: A, x: f32, y: f32,
++    draw: |A, mut ui.View<Msg>| -> () from { draw },
++    on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on },
++) -> bool {
++    if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return false }
++    let .Some(scope) = w.routing.displayed.dismissals.on_pointer_down(ui.tokens.Pt64.from_f32(x).raw, ui.tokens.Pt64.from_f32(y).raw) else { return false }
++    let .Some((b, i)) = overlay_dismiss_slot(w, scope) else { return false }
++    let msg = w.bindings[b].msgs[i.to_u64()].clone()
++    ui.dispatch_with(mut w, mut app, move msg, draw, on)
++    w.invalidate()
++    true
++}
++
++pub fn Scene.overlay_composing<Msg>(w: Scene<Msg>) -> bool { w.eph.preedit is .Some(_) }
+--- a/pkg/ui/style.blood
++++ b/pkg/ui/style.blood
+@@ -58,6 +58,79 @@
+ @budget(max_heap_allocs: 0)
+ pub fn GridTrack.auto() -> ui.GridTrack { ui.GridTrack.Auto }
+ 
++
++/// Bounded extended grid columns. A fixed column has equal min/max; an
++/// intrinsic column takes content contribution, and a fraction shares free room.
++@derive(Copy)
++pub struct GridColumn {
++    min: f32 = 0.0
++    max: Option<f32> = .None
++    fraction: f32 = 0.0
++    intrinsic: bool = false
++}
++pub fn GridColumn.fixed(pt: f32) -> GridColumn { GridColumn { min: pt, max: .Some(pt) } }
++pub fn GridColumn.fr(n: f32) -> GridColumn { GridColumn { fraction: n } }
++pub fn GridColumn.auto() -> GridColumn { GridColumn { intrinsic: true } }
++pub fn GridColumn.valid(c: GridColumn) -> bool {
++    if !std.f32.is_finite(c.min) || c.min < 0.0 || c.min > ui.MAX_LAYOUT_F32 ||
++        !std.f32.is_finite(c.fraction) || c.fraction < 0.0 || c.fraction > 1.0e6 { return false }
++    if c.max is .Some(m) { return std.f32.is_finite(m) && m >= c.min && m <= ui.MAX_LAYOUT_F32 }
++    true
++}
++
++pub const GRID_MAX_COLS: u64 = 64u64
++pub const GRID_MAX_ROWS: u64 = 256u64
++
++@derive(Copy)
++pub struct GridCell {
++    row: u64
++    col: u64
++    row_span: u64 = 1u64
++    col_span: u64 = 1u64
++}
++
++/// All explicit cells or all implicit row-major. Auto-fit repeats the single
++/// column (positive minimum), limited before declaration by max_fit.
++pub struct GridPlan {
++    columns: Vec<GridColumn>
++    max_fit: Option<u64> = .None
++    cells: Vec<GridCell> = []
++}
++pub fn GridPlan.capacity(p: GridPlan) -> u64 {
++    if p.max_fit is .Some(n) { n } else { p.columns.len() }
++}
++pub fn GridPlan.column(p: GridPlan, c: u64) -> GridColumn {
++    p.columns[if p.max_fit is .Some(_) { 0u64 } else { c }]
++}
++pub fn GridPlan.valid(p: GridPlan, child_count: u64) -> bool {
++    let n = p.capacity()
++    if n == 0u64 || n > GRID_MAX_COLS || p.columns.len() == 0u64 || p.columns.len() > GRID_MAX_COLS { return false }
++    for c in p.columns { if !c.valid() { return false } }
++    if p.max_fit is .Some(_) {
++        if p.columns.len() != 1u64 || p.columns[0].min <= 0.0 || !p.cells.is_empty() { return false }
++        return child_count <= GRID_MAX_ROWS
++    }
++    if p.cells.is_empty() { return child_count <= n * GRID_MAX_ROWS }
++    if p.cells.len() != child_count || child_count > n * GRID_MAX_ROWS { return false }
++    let occupied: [u64; 256] = [0u64; 256]
++    for c in p.cells {
++        if c.col >= n || c.row >= GRID_MAX_ROWS || c.col_span == 0u64 || c.row_span == 0u64 ||
++            c.col_span > n - c.col || c.row_span > GRID_MAX_ROWS - c.row { return false }
++        let mask = 0u64
++        for k in c.col..(c.col + c.col_span) { mask = mask | (1u64 << k) }
++        for r in c.row..(c.row + c.row_span) {
++            if occupied[r] & mask != 0u64 { return false }
++            occupied[r] = occupied[r] | mask
++        }
++    }
++    true
++}
++pub fn GridPlan.cell(p: GridPlan, ordinal: u64, cols: u64) -> GridCell {
++    if p.cells.is_empty() { GridCell { row: ordinal / cols, col: ordinal % cols } }
++    else { p.cells[ordinal] }
++}
++
++
+ /// What a `Kind.Icon` leaf renders into `FrameBuffers.icons`.
+ @derive(Eq, Show, Copy)
+ pub enum IconKind {
+@@ -321,6 +394,8 @@
+     /// or presses inside the nearest interactive ancestor's subtree (or direct parent's subtree if
+     /// no ancestor is interactive). `FOCUS` is never inherited.
+     inherit_hover: bool = false
++    /// Exact hover fill on this owner's confirmed control subtree, independent of focus.
++    hover_subtree: bool = false
+     /// Presentation-only opacity window over the resolved presence opacity.
+     opacity_window: ui.OpacityWindow = ui.OpacityWindow {}
+     /// Local transition override, resolved via `ui.motion.Curve.resolve` (`Reduced` keeps fade and scroll lanes animated and snaps geometry; `Instant` snaps all). `.Inherit` uses the property default, `.Snap` lands immediately (and suppresses the node's own exit ghost), and `.Curve(spring)` uses an explicit spring and opts into FLIP/style motion; that exit curve applies to the node itself and is not inherited into descendant `Style.transition`.
+@@ -333,8 +408,13 @@
+     fade_exit: bool = false
+     /// Place direct children at their new positions on the same frame and skip child exit ghosts.
+     snap_children: bool = false
++    /// Reflect direct child layout positions along the allocated inline axis, preserving declaration order.
++    mirror_inline: bool = false
+     /// Draw keyboard focus around this shape instead of the larger action box.
+     focus_for: ui.Id = ui.NO_KEY
++    focus_ring_color: Option<ui.Color> = .None
++    focus_ring_width: f32 = 1.5
++    focus_ring_offset: f32 = 2.0
+     enter_dy: f32 = 0.0
+     vibrancy: bool = false
+     /// Clips descendants, local group marks, canvas strokes, and attached triangles to the
+--- /dev/null
++++ b/pkg/ui/vein_layout_contract.blood
+@@ -0,0 +1,887 @@
++/// Portable Vein layout and overlay contracts carried from the Blood v0.0.22 pin.
++namespace ui
++
++pub const MAX_FOCUS_SCOPE_DEPTH: u64 = 32u64
++pub const LAYOUT_UNBOUNDED: i64 = std.i64.MAX
++
++/// Flex/flow wrapping mode for `LayoutOptions`.
++@derive(Copy, Eq, Ord, Hash, Show)
++pub enum LayoutWrap {
++    NoWrap
++    Wrap
++}
++
++/// Sticky-edge mode for `LayoutOptions` (distinct from `ui.Sticky` in `fenwick.blood`).
++@derive(Copy, Eq, Ord, Hash, Show)
++pub enum LayoutSticky {
++    None
++    Top
++    Bottom
++    Left
++    Right
++}
++
++/// Rare layout constraints kept off `ui.Box` in a per-frame interned side table (48 bytes, `Copy`).
++///
++/// Dimensions are signed `i64` `Pt64` units (1/64 pt). `aspect_num` and `aspect_den` encode an
++/// exact integer aspect ratio; `0` in either field disables the aspect constraint.
++@derive(Copy, Eq, Show)
++pub struct LayoutOptions {
++    pub min_w: i64 = 0
++    pub max_w: i64 = ui.LAYOUT_UNBOUNDED
++    pub min_h: i64 = 0
++    pub max_h: i64 = ui.LAYOUT_UNBOUNDED
++    pub aspect_num: u32 = 0u32
++    pub aspect_den: u32 = 0u32
++    pub wrap: ui.LayoutWrap = .NoWrap
++    pub sticky: ui.LayoutSticky = .None
++    pub positioned: bool = false
++}
++
++impl std.Default for ui.LayoutOptions {
++    fn default() -> ui.LayoutOptions { ui.LayoutOptions.default_options() }
++}
++
++/// Returns the canonical default unbounded `LayoutOptions` (stored at table slot `0`).
++@budget(max_heap_allocs: 0)
++pub fn LayoutOptions.default_options() -> ui.LayoutOptions {
++    ui.LayoutOptions {}
++}
++
++/// Returns `true` iff `o` equals the canonical default unbounded `LayoutOptions`.
++@budget(max_heap_allocs: 0)
++pub fn LayoutOptions.is_default(o: ui.LayoutOptions) -> bool {
++    o.min_w == 0
++        && o.max_w == ui.LAYOUT_UNBOUNDED
++        && o.min_h == 0
++        && o.max_h == ui.LAYOUT_UNBOUNDED
++        && o.aspect_num == 0u32
++        && o.aspect_den == 0u32
++        && o.wrap == .NoWrap
++        && o.sticky == .None
++        && !o.positioned
++}
++
++/// Returns `true` iff both `aspect_num` and `aspect_den` are non-zero.
++@budget(max_heap_allocs: 0)
++pub fn LayoutOptions.has_aspect(o: ui.LayoutOptions) -> bool {
++    o.aspect_num != 0u32 && o.aspect_den != 0u32
++}
++
++
++/// Explicit intrinsic width policy. MinContent uses the longest whitespace-separated
++/// UTF-8 span (conservative for scripts whose breaks are not whitespace).
++@derive(Copy, Eq)
++pub enum FlowIntrinsic { Legacy, MinContent, MaxContent, FitContent }
++
++/// Opt-in weighted row and relative size inputs, attached to an existing declaration.
++@derive(Copy)
++pub struct FlowOptions {
++    bounds: ui.LayoutOptions = ui.LayoutOptions {}
++    basis: Option<f32> = .None
++    percent_w: Option<f32> = .None
++    percent_h: Option<f32> = .None
++    cross_gap: Option<f32> = .None
++    intrinsic_w: ui.FlowIntrinsic = .Legacy
++    grow: f32 = 0.0
++    shrink: f32 = 0.0
++}
++
++/// Percent values are fractions; all lengths/weights are finite and nonnegative.
++pub fn FlowOptions.valid(o: ui.FlowOptions) -> bool {
++    if !std.f32.is_finite(o.grow) || !std.f32.is_finite(o.shrink) || o.grow < 0.0 || o.shrink < 0.0 { return false }
++    if o.basis is .Some(v) {
++        if !std.f32.is_finite(v) || v < 0.0 || v > ui.MAX_LAYOUT_F32 { return false }
++    }
++    if o.percent_w is .Some(v) {
++        if !std.f32.is_finite(v) || v < 0.0 || v > 1.0e6 { return false }
++    }
++    if o.percent_h is .Some(v) {
++        if !std.f32.is_finite(v) || v < 0.0 || v > 1.0e6 { return false }
++    }
++    if o.cross_gap is .Some(v) {
++        if !std.f32.is_finite(v) || v < 0.0 || v > ui.MAX_LAYOUT_F32 { return false }
++    }
++    let b = o.bounds
++    b.min_w >= 0 && b.min_h >= 0 && b.max_w >= b.min_w && b.max_h >= b.min_h
++        && ((b.aspect_num == 0u32) == (b.aspect_den == 0u32))
++        && b.sticky == .None && !b.positioned
++}
++
++/// Ordered stacking tier for paint layers (`Base` at the bottom through `Toast` on top).
++///
++/// `Popover` and `Tooltip` sort above `Modal` so menus and popovers opened inside a modal stay
++/// visible and reachable above the modal's hit floor.
++@derive(Copy, Eq, Ord, Hash, Show)
++pub enum LayerTier {
++    Base
++    Sticky
++    Overlay
++    Modal
++    Popover
++    Tooltip
++    Toast
++}
++
++/// All seven `LayerTier` values ordered by ascending `LayerTier.rank()`.
++pub const ALL_LAYER_TIERS: [ui.LayerTier; 7] = [
++    ui.LayerTier.Base,
++    ui.LayerTier.Sticky,
++    ui.LayerTier.Overlay,
++    ui.LayerTier.Modal,
++    ui.LayerTier.Popover,
++    ui.LayerTier.Tooltip,
++    ui.LayerTier.Toast,
++]
++
++/// Numeric stacking rank (`0..=6`) of `tier`, lowest painted first.
++@budget(max_heap_allocs: 0)
++pub fn LayerTier.rank(tier: ui.LayerTier) -> u8 {
++    match tier {
++        .Base => 0u8
++        .Sticky => 1u8
++        .Overlay => 2u8
++        .Modal => 3u8
++        .Popover => 4u8
++        .Tooltip => 5u8
++        .Toast => 6u8
++    }
++}
++
++/// Converts a numeric rank (`0..=6`) back to its `LayerTier`, or `.None` if out of range.
++@budget(max_heap_allocs: 0)
++pub fn LayerTier.from_rank(rank: u8) -> Option<ui.LayerTier> {
++    let i = rank.to_u64()
++    if i < 7u64 { .Some(ui.ALL_LAYER_TIERS[i]) } else { .None }
++}
++
++pub const DEFAULT_LAYER_CAP: u64 = 32u64
++
++// --- 2. Fixed-point rectangle, anchor placement, and collision ---
++
++/// Exact signed fixed-point rectangle in `Pt64` units (1/64 pt; 32 bytes, `Copy`).
++///
++/// Edge helpers saturate at `i64.MIN`/`i64.MAX` and clamp negative extents to zero so callers
++/// never overflow or trap on extreme coordinates.
++@derive(Copy, Eq, Hash, Show)
++pub struct PtRect {
++    pub x: i64
++    pub y: i64
++    pub w: i64
++    pub h: i64
++}
++
++/// Constructs a `PtRect` from raw `i64` 1/64-pt coordinates and extents.
++@budget(max_heap_allocs: 0)
++pub fn PtRect.new(x: i64, y: i64, w: i64, h: i64) -> ui.PtRect {
++    ui.PtRect { x, y, w, h }
++}
++
++/// Constructs a `PtRect` from typed `ui.tokens.Pt64` values.
++@budget(max_heap_allocs: 0)
++pub fn PtRect.from_pt(
++    x: ui.tokens.Pt64,
++    y: ui.tokens.Pt64,
++    w: ui.tokens.Pt64,
++    h: ui.tokens.Pt64,
++) -> ui.PtRect {
++    ui.PtRect { x: x.raw, y: y.raw, w: w.raw, h: h.raw }
++}
++
++/// Zero-sized `PtRect` at the origin.
++@budget(max_heap_allocs: 0)
++pub fn PtRect.zero() -> ui.PtRect {
++    ui.PtRect { x: 0, y: 0, w: 0, h: 0 }
++}
++
++/// Returns `true` iff `w <= 0` or `h <= 0`.
++@budget(max_heap_allocs: 0)
++pub fn PtRect.is_empty(r: ui.PtRect) -> bool {
++    r.w <= 0 || r.h <= 0
++}
++
++/// Saturating trailing X edge (`x + max(w, 0)`).
++@budget(max_heap_allocs: 0)
++pub fn PtRect.right(r: ui.PtRect) -> i64 {
++    if r.w <= 0 { r.x } else { std.i64.saturating_add(r.x, r.w) }
++}
++
++/// Saturating trailing Y edge (`y + max(h, 0)`).
++@budget(max_heap_allocs: 0)
++pub fn PtRect.bottom(r: ui.PtRect) -> i64 {
++    if r.h <= 0 { r.y } else { std.i64.saturating_add(r.y, r.h) }
++}
++
++/// Exact overflow-free containment check against the half-open box `[x, x + w) x [y, y + h)`.
++@budget(max_heap_allocs: 0)
++pub fn PtRect.contains(r: ui.PtRect, px: i64, py: i64) -> bool {
++    if r.w <= 0 || r.h <= 0 || px < r.x || py < r.y { return false }
++    let dx = std.u64.wrapping_sub(px.to_u64(), r.x.to_u64())
++    let dy = std.u64.wrapping_sub(py.to_u64(), r.y.to_u64())
++    dx < r.w.to_u64() && dy < r.h.to_u64()
++}
++
++/// Twelve standard popup anchor placements around an anchor rectangle.
++@derive(Copy, Eq, Ord, Hash, Show)
++pub enum Placement {
++    Top
++    TopStart
++    TopEnd
++    Bottom
++    BottomStart
++    BottomEnd
++    Left
++    LeftStart
++    LeftEnd
++    Right
++    RightStart
++    RightEnd
++}
++
++/// All twelve `Placement` values in declaration order.
++pub const ALL_PLACEMENTS: [ui.Placement; 12] = [
++    ui.Placement.Top,
++    ui.Placement.TopStart,
++    ui.Placement.TopEnd,
++    ui.Placement.Bottom,
++    ui.Placement.BottomStart,
++    ui.Placement.BottomEnd,
++    ui.Placement.Left,
++    ui.Placement.LeftStart,
++    ui.Placement.LeftEnd,
++    ui.Placement.Right,
++    ui.Placement.RightStart,
++    ui.Placement.RightEnd,
++]
++
++/// Returns the opposite-side placement while preserving cross-axis alignment.
++@budget(max_heap_allocs: 0)
++pub fn Placement.flipped(p: ui.Placement) -> ui.Placement {
++    match p {
++        .Top => .Bottom
++        .TopStart => .BottomStart
++        .TopEnd => .BottomEnd
++        .Bottom => .Top
++        .BottomStart => .TopStart
++        .BottomEnd => .TopEnd
++        .Left => .Right
++        .LeftStart => .RightStart
++        .LeftEnd => .RightEnd
++        .Right => .Left
++        .RightStart => .LeftStart
++        .RightEnd => .LeftEnd
++    }
++}
++
++/// Anchor positioning and viewport collision specification (64 bytes, `Copy`).
++///
++/// Fields are ordered by descending alignment (`anchor`, `offset_main`, `offset_cross`, `margin`,
++/// then `placement`, `flip`, `shift`) to stay within 64 bytes.
++@derive(Copy, Eq, Show)
++pub struct AnchorSpec {
++    pub anchor: ui.PtRect
++    pub offset_main: i64
++    pub offset_cross: i64
++    pub margin: i64
++    pub placement: ui.Placement
++    pub flip: bool
++    pub shift: bool
++}
++
++/// Resolved popup origin, available inset-viewport space on the chosen side, and collision outcome
++/// returned by `resolve_anchor` (40 bytes, `Copy`).
++///
++/// `available_w` / `available_h` give the chosen-side main-axis space and the full margin-inset
++/// cross-axis span (assuming `shift: true` along the cross axis), saturated to `std.i64.MAX`.
++/// Because `x` / `y` are computed for the requested `popup_w` / `popup_h`, callers that clamp an
++/// oversized popup (especially on `Top*` / `Left*` placements or when `shift: true`) should call
++/// `resolve_anchor` again with the clamped extents so the origin stays aligned.
++@derive(Copy, Eq, Show)
++pub struct AnchorResult {
++    pub x: i64
++    pub y: i64
++    pub available_w: i64
++    pub available_h: i64
++    pub placement: ui.Placement
++    pub flipped: bool
++    pub shifted: bool
++    pub fits: bool
++}
++
++@budget(max_heap_allocs: 0)
++priv fn anchor_clamp_i64(v: u64) -> i64 {
++    let cap = std.i64.MAX.to_u64()
++    if v > cap { std.i64.MAX } else { v.to_i64() }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn anchor_span_u64(lo: i64, hi: i64) -> u64 {
++    if hi <= lo { 0u64 } else { std.u64.wrapping_sub(hi.to_u64(), lo.to_u64()) }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn anchor_fits_span(pos: i64, size: i64, lo: i64, hi: i64) -> bool {
++    if size < 0 || lo > hi || pos < lo { return false }
++    anchor_span_u64(pos, hi) >= size.to_u64()
++}
++
++@budget(max_heap_allocs: 0)
++priv fn anchor_clamp_span(pos: i64, size: i64, lo: i64, hi: i64) -> i64 {
++    if size < 0 || lo > hi || anchor_span_u64(lo, hi) <= size.to_u64() { return lo }
++    let max_pos = std.i64.saturating_sub(hi, size)
++    if pos < lo { lo } else if pos > max_pos { max_pos } else { pos }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn anchor_is_vertical(p: ui.Placement) -> bool {
++    match p {
++        .Top | .TopStart | .TopEnd | .Bottom | .BottomStart | .BottomEnd => true
++        .Left | .LeftStart | .LeftEnd | .Right | .RightStart | .RightEnd => false
++    }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn anchor_main_pos(
++    p: ui.Placement,
++    ax0: i64,
++    ay0: i64,
++    ax1: i64,
++    ay1: i64,
++    pw: i64,
++    ph: i64,
++    offset_main: i64,
++) -> i64 {
++    match p {
++        .Top | .TopStart | .TopEnd => std.i64.saturating_sub(std.i64.saturating_sub(ay0, ph), offset_main)
++        .Bottom | .BottomStart | .BottomEnd => std.i64.saturating_add(ay1, offset_main)
++        .Left | .LeftStart | .LeftEnd => std.i64.saturating_sub(std.i64.saturating_sub(ax0, pw), offset_main)
++        .Right | .RightStart | .RightEnd => std.i64.saturating_add(ax1, offset_main)
++    }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn anchor_main_space(
++    p: ui.Placement,
++    ax0: i64,
++    ay0: i64,
++    ax1: i64,
++    ay1: i64,
++    min_x: i64,
++    max_x: i64,
++    min_y: i64,
++    max_y: i64,
++    offset_main: i64,
++) -> u64 {
++    match p {
++        .Top | .TopStart | .TopEnd => {
++            let edge = std.i64.saturating_sub(ay0, offset_main)
++            anchor_span_u64(min_y, if edge < max_y { edge } else { max_y })
++        }
++        .Bottom | .BottomStart | .BottomEnd => {
++            let edge = std.i64.saturating_add(ay1, offset_main)
++            anchor_span_u64(if edge > min_y { edge } else { min_y }, max_y)
++        }
++        .Left | .LeftStart | .LeftEnd => {
++            let edge = std.i64.saturating_sub(ax0, offset_main)
++            anchor_span_u64(min_x, if edge < max_x { edge } else { max_x })
++        }
++        .Right | .RightStart | .RightEnd => {
++            let edge = std.i64.saturating_add(ax1, offset_main)
++            anchor_span_u64(if edge > min_x { edge } else { min_x }, max_x)
++        }
++    }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn anchor_cross_pos(
++    p: ui.Placement,
++    ax0: i64,
++    ay0: i64,
++    ax1: i64,
++    ay1: i64,
++    aw: i64,
++    ah: i64,
++    pw: i64,
++    ph: i64,
++    offset_cross: i64,
++) -> i64 {
++    // `aw`, `ah`, `pw`, and `ph` are clamped to `[0, i64.MAX]`, so pairwise differences cannot
++    // overflow `i64` or equal `i64.MIN`.
++    let base = match p {
++        .TopStart | .BottomStart => ax0
++        .Top | .Bottom => std.i64.saturating_add(ax0, (aw - pw) / 2)
++        .TopEnd | .BottomEnd => std.i64.saturating_sub(ax1, pw)
++        .LeftStart | .RightStart => ay0
++        .Left | .Right => std.i64.saturating_add(ay0, (ah - ph) / 2)
++        .LeftEnd | .RightEnd => std.i64.saturating_sub(ay1, ph)
++    }
++    std.i64.saturating_add(base, offset_cross)
++}
++
++/// Resolves a popup's exact `Pt64` position relative to `spec.anchor` inside `viewport`.
++///
++/// Negative popup, anchor, viewport extents, and margins are clamped to zero. When `spec.flip`
++/// is enabled and the requested side does not fit inside the inset viewport, the placement flips
++/// to the opposite side if it fits or has strictly more available space. When `spec.shift` is
++/// enabled, the popup shifts along the cross-axis to remain within the viewport margin, and any
++/// popup wider/taller than the inset viewport clamps cleanly to the inset origin
++/// (`viewport.x + margin` / `viewport.y + margin`) without underflow or overflow.
++@budget(max_heap_allocs: 0)
++pub fn resolve_anchor(
++    spec: ui.AnchorSpec,
++    popup_w: i64,
++    popup_h: i64,
++    viewport: ui.PtRect,
++) -> ui.AnchorResult {
++    let pw = if popup_w > 0 { popup_w } else { 0 }
++    let ph = if popup_h > 0 { popup_h } else { 0 }
++    let aw = if spec.anchor.w > 0 { spec.anchor.w } else { 0 }
++    let ah = if spec.anchor.h > 0 { spec.anchor.h } else { 0 }
++    let vw = if viewport.w > 0 { viewport.w } else { 0 }
++    let vh = if viewport.h > 0 { viewport.h } else { 0 }
++    let margin = if spec.margin > 0 { spec.margin } else { 0 }
++
++    let vp_right = std.i64.saturating_add(viewport.x, vw)
++    let vp_bottom = std.i64.saturating_add(viewport.y, vh)
++    let min_x = std.i64.saturating_add(viewport.x, margin)
++    let max_x = std.i64.saturating_sub(vp_right, margin)
++    let min_y = std.i64.saturating_add(viewport.y, margin)
++    let max_y = std.i64.saturating_sub(vp_bottom, margin)
++
++    let ax0 = spec.anchor.x
++    let ay0 = spec.anchor.y
++    let ax1 = std.i64.saturating_add(ax0, aw)
++    let ay1 = std.i64.saturating_add(ay0, ah)
++
++    let vertical = anchor_is_vertical(spec.placement)
++    let main_size = if vertical { ph } else { pw }
++    let main_lo = if vertical { min_y } else { min_x }
++    let main_hi = if vertical { max_y } else { max_x }
++    let cross_size = if vertical { pw } else { ph }
++    let cross_lo = if vertical { min_x } else { min_y }
++    let cross_hi = if vertical { max_x } else { max_y }
++
++    let chosen = spec.placement
++    let main_pos = anchor_main_pos(chosen, ax0, ay0, ax1, ay1, pw, ph, spec.offset_main)
++    let flipped = false
++
++    if spec.flip && !anchor_fits_span(main_pos, main_size, main_lo, main_hi) {
++        let opp = chosen.flipped()
++        let opp_pos = anchor_main_pos(opp, ax0, ay0, ax1, ay1, pw, ph, spec.offset_main)
++        let cur_space = anchor_main_space(chosen, ax0, ay0, ax1, ay1, min_x, max_x, min_y, max_y, spec.offset_main)
++        let opp_space = anchor_main_space(opp, ax0, ay0, ax1, ay1, min_x, max_x, min_y, max_y, spec.offset_main)
++        if anchor_fits_span(opp_pos, main_size, main_lo, main_hi) || opp_space > cur_space {
++            chosen = opp
++            main_pos = opp_pos
++            flipped = true
++        }
++    }
++
++    let raw_cross = anchor_cross_pos(chosen, ax0, ay0, ax1, ay1, aw, ah, pw, ph, spec.offset_cross)
++    let cross_pos = raw_cross
++    let final_main = main_pos
++    let shifted = false
++
++    if spec.shift {
++        cross_pos = anchor_clamp_span(raw_cross, cross_size, cross_lo, cross_hi)
++        if main_lo > main_hi || anchor_span_u64(main_lo, main_hi) < main_size.to_u64() {
++            final_main = main_lo
++        }
++        shifted = cross_pos != raw_cross || final_main != main_pos
++    }
++
++    let x = if vertical { cross_pos } else { final_main }
++    let y = if vertical { final_main } else { cross_pos }
++    let fits = anchor_fits_span(x, pw, min_x, max_x) && anchor_fits_span(y, ph, min_y, max_y)
++    let chosen_main_avail = anchor_clamp_i64(anchor_main_space(chosen, ax0, ay0, ax1, ay1, min_x, max_x, min_y, max_y, spec.offset_main))
++    let chosen_cross_avail = anchor_clamp_i64(anchor_span_u64(cross_lo, cross_hi))
++    let available_w = if vertical { chosen_cross_avail } else { chosen_main_avail }
++    let available_h = if vertical { chosen_main_avail } else { chosen_cross_avail }
++    ui.AnchorResult { x, y, available_w, available_h, placement: chosen, flipped, shifted, fits }
++}
++
++
++/// Reason an active overlay layer was requested to dismiss.
++@derive(Copy, Eq, Ord, Hash, Show)
++pub enum DismissKind {
++    Escape
++    OutsidePointer
++    Backdrop
++    Programmatic
++}
++
++/// One active dismissible/barrier overlay entry in `DismissStack` (56 bytes, `Copy`).
++///
++/// Set `parent_id` on a portaled branch (such as a submenu, tooltip, or picker owned by another
++/// overlay) so pointer presses inside the branch never dismiss its ancestors even when tree order
++/// places the branch below an ancestor. `parent_id` resolves to the topmost matching `id` at or
++/// above the topmost `modal` entry (matching `DismissStack.remove`); any `modal` entry above the
++/// branch (including a modal ancestor) acts as a hard barrier that blocks hits and link walks.
++@derive(Copy, Eq, Show)
++pub struct DismissEntry {
++    pub bounds: ui.PtRect
++    pub id: u32
++    pub node: u32
++    pub parent_id: Option<u32> = .None
++    pub tier: ui.LayerTier
++    pub modal: bool
++    pub dismiss_on_escape: bool
++    pub dismiss_on_outside: bool
++}
++
++/// The `DismissKind` triggered by an outside pointer press on `entry` (`Backdrop` for modals,
++/// `OutsidePointer` otherwise).
++@budget(max_heap_allocs: 0)
++pub fn DismissEntry.outside_kind(entry: ui.DismissEntry) -> ui.DismissKind {
++    if entry.modal { .Backdrop } else { .OutsidePointer }
++}
++
++/// Active overlay stack ordered from bottom (index `0`) to top (index `len - 1`).
++///
++/// Query methods (`hit_blocked_below`, `on_escape`, `on_escape_key`, `on_pointer_down`, `collect_pointer_dismiss`)
++/// treat the topmost `modal` entry as a hard barrier: pointer hits, Escape, and outside clicks
++/// cannot penetrate behind it.
++pub struct DismissStack {
++    priv entries: Vec<ui.DismissEntry>
++}
++
++/// Creates a `DismissStack` preallocated for `DEFAULT_LAYER_CAP` entries.
++pub fn DismissStack.new() -> ui.DismissStack {
++    ui.DismissStack { entries: Vec.with_capacity(ui.DEFAULT_LAYER_CAP) }
++}
++
++/// Creates a `DismissStack` preallocated for `cap` entries.
++pub fn DismissStack.with_capacity(cap: u64) -> ui.DismissStack {
++    ui.DismissStack { entries: Vec.with_capacity(cap) }
++}
++
++/// Clears all entries while retaining backing capacity.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.reset(mut s: ui.DismissStack) {
++    s.entries.clear()
++}
++
++/// Pushes an overlay entry onto the top of the stack.
++pub fn DismissStack.push(mut s: ui.DismissStack, entry: ui.DismissEntry) {
++    s.entries.push(entry)
++}
++
++/// Removes and returns the topmost overlay entry, or `.None` when empty.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.pop(mut s: ui.DismissStack) -> Option<ui.DismissEntry> {
++    let n = s.entries.len()
++    if n == 0u64 { return .None }
++    let top = s.entries[n - 1u64]
++    s.entries.truncate(n - 1u64)
++    .Some(top)
++}
++
++/// Removes the topmost entry matching `id` while preserving bottom-to-top order.
++///
++/// Returns `true` if a matching entry was removed.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.remove(mut s: ui.DismissStack, id: u32) -> bool {
++    let n = s.entries.len()
++    let i = n
++    while i > 0u64 {
++        i -= 1u64
++        if s.entries[i].id == id {
++            let k = i
++            while k + 1u64 < n {
++                s.entries[k] = s.entries[k + 1u64]
++                k += 1u64
++            }
++            s.entries.truncate(n - 1u64)
++            return true
++        }
++    }
++    false
++}
++
++/// Number of active entries on the stack.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.len(s: ui.DismissStack) -> u64 { s.entries.len() }
++
++/// Returns `true` iff the stack is empty.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.is_empty(s: ui.DismissStack) -> bool { s.entries.len() == 0u64 }
++
++/// Returns the entry at bottom-to-top index `ix`, or `.None` if out of bounds.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.get(s: ui.DismissStack, ix: u64) -> Option<ui.DismissEntry> {
++    if ix < s.entries.len() { .Some(s.entries[ix]) } else { .None }
++}
++
++/// Returns the topmost entry without removing it, or `.None` when empty.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.top(s: ui.DismissStack) -> Option<ui.DismissEntry> {
++    let n = s.entries.len()
++    if n == 0u64 { .None } else { .Some(s.entries[n - 1u64]) }
++}
++
++/// Stack index of the topmost modal barrier, or `.None` if no modal entry is active.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.hit_floor_index(s: ui.DismissStack) -> Option<u64> {
++    let i = s.entries.len()
++    while i > 0u64 {
++        i -= 1u64
++        if s.entries[i].modal { return .Some(i) }
++    }
++    .None
++}
++
++/// Returns `true` iff a modal entry sits strictly above stack index `layer_ix`.
++///
++/// Use `blocks_base()` to check whether base document content below index `0` is blocked.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.hit_blocked_below(s: ui.DismissStack, layer_ix: u64) -> bool {
++    if s.hit_floor_index() is .Some(floor) { layer_ix < floor } else { false }
++}
++
++/// Returns `true` iff any modal entry is active (blocking hits beneath the overlay stack).
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.blocks_base(s: ui.DismissStack) -> bool {
++    s.hit_floor_index() is .Some(_)
++}
++
++/// Returns the `id` of the topmost overlay dismissed by Escape, or `.None`.
++///
++/// Traversal stops at the first `modal` entry even when that modal has
++/// `dismiss_on_escape: false`, preventing Escape from leaking to overlays behind it.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.on_escape(s: ui.DismissStack) -> Option<u32> {
++    let i = s.entries.len()
++    while i > 0u64 {
++        i -= 1u64
++        let e = s.entries[i]
++        if e.dismiss_on_escape { return .Some(e.id) }
++        if e.modal { return .None }
++    }
++    .None
++}
++
++/// Like `on_escape`, suppressing dismissal while an IME composition (`composing == true`) is
++/// active so Escape cancels preedit instead of closing the overlay.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.on_escape_key(s: ui.DismissStack, composing: bool) -> Option<u32> {
++    if composing { .None } else { s.on_escape() }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn DismissStack.top_hit_index(s: ui.DismissStack, x: i64, y: i64) -> Option<u64> {
++    let i = s.entries.len()
++    while i > 0u64 {
++        i -= 1u64
++        let e = s.entries[i]
++        if e.bounds.contains(x, y) { return .Some(i) }
++        if e.modal { return .None }
++    }
++    .None
++}
++
++@budget(max_heap_allocs: 0)
++priv fn DismissStack.find_top_id_unblocked(s: ui.DismissStack, id: u32) -> Option<u64> {
++    let i = s.entries.len()
++    while i > 0u64 {
++        i -= 1u64
++        let e = s.entries[i]
++        if e.id == id { return .Some(i) }
++        if e.modal { return .None }
++    }
++    .None
++}
++
++@budget(max_heap_allocs: 0)
++priv fn DismissStack.is_branch_ancestor(s: ui.DismissStack, ancestor_id: u32, child_ix: u64) -> bool {
++    let limit = s.entries.len()
++    if child_ix >= limit { return false }
++    let prev_ix = child_ix
++    let cur = s.entries[child_ix].parent_id
++    let steps: u64 = 0u64
++    while steps < limit {
++        let .Some(pid) = cur else { return false }
++        if pid == ancestor_id { return true }
++        let .Some(next_ix) = s.find_top_id_unblocked(pid) else { return false }
++        if next_ix == prev_ix || next_ix == child_ix { return false }
++        prev_ix = next_ix
++        cur = s.entries[next_ix].parent_id
++        steps += 1u64
++    }
++    false
++}
++
++/// Returns the `id` of the topmost overlay dismissed by a pointer press at `(x, y)`, or `.None`.
++///
++/// Walks top-to-bottom down to the topmost hit overlay (at or above any modal barrier) or modal
++/// floor (whose own `dismiss_on_outside` is still honored), skipping any entry linked as a
++/// `parent_id` ancestor of the hit overlay.
++@budget(max_heap_allocs: 0)
++pub fn DismissStack.on_pointer_down(s: ui.DismissStack, x: i64, y: i64) -> Option<u32> {
++    let hit = s.top_hit_index(x, y)
++    let i = s.entries.len()
++    while i > 0u64 {
++        i -= 1u64
++        if hit is .Some(h) && i == h { return .None }
++        let e = s.entries[i]
++        if e.dismiss_on_outside {
++            let keep = if hit is .Some(h) { s.is_branch_ancestor(e.id, h) } else { false }
++            if !keep { return .Some(e.id) }
++        }
++        if e.modal { return .None }
++    }
++    .None
++}
++
++/// Collects into `out` (top-to-bottom, cleared first) every overlay `id` dismissed by a pointer
++/// press at `(x, y)` down to the topmost hit overlay or modal floor, skipping any entry linked as
++/// a `parent_id` ancestor of the hit overlay, and returns the count.
++///
++/// Performs zero heap allocations when `out` has capacity for at least `s.len()` entries.
++pub fn DismissStack.collect_pointer_dismiss(
++    s: ui.DismissStack,
++    x: i64,
++    y: i64,
++    mut out: Vec<u32>,
++) -> u64 {
++    out.clear()
++    let hit = s.top_hit_index(x, y)
++    let i = s.entries.len()
++    while i > 0u64 {
++        i -= 1u64
++        if hit is .Some(h) && i == h { break }
++        let e = s.entries[i]
++        if e.dismiss_on_outside {
++            let keep = if hit is .Some(h) { s.is_branch_ancestor(e.id, h) } else { false }
++            if !keep { out.push(e.id) }
++        }
++        if e.modal { break }
++    }
++    out.len()
++}
++
++/// Focus-ownership scope.
++@derive(Copy, Eq, Show)
++pub struct FocusScope {
++    pub id: u32
++    pub restore_node: Option<u32>
++    pub initial_node: Option<u32>
++    pub active_node: Option<u32>
++    pub trap: bool
++}
++
++priv const EMPTY_FOCUS_SCOPE: ui.FocusScope = ui.FocusScope {
++    id: 0u32,
++    restore_node: .None,
++    initial_node: .None,
++    active_node: .None,
++    trap: false,
++}
++
++/// Bounded inline stack of active `FocusScope`s (max depth `MAX_FOCUS_SCOPE_DEPTH`, 32).
++///
++/// Non-`Copy` (1,028+ bytes inline storage). Every operation runs with zero heap allocations.
++@derive(Eq)
++pub struct FocusScopeStack {
++    priv scopes: [ui.FocusScope; 32] = [EMPTY_FOCUS_SCOPE; 32]
++    priv count: u8 = 0u8
++}
++
++/// Creates an empty `FocusScopeStack`.
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.new() -> ui.FocusScopeStack {
++    ui.FocusScopeStack {}
++}
++
++/// Pushes `scope` onto the stack. Returns `false` cleanly if `MAX_FOCUS_SCOPE_DEPTH` is reached.
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.push(mut s: ui.FocusScopeStack, scope: ui.FocusScope) -> bool {
++    let n = s.count.to_u64()
++    if n >= ui.MAX_FOCUS_SCOPE_DEPTH { return false }
++    s.scopes[n] = scope
++    s.count = (n + 1u64).to_u8()
++    true
++}
++
++/// Pops the active scope and returns its `restore_node` (or `.None` if empty or unset).
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.pop(mut s: ui.FocusScopeStack) -> Option<u32> {
++    let n = s.count.to_u64()
++    if n == 0u64 { return .None }
++    let top = n - 1u64
++    let restore = s.scopes[top].restore_node
++    s.scopes[top] = EMPTY_FOCUS_SCOPE
++    s.count = top.to_u8()
++    restore
++}
++
++/// Pops and returns the entire topmost `FocusScope`, or `.None` when empty.
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.pop_scope(mut s: ui.FocusScopeStack) -> Option<ui.FocusScope> {
++    let n = s.count.to_u64()
++    if n == 0u64 { return .None }
++    let top = n - 1u64
++    let sc = s.scopes[top]
++    s.scopes[top] = EMPTY_FOCUS_SCOPE
++    s.count = top.to_u8()
++    .Some(sc)
++}
++
++/// Returns the topmost active `FocusScope`, or `.None` when empty.
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.active_scope(s: ui.FocusScopeStack) -> Option<ui.FocusScope> {
++    let n = s.count.to_u64()
++    if n == 0u64 { .None } else { .Some(s.scopes[n - 1u64]) }
++}
++
++/// Returns the topmost scope on the stack with `trap == true`, or `.None`.
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.trapped_scope(s: ui.FocusScopeStack) -> Option<ui.FocusScope> {
++    let i = s.count.to_u64()
++    while i > 0u64 {
++        i -= 1u64
++        if s.scopes[i].trap { return .Some(s.scopes[i]) }
++    }
++    .None
++}
++
++/// Returns `true` iff any active scope on the stack traps focus (an enclosing modal's trap is not
++/// bypassed by pushing a non-trapped scope above it).
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.is_trapped(s: ui.FocusScopeStack) -> bool {
++    s.trapped_scope() is .Some(_)
++}
++
++/// Updates `active_node` on the topmost scope. Returns `false` if the stack is empty.
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.set_active_node(mut s: ui.FocusScopeStack, node: Option<u32>) -> bool {
++    let n = s.count.to_u64()
++    if n == 0u64 { return false }
++    let top = n - 1u64
++    let sc = s.scopes[top]
++    s.scopes[top] = ui.FocusScope { active_node: node, ..sc }
++    true
++}
++
++/// Number of scopes currently on the stack (`0..=MAX_FOCUS_SCOPE_DEPTH`).
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.depth(s: ui.FocusScopeStack) -> u64 { s.count.to_u64() }
++
++/// Returns `true` iff no scopes are active.
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.is_empty(s: ui.FocusScopeStack) -> bool { s.count == 0u8 }
++
++/// Returns `true` iff the stack has reached `MAX_FOCUS_SCOPE_DEPTH`.
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.is_full(s: ui.FocusScopeStack) -> bool {
++    s.count.to_u64() >= ui.MAX_FOCUS_SCOPE_DEPTH
++}
++
++/// Clears all scopes from the stack.
++@budget(max_heap_allocs: 0)
++pub fn FocusScopeStack.reset(mut s: ui.FocusScopeStack) {
++    for i in 0u64..s.count.to_u64() {
++        s.scopes[i] = EMPTY_FOCUS_SCOPE
++    }
++    s.count = 0u8
++}
++
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -735,6 +735,39 @@
+     open_box_id(mut v, id, ui.engine.Kind.Grid { at, cols: count }, b.gap, b)
+ }
+ 
++
++/// Allocate placeholder slots for an extended grid only after checking the
++/// bounded track count. Install the plan on the closed group with grid_plan.
++pub fn View.open_planned_grid<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, capacity: u64) -> ui.Group {
++    assert capacity > 0u64 && capacity <= ui.GRID_MAX_COLS
++    let at = v.decl.tracks.len().to_u32()
++    for _ in 0u64..capacity { v.decl.tracks.push(ui.GridTrack.Auto) }
++    let id = scope_id(v).child(key)
++    open_box_id(mut v, id, ui.engine.Kind.Grid { at, cols: capacity.to_u32() }, b.gap, b)
++}
++
++/// Install a plan only on its matching closed grid. No partial mutation on
++/// an overlap/malformed plan, wrong slot count or different node kind.
++pub fn View.grid_plan<Msg>(mut v: ui.View<Msg>, move plan: ui.GridPlan) -> bool {
++    let .Some(node) = last_scoped_node(v) else { return false }
++    let ix = node.to_u64()
++    let .Grid { cols, .. } = v.decl.kind[ix] else { return false }
++    if cols.to_u64() != plan.capacity() || v.last_closed != node { return false }
++    let count = 0u64
++    loop (j: u64 = ix + 1u64) {
++        if j >= v.decl.end[ix].to_u64() { break () }
++        count += 1u64
++        continue(v.decl.end[j].to_u64())
++    }
++    if !plan.valid(count) { return false }
++    while v.decl.grid_plans.len() <= ix { v.decl.grid_plans.push(.None) }
++    v.decl.grid_plans[ix] = .Some(move plan)
++    v.memo_edit(ix)
++    v.memo.recording = .None
++    v.memo_poisoned = true
++    true
++}
++
+ /// Opens a window of a virtual list: declare rows `at.first..at.end` inside it, then, when
+ /// `at.sticky` is set, its header row last, which stays pinned at the top. `Box.gap` is ignored
+ /// because `VList` / `ListAt` tracks contiguous row heights without inter-row gaps. A list reads
+@@ -1573,6 +1606,22 @@
+     .None
+ }
+ 
++/// Attach validated flow options to the current scoped node. A rejected option never mutates the declaration.
++pub fn View.flow_options<Msg>(mut v: ui.View<Msg>, opts: ui.FlowOptions) -> bool {
++    if !opts.valid() { return false }
++    let .Some(node) = last_scoped_node(v) else { return false }
++    let ix = node.to_u64()
++    if opts.bounds.wrap == .Wrap && !(v.decl.kind[ix] is .Row(_)) { return false }
++    if opts.cross_gap is .Some(_) && opts.bounds.wrap != .Wrap { return false }
++    while v.decl.flow.len() <= ix { v.decl.flow.push(.None) }
++    v.decl.flow[ix] = .Some(opts)
++    // Optional declarations aren't captured by the legacy memo cache.
++    v.memo_edit(ix)
++    v.memo.recording = .None
++    v.memo_poisoned = true
++    true
++}
++
+ /// Attaches a click message to the current target node in `View.scope` — either immediately inside
+ /// an open `row`/`col`/`stack`/`grid`/`list` block before its children, immediately after that
+ /// container closes (including memoized `row_rev`/`col_rev` replays), or right after a leaf such
+@@ -3563,3 +3612,24 @@
+         accent: ui.Color.from_rgb(0xdc2626u32, 1.0)
+     }
+ }
++
++
++/// Attach a same-frame anchor placement to the current overlay container.
++pub fn View.place_anchor<Msg>(mut v: ui.View<Msg>, anchor: ui.Id, spec: ui.AnchorSpec, gate_only: bool, policy: Option<ui.OverlayPolicy> = .None) -> bool {
++    let .Some(node) = last_scoped_node(v) else { return false }
++    if anchor.is_none() || v.decl.anchors.len() >= 32u64 || v.msg_floor != 0u64 { return false }
++    let i = node.to_u64()
++    if !v.decl.is_overlay(i) { return false }
++    for a in v.decl.anchors { if a.node == node { return false } }
++    v.decl.anchors.push(ui.engine.AnchorAt { node, anchor, spec, gate_only, policy })
++    v.memo_edit(i)
++    // Do not capture unsupported sidecars into a regional memo.
++    if v.memo.recording is .Some(r) {
++        v.memo.entries[r.slot].ready = false
++        v.memo.recording = .None
++    }
++    v.memo_poisoned = true
++    true
++}
++
++pub fn View.anchor_exists<Msg>(v: ui.View<Msg>, anchor: ui.Id) -> bool { v.decl.find(anchor) is .Some(_) }

@@ -415,7 +415,7 @@ pub fn Tree.select_field_range(
     let c = ui.doc.boundary(val, caret, .Before)
     t.edit_field(pick, ui.FieldChange {
         operation: .Select
-        selection: ui.FieldSelection { anchor: a, caret: c }
+        selection: ui.doc.Selection { anchor: a, caret: c }
         basis: .Some(route.text_rev)
     })
 }
@@ -438,9 +438,9 @@ pub fn Tree.replace_field_range(
     let a = ui.doc.boundary(val, lo0, .Before)
     let b = if hi0 == lo0 { a } else { ui.doc.boundary(val, hi0, .After) }
     let sel = if anchor <= caret {
-        ui.FieldSelection { anchor: a, caret: b }
+        ui.doc.Selection { anchor: a, caret: b }
     } else {
-        ui.FieldSelection { anchor: b, caret: a }
+        ui.doc.Selection { anchor: b, caret: a }
     }
     let clean = ui.field_single_line(text)
     t.edit_field(pick, ui.FieldChange {
@@ -465,7 +465,7 @@ pub fn Tree.paste_text(mut t: Tree, expected_stamp: ui.authority.Stamp, text: st
     let .Some(route) = t.field_route(id) else { return false }
     t.edit_field(pick, ui.FieldChange {
         operation: .Paste
-        selection: ui.FieldSelection { anchor: sel.anchor, caret: sel.caret }
+        selection: ui.doc.Selection { anchor: sel.anchor, caret: sel.caret }
         text: move clean
         basis: .Some(route.text_rev)
     })
@@ -481,7 +481,7 @@ pub fn Tree.cut_selection(mut t: Tree, expected_stamp: ui.authority.Stamp, id: u
     let .Some(route) = t.field_route(id) else { return false }
     t.edit_field(pick, ui.FieldChange {
         operation: .Cut
-        selection: ui.FieldSelection { anchor: sel.anchor, caret: sel.caret }
+        selection: ui.doc.Selection { anchor: sel.anchor, caret: sel.caret }
         basis: .Some(route.text_rev)
     })
 }
@@ -495,7 +495,7 @@ pub fn Tree.undo_field(mut t: Tree, expected_stamp: ui.authority.Stamp, id: ui.I
     let .Some(route) = t.field_route(id) else { return false }
     t.edit_field(pick, ui.FieldChange {
         operation: .Undo
-        selection: ui.FieldSelection { anchor: sel.anchor, caret: sel.caret }
+        selection: ui.doc.Selection { anchor: sel.anchor, caret: sel.caret }
         basis: .Some(route.text_rev)
     })
 }
@@ -509,7 +509,7 @@ pub fn Tree.redo_field(mut t: Tree, expected_stamp: ui.authority.Stamp, id: ui.I
     let .Some(route) = t.field_route(id) else { return false }
     t.edit_field(pick, ui.FieldChange {
         operation: .Redo
-        selection: ui.FieldSelection { anchor: sel.anchor, caret: sel.caret }
+        selection: ui.doc.Selection { anchor: sel.anchor, caret: sel.caret }
         basis: .Some(route.text_rev)
     })
 }

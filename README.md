@@ -6,7 +6,7 @@ A thin retained UI engine contract over Blood's `pkg/ui`. The portable core in `
 
 ## Platform status
 
-These platform results belong to the frozen Blood 0.0.22 revision. For the 0.0.25 migration, see [#201](https://github.com/pyro-swift/vein-ui/issues/201). The [compatibility matrix](docs/compatibility-matrix.md) records the original measurements and limits.
+These platform results belong to the frozen Blood 0.0.22 revision. For the current Blood migration, see [#201](https://github.com/pyro-swift/vein-ui/issues/201). The [compatibility matrix](docs/compatibility-matrix.md) records the original measurements and limits.
 
 | Target | Host & renderer | Status |
 | --- | --- | --- |
@@ -17,17 +17,30 @@ These platform results belong to the frozen Blood 0.0.22 revision. For the 0.0.2
 
 ## Toolchain pin
 
-The portable engine targets Blood `v0.0.25` (source `427981f4d5a53da52eaa1f70b75170bd23c2de46`). Use the release archive, its published checksums, and a matching source checkout:
+The portable engine targets Blood `v0.0.26` (source `5e39bf1df33b6f948a10ad29dc8060682bf0233d`). Use the release archive, its published checksums, and a matching source checkout:
 
 ```text
-<pin>/blood-0.0.25-<platform>.tar.gz
+<pin>/blood-0.0.26-<platform>.tar.gz
 <pin>/SHA256SUMS.txt
 <pin>/source/
 ```
 
-Run `scripts/identity.sh <pin>` or `scripts/keyed-collection.sh <pin>` on Linux x86-64 or macOS arm64. Both stage the portable package used by Kit consumers. The optional macOS Metal stage adds native receipts; it does not select the CPU renderer.
+Run `scripts/identity.sh <pin>` or `scripts/keyed-collection.sh <pin>` on Linux x86-64 or macOS arm64. Both stage the portable package and verify exact source preimages. Native Mac and Windows qualification is separate; this portable update does not qualify a new desktop renderer or enable CPU diagnostics.
 
-The current engine requires the 0.0.25 packages. To reproduce the older logical, asset and host gates, use their matching checkout and Blood 0.0.22:
+Optional native qualification profiles:
+
+- Mac Metal: run `scripts/stage-blood26-mac-host.sh <workspace>` after the portable stage. See [receipt fixtures](fixtures/blood26-mac-receipts/).
+- Windows D3D11: run `scripts/stage-win-d3d11.py <workspace> <renderer> --blood-version 0.0.26` before the portable stage. See the [same-hardware comparator](evidence/win-d3d11-blood26/summary.md).
+
+Neither optional profile silently selects a renderer or claims native product qualification.
+
+The last native integrator pin remains Blood 0.0.25. Run those matching scripts and fixtures from the frozen checkout:
+
+```sh
+git worktree add --detach ../vein-ui-blood25 0f43d329afb1f1926980a9597df361292f3ff79c
+```
+
+Blood 0.0.26 includes upstream Metal direct glyph/icon uploads, verified separately; the 0.0.25 overlays stay with their historical checkout. Track native adoption and temporary patch retirement in [#201](https://github.com/pyro-swift/vein-ui/issues/201) and [#204](https://github.com/pyro-swift/vein-ui/issues/204). To reproduce the older logical, asset and host gates, use their matching checkout and Blood 0.0.22:
 
 ```sh
 git worktree add --detach ../vein-ui-blood22 d9ca396dce89a8abe72f283d24856e9f27085314

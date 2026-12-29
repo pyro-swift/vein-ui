@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit, diagnostic-only D3D11 overlay on explicit .22 or pristine .25 Windows staging inputs."""
+"""Explicit, diagnostic-only D3D11 overlay on explicit .22 or pristine .25/.26 Windows staging inputs."""
 import argparse
 import hashlib
 import io
@@ -13,7 +13,7 @@ PATCHES = Path(__file__).resolve().parents[1] / "patches"
 
 
 def stem_for(version):
-    if version not in ("0.0.22", "0.0.25"):
+    if version not in ("0.0.22", "0.0.25", "0.0.26"):
         raise ValueError("unsupported D3D11 staging version")
     return PATCHES / f"blood-v{version}-win-d3d11"
 
@@ -106,6 +106,8 @@ def stage(workspace, renderer_repo, stem=STEM):
         raise
     if stem == stem_for("0.0.25"):
         print("Staged experimental D3D11 for pristine Blood .25; no Vein receipt adapter.")
+    elif stem == stem_for("0.0.26"):
+        print("Staged explicit D3D11 for pristine Blood 0.0.26; no Vein receipt adapter.")
     else:
         print("Staged explicit experimental D3D11 ordinary renderer; strict GPU-custody profile unavailable.")
 
@@ -137,8 +139,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
     parser.add_argument("renderer_repo", nargs="?", type=Path, help="local Git repository containing the exact pinned public renderer commit")
-    parser.add_argument("--blood-version", choices=("0.0.22", "0.0.25"), default="0.0.22",
-                        help=".22 exact Vein native stage (default), or .25 pristine Blood diagnostic")
+    parser.add_argument("--blood-version", choices=("0.0.22", "0.0.25", "0.0.26"), default="0.0.22",
+                        help=".22 exact Vein native stage (default), or .25/.26 pristine Blood renderer")
     parser.add_argument("--runner-receipts-only", action="store_true",
                         help="apply the opt-in .22 Runner overlay after exact composed D3D11 staging")
     args = parser.parse_args()
