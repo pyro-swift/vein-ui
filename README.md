@@ -1,14 +1,17 @@
-# Vein UI
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/vein-dark.svg">
+    <img src="docs/brand/vein-light.svg" width="244" alt="Vein UI">
+  </picture>
+</h1>
 
-A retained UI engine for Blood. Vein provides portable primitives for keyed identity, layout, input, rendering and resources, with native host adapters.
-
-For application components and themes, see [Vein UI Kit](https://github.com/pyro-swift/vein-ui-kit).
+A native retained UI engine for Blood.
 
 ## Toolchain pin
 
 The portable engine uses [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26).
 
-Quickstart on Apple Silicon macOS or x86-64 Linux (with Git, GitHub CLI and Clang):
+On macOS arm64 or Linux x86-64 (Git, GitHub CLI and Clang; Linux requires Clang 20):
 
 ```sh
 case "$(uname -s)/$(uname -m)" in
@@ -26,19 +29,4 @@ git clone --depth 1 --branch v0.0.26 \
 ./scripts/identity.sh "$pin"
 ```
 
-The gate checks the release archive, source revision and patch hashes before running identity and ownership tests. Linux requires Clang 20 by default.
-
-## Platform status
-
-Blood 0.0.26 portable checks pass. Mac Metal and Windows D3D11 have optional native qualification profiles. Desktop release acceptance and other host migration work remain open.
-
-See [toolchains and platform evidence](docs/toolchains.md) for native stages and historical reproduction.
-
-## Explore
-
-- [Repository map and engine contracts](docs/README.md)
-- [Local verification](scripts/README.md)
-- [Roadmap](ROADMAP.md)
-- [Contributing](CONTRIBUTING.md)
-
-[MIT License](LICENSE)
+[Engine docs](docs/README.md) | [Examples and tests](fixtures/README.md) | [Vein UI Kit](https://github.com/pyro-swift/vein-ui-kit) | [Roadmap](ROADMAP.md) | [MIT License](LICENSE)

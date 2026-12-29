@@ -1,0 +1,15 @@
+<!-- Derived from Vein UI Kit docs/brand/vein-ui-kit-dark.svg at f41810dae4e305508221760589a36b42847cf977; suffix removed. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="304" height="133" viewBox="0 0 304 133" role="img" aria-label="Vein">
+  <title>Vein</title>
+  <g id="vein-mark" transform="translate(0 44) scale(.78846153846)">
+    <path fill="#bf1038" d="M48 104 96 0H120L72 104ZM51 41.17 70 0H87L59.5 59.59Z"/>
+    <path fill="#f51e46" d="M0 0H24L72 104H48Z"/>
+  </g>
+  <g id="vein-letters" fill="#fafafa">
+    <g transform="translate(7 0)">
+      <path fill-rule="evenodd" d="M168 92H109Q112 109 132 109Q144 109 152 101L165 115Q153 128 131 128C104 128 86 111 86 85C86 61 104 42 128 42C154 42 172 61 168 92ZM109 77H147C145 67 139 61 128 61C119 61 112 67 109 77Z"/>
+      <circle cx="192" cy="18" r="12.5"/>
+      <path d="M181 44H203V126H181ZM220 44H241V53Q249 42 266 42C285 42 297 55 297 77V126H275V81C275 69 270 63 259 63C249 63 242 70 242 82V126H220Z"/>
+    </g>
+  </g>
+</svg>
