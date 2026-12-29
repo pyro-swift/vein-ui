@@ -1,0 +1,8 @@
+d03d0671428080456295e1b17eea9f0d09e610d10fd354b1854eb6be2367923d  pkg/ui/host/text.blood
+58c9b7ba865d6fc5a4c1a980284b92127b1543e551bd78e52c74ddb31976341c  pkg/ui/step.blood
+d0e09c38719d7156f19695fc5397fb4bb08b4f2fe82c5f3d769c8f4ffd597514  pkg/ui/web/surface.blood
+429c527f102dc16a8898db56ff5c4923a64c9482667fea381a65a301f6fb256d  pkg/ui/web/package.blood
+7bc65fe1bedada06818772013193115d494e9e80ff7d2bcda7dd792c16c9ea54  pkg/ui/web/js/window.js
+020f640f0fe9299137b1a6eee080f5cb41a3f6d8775252654e126148ff8780ab  pkg/ui/web/js/render.js
+3109e03f156ee8c355add4816b0ebbd9817df8ca569925bf685807866cc86a9f  pkg/ui/web/js/window_render_test.js
+d8993631cece27210e86e1084426200e2bfa0d7e4e6e7eb679bd7f901dd6078c  pkg/ui/web/browser_text.blood
