@@ -1,0 +1,292 @@
+diff --git a/pkg/ui/host/text.blood b/pkg/ui/host/text.blood
+index 90dedc6..57466af 100644
+--- a/pkg/ui/host/text.blood
++++ b/pkg/ui/host/text.blood
+@@ -700,14 +700,15 @@ priv fn wrap_cursor_next(
+ }
+ 
+ /// Measures `len` bytes of `bytes` from `at` in `font` on one line via `WindowHost`.
++pub fn HostText.line_with(t: ui.engine.HostText, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics needs { HostTextProbe } {
++    let mc = MeasureCtx { t, size_pt: font.effective_pt(), sc: font.effective_scale(), face: font.measure_key() }
++    let resolved = txa_resolve_probe(t, font)
++    let from = at.to_u64()
++    let (w, _) = host_measure_span_checked(mc, bytes.view_of(), from, from + len.to_u64())
++    font.set_lines(txa_ink(resolved, mc.sc, w, 1u64), 1u64)
++}
+ pub fn HostText.line(t: ui.engine.HostText, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics needs { ui.WindowHost } {
+-    provide { HostTextProbe.Live } {
+-        let mc = MeasureCtx { t, size_pt: font.effective_pt(), sc: font.effective_scale(), face: font.measure_key() }
+-        let resolved = txa_resolve_probe(t, font)
+-        let from = at.to_u64()
+-        let (w, _) = host_measure_span_checked(mc, bytes.view_of(), from, from + len.to_u64())
+-        font.set_lines(txa_ink(resolved, mc.sc, w, 1u64), 1u64)
+-    }
++    provide { HostTextProbe.Live } { t.line_with(font, bytes, at, len) }
+ }
+ 
+ /// Measures `len` bytes of `bytes` from `at` in `font`, wrapped to `width`, via `HostTextProbe`.
+@@ -1413,3 +1414,15 @@ fn text_wrap<T: ui.engine.TextSystem>(t: T, font: ui.Font, bytes: Vec<u8>, at: u
+ fn text_empty<T: ui.engine.TextSystem>(t: T, font: ui.Font) -> ui.engine.GlyphMetrics needs { HostTextOps } {
+     HostTextOps.empty(font) ?? ui.engine.TextSystem.empty(t, font)
+ }
++
++layer ProbeHostText(text: ui.engine.HostText): HostTextOps needs { HostTextProbe } {
++    fn line(font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> Option<ui.engine.GlyphMetrics> {
++        .Some(text.line_with(font, bytes, at, len))
++    }
++    fn wrap(font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, width: f32) -> Option<ui.engine.GlyphMetrics> {
++        .Some(text.wrap_with(font, bytes.view_of(), at, len, width))
++    }
++    fn empty(font: ui.Font) -> Option<ui.engine.GlyphMetrics> {
++        .Some(text.line_with(font, [], 0u32, 0u32))
++    }
++}
+diff --git a/pkg/ui/step.blood b/pkg/ui/step.blood
+index 654ff4e..f3f23c9 100644
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -1364,6 +1364,25 @@ pub fn Scene.step_with<A, Msg: std.Storable, S: ui.engine.Backend, T: ui.engine.
+     step_finish(mut w, mut shell, text, ctx)
+ }
+ 
++/// Host-measured counterpart of step_with for an explicitly provided text probe.
++pub fn Scene.step_probe_with<A, Msg: std.Storable, S: ui.engine.Backend>(
++    mut w: ui.Scene<Msg>, app: A, mut shell: S, text: ui.engine.HostText,
++    draw: |A, mut ui.View<Msg>| -> () from { draw },
++) -> ui.engine.FrameKind needs { ui.engine.HostTextProbe } {
++    prepare_headless_measure(mut w)
++    let ctx = step_begin(mut w, mut shell)
++    if (ctx.flags & STEP_FLAG_NEED_DRAW) != 0u8 {
++        let drawn = false
++        swap_draw_target(mut w)
++        defer { if !drawn { step_abort_draw(mut w, ctx.kind) } }
++        draw(app, mut w.draft)
++        swap_draw_target(mut w)
++        drawn = true
++        step_end_draw(mut w, ctx.kind)
++    }
++    provide { ui.engine.ProbeHostText(text) } { w.step_finish_ops(mut shell, ui.OutlineText {}, ctx) }
++}
++
+ /// Runs the frame the inputs asked for, its phases in order, and returns it.
+ pub fn Scene.step<A: ui.App<Msg>, Msg, S: ui.engine.Backend, T: ui.engine.TextSystem>(mut w: ui.Scene<Msg>, app: A, mut shell: S, text: T) -> ui.engine.FrameKind {
+     prepare_headless_measure(mut w)
+diff --git a/pkg/ui/web/browser_text.blood b/pkg/ui/web/browser_text.blood
+new file mode 100644
+index 0000000..39ca62c
+--- /dev/null
++++ b/pkg/ui/web/browser_text.blood
+@@ -0,0 +1,21 @@
++namespace ui.web
++
++/// Optional Web-only, versioned imports. The host measures the same font as paint.
++@derive(abi.C)
++pub extern service BrowserTextHost {
++    fn measure(text: [u8], size_pt: f32, face: u64) -> f32 = "blood_web_measure_text_v1"
++    fn metrics(size_pt: f32, face: u64, mut out: [f32]) -> u64 = "blood_web_font_metrics_v1"
++}
++
++pub layer BrowserTextProbe: ui.engine.HostTextProbe needs { BrowserTextHost } {
++    fn measure(handle: u64, text: [u8], size_pt: f32, face: u32) -> f32 {
++        BrowserTextHost.measure(text, size_pt, face.to_u64())
++    }
++    fn metrics(handle: u64, size_pt: f32, face: u8) -> Option<ui.FontMetrics> {
++        let slots: [f32; 4] = [0.0; 4]
++        let got = BrowserTextHost.metrics(size_pt, face.to_u64(), mut slots)
++        if got != 4u64 { return .None }
++        let m = ui.FontMetrics { ascent: slots[0], descent: slots[1], leading: slots[2], cap_height: slots[3] }
++        .Some(m)
++    }
++}
+diff --git a/pkg/ui/web/js/render.js b/pkg/ui/web/js/render.js
+index 6d8cdcf..c2f6776 100644
+--- a/pkg/ui/web/js/render.js
++++ b/pkg/ui/web/js/render.js
+@@ -15,6 +15,9 @@ const FACES = {
+   [FACE.tabularMono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
+ }
+ 
++// Keep draw and host measurement on one CSS font mapping.
++export const textFont = (face, size) => (FACES[face] ?? FACES[0]).replace('{s}', String(size))
++
+ export const load = async path => {
+   const r = await fetch(path)
+   if (!r.ok) throw Error(`${path}: HTTP ${r.status}`)
+@@ -1315,7 +1318,7 @@ function paintRun(ink, r, scale) {
+       ink.rect(x, y, w, h)
+       ink.clip()
+     }
+-    ink.font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
++    ink.font = textFont(face, size)
+     ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
+     ink.fillStyle = fill
+     const tx = x + (align & 3) * w / 2
+diff --git a/pkg/ui/web/js/window.js b/pkg/ui/web/js/window.js
+index 3ae1e00..ff0b544 100644
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -3,7 +3,7 @@ import {
+   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
+   HEADER, STRIDE, A11Y, SURFACE, decodeWakeup,
+ } from './abi.js'
+-import { readRuns } from './render.js'
++import { readRuns, textFont } from './render.js'
+ import { formatTrap } from './trap.js'
+ 
+ export { ABI_VERSION, HEADER_WORDS, MAX_EDIT_BYTES }
+@@ -34,12 +34,77 @@ function toBasisU64(basis, fallback) {
+   throw RangeError(`Invalid edit basis (${basis})`)
+ }
+ 
++// Bind only the optional v1 text pair; the original zero-import surface remains valid.
++export function validateTextImports(entries, env) {
++  if (!entries.length) return
++  const names = new Set(entries.map(entry => entry.name))
++  if (entries.length !== 2 || names.size !== 2 || entries.some(entry =>
++    entry.module !== 'env' || entry.kind !== 'function' || !Object.prototype.hasOwnProperty.call(env, entry.name))) {
++    throw Error('Unexpected imports')
++  }
++}
++
++// One measurement-only canvas per measured surface, allocated lazily. Canvas font
++// sizes are logical CSS pixels, independent of the renderer's backing-store DPR.
++export function createTextBridge() {
++  let memory, ctx
++  const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
++  function span(ptr, bytes) {
++    const start = ptr >>> 0
++    if (!memory || start + bytes > memory.buffer.byteLength) {
++      throw new WebAssembly.RuntimeError('Invalid text measure span')
++    }
++    return start
++  }
++  function font(size, face) {
++    if (!Number.isFinite(size) || size <= 0 || face < 0n || face > 6n) {
++      throw new WebAssembly.RuntimeError('Unsupported web font')
++    }
++    ctx ??= document.createElement('canvas').getContext('2d')
++    if (!ctx) throw new WebAssembly.RuntimeError('Browser font measurement unavailable')
++    // Same clamped 1/64-point encoding as size_pt_to_milli in TextRun.
++    ctx.font = textFont(Number(face), Math.min(65535, Math.max(1, Math.round(size * 64))) / 64)
++    return ctx
++  }
++  const env = Object.assign(Object.create(null), {
++    blood_web_measure_text_v1(ptr, len, size, face) {
++      const bytes = len >>> 0
++      const start = span(ptr, bytes)
++      let text
++      try { text = utf8.decode(new Uint8Array(memory.buffer, start, bytes)) }
++      catch { throw new WebAssembly.RuntimeError('Invalid UTF-8 text measure span') }
++      const width = font(size, face).measureText(text).width
++      // HostText treats a zero nonempty advance as an unavailable measurement.
++      // Do not silently replace measured Web geometry with outline estimates.
++      if (!Number.isFinite(width) || width < 0 || (bytes && width === 0)) {
++        throw new WebAssembly.RuntimeError('Unsupported browser text advance')
++      }
++      return width
++    },
++    blood_web_font_metrics_v1(size, face, ptr, len) {
++      if ((len >>> 0) !== 4 || (ptr & 3)) throw new WebAssembly.RuntimeError('Invalid metrics span')
++      const start = span(ptr, 16)
++      const m = font(size, face).measureText('H')
++      const values = [m.fontBoundingBoxAscent, m.fontBoundingBoxDescent, 0, m.actualBoundingBoxAscent]
++      if (values.some(v => !Number.isFinite(v) || v < 0) || values[0] <= 0 || values[3] <= 0) {
++        throw new WebAssembly.RuntimeError('Invalid browser font metrics')
++      }
++      new Float32Array(memory.buffer, start, 4).set(values)
++      return 4n
++    },
++  })
++  return { env, bind: value => { memory = value } }
++}
++
+ // The control names, ordering, values and clipped positions all come from Blood.
+ // Every plane buffer grows lazily on demand via `blood_alloc` / `blood_free` so no
+ // fixed item cap exists and unused planes allocate nothing.
+ export async function openWindow(bytes, width, height, reduced) {
+-  const { module, instance: { exports: e } } = await WebAssembly.instantiate(bytes, {})
+-  if (WebAssembly.Module.imports(module).length) throw Error('Unexpected imports')
++  const text = createTextBridge()
++  const module = await WebAssembly.compile(bytes)
++  validateTextImports(WebAssembly.Module.imports(module), text.env)
++  const { exports: e } = await WebAssembly.instantiate(module, Object.assign(Object.create(null), { env: text.env }))
++  text.bind(e.memory)
+   let dead = false
+   let lastFocus = 0n
+   let lastFocusRev = 0n
+diff --git a/pkg/ui/web/js/window_render_test.js b/pkg/ui/web/js/window_render_test.js
+index 0cfcaa0..ca01a68 100644
+--- a/pkg/ui/web/js/window_render_test.js
++++ b/pkg/ui/web/js/window_render_test.js
+@@ -93,13 +93,16 @@ function makeFakeWasm(overrides = {}) {
+ }
+ 
+ async function withMockWasm(exports, fn) {
++  const origCompile = WebAssembly.compile
+   const origInst = WebAssembly.instantiate
+   const origImports = WebAssembly.Module.imports
+-  WebAssembly.instantiate = async () => ({ module: {}, instance: { exports } })
++  WebAssembly.compile = async () => ({})
++  WebAssembly.instantiate = async () => ({ exports })
+   WebAssembly.Module.imports = () => []
+   try {
+     return await fn()
+   } finally {
++    WebAssembly.compile = origCompile
+     WebAssembly.instantiate = origInst
+     WebAssembly.Module.imports = origImports
+   }
+diff --git a/pkg/ui/web/package.blood b/pkg/ui/web/package.blood
+index 812cb07..43498cc 100644
+--- a/pkg/ui/web/package.blood
++++ b/pkg/ui/web/package.blood
+@@ -1,8 +1,9 @@
+-/// Reusable browser host adapter for `ui.App`: zero-import, growable 12-plane frame
++/// Reusable browser host adapter for `ui.App`: headless or host-measured, growable 12-plane frame
+ /// snapshot, accessibility projection, portal placement, and input/edit bridge.
+ Package {
+     name: "ui.web"
+     caps: []
++    ffi: Ffi { symbols: ["blood_web_measure_text_v1", "blood_web_font_metrics_v1"] }
+     deps: [
+         Dep { name: "ui", allow_ffi: true },
+         Dep { name: "ui.authority" },
+diff --git a/pkg/ui/web/surface.blood b/pkg/ui/web/surface.blood
+index 79439d8..f14ba15 100644
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -547,6 +547,34 @@ pub fn Surface.step_with<A, Msg: std.Clone + std.Storable>(
+     finish_step(mut s, changed)
+ }
+ 
++/// Browser previews may opt into text measurement through a HostTextProbe.
++/// The legacy step_with retains deterministic, zero-import outline measurement.
++pub fn Surface.step_measured_with<A, Msg: std.Clone + std.Storable>(
++    mut s: Surface<Msg>,
++    mut app: A,
++    now_ns: u64,
++    kind: u32,
++    mods: u32,
++    a: i32,
++    b: i32,
++    draw: |A, mut ui.View<Msg>| -> () from { draw },
++    on: |mut A, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { s, on },
++) -> FrameHeader needs { ui.engine.HostTextProbe } {
++    let snap = begin_step(mut s, now_ns, kind, mods, a, b)
++    let alive = ui.engine.route_event_tick_with(snap.ev, mut s.win, mut app, draw, on)
++    let outcome: StepOutcome = if !alive {
++        .Stopped
++    } else if snap.dispatch
++        && ui.engine.dispatch_host_event_with(snap.ev, mut s.win, mut app, draw, on) {
++        .Dispatched
++    } else {
++        .Idle
++    }
++    let .Some(changed) = settle_step_event(mut s, snap, outcome) else { return quit_header() }
++    let _ = s.win.step_probe_with(app, mut s.shell, ui.engine.HostText { handle: 1u64 }, draw)
++    finish_step(mut s, changed)
++}
++
+ /// Advances the clock monotonically, dispatches one optional host wire event via
+ /// `ui.engine.route_event_tick`, steps `app`, and builds the filtered text runs, interactive
+ /// controls, portal placements, and frame summary.
