@@ -57,6 +57,53 @@ try{
   },dpr);
   assert(overhang.every(r=>r.covered>0&&r.lost===0&&r.changed===0&&r.forced>0&&r.neighbor===0),JSON.stringify(overhang));
   console.log('INK',lane,dpr,JSON.stringify(overhang));
+  // Independently position the alphabetic baseline from the same metrics used
+  // by layout. Compare the actual painter against unclipped browser ink; a
+  // smaller fixed box remains authoritative rather than expanding the clip.
+  const vertical=await p.evaluate(async dpr=>{
+    const {labels}=await import('/render.js');
+    const font=fontPaints.find(p=>p[0]==='MmmmW'&&p[1].startsWith('500'))[1].replace('18px','13px');
+    const make=()=>{const c=document.createElement('canvas');c.width=Math.round(320*dpr);c.height=Math.round(100*dpr);return c.getContext('2d')};
+    const results=[];
+    for(const [text,y,height,scaleY,undersized,ancestor=false] of [
+      ['jÅ / 1I0l',25,16,1,false], ['MmmmW',25,16,1,false],
+      ['Latin 中文 👩‍💻',25,32,1,false], ['jÅ / 1I0l',25,24,1.25,false],
+      ['jÅ / 1I0l',25,6,1,true], ['jÅ / 1I0l',25,16,1,true,true],
+    ]) {
+      const ref=make();ref.setTransform(dpr,0,0,dpr,0,0);ref.font=font;ref.textAlign='left';ref.textBaseline='alphabetic';
+      const m=ref.measureText(text);
+      const cy=y+(height+(m.fontBoundingBoxAscent-m.fontBoundingBoxDescent)*scaleY)/2;
+      const x=20,w=240;ref.fillStyle='#000';
+      const left=Math.max(0,Math.ceil(m.actualBoundingBoxLeft));
+      if(scaleY===1)ref.fillText(text,x+left,cy);
+      else {ref.translate(0,cy);ref.scale(1,scaleY);ref.fillText(text,x+left,0)}
+      const bounds=ancestor?[x,y+5,w,6]:[0,0,0,0];
+      const got=make();labels(got,[{text,font,face:17,size:13,x,y,w,h:height,align:0,ink:'#000',bounds,scaleY}],320,100,dpr);
+      const a=ref.getImageData(0,0,ref.canvas.width,ref.canvas.height).data,b=got.getImageData(0,0,got.canvas.width,got.canvas.height).data;
+      let lit=0,strong=0,missingStrong=0,missing=0,outs=0,fringe=0;
+      for(let i=3;i<a.length;i+=4){
+        const px=((i-3)/4)%ref.canvas.width,py=Math.floor((i-3)/4/ref.canvas.width);
+        const clipY=ancestor?y+5:y,clipH=ancestor?6:height;
+        if(a[i])lit++;
+        if(a[i]>=160){strong++;if(!b[i])missingStrong++}
+        if(a[i]>b[i]){missing++;fringe+=a[i]-b[i]}
+        if(b[i]&&(px<Math.floor(x*dpr)||px>=Math.ceil((x+w)*dpr)||py<Math.floor(clipY*dpr)||py>=Math.ceil((clipY+clipH)*dpr)))outs++;
+      }
+      results.push({text,height,scaleY,undersized,ancestor,lit,strong,missingStrong,missing,fringe,outs,ascent:m.fontBoundingBoxAscent,descent:m.fontBoundingBoxDescent,inkA:m.actualBoundingBoxAscent,inkD:m.actualBoundingBoxDescent,cy});
+    }
+    return results;
+  },dpr);
+  console.log('BASELINE',lane,dpr,JSON.stringify(vertical));
+  for(const r of vertical){
+    assert(r.lit>0&&r.strong>0&&r.outs===0,JSON.stringify(r));
+    if(r.undersized)assert(r.missingStrong>0,JSON.stringify(r));
+    else {
+      assert.equal(r.missingStrong,0,JSON.stringify(r));
+      // At the exact 16-point line box, hinted antialias fringe can exceed the
+      // measured ink by one backing pixel. Larger allocations must be exact.
+      if(r.height!==16||!r.text.startsWith('jÅ'))assert.equal(r.missing,0,JSON.stringify(r));
+    }
+  }
   await p.screenshot({path:path.join(out,'font233-'+lane+'-'+dpr+'.png')});
   const button=p.locator('#surface').getByLabel('jÅ',{exact:true});await button.waitFor();const br=await button.boundingBox();await p.mouse.click(br.x+br.width/2,br.y+br.height/2);
   await p.waitForFunction(()=>fontPaints.some(x=>x[0]==='88.88%'));

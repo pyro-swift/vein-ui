@@ -52,10 +52,10 @@ index f1953a1..74b9d8b 100644
    start().catch(fail)
  }
 diff --git a/pkg/ui/web/js/render.js b/pkg/ui/web/js/render.js
-index ea687e0..97a598d 100644
+index ea687e0..d662725 100644
 --- a/pkg/ui/web/js/render.js
 +++ b/pkg/ui/web/js/render.js
-@@ -18,6 +18,29 @@ const FACES = {
+@@ -18,6 +18,36 @@ const FACES = {
  // Keep draw and host measurement on one CSS font mapping.
  export const textFont = (face, size) => (FACES[face] ?? FACES[0]).replace('{s}', String(size))
  
@@ -64,9 +64,13 @@ index ea687e0..97a598d 100644
 +// run and ancestor clip remain authoritative.
 +export function registeredTextExtent(ctx, text) {
 +  ctx.textAlign = 'left'
++  ctx.textBaseline = 'alphabetic'
 +  const metrics = ctx.measureText(text)
 +  if (!Number.isFinite(metrics.width) || metrics.width < 0 ||
-+      !Number.isFinite(metrics.actualBoundingBoxLeft) || !Number.isFinite(metrics.actualBoundingBoxRight)) {
++      !Number.isFinite(metrics.actualBoundingBoxLeft) || !Number.isFinite(metrics.actualBoundingBoxRight) ||
++      !Number.isFinite(metrics.actualBoundingBoxAscent) || !Number.isFinite(metrics.actualBoundingBoxDescent) ||
++      !Number.isFinite(metrics.fontBoundingBoxAscent) || metrics.fontBoundingBoxAscent <= 0 ||
++      !Number.isFinite(metrics.fontBoundingBoxDescent) || metrics.fontBoundingBoxDescent < 0) {
 +    throw new WebAssembly.RuntimeError('Invalid registered font ink extent')
 +  }
 +  // Only if ink protrudes, round its complete horizontal bounds outward
@@ -78,14 +82,17 @@ index ea687e0..97a598d 100644
 +  if (![width, left, right].every(Number.isFinite) || width < 0) {
 +    throw new WebAssembly.RuntimeError('Invalid registered font ink extent')
 +  }
-+  return { width, left, right }
++  // Layout's font metrics use the alphabetic baseline. Canvas 'middle'
++  // is not the center of that measured box, especially for registered fonts.
++  const baselineOffset = (metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2
++  return { width, left, right, baselineOffset }
 +}
 +
 +
  export const load = async path => {
    const r = await fetch(path)
    if (!r.ok) throw Error(`${path}: HTTP ${r.status}`)
-@@ -1318,10 +1341,12 @@ function paintRun(ink, r, scale) {
+@@ -1318,11 +1348,16 @@ function paintRun(ink, r, scale) {
        ink.rect(x, y, w, h)
        ink.clip()
      }
@@ -95,11 +102,16 @@ index ea687e0..97a598d 100644
      ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
      ink.fillStyle = fill
 -    const tx = x + (align & 3) * w / 2
+-    const cy = Math.round((y + h / 2) * scale) / scale
 +    const offset = extent ? (align === 1 ? (extent.left - extent.right) / 2 : align === 2 ? -extent.right : extent.left) : 0
 +    const tx = x + (align & 3) * w / 2 + offset
-     const cy = Math.round((y + h / 2) * scale) / scale
++    // Keep the registered baseline centered in the accepted font box, with
++    // its fractional position intact. A per-string ink center would jump
++    // when text changes; the run and ancestor clips remain authoritative.
++    const cy = extent ? y + h / 2 + extent.baselineOffset * scaleY : Math.round((y + h / 2) * scale) / scale
      if (scaleY !== 1) {
        ink.translate(0, cy)
+       ink.scale(1, scaleY)
 diff --git a/pkg/ui/web/js/window.js b/pkg/ui/web/js/window.js
 index ff0b544..49a2520 100644
 --- a/pkg/ui/web/js/window.js
