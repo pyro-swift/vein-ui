@@ -1,0 +1,22 @@
+namespace vein_native_scale
+
+priv fn run()->u8 needs {ui.WindowHost,Native} {
+    let w=ui.Window.open(241.0,183.0,"Vein owned hidden DPI fixture",.Dark,ui.SurfaceMode.Standard{start_hidden:true})
+    if !w.is_open(){return 2u8}
+    defer w.close()
+    let mismatch=0u64
+    for zoom in [1000u64,1250u64,1750u64,2000u64,1000u64] {
+        if !w.set_ui_scale(zoom){return 3u8}
+        let px=w.pixel_size()
+        let r=Native.geometry(zoom,px.w.to_u64(),px.h.to_u64())
+        if r==0u64{return 4u8}
+        if r==2u64{mismatch+=1u64}
+    }
+    // This is an observation of configuration facts, not a presentation gate.
+    if mismatch==0u64{return 0u8}
+    5u8
+}
+
+pub fn main()->u8 {
+    provide {ui.WindowHost,Native} {run()}
+}

@@ -1,0 +1,296 @@
+--- a/pkg/ui/host/abi.blood
++++ b/pkg/ui/host/abi.blood
+@@ -574,10 +574,23 @@
+     layer_gen: u64
+ }
+ 
++/// Current prepared Mac backing geometry; not a display receipt.
++@repr(C, nopad) @derive(Eq, Show, std.Default, abi.C, Copy)
++pub struct MacBackingGeometry {
++    identity: ui.MacReceiptIdentity
++    logical_w: f32
++    logical_h: f32
++    scale: f32
++    pixel_w: u32
++    pixel_h: u32
++    reserved: u32 = 0u32
++}
++
+ /// Mac-only native presentation receipt service (`blood_mac_receipt_*` in `pkg/ui/mac/{shell_mac,metal_mac}.m`).
+ @derive(abi.C)
+ pub extern service MacReceiptHost {
+     fn identity(host: u64, mut out: [ui.MacReceiptIdentity]) -> u64 = "blood_mac_receipt_identity"
++    fn backing_geometry(host: u64, mut out: [ui.MacBackingGeometry]) -> u64 = "blood_mac_backing_geometry"
+     fn arm(host: u64, window_id: u64, stamp_rev: u64) -> u64 = "blood_mac_receipt_arm"
+     fn poll(host: u64, mut out: [ui.MacReceiptRecord]) -> u64 = "blood_mac_receipt_poll"
+     fn test_inject(
+--- a/pkg/ui/mac/metal_mac.m
++++ b/pkg/ui/mac/metal_mac.m
+@@ -573,6 +573,8 @@
+     uint32_t                   frame_ix;
+     uint32_t                   width_pt;
+     uint32_t                   height_pt;
++    float                      view_width_pt, view_height_pt;
++    uint32_t                   view_pixel_w, view_pixel_h;
+     float                      scale;
+     bool                       headless;
+     atomic_bool                offscreen_fresh;
+@@ -5499,8 +5501,8 @@
+ }
+ 
+ static inline void offscreen_target_dims(UiMetal *m, uint32_t *out_w, uint32_t *out_h) {
+-    uint32_t pw = clamp_tex_dim(m->width_pt, m->scale);
+-    uint32_t ph = clamp_tex_dim(m->height_pt, m->scale);
++    uint32_t pw = m->view_pixel_w ? m->view_pixel_w : clamp_tex_dim(m->width_pt, m->scale);
++    uint32_t ph = m->view_pixel_h ? m->view_pixel_h : clamp_tex_dim(m->height_pt, m->scale);
+ #ifdef UI_METAL_TEST
+     if (m->test_offscreen_w > 0u && m->test_offscreen_h > 0u) {
+         pw = m->test_offscreen_w;
+@@ -6075,6 +6077,8 @@
+     trace_init(&m->trace);
+     m->width_pt = width_pt;
+     m->height_pt = height_pt;
++    m->view_width_pt = (float)width_pt;
++    m->view_height_pt = (float)height_pt;
+     m->scale = (isfinite(scale) && scale > 0.0f) ? scale : 2.0f;
+     m->headless = headless;
+     atlas_packer_reset(&m->glyph_pack, 1u);
+@@ -6157,10 +6161,13 @@
+     return m;
+ }
+ 
+-void ui_metal_resize(UiMetal *m, uint32_t width_pt, uint32_t height_pt, float scale) {
++void ui_metal_resize_view(UiMetal *m, uint32_t width_pt, uint32_t height_pt, float scale,
++                          float view_w, float view_h, uint32_t pixel_w, uint32_t pixel_h) {
+     if (!m) return;
+     float next_scale = (isfinite(scale) && scale > 0.0f) ? scale : m->scale;
+-    if (width_pt == m->width_pt && height_pt == m->height_pt && next_scale == m->scale) return;
++    if (width_pt == m->width_pt && height_pt == m->height_pt && next_scale == m->scale &&
++        view_w == m->view_width_pt && view_h == m->view_height_pt &&
++        pixel_w == m->view_pixel_w && pixel_h == m->view_pixel_h) return;
+     ui_metal_receipt_bump_layer_gen(m);
+     if (next_scale != m->scale) {
+         // A glyph raster is keyed by size, weight, glyph and subpixel bin, never by the backing
+@@ -6173,6 +6180,10 @@
+     }
+     m->width_pt = width_pt;
+     m->height_pt = height_pt;
++    m->view_width_pt = view_w;
++    m->view_height_pt = view_h;
++    m->view_pixel_w = pixel_w;
++    m->view_pixel_h = pixel_h;
+     atomic_store(&m->offscreen_fresh, false);
+     m->last_frame.valid = false;
+     m->offscreen_tex = nil;
+@@ -6184,13 +6195,35 @@
+     if (!m->headless) {
+         if (m->layer) {
+             m->layer.contentsScale = m->scale;
+-            m->layer.drawableSize = CGSizeMake(width_pt * m->scale, height_pt * m->scale);
++            m->layer.drawableSize = pixel_w ? CGSizeMake(pixel_w, pixel_h) : CGSizeMake(width_pt * m->scale, height_pt * m->scale);
+         }
+         if (m->overlay_layer) {
+             m->overlay_layer.contentsScale = m->scale;
+-            m->overlay_layer.drawableSize = CGSizeMake(width_pt * m->scale, height_pt * m->scale);
+-        }
+-    }
++            m->overlay_layer.drawableSize = pixel_w ? CGSizeMake(pixel_w, pixel_h) : CGSizeMake(width_pt * m->scale, height_pt * m->scale);
++        }
++    }
++}
++
++void ui_metal_resize(UiMetal *m, uint32_t width_pt, uint32_t height_pt, float scale) {
++    ui_metal_resize_view(m, width_pt, height_pt, scale, (float)width_pt, (float)height_pt, 0u, 0u);
++}
++
++bool ui_metal_backing_geometry(UiMetal *m, UiMacBackingGeometry *out) {
++    if (!m || !out || !ui_metal_receipt_identity(m, &out->identity)) return false;
++    out->logical_w = m->view_width_pt;
++    out->logical_h = m->view_height_pt;
++    out->scale = m->scale;
++    if (!m->headless) {
++        if (!m->view_pixel_w || !m->view_pixel_h || !m->layer ||
++            m->layer.drawableSize.width != m->view_pixel_w ||
++            m->layer.drawableSize.height != m->view_pixel_h) return false;
++        out->pixel_w = m->view_pixel_w;
++        out->pixel_h = m->view_pixel_h;
++    } else {
++        offscreen_target_dims(m, &out->pixel_w, &out->pixel_h);
++    }
++    out->reserved = 0;
++    return true;
+ }
+ 
+ // The texture image id `img` names: an uploaded image, or IMAGE_EXTERNAL and a bound external slot.
+@@ -7251,7 +7284,7 @@
+             // In headless offscreen PNG mode, emulate dark frosted NSVisualEffectView behind sidebar.
+             QuadInst bg;
+             memset(&bg, 0, sizeof(bg));
+-            bg.rect[0] = 0.0f; bg.rect[1] = 0.0f; bg.rect[2] = sidebar_w_pt; bg.rect[3] = (float)m->height_pt;
++            bg.rect[0] = 0.0f; bg.rect[1] = 0.0f; bg.rect[2] = sidebar_w_pt; bg.rect[3] = m->view_height_pt;
+             bg.fill[0] = (_Float16)srgb_to_lin(24);
+             bg.fill[1] = (_Float16)srgb_to_lin(24);
+             bg.fill[2] = (_Float16)srgb_to_lin(26);
+@@ -7282,7 +7315,7 @@
+             frost_quad[frost_n] = i;
+             frost[frost_n++] = (FrostUniforms){
+                 .rect = { q->rect[0], q->rect[1], q->rect[2], q->rect[3] },
+-                .viewport_pt = { (float)m->width_pt, (float)m->height_pt },
++                .viewport_pt = { m->view_width_pt, m->view_height_pt },
+                 .radius = (float)q->radii[0],
+                 .alpha = fminf(fa, 1.0f),
+                 .scale = m->scale,
+@@ -7554,6 +7587,11 @@
+                 return drop_frame(m);
+             }
+             target_tex = drawable.texture;
++            if (m->view_pixel_w && (target_tex.width != m->view_pixel_w || target_tex.height != m->view_pixel_h)) {
++                if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_sub0, 0uLL, TRACE_PH_DRAWABLE, gn, &tf);
++                finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_DROPPED, 0u);
++                return drop_frame(m);
++            }
+             if (m->overlay_layer) {
+                 finish_armed_receipt_immediate(m, &armed, UI_MAC_RECEIPT_UNKNOWN, UI_MAC_RECEIPT_FLAG_NON_ATOMIC);
+                 // Acquire an overlay drawable only when visible overlay primitives exist or once
+@@ -7580,7 +7618,7 @@
+             tf.ph[TRACE_PH_DRAWABLE] = trace_ns_to_us(trace_ns_diff(t_tr_dr, t_sub0));
+         }
+ 
+-        FrameUniforms u = { { (float)m->width_pt, (float)m->height_pt }, m->scale, m->frame_ix++ };
++        FrameUniforms u = { { m->view_width_pt, m->view_height_pt }, m->scale, m->frame_ix++ };
+ 
+         id<MTLCommandBuffer> cb = [m->queue commandBuffer];
+         if (!cb) {
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -724,20 +724,46 @@
+     CALayer *ml = view.layer;
+     if ([ml isKindOfClass:[CAMetalLayer class]]) {
+         NSSize bsz = view.bounds.size;
+-        CGFloat pw = round(bsz.width * (CGFloat)s->scale);
+-        CGFloat ph = round(bsz.height * (CGFloat)s->scale);
++        NSSize device = s->is_panel ? NSMakeSize(bsz.width * s->scale, bsz.height * s->scale)
++                                    : [view convertRectToBacking:view.bounds].size;
++        CGFloat pw = round(device.width);
++        CGFloat ph = round(device.height);
+         if (pw >= 1.0 && ph >= 1.0) {
+             ((CAMetalLayer *)ml).drawableSize = CGSizeMake(pw, ph);
+         }
+         ml.contentsScale = (CGFloat)s->scale;
+     }
++}
++
++// Keep the legacy bounded path for panels, headless and unsupported extents.
++static bool document_viewport(MacShell *s, NSSize *logical, NSSize *pixels) {
++    if (!s || s->headless || s->is_panel || !s->metal_view) return false;
++    CGFloat zoom = s->ui_scale > 0.0f ? s->ui_scale : 1.0f;
++    NSRect bounds = s->metal_view.bounds;
++    NSSize backing = [s->metal_view convertRectToBacking:bounds].size;
++    CGFloat pw = round(backing.width), ph = round(backing.height);
++    CGFloat vw = round(bounds.size.width / zoom * 16.0) / 16.0;
++    CGFloat vh = round(bounds.size.height / zoom * 16.0) / 16.0;
++    if (!(vw >= 10.0 && vh >= 10.0 &&
++          vw <= 16384.0 && vh <= 16384.0 && pw >= 1.0 && ph >= 1.0 &&
++          pw <= 16384.0 && ph <= 16384.0 && pw * ph <= 33554432.0)) return false;
++    *logical = NSMakeSize(vw, vh);
++    *pixels = NSMakeSize(pw, ph);
++    return true;
+ }
+ 
+ static void sync_metal_scale(MacShell *s) {
+     if (!s || !s->metal) return;
+     float ui_sc = s->ui_scale > 0.0f ? s->ui_scale : 1.0f;
+     float eff_scale = s->scale * ui_sc;
+-    ui_metal_resize(s->metal, s->w_pt, s->h_pt, eff_scale);
++    NSSize logical, pixels;
++    if (document_viewport(s, &logical, &pixels)) {
++        ui_metal_resize_view(s->metal, s->w_pt, s->h_pt, eff_scale,
++                             (float)logical.width, (float)logical.height,
++                             (uint32_t)pixels.width, (uint32_t)pixels.height);
++    } else {
++        ui_metal_resize(s->metal, s->w_pt, s->h_pt, eff_scale);
++    }
+     sync_metal_view_layer(s, s->metal_view);
+     sync_metal_view_layer(s, s->overlay_metal_view);
+ }
+@@ -2911,6 +2937,7 @@
+ 
+         s->metal_trace = ui_metal_trace_enabled(s->metal);
+         ui_metal_receipt_set_host_handle(s->metal, handle);
++        sync_metal_scale(s);
+         s->a11y = ui_mac_a11y_create((__bridge void *)mv, on_a11y_action, s);
+         ui_metal_set_icon_ready_cb(s->metal, on_icon_ready, s);
+         ui_metal_set_shader_ready_cb(s->metal, on_shader_ready, s);
+@@ -3236,12 +3263,23 @@
+                 if (cur->min_h_pt > rh) rh = cur->min_h_pt;
+                 if (rw > 16384.0f) rw = 16384.0f;
+                 if (rh > 16384.0f) rh = 16384.0f;
++                NSSize logical, pixels;
++                if (document_viewport(cur, &logical, &pixels)) {
++                    rw = (float)logical.width;
++                    rh = (float)logical.height;
++                }
+                 cur->w_pt = (uint32_t)lroundf(rw);
+                 cur->h_pt = (uint32_t)lroundf(rh);
+-                float ui_sc = cur->ui_scale > 0.0f ? cur->ui_scale : 1.0f;
+-                if (cur->metal) ui_metal_resize(cur->metal, cur->w_pt, cur->h_pt, cur->scale * ui_sc);
++                if (cur->metal) sync_metal_scale(cur);
+                 ev.a = (int32_t)lroundf(rw * 16.0f);
+                 ev.b = (int32_t)lroundf(rh * 16.0f);
++                UiMacBackingGeometry geometry = {0};
++                if (!cur->headless && !cur->is_panel && ui_metal_backing_geometry(cur->metal, &geometry)) {
++                    // A queued resize may be older than the current native layer.
++                    // Dispatch the viewport that the renderer will actually encode.
++                    ev.a = (int32_t)lroundf(geometry.logical_w * 16.0f);
++                    ev.b = (int32_t)lroundf(geometry.logical_h * 16.0f);
++                }
+             }
+         }
+         if (consumed == 0u) break;
+@@ -5350,9 +5388,19 @@
+     return ui_metal_receipt_identity(s->metal, out) ? 1uLL : 0uLL;
+ }
+ 
++uint64_t blood_mac_backing_geometry(uint64_t host, UiMacBackingGeometry *out, uint64_t out_len) {
++    if (!out || out_len == 0uLL) return 0uLL;
++    BORROW_SHELL(s, host);
++    if (!s || !s->metal || !ui_metal_backing_geometry(s->metal, out) ||
++        out->identity.host_handle != host) return 0uLL;
++    return 1uLL;
++}
++
+ uint64_t blood_mac_receipt_arm(uint64_t host, uint64_t window_id, uint64_t stamp_rev) {
+     BORROW_SHELL(s, host);
+     if (!s || !s->metal || s->headless || !s->window || !s->window.isVisible || s->window.isMiniaturized) return 0uLL;
++    UiMacBackingGeometry geometry = {0};
++    if (!s->is_panel && !ui_metal_backing_geometry(s->metal, &geometry)) return 0uLL;
+     return ui_metal_receipt_arm(s->metal, host, window_id, stamp_rev);
+ }
+ 
+--- a/pkg/ui/mac/ui_abi.h
++++ b/pkg/ui/mac/ui_abi.h
+@@ -108,6 +108,15 @@
+ } UiMacReceiptIdentity;
+ _Static_assert(sizeof(UiMacReceiptIdentity) == 24, "UiMacReceiptIdentity: size");
+ _Static_assert(_Alignof(UiMacReceiptIdentity) == 8, "UiMacReceiptIdentity: align");
++
++typedef struct UiMacBackingGeometry {
++    UiMacReceiptIdentity identity;
++    float logical_w, logical_h, scale;
++    uint32_t pixel_w, pixel_h, reserved;
++} UiMacBackingGeometry;
++_Static_assert(sizeof(UiMacBackingGeometry) == 48, "UiMacBackingGeometry: size");
++uint64_t blood_mac_backing_geometry(uint64_t host, UiMacBackingGeometry *out, uint64_t out_len);
++bool ui_metal_backing_geometry(UiMetal *m, UiMacBackingGeometry *out);
+ 
+ // Mac-only native presentation receipt FFI (extern service MacReceiptHost in pkg/ui/host/abi.blood):
+ uint64_t blood_mac_receipt_identity(uint64_t host, UiMacReceiptIdentity *out, uint64_t out_len);
+@@ -144,6 +153,8 @@
+ 
+ UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32_t height_pt, float scale, bool headless);
+ void     ui_metal_resize(UiMetal *m, uint32_t width_pt, uint32_t height_pt, float scale);
++void     ui_metal_resize_view(UiMetal *m, uint32_t width_pt, uint32_t height_pt, float scale,
++                              float view_w, float view_h, uint32_t pixel_w, uint32_t pixel_h);
+ uint64_t ui_metal_render(
+     UiMetal *m,
+     const QuadInst *quads, uint32_t quad_count,
