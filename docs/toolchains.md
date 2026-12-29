@@ -2,7 +2,7 @@
 
 ## Current portable pin
 
-Blood 0.0.26, source commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`. The [quickstart](../README.md#toolchain-pin) stages this verified source and official release archive. Run [identity](../scripts/identity.sh) or the [portable suite](../scripts/keyed-collection.sh) on macOS arm64 or Linux x86-64.
+Blood 0.0.26, source commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`. The quickstart below stages this verified source and official release archive. Run [identity](../scripts/identity.sh) or the [portable suite](../scripts/keyed-collection.sh) on macOS arm64 or Linux x86-64.
 
 Native stages on 0.0.26 are optional qualification profiles, not selected renderer defaults:
 
@@ -10,6 +10,26 @@ Native stages on 0.0.26 are optional qualification profiles, not selected render
 - Windows D3D11: before the portable stage, run `scripts/stage-win-d3d11.py <workspace> <renderer> --blood-version 0.0.26`. See the [same-hardware comparator](../evidence/win-d3d11-blood26/summary.md). D3D11 presentation qualification is separate.
 
 Blood 0.0.26 includes the upstream Metal direct glyph/icon uploads. Follow [#201](https://github.com/pyro-swift/vein-ui/issues/201) for native migration and [#204](https://github.com/pyro-swift/vein-ui/issues/204) for patch retirement.
+
+## Quickstart
+
+On macOS arm64 or Linux x86-64 (Git, GitHub CLI and Clang; Linux requires Clang 20):
+
+```sh
+case "$(uname -s)/$(uname -m)" in
+  Darwin/arm64) platform=macos-arm64 ;;
+  Linux/x86_64) platform=linux-x86_64 ;;
+  *) echo "Unsupported host"; exit 1 ;;
+esac
+
+pin="$(mktemp -d)"
+gh release download v0.0.26 -R anomalyco/blood -D "$pin" \
+  -p "blood-0.0.26-$platform.tar.gz" -p SHA256SUMS.txt
+git clone --depth 1 --branch v0.0.26 \
+  https://github.com/anomalyco/blood.git "$pin/source"
+
+./scripts/identity.sh "$pin"
+```
 
 ## Historical qualification
 
