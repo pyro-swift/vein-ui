@@ -1,0 +1,39 @@
+/// A small unchanged native View: triangle paints and one ordinary action.
+namespace preview
+
+@derive(Copy)
+enum Msg { Increment }
+
+struct Model { count: u64 = 0u64 }
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+    let red = ui.Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }
+    let blue = ui.Color { r: 0.0, g: 0.0, b: 1.0, a: 0.5 }
+    let green = ui.Color { r: 0.0, g: 1.0, b: 0.0, a: 1.0 }
+    let white = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    let color = if s.count % 2u64 == 0u64 { red } else { green }
+    let root = v.style(ui.Style { bg: .Some(black), pad: ui.Insets.all(20.0), snap_children: true })
+    v.col("root", ui.Box { h: .Fill, gap: 8.0, style: root }, |mut v| {
+        let base = v.style(ui.Style { bg: .Some(black) })
+        v.col("base", ui.Box { w: .Fixed(210.0), h: .Fixed(64.0), style: base }, |mut v| {
+            v.tri(ui.engine.tri_solid(4.0, 4.0, 60.0, 4.0, 4.0, 60.0, color, 1.0, ui.engine.NO_CLIP, 0u32))
+            v.tri(ui.engine.tri_solid(74.0, 4.0, 130.0, 4.0, 74.0, 60.0, blue, 1.0, ui.engine.NO_CLIP, 0u32))
+            // Two native triangle glyph strokes, not a label or DOM icon.
+            v.tri(ui.engine.tri_solid(150.0, 14.0, 165.0, 14.0, 165.0, 29.0, white, 1.0, ui.engine.NO_CLIP, 0u32))
+            v.tri(ui.engine.tri_solid(165.0, 29.0, 180.0, 14.0, 180.0, 29.0, white, 1.0, ui.engine.NO_CLIP, 0u32))
+        })
+        let clipped = v.style(ui.Style { bg: .Some(black), clip_children: true, radius: 16.0, overlay: true })
+        v.col("clipped", ui.Box { w: .Fixed(210.0), h: .Fixed(56.0), style: clipped }, |mut v| {
+            v.tri(ui.engine.tri_solid(0.0, 0.0, 70.0, 0.0, 0.0, 70.0, green, 1.0, ui.engine.NO_CLIP, 0u32))
+        })
+        ui.kit.button(mut v, "increment", "Count ${s.count}", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, Msg.Increment)
+    })
+}
+
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Increment => s.count += 1u64
+    }
+    cmds
+}
