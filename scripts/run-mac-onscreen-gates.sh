@@ -5,6 +5,7 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
   echo "Usage: $0 <path-to-blood-v0.0.22-pin>" >&2
   echo "       $0 <pin> --metal-activity (standalone Metal, no Blood build)" >&2
   echo "       $0 <path-to-blood-v0.0.25-pin> --cpu-invalidation|--cpu-damage" >&2
+  echo "       $0 <path-to-blood-v0.0.26-pin> --accepted-frame" >&2
   exit 2
 fi
 
@@ -35,6 +36,8 @@ elif [[ ${2:-} == --cpu-invalidation ]]; then
   GATES=(scripts/mac-cpu-invalidation.sh)
 elif [[ ${2:-} == --cpu-damage ]]; then
   GATES=(scripts/mac-cpu-damage.sh)
+elif [[ ${2:-} == --accepted-frame ]]; then
+  GATES=(scripts/mac-accepted-frame.sh)
 elif [[ $# -gt 1 ]]; then
   echo "Unknown gate: $2" >&2
   exit 2

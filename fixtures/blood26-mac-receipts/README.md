@@ -28,3 +28,19 @@ resize and hide. Diagnostic instrumentation is not part of the patch.
 The optional stage is a qualification candidate, not a selected native
 product profile. Uncontrolled live input still requires a matched ordinary
 consumer regression, and physical/native product release is not implied.
+
+## Accepted-frame trace
+
+For the bounded synthetic window, run:
+
+```sh
+scripts/run-mac-onscreen-gates.sh /path/to/blood-v0.0.26-pin --accepted-frame
+```
+
+The gate adds a checksum-locked diagnostic overlay to the optional Mac stage.
+Normal staging has no trace service or output. In an instrumented binary,
+only `VEIN_TRACE_ACCEPTED_FRAME=1` enables numeric stderr records. No
+application code, Kit API, or display policy changes. Remove this overlay
+once stock Blood provides an equivalent confirmed-window observation with
+actual backing scale and the same gate passes unpatched. See the
+[receipt analysis](../../docs/accepted-frame-observation-research.md).

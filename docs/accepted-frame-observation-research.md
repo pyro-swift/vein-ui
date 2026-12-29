@@ -1,0 +1,17 @@
+# Reading an accepted frame from the ordinary window
+
+Status: Mac synthetic tracer passes. Windows display and product release remain unqualified. No renderer or public Kit API change is proposed here.
+
+## macOS
+
+The v0.0.26 [Vein Mac patch](../patches/blood-v0.0.26-mac-receipts.patch) adds `mac_sync` to the stock runner. The Metal presented handler, unlike command-buffer completion, takes the drawable’s `presentedTime`. The runner validates the host, device and layer generations, owner window, revision, serial, timestamp and flags, then confirms that exact scene submission. Arm/accept on the same native window is the useful observation seam. Do not drain the mailbox again in Kit.
+
+The [optional tracer](../patches/blood-v0.0.26-mac-accepted-frame.patch) samples the actual NSWindow backingScaleFactor at arm and accept. It checks the live owner, visibility, generation and serial, emits no native handle, and refuses a missing screen or changed scale. WindowInfo.scale is not interchangeable: the ordinary runner falls back to 1.0, and NSScreen lookup can fall back to the main screen. Effective render scale can also include application UI scale.
+
+On the owned native Mac fixture: rev 2, layer 1, serial 1 and rev 3, layer 2, serial 2 after resize were positively confirmed at 2×. Explicit offscreen and hidden submissions yielded no display witness. A separate headless window made no display claim. The [serial repo gate](../evidence/blood26-mac-accepted-frame/) passed on/off, plus headless and identity negatives. The pure native test checked foreign owner, wrong device/window/layer/revision/serial, injected/dropped records and timestamps. In the exploratory run, a stale expected-click count failed after all frame assertions; the observer fixture now expects zero input. The first sandbox-only headless run lacked access to the Metal device. No physical input, multi-DPI transition, Kit image lifetime or frozen Aortask-product qualification is implied.
+
+## Windows and consumers
+
+The selected [D3D11 adapter](../patches/blood-v0.0.26-win-d3d11.lock.json) creates a [flip-sequential swap chain](https://github.com/vertopolkaLF/blood-ui-d3d11/blob/415fa115a1b23ec2ff1b4430134447b8d0c219b1/pkg/ui/native/targets.h#L72), but its [Present call](https://github.com/vertopolkaLF/blood-ui-d3d11/blob/415fa115a1b23ec2ff1b4430134447b8d0c219b1/pkg/ui/native/draw.h#L295) reports submission, not exact composition. [GetLastPresentCount](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-getlastpresentcount) identifies the call. [GetFrameStatistics](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-getframestatistics) can report flip-model statistics but is unreliable in some multi-monitor configurations. Require an exact qualified present ID within the same epoch; stale, overshot, disjoint, occluded and unsupported results are unknown. Submit and GPU retirement remain independent. Existing [Vein #122](https://github.com/pyro-swift/vein-ui/issues/122) owns this; do not duplicate its D3D12 proof as a D3D11 result.
+
+[Aortask #199](https://github.com/pyro-swift/aortask/issues/199) needs actual observations from the same frozen producer. [Kit #104](https://github.com/pyro-swift/vein-ui-kit/issues/104) additionally needs a binding-free replacement revision on the same owner, no stale replay, and real resource lifetime guarantees. A stderr trace alone cannot grant reuse authority. Keep the generic glyph today.
