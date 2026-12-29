@@ -33,7 +33,7 @@ function almost(p, rgb, msg, tolerance=4) {
 
 async function witness(page, lane) {
   await page.addInitScript(lane=>{
-    const w=window.triangleWitness={frames:0,closes:0,destroys:0,submits:0,writes:0,writeBytes:0,triangles:[],memoryBytes:0,canvasFills:0,adapter:null,adapterAttempts:0};
+    const w=window.triangleWitness={frames:0,closes:0,destroys:0,submits:0,writes:0,writeBytes:0,triangles:[],memoryBytes:0,canvasFills:0,liveBufferBytes:0,peakBufferBytes:0,adapter:null,adapterAttempts:0};
     const fill=CanvasRenderingContext2D.prototype.fill;
     CanvasRenderingContext2D.prototype.fill=function(...a){w.canvasFills++;return fill.apply(this,a)};
     const instantiate=WebAssembly.instantiate.bind(WebAssembly);
@@ -73,6 +73,14 @@ async function witness(page, lane) {
             const d=await rd(...p);
             window.destroyFixtureDevice=()=>d.destroy();
             const destroy=d.destroy.bind(d), q=d.queue, submit=q.submit.bind(q), writeBuffer=q.writeBuffer.bind(q);
+            const createBuffer=d.createBuffer.bind(d);
+            d.createBuffer=desc=>{
+              const b=createBuffer(desc), size=b.size, free=b.destroy.bind(b);
+              let freed=false;
+              w.liveBufferBytes+=size;w.peakBufferBytes=Math.max(w.peakBufferBytes,w.liveBufferBytes);
+              b.destroy=()=>{if(!freed){freed=true;w.liveBufferBytes-=size}free()};
+              return b;
+            };
             d.destroy=()=>{w.destroys++;destroy()};
             q.submit=(...x)=>{w.submits++;return submit(...x)};
             q.writeBuffer=(...x)=>{w.writes++;w.writeBytes+=x[4]??x[2]?.byteLength??0;return writeBuffer(...x)};
@@ -146,21 +154,36 @@ async function rawCanary(page, gpu) {
   almost(pixels[6],[0,255,255],'same-band stroke sits above tri');
   almost(pixels[7],[0,255,0],'higher-band quad sits above stroke');
   assert(pixels[5][2]>90&&pixels[5][2]<230&&pixels[5][0]<5&&pixels[5][1]<5,'partial alpha not composited');
+  // Exercise the last native clip slot, not just a small ordinary clip.
+  // The same larger wire table must reject an out-of-cap index and a 16-bit alias.
+  await page.evaluate(()=>{
+    const {frame,draw,t}=window.rawCanary;
+    const clipStride=32, large=new Uint8Array(65537*clipStride);
+    large.set(frame.clips);
+    large.set(frame.clips.subarray(19*clipStride,20*clipStride),16383*clipStride);
+    frame.clips=large;frame.clipCount=16384;t.setUint32(2*64+48,16383,true);
+    draw(frame,96,64,1);
+    frame.clipCount=65537;
+  });
+  almost((await shotPixels(page,'#raw-canary',[[6,6]]))[0],[255,255,0],'last admitted native clip');
   const rejected=await page.evaluate(()=>{
     const {frame,draw,t,close}=window.rawCanary;
     const cases=[
       ['gradient',()=>{t.setUint16(32,0,true)},()=>{t.setUint16(32,0x3c00,true)}],
       ['flag',()=>{t.setUint32(52,0x40,true)},()=>{t.setUint32(52,4,true)}],
-      ['clip',()=>{t.setUint32(48,20,true)},()=>{t.setUint32(48,0xffffffff,true)}],
+      ['clip',()=>{t.setUint32(48,65537,true)},()=>{t.setUint32(48,0xffffffff,true)}],
+      ['clip',()=>{t.setUint32(48,16384,true)},()=>{t.setUint32(48,0xffffffff,true)}],
+      ['clip',()=>{t.setUint32(48,65536,true)},()=>{t.setUint32(48,0xffffffff,true)}],
       ['vertex',()=>{t.setFloat32(0,NaN,true)},()=>{t.setFloat32(0,0,true)}],
       ['count',()=>{frame.triCount=23},()=>{frame.triCount=22}],
     ];
     const errors=cases.map(([name,alter,reset])=>{
+      const before=[triangleWitness.submits,triangleWitness.canvasFills];
       alter();let err='';try{draw(frame,96,64,1)}catch(e){err=e.message}finally{reset()}
-      return [name,err];
+      return [name,err,before[0]===triangleWitness.submits&&before[1]===triangleWitness.canvasFills];
     });close();return errors;
   });
-  for(const [name,error] of rejected)assert(error.toLowerCase().includes(name),name+' did not refuse: '+error);
+  for(const [name,error,unpainted] of rejected){assert(error.toLowerCase().includes(name),name+' did not refuse: '+error);assert(unpainted,name+' painted before refusal');}
 }
 
 async function verifyDeviceLoss(browser, origin) {
@@ -219,7 +242,7 @@ async function exercise(browser, origin, lane, dpr) {
     const centroid=t=>[(t.rect[0]+t.rect[2]+t.rect[4])/3,(t.rect[1]+t.rect[3]+t.rect[5])/3];
     const points=[centroid(red),centroid(blue),centroid(white),centroid(green),[green.rect[0]+1,green.rect[1]+1]];
     const pixels=await shotPixels(page,'#surface',points,capture&&path.join(capture,`${lane}-${dpr}.png`));
-    console.log('first',lane,dpr,JSON.stringify({adapter:init.adapter,pixels,ms:Date.now()-start,frames:init.frames,submits:init.submits,writeBytes:init.writeBytes,canvasFills:init.canvasFills,memoryBytes:init.memoryBytes}));
+    console.log('first',lane,dpr,JSON.stringify({adapter:init.adapter,pixels,navToPixelReadMs:Date.now()-start,frames:init.frames,submits:init.submits,writeBytes:init.writeBytes,canvasFills:init.canvasFills,memoryBytes:init.memoryBytes,liveBufferBytes:init.liveBufferBytes}));
     almost(pixels[0],[255,0,0],'opaque red triangle');
     assert(pixels[1][2]>90&&pixels[1][2]<230&&pixels[1][0]<5&&pixels[1][1]<5,'native partial alpha not painted');
     almost(pixels[2],[255,255,255],'white glyph');
@@ -232,6 +255,7 @@ async function exercise(browser, origin, lane, dpr) {
     await page.mouse.click(r.x+r.width/2,r.y+r.height/2);
     const count1=page.getByRole('button',{name:'Count 1',exact:true}); await count1.waitFor();
     almost((await shotPixels(page,'#surface',[points[0]]))[0],[0,255,0],'fresh pointer action repaints');
+    const pointerToPixelReadMs=Date.now()-clickAt;
     await count1.focus(); await page.keyboard.press('Space');
     const count2=page.getByRole('button',{name:'Count 2',exact:true});await count2.waitFor();
     assert.equal(await count2.evaluate(e=>e===document.activeElement),true,'stable focus identity');
@@ -241,12 +265,12 @@ async function exercise(browser, origin, lane, dpr) {
     const r2=await count2.boundingBox();await page.mouse.click(r2.x+r2.width/2,r2.y+r2.height/2);
     await page.getByRole('button',{name:'Count 3',exact:true}).waitFor();
     if(dpr===1&&lane!=='rejection'&&!rawOnly)await rawCanary(page,gpu);
-    const final=await page.evaluate(()=>({frames:triangleWitness.frames,submits:triangleWitness.submits,writes:triangleWitness.writes,writeBytes:triangleWitness.writeBytes,canvasFills:triangleWitness.canvasFills,memoryBytes:triangleWitness.memoryBytes}));
+    const final=await page.evaluate(()=>({frames:triangleWitness.frames,submits:triangleWitness.submits,writes:triangleWitness.writes,writeBytes:triangleWitness.writeBytes,canvasFills:triangleWitness.canvasFills,memoryBytes:triangleWitness.memoryBytes,liveBufferBytes:triangleWitness.liveBufferBytes,peakBufferBytes:triangleWitness.peakBufferBytes}));
     await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:false})));
     await page.waitForFunction(()=>triangleWitness.closes===1);
     if(gpu)assert((await page.evaluate(()=>triangleWitness.destroys))>=1,'graphics device not destroyed');
     assert.deepEqual(errors,[]);
-    console.log('PASS',lane,dpr,JSON.stringify({...final,actionSequenceMs:Date.now()-clickAt}));
+    console.log('PASS',lane,dpr,JSON.stringify({...final,pointerToPixelReadMs,exerciseMs:Date.now()-clickAt}));
   }finally{await context.close()}
 }
 (async()=>{

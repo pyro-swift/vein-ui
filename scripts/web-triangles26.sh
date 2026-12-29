@@ -4,6 +4,13 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 [[ $# == 1 ]] || { echo "usage: $0 <Blood-v0.0.26-directory>" >&2; exit 2; }
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Browser proof currently qualifies arm64 Mac only' >&2; exit 2; }
+# The common stage creates its archive below TMPDIR. Reject an enclosing
+# checkout first, even if Git's inherited discovery environment is misleading.
+unset GIT_CEILING_DIRECTORIES GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+export GIT_DISCOVERY_ACROSS_FILESYSTEM=1
+if git -C "${TMPDIR:-/tmp}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo 'TMPDIR must be outside Git worktrees' >&2; exit 2
+fi
 source "$repo/scripts/prepare-blood26-portable.sh"
 clang=${WASM_CLANG:-$(command -v clang)}
 ld=${WASM_LD:-$(command -v wasm-ld || true)}
@@ -71,5 +78,5 @@ cp "$js/"{abi,render}.js "$out/patched/"
 (cd "$out/stock" && shasum -a 256 *) >"$out/stock.sha256"
 (cd "$out/patched" && shasum -a 256 *) >"$out/patched.sha256"
 echo "Engine commit: $(git -C "$repo" rev-parse HEAD)" >>"$out/pin.txt"
-(cd "$repo" && shasum -a 256 fixtures/web-triangle26/{view.blood,native_probe.blood,smoke.cjs} scripts/web-triangles26.sh scripts/stage-blood26-web-triangles.sh patches/blood-v0.0.26-web-triangles.*) >"$out/source.sha256"
+(cd "$repo" && shasum -a 256 fixtures/web-triangle26/{view.blood,native_probe.blood,smoke.cjs} scripts/web-triangles26.sh scripts/stage-blood26-web-triangles.sh scripts/test-stage-blood26-web-triangles.sh patches/blood-v0.0.26-web-triangles.*) >"$out/source.sha256"
 printf 'Stock: %s\nPatched: %s\n' "$out/stock" "$out/patched"

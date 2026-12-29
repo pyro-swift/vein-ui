@@ -3,8 +3,10 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 [[ $# == 1 ]] || { echo "usage: $0 <unpacked Blood 0.0.26 workspace>" >&2; exit 2; }
-cd "$1"
-export GIT_CEILING_DIRECTORIES="$(dirname "$(pwd -P)")"
+cd -P "$1"
+# Do not let inherited Git path/discovery overrides conceal an enclosing worktree.
+unset GIT_CEILING_DIRECTORIES GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+export GIT_DISCOVERY_ACROSS_FILESYSTEM=1
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo 'Refusing to patch a Git checkout; stage a disposable archive.' >&2
     exit 2

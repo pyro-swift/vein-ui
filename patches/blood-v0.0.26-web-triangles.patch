@@ -1,6 +1,14 @@
 --- a/pkg/ui/web/js/abi.js
 +++ b/pkg/ui/web/js/abi.js
-@@ -136,6 +136,12 @@
+@@ -47,6 +47,7 @@
+ export const RUN_CLIP_INDEX = 64
+ export const RUN_OVERLAY = 128
+ export const NO_CLIP = 0xffffffff
++export const MAX_CLIPS = 16384
+ export const ICON_CLIP_INDEX = 64
+ 
+ export const EDIT_OP = Object.freeze({
+@@ -136,6 +137,12 @@
    meta: 48,
  })
  
@@ -26,16 +34,30 @@
  
    checkOff('ClipRect', 'rect', abi.CLIP.rect)
    checkOff('ClipRect', 'radii', abi.CLIP.radii)
+@@ -251,6 +255,11 @@
+   assert.equal(abi.RUN_CLIP_INDEX, gpuConsts.get('RUN_CLIP_INDEX'))
+   assert.equal(abi.NO_CLIP, 0xffffffff)
+   assert.equal(abi.NO_CLIP, gpuConsts.get('NO_CLIP'))
++  const clipCapMatch = gpuAbi.match(/^pub const MAX_CLIPS: u64 = ([0-9_]+)u64$/m)
++  assert.ok(clipCapMatch, 'Missing native MAX_CLIPS')
++  assert.equal(abi.MAX_CLIPS, Number(clipCapMatch[1].replaceAll('_', '')), 'MAX_CLIPS drift')
++  const clipsHeader = await read('pkg/ui/ui_clips.h')
++  assert.match(clipsHeader, new RegExp('^#define UI_CLIP_CAP ' + abi.MAX_CLIPS + 'u$', 'm'), 'UI_CLIP_CAP drift')
+   assert.equal(abi.RUN_OVERLAY, 128)
+   assert.match(gpuAbi, /bit 7 overlay/, 'TextRun.align overlay bit comment drift')
+   assert.match(gpuEncode, /if (?:st\.)?overlay \{ 128u8 \} else \{ 0u8 \}/, 'gpu_encode RUN_OVERLAY bit drift')
 --- a/pkg/ui/web/js/render.js
 +++ b/pkg/ui/web/js/render.js
-@@ -1,5 +1,5 @@
+@@ -1,6 +1,6 @@
  import {
 -  STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
+-  CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
 +  STRIDE, QUAD, QUAD_KIND, STROKE, TRI, STROKE_KIND, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
-   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
++  CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP, MAX_CLIPS,
  } from './abi.js'
  
-@@ -294,6 +294,52 @@
+ const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
+@@ -294,6 +294,55 @@
      }
    }
    return { baseCount, overlayCount, direct, baseMaxBand, ovMaxBand, baseCounts, ovCounts }
@@ -54,7 +76,10 @@
 +      if (!Number.isFinite(data.getFloat32(off + j, true))) throw Error('Invalid triangle vertex')
 +    }
 +    if (readFlags(data, off) & ~(QUAD_OVERLAY | QUAD_OVERLAY_BAND_MASK)) throw Error('Unsupported triangle flags')
-+    if (!strokeClipOk(data.getUint32(off + TRI.meta, true), clipCount)) throw Error('Invalid triangle clip')
++    // Match the native clip cap before either renderer indexes the table.
++    // Otherwise WGSL's 16-bit slot mask could alias a malformed high index.
++    const clipIx = data.getUint32(off + TRI.meta, true)
++    if (!strokeClipOk(clipIx, Math.min(clipCount, MAX_CLIPS))) throw Error('Invalid triangle clip')
 +    if (data.getUint32(off + TRI.meta + 8, true) || data.getUint32(off + TRI.meta + 12, true)) throw Error('Invalid triangle reserved bytes')
 +    const ink = data.getBigUint64(off + TRI.inkA, true)
 +    if (ink !== data.getBigUint64(off + TRI.inkB, true) || ink !== data.getBigUint64(off + TRI.inkC, true)) throw Error('Unsupported triangle gradient')
@@ -88,7 +113,7 @@
  }
  
  function scanQuads(quads, count, clipCount, field = null, pointerFocus = null) {
-@@ -860,9 +906,9 @@
+@@ -860,9 +909,9 @@
    return { order, baseFirst, ovFirst }
  }
  
@@ -101,7 +126,7 @@
      let destroyed = false
      try {
        const adapter = await navigator.gpu.requestAdapter()
-@@ -871,11 +917,10 @@
+@@ -871,11 +920,10 @@
        if (!device) throw Error('No WebGPU device')
        const format = navigator.gpu.getPreferredCanvasFormat()
        const target = format + '-srgb'
@@ -115,7 +140,7 @@
        if (overlay) {
          overlayGpu = overlay.getContext('webgpu')
          if (!overlayGpu) throw Error('No WebGPU overlay context')
-@@ -892,17 +937,23 @@
+@@ -892,17 +940,23 @@
          const showShapes = targets?.showShapes !== false
          const showLabels = targets?.showLabels !== false
          const prep = passApi.prepare(frame, w, h, scale, back.width, back.height)
@@ -144,7 +169,7 @@
            sBase: wantOverlay ? strokePart.baseCount : 0,
            sFirst: wantOverlay ? strokeOvFirst : strokeBaseFirst,
            sCounts: wantOverlay ? strokePart.ovCounts : strokePart.baseCounts,
-@@ -917,7 +968,7 @@
+@@ -917,7 +971,7 @@
          // does not double-show behind #labels. This leaves surface.children and the 2-context limit
          // unchanged; WebGPU<->2D compositing occurs in sRGB matching the 2D text canvas.
          const compositeBands = (canvas, view, inkCtx, layer, runsInfo, runBuckets) => {
@@ -153,7 +178,7 @@
            let pendingLo = -1
            let pendingHi = -1
            const submitRange = (lo, hi) => {
-@@ -946,7 +997,8 @@
+@@ -946,7 +1000,8 @@
            for (let b = 0; b <= top; b++) {
              const qn = bandCount(layer.qCounts, layer.qTotal, b)
              const sn = bandCount(layer.sCounts, layer.sTotal, b)
@@ -163,7 +188,7 @@
              if (hasRunBand(runsInfo, b)) {
                if (hasShapes) include(b)
                flush()
-@@ -1039,6 +1091,9 @@
+@@ -1039,6 +1094,9 @@
        return ['WebGPU', draw, destroy]
      } catch (err) {
        destroyed = true
@@ -173,7 +198,7 @@
        try { device?.destroy?.() } catch {}
        console.warn('Using Canvas 2D:', err.message)
      }
-@@ -1046,11 +1101,13 @@
+@@ -1046,11 +1104,13 @@
    const canvas = back.cloneNode()
    back.replaceWith(canvas)
    const ctx = canvas.getContext('2d')
@@ -187,7 +212,7 @@
    }
    let overlayDirty = false
    let baseDirty = false
-@@ -1067,10 +1124,14 @@
+@@ -1067,10 +1127,14 @@
      const strokePart = scanStrokes(frame.strokes, strokeCount, fbClipCount)
      const data = count > 0 ? new DataView(frame.quads.buffer, frame.quads.byteOffset, count * STRIDE.quad) : null
      const strokeData = strokeCount > 0 ? new DataView(frame.strokes.buffer, frame.strokes.byteOffset, strokeCount * STRIDE.stroke) : null
@@ -206,7 +231,7 @@
      let quadBuckets = null
      const ensureQuadBuckets = () => {
        if (!quadBuckets && data) {
-@@ -1092,10 +1153,13 @@
+@@ -1092,10 +1156,13 @@
      const composite2dLayer = (target, wantOverlay, runsInfo = null, runBuckets = null) => {
        const qTotal = wantOverlay ? part.overlayCount : part.baseCount
        const sTotal = wantOverlay ? strokePart.overlayCount : strokePart.baseCount
@@ -221,7 +246,7 @@
        const drawQuad = qTotal ? createQuadPainter(target, frame, data, fbClipCount, field, pointerFocus, scale) : null
        const drawStroke = sTotal ? createStrokePainter(target, frame, strokeData, fbClipCount) : null
        const emitQuads = (qOrder, start, n) => {
-@@ -1109,11 +1173,11 @@
+@@ -1109,11 +1176,11 @@
            drawStroke(sOrder ? sOrder[start + k] : (start + k) * STRIDE.stroke)
          }
        }
@@ -235,7 +260,7 @@
          emitStrokes(strokePart.direct ? null : ensureStrokeBuckets().order, sBase, sTotal)
          return
        }
-@@ -1121,16 +1185,24 @@
+@@ -1121,16 +1188,24 @@
        const sb = sTotal ? ensureStrokeBuckets() : null
        const qCounts = wantOverlay ? part.ovCounts : part.baseCounts
        const sCounts = wantOverlay ? strokePart.ovCounts : strokePart.baseCounts
@@ -261,7 +286,7 @@
          const sn = bandCount(sCounts, sTotal, b)
          if (sn > 0) emitStrokes(sOrder, sFirst ? sFirst[b] : sBase, sn)
          if (hasRuns && hasRunBand(runsInfo, b)) paintRunBand(target, runBuckets?.[b], scale)
-@@ -1350,7 +1422,7 @@
+@@ -1350,7 +1425,7 @@
  
  // Identical shader, uniforms, instance stride and blend to pkg/ui/linux/wgpu_linux.c.
  // Storage and clip buffers double on demand and upload directly from Wasm linear memory
@@ -270,7 +295,7 @@
  // clip fits in the frame's clips (staging interleaved or band-decreasing frames in stable
  // (overlay, band) order and dropping out-of-range indexed clips like inst_clip_ok/clip_ok).
  async function shapePass(device, code, format) {
-@@ -1360,6 +1432,11 @@
+@@ -1360,6 +1435,11 @@
      layout: 'auto',
      vertex: { module, entryPoint: 'quad_vs' },
      fragment: { module, entryPoint: 'quad_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
@@ -282,7 +307,7 @@
    })
    const strokePipeline = await device.createRenderPipelineAsync({
      layout: 'auto',
-@@ -1388,6 +1465,16 @@
+@@ -1388,6 +1468,16 @@
      ],
    })
    let group = bind()
@@ -299,7 +324,7 @@
    let strokeCap = 0, strokeStorage = null, strokeStaging = new Uint8Array(0), strokeGroup = null
    const bindStrokes = () => device.createBindGroup({
      layout: strokePipeline.getBindGroupLayout(0),
-@@ -1408,6 +1495,9 @@
+@@ -1408,6 +1498,9 @@
      const strokePart = scanStrokes(frame.strokes, strokeCount, fbClipCount)
      const validQuads = part.baseCount + part.overlayCount
      const validStrokes = strokePart.baseCount + strokePart.overlayCount
@@ -309,7 +334,7 @@
  
      let rebind = false
      if (validQuads > quadCap) {
-@@ -1425,6 +1515,16 @@
+@@ -1425,6 +1518,16 @@
        clipsGrew = true
      }
      if (rebind) group = bind()
@@ -326,7 +351,7 @@
  
      let rebindStrokes = false
      if (validStrokes > strokeCap) {
-@@ -1466,6 +1566,21 @@
+@@ -1466,6 +1569,21 @@
          device.queue.writeBuffer(storage, 0, staging.buffer, 0, totalBytes)
        }
      }
@@ -348,7 +373,7 @@
      if (validStrokes > 0) {
        if (strokePart.direct) {
          device.queue.writeBuffer(strokeStorage, 0, frame.strokes.buffer, frame.strokes.byteOffset, validStrokes * STRIDE.stroke)
-@@ -1487,7 +1602,7 @@
+@@ -1487,7 +1605,7 @@
      if (fbClipCount > 0) {
        device.queue.writeBuffer(clips, 0, frame.clips.buffer, frame.clips.byteOffset, fbClipCount * STRIDE.clip)
      }
@@ -357,7 +382,7 @@
    }
  
    const encodeLayers = (command, view, layers) => {
-@@ -1499,11 +1614,11 @@
+@@ -1499,11 +1617,11 @@
      const flush = () => {
        if (!pending) return
        if (activeKind !== pending.kind) {
@@ -372,7 +397,7 @@
        pending = null
      }
      const queue = (kind, first, count) => {
-@@ -1515,14 +1630,16 @@
+@@ -1515,14 +1633,16 @@
        pending = { kind, first, count }
      }
      for (const layer of layers) {
@@ -391,7 +416,7 @@
          const sn = bandCount(layer.sCounts, layer.sTotal, b)
          if (sn > 0) queue('stroke', layer.sFirst ? layer.sFirst[b] : layer.sBase, sn)
        }
-@@ -1543,6 +1660,7 @@
+@@ -1543,6 +1663,7 @@
      try { clips.destroy?.() } catch {}
      try { targetPx.destroy?.() } catch {}
      try { strokeStorage?.destroy?.() } catch {}
