@@ -1,0 +1,189 @@
+diff --git a/pkg/ui/app/runner.blood b/pkg/ui/app/runner.blood
+index 02315eb..ae3779b 100644
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -22,8 +22,36 @@ priv struct MacPending {
+     identity: ui.MacReceiptIdentity
+     submission: ui.authority.Submission
+     armed_ns: u64
++    image_tracking: bool = false
++    images: [u64;4] = [0u64;4]
+ }
+ 
++/// Opaque binding minted by the ordinary Mac Runner after a successful stock upload.
++@derive(Copy,Eq)
++pub struct MacImageBinding {
++    priv owner: u64
++    priv device: u64
++    priv id: ui.ImageId
++    priv generation: u64
++    priv born_after_serial: u64
++}
++
++/// Draw only while the owning declaration still admits this binding.
++pub fn MacImageBinding.image(b: MacImageBinding) -> ui.ImageId { b.id }
++
++@derive(Copy)
++pub struct MacImageObservation { pub serial: u64, pub referenced: bool }
++
++@derive(Copy)
++pub struct MacImageRetirement {
++    priv binding: MacImageBinding
++    priv after_serial: u64
++}
++
++@derive(Copy,Eq)
++pub enum MacImageRetireStatus { Retired, Deferred, Stale, Unsupported }
++
++
+ /// Internal O(1) slot lease used by `@inline` `Runner` methods so `mut` borrows of `sh` and
+ /// `session.scene.draft` project from a local variable without indexing `Vec`.
+ pub struct WindowSlot<WinId, Msg> {
+@@ -45,6 +73,9 @@ pub struct WindowSlot<WinId, Msg> {
+     priv mac_identity: Option<ui.MacReceiptIdentity> = .None
+     priv mac_pending: Option<MacPending> = .None
+     priv mac_presented_ns: u64 = 0u64
++    priv mac_image_tracking: bool = false
++    priv mac_image_accepted: Option<MacPending> = .None
++    priv mac_latest_serial: u64 = 0u64
+ }
+ 
+ priv struct LiveFd {
+@@ -188,6 +219,7 @@ priv fn mac_displayed(p:MacPending,x:ui.MacReceiptRecord,now:u64) -> bool {
+ 
+ priv fn mac_cancel<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) {
+     lw.mac_presented_ns = 0u64
++    lw.mac_image_accepted = .None
+     let _ = lw.session.scene.eph.press_to(ui.Id.none())
+     lw.session.scene.eph.clear_input_state()
+     let _ = lw.session.scene.eph.cancel_preedit()
+@@ -225,6 +257,7 @@ priv fn mac_sync<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) needs {ui.Windo
+             if mac_displayed(p,x,now) && lw.mac_identity == .Some(p.identity) {
+                 if lw.session.scene.confirm_present(p.submission,.Displayed) {
+                     lw.mac_presented_ns=x.presented_ns
++                    if p.image_tracking {lw.mac_image_accepted=.Some(p)}
+                     accepted=true
+                 }
+             }
+@@ -268,13 +301,24 @@ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui
+         // `Cmds.after` timers wake via poll timeout + synthetic `EV_TICK`, not the display link.
+         if lw.mac_receipts && (!(kind is ui.engine.FrameKind.Idle) || lw.sh.has_pending_submit()) {
+             lw.mac_presented_ns=0u64
++            lw.mac_image_accepted=.None
+             if lw.mac_identity is .Some(id) && lw.session.scene.prepared_stamp() is .Some(stamp) {
+                 let armed_ns=ui.WindowHost.now_ns()
+                 let serial=ui.MacReceiptHost.arm(id.host_handle,stamp.window,stamp.rev)
+                 if serial != 0u64 {
++                    lw.mac_latest_serial=serial
+                     let sub=ui.authority.Submission {stamp,device_gen:id.device_gen,fence:serial}
+                     if lw.session.scene.submit_present(sub) {
+-                        lw.mac_pending=.Some(MacPending {identity:id,submission:sub,armed_ns})
++                        let images:[u64;4]=[0u64;4]
++                        if lw.mac_image_tracking {
++                            for inst in lw.sh.core.fb.images {
++                                if inst.image>0u32 && inst.image<=256u32 {
++                                    let ix=inst.image.to_u64()-1u64
++                                    images[ix/64u64] |= 1u64 << (ix%64u64)
++                                }
++                            }
++                        }
++                        lw.mac_pending=.Some(MacPending {identity:id,submission:sub,armed_ns,image_tracking:lw.mac_image_tracking,images})
+                     }
+                 }
+             }
+@@ -931,6 +975,73 @@ pub fn Runner.with_window<WinId: std.Eq, Msg>(
+     }
+ }
+ 
++// Only an actual ordinary host/device owner can mint or verify a binding.
++priv fn mac_binding_current<WinId,Msg>(lw:ui.app.WindowSlot<WinId,Msg>,b:MacImageBinding)->bool {
++    lw.seq==b.owner && lw.mac_identity is .Some(id) && id.device_gen==b.device
++        && lw.sh.image_generation(b.id)==.Some(b.generation)
++}
++
++/// Upload through the existing ordinary Mac window; opt in to submission image-reference accounting.
++pub fn Runner.upload_image_binding<WinId:std.Eq,Msg>(mut r:ui.app.Runner<WinId,Msg>,id:WinId,rgba:[u8],w:u64,h:u64)->Option<MacImageBinding> needs {ui.WindowHost,ui.MacReceiptHost} {
++    let .Some(ix)=r.find_slot(id) else {return .None}
++    mac_sync(mut r.live[ix])
++    if !r.live[ix].mac_receipts || w==0u64 || h==0u64 || w>16384u64 || h>16384u64 || rgba.len!=w*h*4u64 {return .None}
++    let .Some(native)=r.live[ix].mac_identity else {return .None}
++    let got=r.live[ix].sh.upload_image(rgba,w,h)
++    let .Some(generation)=r.live[ix].sh.image_generation(got) else {
++        r.live[ix].sh.release_image(got)
++        return .None
++    }
++    r.live[ix].mac_image_tracking=true
++    .Some(MacImageBinding {owner:r.live[ix].seq,device:native.device_gen,id:got,generation,born_after_serial:r.live[ix].mac_latest_serial})
++}
++
++priv fn mac_image_referenced(p:MacPending,b:MacImageBinding)->bool {
++    let ix=b.id.raw.to_u64()-1u64
++    (p.images[ix/64u64] & (1u64 << (ix%64u64)))!=0u64
++}
++
++/// The exact latest native displayed submission of this image owner. Unknown is not absence.
++pub fn Runner.image_accepted<WinId:std.Eq,Msg>(mut r:ui.app.Runner<WinId,Msg>,id:WinId,b:MacImageBinding)->Option<MacImageObservation> needs {ui.WindowHost,ui.MacReceiptHost} {
++    let .Some(ix)=r.find_slot(id) else {return .None}
++    mac_sync(mut r.live[ix])
++    if !mac_binding_current(r.live[ix],b) {return .None}
++    let .Some(p)=r.live[ix].mac_image_accepted else {return .None}
++    if p.submission.fence<=b.born_after_serial {return .None}
++    .Some(MacImageObservation {serial:p.submission.fence,referenced:mac_image_referenced(p,b)})
++}
++
++/// Mark the last armed submission before an owner removes the binding from its desired view.
++/// The caller must invalidate the ordinary view when unbinding; never reuse the old binding.
++pub fn Runner.begin_image_retirement<WinId:std.Eq,Msg>(mut r:ui.app.Runner<WinId,Msg>,id:WinId,b:MacImageBinding)->Option<MacImageRetirement> needs {ui.WindowHost,ui.MacReceiptHost} {
++    let .Some(ix)=r.find_slot(id) else {return .None}
++    mac_sync(mut r.live[ix])
++    if !mac_binding_current(r.live[ix],b) {return .None}
++    .Some(MacImageRetirement {binding:b,after_serial:r.live[ix].mac_latest_serial})
++}
++
++/// Release only after a later exact displayed frame omits the binding and no current
++/// prepared/pending or retained live declaration can still reference it. Call between turns.
++/// Unknown/hidden/unsupported frames never authorize reuse; closing retires the whole owner.
++pub fn Runner.finish_image_retirement<WinId:std.Eq,Msg>(mut r:ui.app.Runner<WinId,Msg>,id:WinId,t:MacImageRetirement)->MacImageRetireStatus needs {ui.WindowHost,ui.MacReceiptHost} {
++    let .Some(ix)=r.find_slot(id) else {return .Stale}
++    mac_sync(mut r.live[ix])
++    if !r.live[ix].mac_receipts {return .Unsupported}
++    if r.live[ix].seq!=t.binding.owner || r.live[ix].sh.image_generation(t.binding.id)!=.Some(t.binding.generation) {return .Stale}
++    let .Some(native)=r.live[ix].mac_identity else {return .Deferred}
++    if native.device_gen!=t.binding.device {return .Stale}
++    let .Some(p)=r.live[ix].mac_image_accepted else {return .Deferred}
++    if p.submission.fence<=t.after_serial || mac_image_referenced(p,t.binding)
++        || r.live[ix].mac_pending.is_some() || r.live[ix].sh.has_pending_submit() {return .Deferred}
++    if r.live[ix].session.scene.staged {
++        for at in r.live[ix].session.scene.draft.decl.images {if at.image==t.binding.id {return .Deferred}}
++    }
++    for at in r.live[ix].session.scene.slab.v.decl.images {if at.image==t.binding.id {return .Deferred}}
++    for at in r.live[ix].sh.core.fb.images {if at.image==t.binding.id.raw {return .Deferred}}
++    r.live[ix].sh.release_image(t.binding.id)
++    .Retired
++}
++
+ @budget(max_heap_allocs: 0)
+ pub fn Runner.slot_id<WinId: std.Copy, Msg>(r: ui.app.Runner<WinId, Msg>, slot: u64) -> WinId {
+     r.live[slot].id
+diff --git a/pkg/ui/window/core.blood b/pkg/ui/window/core.blood
+index ade49aa..4def48c 100644
+--- a/pkg/ui/window/core.blood
++++ b/pkg/ui/window/core.blood
+@@ -435,6 +435,17 @@ priv fn note_window_image_release(mut c: ui.engine.ShellCore, id: ui.ImageId) {
+     ui.engine.core_note_image_release(mut c, id)
+ }
+ 
++/// The mutation stamp of a tracked ordinary image, for owner-bound host retirement.
++/// Never infer allocation from this value: acquire it only after a successful upload.
++@budget(max_heap_allocs: 0)
++pub fn Window.image_generation(sh: ui.Window, id: ui.ImageId) -> Option<u64> {
++    if sh.core.host_handle()==0u64 || id.is_none() || id.is_external() {return .None}
++    let ix=id.raw.to_u64()-1u64
++    if ix>=sh.core.image_invalid_seq.len() {return .None}
++    let stamp=sh.core.image_invalid_seq[ix]
++    if stamp==0u64 || stamp>=std.u64.MAX-1u64 {.None} else {.Some(stamp)}
++}
++
+ /// Whether an encoded onscreen frame is waiting to be presented to the host.
+ @budget(max_heap_allocs: 0)
+ pub fn Window.has_pending_submit(sh: ui.Window) -> bool { sh.core.pending_onscreen.pending }

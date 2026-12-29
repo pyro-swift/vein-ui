@@ -9,6 +9,7 @@ Run gates from the repository root. Most scripts are tied to a specific Blood re
 | [keyed-collection.sh](keyed-collection.sh) | Blood 0.0.26 portable layout, collections, environment, semantics and resource gauges |
 | [prepare-blood26-portable.sh](prepare-blood26-portable.sh), [stage-blood26-portable.sh](stage-blood26-portable.sh) | Verified toolchain setup and portable compatibility stage |
 | [stage-blood26-mac-host.sh](stage-blood26-mac-host.sh), [mac-accepted-frame.sh](mac-accepted-frame.sh) | Optional Metal receipt stage and native tracer |
+| [stage-blood26-mac-image-retirement.sh](stage-blood26-mac-image-retirement.sh), [mac-image-retirement.sh](mac-image-retirement.sh) | Optional ordinary Mac accepted image retirement stage and native gate |
 | [mac-ordinary-text.sh](mac-ordinary-text.sh) | Headless Mac ordinary Runner text geometry and readback (0.0.26) |
 | [mac-ordinary-resize.sh](mac-ordinary-resize.sh) | Headless Mac ordinary Runner programmatic resize and wrapped text on stock Metal (0.0.26) |
 | [win-uia-incarnation.ps1](win-uia-incarnation.ps1) | Optional Blood 0.0.26 UIA stale-provider regression (native, no window) |
