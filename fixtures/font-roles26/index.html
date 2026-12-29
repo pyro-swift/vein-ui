@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Registered font witness</title>
+<style>body{margin:0}#surface{position:relative;width:360px;height:420px}#surface canvas,#access{position:absolute;inset:0;width:100%;height:100%}</style>
+<div id="status">Loading fonts</div><div id="surface" data-auto-start="false" data-height="420"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div><p id="error" hidden></p>
+<script type="module">
+import {start} from './host.js';
+const params=new URLSearchParams(location.search);
+const inter=params.has('fail')?'missing.ttf':'InterVariable.ttf';
+window.ready=start({fonts:[
+ {face:16,url:inter,weight:400,range:[100,900]},
+ {face:17,url:inter,weight:500,range:[100,900]},
+ {face:18,url:'IBMPlexMono-Regular.ttf',weight:400},
+ {face:19,url:'IBMPlexMono-Regular.ttf',weight:400},
+]}).catch(err=>{window.failure=String(err);document.querySelector('#status').textContent='Font failure'});
+</script>

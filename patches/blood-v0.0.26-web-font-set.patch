@@ -1,0 +1,235 @@
+diff --git a/pkg/ui/web/js/host.js b/pkg/ui/web/js/host.js
+index f1953a1..74b9d8b 100644
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -1,6 +1,6 @@
+ import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './abi.js'
+ import { bindEditor } from './editor.js'
+-import { openWindow } from './window.js'
++import { loadTextFonts, openWindow } from './window.js'
+ import { load, renderer } from './render.js'
+ 
+ // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
+@@ -837,6 +837,7 @@ export async function start(opts = {}) {
+   const ink = labelsEl.getContext('2d')
+   const { overlayBack, overlayLabels, accessOverlay, createdIds: createdOverlayIds } = ensureOverlayCanvases(surface, access)
+   const overlayInk = overlayLabels.getContext('2d')
++  let fontSet = null
+   let releaseHostStyle = () => {}
+   let createdLiveIds = []
+   let announcer = createAnnouncer(null, null)
+@@ -845,12 +846,14 @@ export async function start(opts = {}) {
+     for (const id of createdOverlayIds) el(id)?.remove()
+     for (const id of createdLiveIds) el(id)?.remove()
+     releaseHostStyle()
++    fontSet?.close()
+   }
+   try {
+     releaseHostStyle = ensureHostStyle()
+     const live = ensureLiveRegions(surface)
+     createdLiveIds = live.createdIds
+     announcer = createAnnouncer(live.polite, live.assertive)
++    if (opts.fonts?.length) fontSet = await loadTextFonts(opts.fonts)
+   } catch (err) {
+     removeCreatedOverlays()
+     throw err
+@@ -904,7 +907,7 @@ export async function start(opts = {}) {
+   }
+   let ui
+   try {
+-    ui = await openWindow(bytes, posFinite(surface.clientWidth), height, matchMedia('(prefers-reduced-motion: reduce)').matches)
++    ui = await openWindow(bytes, posFinite(surface.clientWidth), height, matchMedia('(prefers-reduced-motion: reduce)').matches, fontSet)
+   } catch (err) {
+     destroyRenderer()
+     removeCreatedOverlays()
+@@ -1275,6 +1278,7 @@ function fail(err) {
+   }
+ }
+ 
+-if (typeof document !== 'undefined' && document.getElementById('surface')) {
++if (typeof document !== 'undefined' && document.getElementById('surface') &&
++    document.getElementById('surface').dataset.autoStart !== 'false') {
+   start().catch(fail)
+ }
+diff --git a/pkg/ui/web/js/render.js b/pkg/ui/web/js/render.js
+index ea687e0..97a598d 100644
+--- a/pkg/ui/web/js/render.js
++++ b/pkg/ui/web/js/render.js
+@@ -18,6 +18,29 @@ const FACES = {
+ // Keep draw and host measurement on one CSS font mapping.
+ export const textFont = (face, size) => (FACES[face] ?? FACES[0]).replace('{s}', String(size))
+ 
++// Registered-face layout reserves real bearings outside the advance. Both
++// measurement and paint use this same left-aligned ink extent; the existing
++// run and ancestor clip remain authoritative.
++export function registeredTextExtent(ctx, text) {
++  ctx.textAlign = 'left'
++  const metrics = ctx.measureText(text)
++  if (!Number.isFinite(metrics.width) || metrics.width < 0 ||
++      !Number.isFinite(metrics.actualBoundingBoxLeft) || !Number.isFinite(metrics.actualBoundingBoxRight)) {
++    throw new WebAssembly.RuntimeError('Invalid registered font ink extent')
++  }
++  // Only if ink protrudes, round its complete horizontal bounds outward
++  // to logical pixels, retaining the advance itself as the minimum width.
++  const protrudes = metrics.actualBoundingBoxLeft > 0 || metrics.actualBoundingBoxRight > metrics.width
++  const left = protrudes ? Math.max(0, Math.ceil(metrics.actualBoundingBoxLeft)) : 0
++  const right = protrudes ? Math.max(0, Math.ceil(metrics.actualBoundingBoxRight) - metrics.width) : 0
++  const width = metrics.width + left + right
++  if (![width, left, right].every(Number.isFinite) || width < 0) {
++    throw new WebAssembly.RuntimeError('Invalid registered font ink extent')
++  }
++  return { width, left, right }
++}
++
++
+ export const load = async path => {
+   const r = await fetch(path)
+   if (!r.ok) throw Error(`${path}: HTTP ${r.status}`)
+@@ -1318,10 +1341,12 @@ function paintRun(ink, r, scale) {
+       ink.rect(x, y, w, h)
+       ink.clip()
+     }
+-    ink.font = textFont(face, size)
++    ink.font = r.font ?? textFont(face, size)
++    const extent = r.font ? registeredTextExtent(ink, text) : null
+     ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
+     ink.fillStyle = fill
+-    const tx = x + (align & 3) * w / 2
++    const offset = extent ? (align === 1 ? (extent.left - extent.right) / 2 : align === 2 ? -extent.right : extent.left) : 0
++    const tx = x + (align & 3) * w / 2 + offset
+     const cy = Math.round((y + h / 2) * scale) / scale
+     if (scaleY !== 1) {
+       ink.translate(0, cy)
+diff --git a/pkg/ui/web/js/window.js b/pkg/ui/web/js/window.js
+index ff0b544..49a2520 100644
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -3,7 +3,7 @@ import {
+   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
+   HEADER, STRIDE, A11Y, SURFACE, decodeWakeup,
+ } from './abi.js'
+-import { readRuns, textFont } from './render.js'
++import { readRuns, textFont, registeredTextExtent } from './render.js'
+ import { formatTrap } from './trap.js'
+ 
+ export { ABI_VERSION, HEADER_WORDS, MAX_EDIT_BYTES }
+@@ -34,6 +34,62 @@ function toBasisU64(basis, fallback) {
+   throw RangeError(`Invalid edit basis (${basis})`)
+ }
+ 
++// Immutable, per-surface browser font registrations. The caller chooses the
++// role slots and artifacts; the runtime retains its existing system roles.
++let nextOwner = 0
++export async function loadTextFonts(roles = []) {
++  const byFace = new Map(), sources = new Map(), installed = []
++  let closed = false
++  const familyPrefix = 'BloodFace' + (++nextOwner)
++  for (const role of roles) {
++    const { face, weight, range = [weight, weight] } = role
++    if (!Number.isInteger(face) || face < 16 || face > 255 || byFace.has(face) ||
++        !Number.isInteger(weight) || weight < 100 || weight > 900 ||
++        !Array.isArray(range) || range.length !== 2 ||
++        !range.every(n => Number.isInteger(n) && n >= 100 && n <= 900) ||
++        range[0] > weight || range[1] < weight) throw Error('Invalid Web font registration')
++    const url = new URL(role.url, document.baseURI)
++    if (url.origin !== location.origin || !['http:', 'https:'].includes(url.protocol)) {
++      throw Error('Web font must use the same origin')
++    }
++    const key = JSON.stringify([url.href, range])
++    let source = sources.get(key)
++    if (!source) {
++      source = { url, range: [range[0], range[1]], family: familyPrefix + 'Source' + sources.size }
++      sources.set(key, source)
++    }
++    byFace.set(face, { source, weight })
++  }
++  const loaded = await Promise.all([...sources.values()].map(async source => {
++    const response = await fetch(source.url, { redirect: 'error' })
++    if (!response.ok) throw Error('Web font load failed: ' + response.status)
++    const font = new FontFace(source.family, await response.arrayBuffer(), {
++      weight: source.range[0] === source.range[1] ? String(source.range[0]) : source.range.join(' '), style: 'normal',
++    })
++    return font.load()
++  }))
++  function close() {
++    if (closed) return
++    closed = true
++    for (const font of installed) document.fonts.delete(font)
++    installed.length = 0
++    byFace.clear()
++    sources.clear()
++  }
++  try {
++    // Publication is synchronous and happens only after every font has loaded.
++    for (const font of loaded) { document.fonts.add(font); installed.push(font) }
++    return Object.freeze({
++      font(face, size) {
++        const role = byFace.get(face)
++        if (closed || !role) throw new WebAssembly.RuntimeError('Unregistered Web font face')
++        return role.weight + ' ' + size + 'px "' + role.source.family + '",system-ui,sans-serif'
++      },
++      close,
++    })
++  } catch (err) { close(); throw err }
++}
++
+ // Bind only the optional v1 text pair; the original zero-import surface remains valid.
+ export function validateTextImports(entries, env) {
+   if (!entries.length) return
+@@ -46,7 +102,7 @@ export function validateTextImports(entries, env) {
+ 
+ // One measurement-only canvas per measured surface, allocated lazily. Canvas font
+ // sizes are logical CSS pixels, independent of the renderer's backing-store DPR.
+-export function createTextBridge() {
++export function createTextBridge(fontSet = null) {
+   let memory, ctx
+   const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+   function span(ptr, bytes) {
+@@ -57,13 +113,14 @@ export function createTextBridge() {
+     return start
+   }
+   function font(size, face) {
+-    if (!Number.isFinite(size) || size <= 0 || face < 0n || face > 6n) {
++    if (!Number.isFinite(size) || size <= 0 || face < 0n || (face > 6n && (face < 16n || face > 255n || !fontSet))) {
+       throw new WebAssembly.RuntimeError('Unsupported web font')
+     }
+     ctx ??= document.createElement('canvas').getContext('2d')
+     if (!ctx) throw new WebAssembly.RuntimeError('Browser font measurement unavailable')
+     // Same clamped 1/64-point encoding as size_pt_to_milli in TextRun.
+-    ctx.font = textFont(Number(face), Math.min(65535, Math.max(1, Math.round(size * 64))) / 64)
++    const pt = Math.min(65535, Math.max(1, Math.round(size * 64))) / 64
++    ctx.font = face <= 6n ? textFont(Number(face), pt) : fontSet.font(Number(face), pt)
+     return ctx
+   }
+   const env = Object.assign(Object.create(null), {
+@@ -73,7 +130,8 @@ export function createTextBridge() {
+       let text
+       try { text = utf8.decode(new Uint8Array(memory.buffer, start, bytes)) }
+       catch { throw new WebAssembly.RuntimeError('Invalid UTF-8 text measure span') }
+-      const width = font(size, face).measureText(text).width
++      const context = font(size, face)
++      const width = face <= 6n ? context.measureText(text).width : registeredTextExtent(context, text).width
+       // HostText treats a zero nonempty advance as an unavailable measurement.
+       // Do not silently replace measured Web geometry with outline estimates.
+       if (!Number.isFinite(width) || width < 0 || (bytes && width === 0)) {
+@@ -99,8 +157,8 @@ export function createTextBridge() {
+ // The control names, ordering, values and clipped positions all come from Blood.
+ // Every plane buffer grows lazily on demand via `blood_alloc` / `blood_free` so no
+ // fixed item cap exists and unused planes allocate nothing.
+-export async function openWindow(bytes, width, height, reduced) {
+-  const text = createTextBridge()
++export async function openWindow(bytes, width, height, reduced, fontSet = null) {
++  const text = createTextBridge(fontSet)
+   const module = await WebAssembly.compile(bytes)
+   validateTextImports(WebAssembly.Module.imports(module), text.env)
+   const { exports: e } = await WebAssembly.instantiate(module, Object.assign(Object.create(null), { env: text.env }))
+@@ -340,6 +398,9 @@ export async function openWindow(bytes, width, height, reduced) {
+         const controls = readControls(buffer, nctrl, nnames)
+         const surfaces = readSurfaces(buffer, nsurf)
+         const runs = readRuns(buffer, planes.runs.ptr, nr, planes.text.ptr, ntext, clips, nc)
++        if (fontSet) for (const run of runs) {
++          if (run.face >= 16) run.font = fontSet.font(run.face, run.size)
++        }
+         let focusValue = null
+         if (hasFocusValue) {
+           if (focusValueAt + focusValueLen > ntext) throw Error('Invalid focus value range')

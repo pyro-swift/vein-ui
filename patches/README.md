@@ -12,4 +12,7 @@ The engine consumes Blood's UI package rather than copying it into the repositor
 | Blood 0.0.26 optional Web measured text | [stage-blood26-web-measured-text.sh](../scripts/stage-blood26-web-measured-text.sh), [scope and evidence](../docs/web-measured-text26.md) |
 | Blood 0.0.26 optional Web triangle edge coverage (after measured text) | [stage-blood26-web-triangle-aa.sh](../scripts/stage-blood26-web-triangle-aa.sh), [scope and evidence](../docs/web-triangles26.md) |
 
+| Blood 0.0.26 optional macOS variable file weight | [stage](../scripts/stage-blood26-mac-variable-font.sh), [font witness](../docs/font-roles26.md) |
+| Blood 0.0.26 optional Web registered font set | [stage](../scripts/stage-blood26-web-font-set.sh), [font witness](../docs/font-roles26.md) |
+
 Other patch sets are tied to the historical Blood 0.0.22 and 0.0.25 qualification lanes. Keep them reproducible; do not apply them to a current source archive. Track migration and retirement in [#201](https://github.com/pyro-swift/vein-ui/issues/201) and [#204](https://github.com/pyro-swift/vein-ui/issues/204).

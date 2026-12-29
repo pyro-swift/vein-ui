@@ -1,0 +1,45 @@
+namespace preview
+
+fn run()->u8 needs {ui.WindowHost,std.sys.Stdio,std.sys.Env} {
+    let args=std.os.args()
+    if args.len()!=5u64 {return 2u8}
+    let scale=if args[3u64]=="1.25" {1.25} else {1.0}
+    let backing=if args[2u64]=="2" {ui.BackingScale.Retina2x} else {ui.BackingScale.Scale1x}
+    let sh=ui.Window.open(360.0,420.0,"Font witness",ui.tokens.Theme.Light,ui.SurfaceMode.Headless {scale:backing})
+    if !sh.is_open() || sh.window_display().is_some(){return 3u8}
+    defer sh.close()
+    if !sh.font(16u8,args[0u64],0u8) || !sh.font(17u8,args[0u64],1u8) ||
+       !sh.font(18u8,args[1u64],0u8) || !sh.font(19u8,args[0u64],0u8) ||
+       !sh.font_features(19u8,"tnum"){return 4u8}
+    let pt=18.0*scale
+    let before=sh.measure_text("MmmmW",pt,16u8,"")
+    let medium=sh.measure_text("MmmmW",pt,17u8,"")
+    let eleven=sh.measure_text("11.11%",pt,19u8,"")
+    let eighty=sh.measure_text("88.88%",pt,19u8,"")
+    if before<=0.0 || medium<=before || std.f32.abs(eleven-eighty)>0.05 {return 5u8}
+    let w=ui.Scene.open<Msg>(32u64,360.0,420.0)
+    w.prefer(.Instant)
+    let model=Model {scale}
+    let k=w.step_host_with(model,mut sh,draw)
+    if sh.present_offscreen(mut w,k,false)==0u64 || !sh.screenshot(args[4u64]) {return 6u8}
+    model.wide=true
+    w.invalidate()
+    let k=w.step_host_with(model,mut sh,draw)
+    if sh.present_offscreen(mut w,k,false)==0u64 {return 7u8}
+    let px=sh.pixel_size()
+    // A failed registration resets this slot to system and invalidates caches.
+    if sh.font(16u8,"/nonexistent/vein-font.ttf",0u8) {return 8u8}
+    let fallback=sh.measure_text("MmmmW",pt,16u8,"")
+    let stock=sh.measure_text("MmmmW",pt,ui.FACE_REGULAR,"")
+    if fallback!=stock || fallback==before{return 9u8}
+    // The owner changes the font and invalidates in one turn, before painting.
+    w.invalidate()
+    let k=w.step_host_with(model,mut sh,draw)
+    if k is .Idle || sh.present_offscreen(mut w,k,false)==0u64 || !sh.screenshot("${args[4u64]}.fallback.png") {return 10u8}
+    let other=ui.Window.open(64.0,64.0,"Separate font owner",ui.tokens.Theme.Light,ui.SurfaceMode.Headless {scale:backing})
+    defer other.close()
+    if !other.is_open() || other.measure_text("MmmmW",pt,17u8,"")!=stock {return 12u8}
+    try { std.sys.Stdio.write_out("NATIVE regular=${before} medium=${medium} tnum=${eleven}/${eighty} fallback=${fallback} stock=${stock} scale=${scale} px=${px.w}x${px.h}\n")? } catch {_=>return 11u8}
+    0u8
+}
+pub fn main()->u8 {provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{run()}}
