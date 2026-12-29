@@ -6,6 +6,14 @@ Aortask owns product data and decisions. Kit provides the public Blood UI framew
 
 This is the migration target. The first proof is a live Activity table that survives search, sort, keyboard selection, refresh and resize. Native input, performance and release checks still require their own evidence.
 
+## Upstream-first qualification
+
+The [retained overlap audit](docs/retained-overlap-audit.md) ([#238](https://github.com/pyro-swift/vein-ui/issues/238), completed) establishes the reuse boundary: prefer Blood's Scene, input authority, layout, text, motion, inspection and resource lifecycle. Keep only the additional contracts that real consumers need.
+
+- Finish native scale and text correctness under [#76](https://github.com/pyro-swift/vein-ui/issues/76) and [#174](https://github.com/pyro-swift/vein-ui/issues/174). Qualify Linux fractional scale separately under [#77](https://github.com/pyro-swift/vein-ui/issues/77). Live Web backing-scale repaint [#240](https://github.com/pyro-swift/vein-ui/issues/240) is complete; broader Web qualification [#22](https://github.com/pyro-swift/vein-ui/issues/22) remains open.
+- Kit owns its existing recipe/theme and visual lint ([Kit #165](https://github.com/pyro-swift/vein-ui-kit/issues/165)). Reuse Blood's SVG raster and native image lifecycle for the bounded icon pilot ([Kit #104](https://github.com/pyro-swift/vein-ui-kit/issues/104), then [#166](https://github.com/pyro-swift/vein-ui-kit/issues/166)). Add only a proven missing generic engine seam; keep unqualified Web image presentation separate.
+- Keep the official Blood pin and digest-checked patches reproducible. Requalify the next official release under [#201](https://github.com/pyro-swift/vein-ui/issues/201), retire overlays only after pristine regressions pass ([#204](https://github.com/pyro-swift/vein-ui/issues/204), [#236](https://github.com/pyro-swift/vein-ui/issues/236)). Development source changes to text/icon size encoding require explicit ABI requalification.
+
 ## Accepted decision · Activity rendering on macOS
 
 Keep full Metal redraws for changed frames in the CPU-ranked Activity view (A). Skip redundant submissions only when the visual result, backing, semantics and input authority are all unchanged. Preserve sampling cadence and require a fresh accepted frame whenever authority is uncertain.
