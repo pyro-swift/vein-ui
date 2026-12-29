@@ -1,0 +1,17 @@
+# Local verification
+
+Run gates from the repository root. Most scripts are tied to a specific Blood release. Read the script's usage and pin before running it; historical gates are not a test suite for current main.
+
+| Entry point | Scope |
+|---|---|
+| [check-invariants.sh](check-invariants.sh) | Repository checks, no Blood toolchain |
+| [identity.sh](identity.sh) | Blood 0.0.26 portable identity and ownership |
+| [keyed-collection.sh](keyed-collection.sh) | Blood 0.0.26 portable layout, collections, environment, semantics and resource gauges |
+| [prepare-blood26-portable.sh](prepare-blood26-portable.sh), [stage-blood26-portable.sh](stage-blood26-portable.sh) | Verified toolchain setup and portable compatibility stage |
+| [stage-blood26-mac-host.sh](stage-blood26-mac-host.sh), [mac-accepted-frame.sh](mac-accepted-frame.sh) | Optional Metal receipt stage and native tracer |
+| [stage-win-d3d11.py](stage-win-d3d11.py) | Optional Windows D3D11 renderer stage with an explicit version and source |
+| [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) | Serial native Mac gates; select the matching pin and mode |
+
+Use [fixtures](../fixtures/README.md) to find the input to a gate, [patches](../patches/README.md) to inspect its dependencies, and [evidence](../evidence/README.md) for recorded results.
+
+The older rendering, desktop, CPU experimental and Web gates remain available for reproducing their historical results. See the [pin and rollback guide](../docs/release-pin-rollback.md) and the frozen revision named in each evidence record. Run native onscreen tests serially on an owned window.
