@@ -1,0 +1,88 @@
+namespace ui.controlled_wheel_repick_tests
+
+@derive(Copy)
+priv struct Model { first:u64=0u64, clicks:u64=0u64 }
+@derive(Copy)
+priv enum Msg { Scroll(i64), Pick(u64) }
+
+priv fn draw(s:Model,mut v:ui.View<Msg>) {
+    let list=v.open_list("list",ui.Box {w:.Fixed(200.0),h:.Fixed(80.0)},
+        ui.ListAt {first:s.first,end:s.first+2u64,anchor:s.first,top:0.0,sticky:.None,count:3u64})
+    let style=v.style(ui.Style {hover_bg:.Some(ui.Color.from_rgb(0x123456u32,1.0))})
+    for n in s.first..s.first+2u64 {
+        v.button_box("row-${n}","Row ${n}",.Fixed(200.0),.Fixed(40.0),style,.Pick(n))
+    }
+    v.end(move list)
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        if e.kind is .Wheel {dy,..} {if dy!=0.0 {.Send(.Scroll(if dy>0.0 {1i64} else {-1i64}))} else {.Take}}
+        else {.Pass}
+    }
+}
+priv fn update(mut s:Model,move m:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match m {.Scroll(delta)=>s.first=if delta>0i64 {1u64} else {0u64},.Pick(_)=>s.clicks+=1u64}
+    cmds
+}
+
+test "controlled wheel repicks stable visible row without another input or extra paint" {
+    let w=ui.Scene.open<Msg>(32,200.0,80.0)
+    let app=Model{};let sh=ui.FakeShell {}
+    w.prefer(.Instant)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    let one=ui.key("list").child("row-1");let two=ui.key("list").child("row-2")
+    w.input_with(mut app,.Move {x:100.0,y:60.0},draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    assert w.hovered()==one
+    w.input_with(mut app,.Wheel {x:100.0,y:60.0,dy:40.0},draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    assert app.first==1u64 && app.clicks==0u64
+    assert w.hovered()==two
+    w.input_with(mut app,.Wheel {x:100.0,y:60.0,dy:40.0},draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    assert w.hovered()==two && app.clicks==0u64
+    assert w.step_with(app,mut sh,ui.OutlineText{},draw) is .Idle
+    w.input_with(mut app,.Wheel {x:100.0,y:60.0,dy:-40.0},draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    assert w.hovered()==one && app.clicks==0u64
+}
+
+test "controlled wheel does not create hover for touching pointer" {
+    let w=ui.Scene.open<Msg>(32,200.0,80.0)
+    let app=Model{};let sh=ui.FakeShell {}
+    w.prefer(.Instant)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut app,.Down {x:100.0,y:20.0},draw,update)
+    w.input_with(mut app,.Move {x:100.0,y:22.0},draw,update)
+    w.input_with(mut app,.Wheel {x:100.0,y:22.0,dy:40.0},draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    assert app.first==1u64 && app.clicks==0u64 && w.hovered().is_none()
+}
+
+test "controlled wheel never activates a recycled row during held mouse release" {
+    let w=ui.Scene.open<Msg>(32,200.0,80.0)
+    let app=Model{};let sh=ui.FakeShell {}
+    w.prefer(.Instant)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut app,.Move {x:100.0,y:60.0},draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut app,.Down {x:100.0,y:60.0},draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut app,.Wheel {x:100.0,y:60.0,dy:40.0},draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    assert app.first==1u64 && app.clicks==0u64
+    w.input_with(mut app,.Up {x:100.0,y:60.0},draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    assert app.clicks==0u64
+}
+
+test "cancel before committing a controlled wheel layout retires pending hover" {
+    let w=ui.Scene.open<Msg>(32,200.0,80.0)
+    let app=Model{};let sh=ui.FakeShell {}
+    w.prefer(.Instant)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut app,.Move {x:100.0,y:60.0},draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut app,.Wheel {x:100.0,y:60.0,dy:40.0},draw,update)
+    w.input_with(mut app,.Cancel,draw,update)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw)
+    assert app.first==1u64 && app.clicks==0u64 && w.hovered().is_none()
+}
