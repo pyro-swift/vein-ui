@@ -7,6 +7,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
 const site = path.resolve(process.argv[2] || '');
 const capture = process.argv[3];
 const rawOnly = process.env.RAW_ONLY === '1';
+const encodedComposition = process.env.WEB_COMPOSITION === '1';
 const server = http.createServer((req, res) => {
   const name = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
   if (!/^[A-Za-z0-9_.-]+$/.test(name)) { res.writeHead(404); return res.end(); }
@@ -250,7 +251,7 @@ async function sharpEdgeCanary(page, gpu, dpr) {
   try {
     assert.equal(result.kind,gpu?'WebGPU':'Canvas 2D');
     assert.equal(result.err,'','all-sharp solid faces must be admitted');
-    const blue=gpu?188:128;
+    const blue=gpu&&!encodedComposition?188:128;
     const pixels=await shotPixels(page,'#sharp-canary',[[20,42],[20,43],[20,44],[28,35],[35,28],[43,20],[9,20],[64,10]]);
     for(const [i,p] of pixels.slice(0,6).entries())almost(p,[0,0,blue],'single coverage along shared diagonal '+i,4);
     almost(pixels[6],[0,0,0],'all-sharp clip excludes outside');
