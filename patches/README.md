@@ -6,6 +6,7 @@ The engine consumes Blood's UI package rather than copying it into the repositor
 |---|---|
 | Blood 0.0.26 portable | [stage-blood26-portable.sh](../scripts/stage-blood26-portable.sh) |
 | Blood 0.0.26 optional Mac Metal | [stage-blood26-mac-host.sh](../scripts/stage-blood26-mac-host.sh), optional accepted-frame trace |
+| Blood 0.0.26 optional Windows UIA provider guard | [native red/green gate](../scripts/win-uia-incarnation.ps1) |
 | Blood 0.0.26 optional Windows D3D11 | [source lock](blood-v0.0.26-win-d3d11.lock.json), [stage-win-d3d11.py](../scripts/stage-win-d3d11.py) |
 
 Other patch sets are tied to the historical Blood 0.0.22 and 0.0.25 qualification lanes. Keep them reproducible; do not apply them to a current source archive. Track migration and retirement in [#201](https://github.com/pyro-swift/vein-ui/issues/201) and [#204](https://github.com/pyro-swift/vein-ui/issues/204).

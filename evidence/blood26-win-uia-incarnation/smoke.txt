@@ -1,0 +1,4 @@
+smoke_uia_win: loaded=1 insert=1 spill65=1 spill130=1 detach=1 oom=1 value=1 toggle=1 -> ok
+smoke_uia_win[polish]: lazy=1 title=1 roles=1 -> ok
+WIN_UIA_INCARNATION_OK
+gate_exit=0
