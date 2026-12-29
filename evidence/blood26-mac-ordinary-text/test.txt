@@ -1,0 +1,7 @@
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
