@@ -11,6 +11,7 @@ Run gates from the repository root. Most scripts are tied to a specific Blood re
 | [stage-blood26-mac-host.sh](stage-blood26-mac-host.sh), [mac-accepted-frame.sh](mac-accepted-frame.sh) | Optional Metal receipt stage and native tracer |
 | [stage-blood26-mac-image-retirement.sh](stage-blood26-mac-image-retirement.sh), [mac-image-retirement.sh](mac-image-retirement.sh) | Optional ordinary Mac accepted image retirement stage and native gate |
 | [mac-ordinary-text.sh](mac-ordinary-text.sh) | Headless Mac ordinary Runner text geometry and readback (0.0.26) |
+| [mac-native-scale26.sh](mac-native-scale26.sh) | Fractional Metal document backing, hidden-window comparison and owner-only preview build ([scope](../docs/mac-exact-viewport26.md)) |
 | [mac-ordinary-resize.sh](mac-ordinary-resize.sh) | Headless Mac ordinary Runner programmatic resize and wrapped text on stock Metal (0.0.26) |
 | [win-uia-incarnation.ps1](win-uia-incarnation.ps1) | Optional Blood 0.0.26 UIA stale-provider regression (native, no window) |
 | [stage-win-d3d11.py](stage-win-d3d11.py) | Optional Windows D3D11 renderer stage with an explicit version and source |

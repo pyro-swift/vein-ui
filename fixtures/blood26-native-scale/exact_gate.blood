@@ -1,0 +1,48 @@
+namespace vein_native_scale
+
+priv fn snapshot(w:ui.Window)->Option<ui.MacBackingGeometry> needs {ui.WindowHost,ui.MacReceiptHost} {
+    let g=[ui.MacBackingGeometry.default()]
+    if ui.MacReceiptHost.backing_geometry(w.host_handle(),mut g)!=1u64 {return .None}
+    if g[0u64].identity.host_handle!=w.host_handle() || g[0u64].reserved!=0u32 {return .None}
+    .Some(g[0u64])
+}
+
+priv fn exact_run()->u8 needs {ui.WindowHost,ui.MacReceiptHost,Native} {
+    let w=ui.Window.open(241.0,183.0,"Vein owned hidden DPI fixture",.Dark,ui.SurfaceMode.Standard{start_hidden:true})
+    if !w.is_open(){return 11u8}
+    defer w.close()
+    let .Some(initial)=snapshot(w) else {return 12u8}
+    let prior=initial
+    let ev=[ui.engine.HostEvent {kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64};32]
+    for zoom in [1000u64,1250u64,1750u64,2000u64,1000u64] {
+        if !w.set_ui_scale(zoom){return 13u8}
+        let .Some(g)=snapshot(w) else {return 14u8}
+        if g.identity.device_gen!=initial.identity.device_gen || g.identity.layer_gen==0u64 ||
+            (g.scale!=prior.scale && g.identity.layer_gen<=prior.identity.layer_gen) {return 15u8}
+        if zoom==1000u64 && (g.logical_w!=241.0 || g.logical_h!=183.0) {return 16u8}
+        if g.pixel_w!=initial.pixel_w || g.pixel_h!=initial.pixel_h ||
+            std.f32.abs(g.logical_w*g.scale-g.pixel_w.to_f32())>=1.0 ||
+            std.f32.abs(g.logical_h*g.scale-g.pixel_h.to_f32())>=1.0 {return 17u8}
+        let px=w.pixel_size()
+        if px.w!=g.pixel_w || px.h!=g.pixel_h || Native.geometry(zoom,px.w.to_u64(),px.h.to_u64())!=1u64 {return 18u8}
+        // Native polling may drain a resize event that previously reset the
+        // renderer's projection to rounded whole points.
+        let n=w.poll(0u64,mut ev)
+        for i in 0u64..n {
+            if ev[i].kind==ui.engine.EV_RESIZE &&
+                (ev[i].a.to_f32()/16.0!=g.logical_w || ev[i].b.to_f32()/16.0!=g.logical_h) {return 19u8}
+        }
+        if snapshot(w)!=.Some(g) {return 20u8}
+        if Native.notify()!=1u64 || snapshot(w)!=.Some(g) {return 21u8}
+        // Exact geometry must not launder hidden/offscreen authority.
+        let id=[ui.MacReceiptIdentity.default()]
+        if ui.MacReceiptHost.identity(w.host_handle(),mut id)!=0u64 ||
+            ui.MacReceiptHost.arm(w.host_handle(),1u64,1u64)!=0u64 {return 22u8}
+        prior=g
+    }
+    0u8
+}
+
+pub fn main()->u8 {
+    provide {ui.WindowHost,ui.MacReceiptHost,Native} {exact_run()}
+}

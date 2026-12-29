@@ -1,0 +1,97 @@
+namespace ui.app
+
+@derive(Copy, Eq)
+priv enum Scale26Msg { Tap }
+priv struct Scale26State { taps:u32=0u32 }
+
+priv fn scale26_draw(_id:ui.app.Main,_s:Scale26State,mut v:ui.View<Scale26Msg>) {
+    let black=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x000000u32,1.0))})
+    let red=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xff0000u32,1.0))})
+    let green=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x00ff00u32,1.0))})
+    let white=ui.Color.from_rgb(0xffffffu32,1.0)
+    let label=v.style(ui.Style{font:ui.Font.sized(12.0,ui.FACE_REGULAR),color:.Some(white)})
+    v.col("root",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(4.0),gap:4.0,style:black}){mut v=>
+        v.row("edges",ui.Box{w:.Fill,h:.Fixed(24.0)}){mut v=>
+            v.rect("left",ui.Box{style:red,..ui.Box.fixed(31.0,24.0)})
+            v.rect("right",ui.Box{style:green,..ui.Box.fixed(31.0,24.0)})
+        }
+        v.text("label","DPI 11.11",label)
+        v.icon("symbol","star",ui.Size{w:20.0,h:20.0},ui.IconSpec{kind:.Symbol,pt_size:14.0,tint:.Color{color:white}})
+        v.button("tap","Tap",.Tap)
+    }
+}
+
+priv fn scale26_turn(mut r:ui.app.Runner<ui.app.Main,Scale26Msg>,mut s:Scale26State)->bool needs {ui.WindowHost} {
+    r.wake_now()
+    r.next(mut s,|_s,mut sh|{sh.window(ui.app.MAIN,"Owned scale fixture",241.0,183.0)},scale26_draw,|mut s,move _m,mut _cmds|{s.taps+=1u32})
+}
+
+priv fn scale26_case(backing:ui.BackingScale,density: f32,zooms:[u64]) needs {ui.WindowHost} {
+    let r=ui.app.Runner.open_headless<ui.app.Main,Scale26Msg>(backing)
+    defer r.close()
+    r.set_idle_wait_ms(0u64)
+    let s=Scale26State{}
+    assert scale26_turn(mut r,mut s)
+    assert r.live.len()==1u64
+    let initial=r.live[0u64].session.scene.rect_of(ui.key("root").child("tap"))
+    assert initial.is_some()
+    let initial_pixels:Option<[u8;32]>=.None
+    for zoom in zooms {
+        assert r.live[0u64].sh.set_ui_scale(zoom)
+        let scale=r.live[0u64].sh.ui_scale()*density
+        assert std.f32.abs(scale-zoom.to_f32()/1000.0*density)<0.001
+        r.live[0u64].session.invalidate()
+        assert scale26_turn(mut r,mut s)
+        let px=r.live[0u64].sh.pixel_size()
+        assert px.w==std.f32.round(241.0*scale).to_u32() && px.h==std.f32.round(183.0*scale).to_u32()
+        assert r.live[0u64].session.scene.rect_of(ui.key("root").child("tap"))==initial
+        let .Some(left)=r.live[0u64].session.scene.rect_of(ui.key("root").child("edges").child("left")) else {assert false;return}
+        let .Some(right)=r.live[0u64].session.scene.rect_of(ui.key("root").child("edges").child("right")) else {assert false;return}
+        assert left.x+left.w==right.x
+        let n=px.w.to_u64()*px.h.to_u64()*4u64
+        let pixels:buf<u8>=std.buf.filled<u8>(n,0u8)
+        let bytes=std.buf.slice_u8_mut(mut pixels,0u64,n)
+        assert r.live[0u64].sh.read_pixels(mut bytes)==n
+        if zoom==1000u64 {
+            let hash=std.crypto.sha256(bytes)
+            if initial_pixels is .Some(first) {assert hash==first} else {initial_pixels=.Some(hash)}
+        }
+        let y=((left.y+left.h/2.0)*scale).to_u64()
+        let edge=(right.x*scale).to_u64()
+        // Adjacent native fills must never reveal the black backing.
+        for x in edge-1u64..edge+2u64 {
+            let off=(y*px.w.to_u64()+x)*4u64
+            assert bytes[off+2u64]>100u8 || bytes[off+1u64]>100u8
+        }
+        let .Some(label)=r.live[0u64].session.scene.rect_of(ui.key("root").child("label")) else {assert false;return}
+        let .Some(symbol)=r.live[0u64].session.scene.rect_of(ui.key("root").child("symbol")) else {assert false;return}
+        for rect in [label,symbol] {
+            let ink=0u64
+            let x0=(rect.x*scale).to_u64()
+            let x1=std.f32.ceil((rect.x+rect.w)*scale).to_u64()
+            let y0=(rect.y*scale).to_u64()
+            let y1=std.f32.ceil((rect.y+rect.h)*scale).to_u64()
+            for yy in y0..y1 {
+                for xx in x0..x1 {
+                    let i=(yy*px.w.to_u64()+xx)*4u64
+                    if bytes[i]>100u8 && bytes[i+1u64]>100u8 && bytes[i+2u64]>100u8 {ink+=1u64}
+                }
+            }
+            assert ink>0u64
+        }
+        assert r.live[0u64].sh.window_display().is_none()
+        assert !r.live[0u64].session.scene.wants_frame_now()
+    }
+    assert s.taps==0u32
+}
+
+test "native offscreen ordinary scale matrix retains logical geometry and rasterizes at actual target density" {
+    provide {ui.WindowHost} {
+        // App zoom is deliberately independent of the requested headless backing density.
+        scale26_case(.Scale1x,1.0,[1000u64,1250u64,1500u64,1000u64])
+        scale26_case(.Retina2x,2.0,[1000u64,875u64,1250u64,1500u64,1000u64])
+        if std.os.target_os()==OS_MACOS {
+            scale26_case(.Scale1x,1.0,[1750u64,2000u64,1000u64])
+        }
+    }
+}

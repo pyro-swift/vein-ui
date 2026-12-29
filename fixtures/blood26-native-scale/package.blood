@@ -1,0 +1,1 @@
+Package { name:"vein_native_scale", entry:"vein_native_scale.main", caps:[.Stdio], deps:[Dep {name:"ui",allow_ffi:true}], ffi:Ffi {symbols:["vein_owned_scale_geometry","vein_owned_backing_notify"], macos:Link {c_sources:["native.m"],c_flags:["-std=c23","-fobjc-arc"],frameworks:["AppKit","Metal","QuartzCore"]}} }

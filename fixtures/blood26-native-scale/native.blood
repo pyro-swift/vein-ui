@@ -1,0 +1,6 @@
+namespace vein_native_scale
+
+priv extern service Native {
+    @target(os="macos") priv fn notify()->u64 = "vein_owned_backing_notify";
+    @target(os="macos") priv fn geometry(zoom_milli:u64,read_w:u64,read_h:u64)->u64 = "vein_owned_scale_geometry";
+}

@@ -1,0 +1,54 @@
+namespace vein_native_scale
+
+@derive(Copy,Eq)
+priv enum Msg { Tap, Zoom{milli:u64}, Quit }
+priv struct Counters { taps:u64=0u64,zoom:u64=1000u64,quit:bool=false }
+
+priv fn draw(_w:ui.app.Main,s:Counters,mut v:ui.View<Msg>) {
+    v.col("panel",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(12.0),gap:6.0}){mut v=>
+        v.text("title","Native DPI witness",ui.StyleId.none())
+        v.text("readout","Tap count: ${s.taps}",ui.StyleId.none())
+        v.button("tap","Tap",.Tap)
+        v.row("zoom",ui.Box{w:.Fill,h:.Hug,gap:4.0}){mut v=>
+            v.button("100","100%",.Zoom{milli:1000u64})
+            v.button("125","125%",.Zoom{milli:1250u64})
+            v.button("175","175%",.Zoom{milli:1750u64})
+            v.button("200","200%",.Zoom{milli:2000u64})
+        }
+        v.button("quit","Quit",.Quit)
+    }
+}
+
+priv fn run()->u8 needs {ui.WindowHost,ui.MacReceiptHost,std.sys.Stdio} {
+    let r=ui.app.Runner.open<ui.app.Main,Msg>()
+    defer r.close()
+    let s=Counters{}
+    let applied=1000u64
+    let prior:Option<ui.MacBackingGeometry>=.None
+    let previous_count=0u64
+    while !s.quit && r.next(mut s,|_s,mut shell|{shell.window(ui.app.MAIN,"Vein native DPI witness",720.0,520.0)},draw,
+        |mut s,move m,mut _cmds|{match m{.Tap=>s.taps+=1u64,.Zoom{milli}=>s.zoom=milli,.Quit=>s.quit=true}}) {
+        if applied!=s.zoom {
+            let .Some(ix)=r.find_slot(ui.app.MAIN) else {return 2u8}
+            let .Some(w)=r.take_slot(ix) else {return 3u8}
+            let ok=w.sh.set_ui_scale(s.zoom)
+            r.restore_slot(ix,move w)
+            if !ok {return 4u8}
+            r.invalidate_all()
+            r.wake_now()
+            applied=s.zoom
+        }
+        let h=r.window_handle(ui.app.MAIN)
+        let g=[ui.MacBackingGeometry.default()]
+        if ui.MacReceiptHost.backing_geometry(h,mut g)==1u64 &&
+            (prior!=.Some(g[0u64]) || previous_count!=s.taps) {
+            let q=g[0u64]
+            std.sys.Stdio.eprintln("prepared geometry, not a display receipt: scale=${q.scale} logical=${q.logical_w}x${q.logical_h} target=${q.pixel_w}x${q.pixel_h} taps=${s.taps}")
+            prior=.Some(q)
+            previous_count=s.taps
+        }
+    }
+    0u8
+}
+
+pub fn main()->u8 needs {std.sys.Stdio} {provide {ui.WindowHost,ui.MacReceiptHost} {run()}}
