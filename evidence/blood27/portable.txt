@@ -1,0 +1,44 @@
+Blood 0.0.27 on macOS 26.5.2 (25F84) arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)
+cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a  blood-0.0.27-macos-arm64.tar.gz
+46658db85fb6f459f9c483be2286b0ebd7692dee026e1f2144df73248adda9cc  blood
+7f7bdafb6fd2902b00ceb24172149ad37c1653d314e653e0a8654db55d9fa44d  std-store/sysroot.k2
+01ef624f7ccfc81e1c314393ff19d3edb1515035e8edef6d2547d8ff53d79174  UPGRADE.md
+e677efe10427e11ab2acb676cd35d6918479ec673b2afccf4aa3de1c26630aff  api-diff.txt
+
+Independent pristine queries in the workspace from prepare-blood27.sh
+test pkg/ui/slab_layout_tests.blood pkg/ui/phase0_contract_tests.blood pkg/ui/slab_tests.blood
+test pkg/ui/focus_visible_tests.blood pkg/ui/a11y_tests.blood pkg/ui/s_tier_input_tests.blood
+test pkg/ui/mac_smoke_tests.blood -k 'macOS Metal centers' --engine native --timeout 100 --show-output
+ok listed=0 picked=92 executed=92 passed=92 failed=0 skipped=0 refused=0
+ok listed=0 picked=81 executed=81 passed=81 failed=0 skipped=0 refused=0
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+
+scripts/qualify-blood27.sh <pin> on Mac, selected stdout
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+ok listed=0 picked=48 executed=48 passed=48 failed=0 skipped=0 refused=0
+Blood 0.0.27 profile=portable-tests ui_sha256=5b6b18493b77b95542281e016035505b8488afa52eb7ae71f430e511632c3cde manifest_sha256=ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307
+ok listed=0 picked=354 executed=354 passed=354 failed=0 skipped=0 refused=0
+refused vein_identity_replay.an owned node cannot be made its own child: [access] rejected use_after_move: use of moved value `node` (moved at expr 7) — `.clone()` `node` before moving it (vein_identity_replay:vein_identity_replay.an owned node cannot be made its own child) at fixtures/identity/identity_tests.blood:5:5 (expr 4)
+refused vein_identity_replay.Permit cannot clone into another owner: [access] rejected not_copyable: `.clone()` on a type parameter needs `std.Clone` in its bounds (`<T: std.Clone>`); `.copy()` needs a bitwise-copyable value: use `.clone()` for an owner, `.to_owned()` for a view, or mark the type `@derive(Copy)` when every field copies (vein_identity_replay:vein_identity_replay.Permit cannot clone into another owner) at fixtures/identity/identity_tests.blood:7:18 (expr 18)
+refused vein_identity_replay.Permit cannot become Copy: [contract] rejected invalid_copy: field `value` holds a type not declared `@derive(Copy)`, which never copies: drop `Copy` from the type's `@derive(...)`, or change the field (CopiedPermit) (in fixtures/identity/identity_tests.blood:2:1)
+refused vein_identity_replay.Permit must be consumed: [access] rejected linear_not_consumed: linear value `p` must be consumed before scope exit; a `linear` value must be consumed exactly once: pass it on to the function that consumes it (`close(move x)`, `send(move x)`), or return it (vein_identity_replay:vein_identity_replay.Permit must be consumed) at fixtures/identity/identity_tests.blood:5:13 (expr 10)
+refused vein_identity_replay.Tree cannot clone into another owner: [access] rejected not_copyable: `.clone()` on a type parameter needs `std.Clone` in its bounds (`<T: std.Clone>`); `.copy()` needs a bitwise-copyable value: use `.clone()` for an owner, `.to_owned()` for a view, or mark the type `@derive(Copy)` when every field copies (vein_identity_replay:vein_identity_replay.Tree cannot clone into another owner) at fixtures/identity/identity_tests.blood:5:18 (expr 9)
+refused vein_identity_replay.Tree cannot become Copy: [contract] rejected invalid_copy: field `value` holds a type not declared `@derive(Copy)`, which never copies: drop `Copy` from the type's `@derive(...)`, or change the field (CopiedTree) (in fixtures/identity/identity_tests.blood:2:1)
+refused vein_identity_replay.Tree must close: [access] rejected linear_not_consumed: linear value `t` must be consumed before scope exit (vein_identity_replay:vein_identity_replay.Tree must close) at fixtures/identity/identity_tests.blood:4:12 (expr 7)
+refused vein_keyed_collection.list binding duplicate cannot replay deferred action: [access] rejected not_copyable: `.clone()` on a type parameter needs `std.Clone` in its bounds (`<T: std.Clone>`); `.copy()` needs a bitwise-copyable value: use `.clone()` for an owner, `.to_owned()` for a view, or mark the type `@derive(Copy)` when every field copies (vein_keyed_collection:vein_keyed_collection.list binding duplicate cannot replay deferred action) at fixtures/keyed-collection/collection_tests.blood:26:21 (expr 37)
+refused vein_keyed_collection.KeyedList cannot become Copy: [contract] rejected invalid_copy: field `value` holds a type not declared `@derive(Copy)`, which never copies: drop `Copy` from the type's `@derive(...)`, or change the field (CopiedList) (in fixtures/keyed-collection/collection_tests.blood:2:1)
+refused vein_keyed_collection.KeyedList must close: [access] rejected linear_not_consumed: linear value `l` must be consumed before scope exit (vein_keyed_collection:vein_keyed_collection.KeyedList must close) at fixtures/keyed-collection/collection_tests.blood:4:12 (expr 9)
+records=100000 iterations=64 viewport=320pt overscan=80pt seed_step=173+i_mod_7*19 jump_every_8=i*127+2 estimated_open_ns=2413333 open_allocated_bytes=17054356 open_allocations=95 peak_row_slots=23 peak_hits=15 sampled_rows=1407 peak_rows_measured=23 logical_commits=64 fake_presented=64 batch_allocated_bytes=10342616 batch_allocations=7908 median_ns=38125 p95_ns=45125 max_ns=316542
+
+Exact staging controls after adding postimage and patch corruption cases
+Stage refused: stock UI mismatch
+Stage refused: composite patch mismatch
+Stage refused: portable postimage mismatch
+Blood 0.0.27 profile=portable ui_sha256=a2f3f002ad1a99b4a7c133367414592912559f8cafd4d3ceba7d0cf0f9ea28fc manifest_sha256=ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307
+Stage refused: stock UI mismatch
+Stage refused: mac-active UI mismatch
+Blood 0.0.27 profile=mac-outline ui_sha256=fac89503f52d4a0bb49d4031655b9b020a6321adcb9cd17d7120bf4e0b708e07 manifest_sha256=ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307
+Stage refused: refusing to stage in a Git checkout
+PASS exact stage, changed source/patch/postimage, repeated stage, wrong profile and nested checkout refusal

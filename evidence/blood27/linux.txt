@@ -1,0 +1,88 @@
+Linux x86_64 in an offline Ubuntu 26.04 container under OrbStack on arm64 macOS
+wgpu-native 29.0.1.1, release archive SHA-256 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
+Vulkan software rasterization, Xvfb, no physical GPU or compositor qualification
+
+Stock queries identical to portable.txt with Linux native query
+test pkg/ui/linux_shell_tests.blood -k 'headless LinuxShell' --engine native --timeout 120 --show-output
+blood 0.0.27 (#b574eb11, store vintage #b6a0044a)
+Ubuntu clang version 21.1.8 (6ubuntu1)
+Target: x86_64-pc-linux-gnu
+56875836675404255cedcf0958773d954955e3f8b75611410aecd569285cbf6f  /tmp/blood/blood
+86e1cf62295ce6d7ebfb5ae54f04c18ad73e7d9dc37600717b48695cef56d883  /tmp/blood/std-store/sysroot.k2
+ok listed=0 picked=92 executed=92 passed=92 failed=0 skipped=0 refused=0
+ok listed=0 picked=81 executed=81 passed=81 failed=0 skipped=0 refused=0
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+
+Pristine C smoke, from the matching Blood source tree
+export LD_LIBRARY_PATH=/usr/local/lib XDG_RUNTIME_DIR=/tmp/xdg WGPU_BACKEND=vulkan LP_NUM_THREADS=4
+mkdir -m 700 /tmp/xdg
+pkgs='wayland-client xkbcommon xcb xcb-randr harfbuzz fontconfig freetype2 dbus-1'
+clang -std=c23 -Wall -Wextra -Wshadow -Werror -O1 -DUI_LINUX_HAS_WGPU=1 $(pkg-config --cflags $pkgs) pkg/ui/linux/{shell_linux,wgpu_linux,text_linux,a11y_linux,smoke_linux,protocols_linux}.c -L/usr/local/lib -lwgpu_native $(pkg-config --libs $pkgs) -lm -o /tmp/smoke
+/tmp/smoke --headless-render /tmp/stock.png --frames 180
+xvfb-run -a /tmp/smoke --x11-origin
+
+The initial two-frame C trial missed the frame-60 replacement exercise.
+Selected stdout from the complete run
+	deviceType         = PHYSICAL_DEVICE_TYPE_CPU
+	deviceName         = llvmpipe (LLVM 22.1.2, 256 bits)
+	driverInfo         = Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)
+smoke_linux: many_instances=ok silent=ok
+  frames: 180 paint, 0 relayout, 0 rebuild
+smoke_linux: unseen_replace=ok grew=15MB
+smoke_linux: family=1 file=1 missing=0 image=1 replace=1 spare=2 freed=1 short=0 fullscreen=0 keys=6 ticks=173 frames=180 png=960x640 image_px=40832 coloured=40832 title_px=8870 serif_px=1463 stroke_px=25965 text_shift=ok (0.508, 48.246) -> ok
+76d370b4b99f58aae7abf301ec9d04533e3c243f3fbd4c899f65cd171fbf3b0f  /tmp/stock.png
+X11 panel and HUD: initial origin, move, readback and invalid inputs -> ok
+
+Vein portable profile with "pkg/ui/examples" added to the .27 workspace
+"$blood" --db "$out/db" build ui.smoke.main -o /tmp/ui-smoke
+/tmp/ui-smoke --headless-render /tmp/vein.png --frames 2
+Blood 0.0.27 profile=portable ui_sha256=a2f3f002ad1a99b4a7c133367414592912559f8cafd4d3ceba7d0cf0f9ea28fc manifest_sha256=ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307
+ok: built ui.smoke.main -> /tmp/ui-smoke
+saved PNG: /tmp/vein.png (ok)
+  last frame: 1 quads, 2 text runs, 3 strokes, 1 images, viewport 640x400@2x
+  frames: 0 paint, 0 relayout, 2 rebuild
+e795b57eb6c44e48af32262ce3fa026030cff513f3f5e5189573f0f77a2f0cb9  /tmp/vein.png
+
+Ordinary ui-smoke in Xvfb, xdotool focus, resize and Escape
+Title Blood UI smoke
+WINDOW=2097152
+X=0
+Y=0
+WIDTH=640
+HEIGHT=400
+SCREEN=0
+No size hints found for window 2097152
+WINDOW=2097152
+X=0
+Y=0
+WIDTH=820
+HEIGHT=520
+SCREEN=0
+ESC exit 0
+
+Initial portable attempt with clang 21 alone, before adding upstream clang-23
+ui.gpu_abi_tests.C23 embeds the shader sources byte-for-byte with one trailing NUL (depth 0, Direct) native
+ui.gpu_abi_tests.the numbers ui_clips.h repeats are the ones Blood uses (depth 0, Direct) native
+ui.gpu_abi_tests.ui_clips.h shared text pitch, baseline, and vclip helpers (depth 0, Direct) native
+listed=0 picked=354 executed=354 passed=351 failed=3 skipped=0 refused=0
+
+Replay with upstream clang-23 installed and BLOOD_CC=clang-23
+Ubuntu clang version 23.1.9 (++20261228023652+f0b172f3201d-1~exp1~20261228023704.109)
+Ubuntu clang version 21.1.8 (6ubuntu1)
+blood 0.0.27 (#b574eb11, store vintage #b6a0044a)
+Ubuntu clang version 23.1.9 (++20261228023652+f0b172f3201d-1~exp1~20261228023704.109)
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+ok listed=0 picked=48 executed=48 passed=48 failed=0 skipped=0 refused=0
+PASS exact stage, changed source/patch/postimage, repeated stage, wrong profile and nested checkout refusal
+ok listed=0 picked=354 executed=354 passed=354 failed=0 skipped=0 refused=0
+refused vein_identity_replay.an owned node cannot be made its own child: [access] rejected use_after_move: use of moved value `node` (moved at expr 7) — `.clone()` `node` before moving it (vein_identity_replay:vein_identity_replay.an owned node cannot be made its own child) at fixtures/identity/identity_tests.blood:5:5 (expr 4)
+refused vein_identity_replay.Permit cannot clone into another owner: [access] rejected not_copyable: `.clone()` on a type parameter needs `std.Clone` in its bounds (`<T: std.Clone>`); `.copy()` needs a bitwise-copyable value: use `.clone()` for an owner, `.to_owned()` for a view, or mark the type `@derive(Copy)` when every field copies (vein_identity_replay:vein_identity_replay.Permit cannot clone into another owner) at fixtures/identity/identity_tests.blood:7:18 (expr 18)
+refused vein_identity_replay.Permit cannot become Copy: [contract] rejected invalid_copy: field `value` holds a type not declared `@derive(Copy)`, which never copies: drop `Copy` from the type's `@derive(...)`, or change the field (CopiedPermit) (in fixtures/identity/identity_tests.blood:2:1)
+refused vein_identity_replay.Permit must be consumed: [access] rejected linear_not_consumed: linear value `p` must be consumed before scope exit; a `linear` value must be consumed exactly once: pass it on to the function that consumes it (`close(move x)`, `send(move x)`), or return it (vein_identity_replay:vein_identity_replay.Permit must be consumed) at fixtures/identity/identity_tests.blood:5:13 (expr 10)
+refused vein_identity_replay.Tree cannot clone into another owner: [access] rejected not_copyable: `.clone()` on a type parameter needs `std.Clone` in its bounds (`<T: std.Clone>`); `.copy()` needs a bitwise-copyable value: use `.clone()` for an owner, `.to_owned()` for a view, or mark the type `@derive(Copy)` when every field copies (vein_identity_replay:vein_identity_replay.Tree cannot clone into another owner) at fixtures/identity/identity_tests.blood:5:18 (expr 9)
+refused vein_identity_replay.Tree cannot become Copy: [contract] rejected invalid_copy: field `value` holds a type not declared `@derive(Copy)`, which never copies: drop `Copy` from the type's `@derive(...)`, or change the field (CopiedTree) (in fixtures/identity/identity_tests.blood:2:1)
+refused vein_identity_replay.Tree must close: [access] rejected linear_not_consumed: linear value `t` must be consumed before scope exit (vein_identity_replay:vein_identity_replay.Tree must close) at fixtures/identity/identity_tests.blood:4:12 (expr 7)
+refused vein_keyed_collection.list binding duplicate cannot replay deferred action: [access] rejected not_copyable: `.clone()` on a type parameter needs `std.Clone` in its bounds (`<T: std.Clone>`); `.copy()` needs a bitwise-copyable value: use `.clone()` for an owner, `.to_owned()` for a view, or mark the type `@derive(Copy)` when every field copies (vein_keyed_collection:vein_keyed_collection.list binding duplicate cannot replay deferred action) at fixtures/keyed-collection/collection_tests.blood:26:21 (expr 37)
+refused vein_keyed_collection.KeyedList cannot become Copy: [contract] rejected invalid_copy: field `value` holds a type not declared `@derive(Copy)`, which never copies: drop `Copy` from the type's `@derive(...)`, or change the field (CopiedList) (in fixtures/keyed-collection/collection_tests.blood:2:1)
+refused vein_keyed_collection.KeyedList must close: [access] rejected linear_not_consumed: linear value `l` must be consumed before scope exit (vein_keyed_collection:vein_keyed_collection.KeyedList must close) at fixtures/keyed-collection/collection_tests.blood:4:12 (expr 9)
+records=100000 iterations=64 viewport=320pt overscan=80pt seed_step=173+i_mod_7*19 jump_every_8=i*127+2 estimated_open_ns=6073666 open_allocated_bytes=17054356 open_allocations=95 peak_row_slots=23 peak_hits=15 sampled_rows=1407 peak_rows_measured=23 logical_commits=64 fake_presented=64 batch_allocated_bytes=10342616 batch_allocations=7908 median_ns=58500 p95_ns=87291 max_ns=14989979
