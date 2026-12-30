@@ -1,0 +1,72 @@
+namespace navigation
+
+priv struct Action {
+    value: u64 = 1u64
+    received: u64 = 0u64
+}
+
+priv fn declare(s: Action, mut v: ui.View<u64>) {
+    v.button("target", "Target", 99u64)
+    v.on_key(.Down, ui.Mods {}, s.value)
+}
+
+priv fn receive(mut s: Action, move msg: u64, move cmds: ui.Cmds<u64>) -> ui.Cmds<u64> {
+    assert s.received == 0u64
+    s.received = msg
+    cmds
+}
+
+priv fn submit(mut scene: ui.Scene<u64>, s: Action, serial: u64) -> ui.authority.Submission {
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, declare)
+    let sub = ui.authority.Submission {
+        stamp: scene.prepared_stamp() ?? ui.authority.Stamp { window: 0u64, rev: 0u64 },
+        device_gen: 1u64, fence: serial
+    }
+    assert scene.submit_present(sub)
+    sub
+}
+
+test "a stable owner and rectangle do not establish a stable Down action" {
+    let scene = ui.Scene.open<u64>(16u64, 240.0, 120.0)
+    defer scene.close()
+    scene.auto_confirm = false
+    scene.prefer(.Instant)
+    let s = Action {}
+    let id = ui.key("target")
+    let first = submit(mut scene, s, 1u64)
+    assert scene.confirm_present(first, .Displayed)
+    scene.input_with(mut s, .Focus { id }, declare, receive)
+    assert scene.focused() == id
+    let .Some(pick) = scene.control(id) else { assert false; return }
+    let rect = scene.rect_of(id)
+    assert rect.is_some()
+
+    s.value = 2u64
+    scene.invalidate()
+    let next = submit(mut scene, s, 2u64)
+    assert scene.control(id) == .Some(pick) && scene.rect_of(id) == rect
+    assert !scene.confirm_present(first, .Displayed)
+    scene.input_with(mut s, .Key { key: .Down }, declare, receive)
+    let _ = dbg("pending callback=${s.received} current=${s.value} generation=${pick.target.owner.gen}")
+    // Routing against the displayed stamp produces the previous action.
+    assert s.received == 1u64
+    assert scene.confirm_present(next, .Displayed)
+    let .Some(after) = scene.control(id) else { assert false; return }
+    assert after.stamp == next.stamp && after.target == pick.target
+    assert scene.focused() == id && scene.rect_of(id) == rect
+    s.received = 0u64
+    scene.input_with(mut s, .Key { key: .Down }, declare, receive)
+    let _ = dbg("fresh callback=${s.received} current=${s.value} generation=${after.target.owner.gen}")
+    assert s.received == 2u64
+
+    s.value = 3u64
+    scene.invalidate()
+    let dropped = submit(mut scene, s, 3u64)
+    assert scene.confirm_present(dropped, .Dropped)
+    assert !scene.confirm_present(dropped, .Displayed)
+    assert scene.control(id) == .Some(after)
+    s.received = 0u64
+    scene.input_with(mut s, .Key { key: .Down }, declare, receive)
+    assert s.received == 2u64
+}

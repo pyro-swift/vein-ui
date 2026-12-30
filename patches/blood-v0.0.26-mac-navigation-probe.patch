@@ -1,0 +1,80 @@
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -45,6 +45,9 @@
+     priv mac_identity: Option<ui.MacReceiptIdentity> = .None
+     priv mac_pending: Option<MacPending> = .None
+     priv mac_presented_ns: u64 = 0u64
++    priv navigation_pick: Option<ui.authority.Pick> = .None
++    priv navigation_rect: Option<ui.Rect> = .None
++    priv navigation_time: u64 = 0u64
+ }
+ 
+ priv struct LiveFd {
+@@ -188,6 +191,7 @@
+ 
+ priv fn mac_cancel<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) {
+     lw.mac_presented_ns = 0u64
++    lw.navigation_time = 0u64
+     let _ = lw.session.scene.eph.press_to(ui.Id.none())
+     lw.session.scene.eph.clear_input_state()
+     let _ = lw.session.scene.eph.cancel_preedit()
+@@ -226,6 +230,10 @@
+                 if lw.session.scene.confirm_present(p.submission,.Displayed) {
+                     ui.MacReceiptHost.trace_accepted(h,x.device_gen,x.layer_gen,x.window_id,x.stamp_rev,x.submit_serial,x.presented_ns)
+                     lw.mac_presented_ns=x.presented_ns
++                    let focus = lw.session.scene.focused()
++                    lw.navigation_time = x.presented_ns
++                    lw.navigation_pick = lw.session.scene.control(focus)
++                    lw.navigation_rect = lw.session.scene.rect_of(focus)
+                     accepted=true
+                 }
+             }
+@@ -250,9 +258,27 @@
+ priv fn mac_lifecycle(kind:u32)->bool {
+     kind==ui.engine.EV_TICK || kind==ui.engine.EV_RESIZE || kind==ui.engine.EV_QUIT
+     || kind==ui.engine.EV_FOCUS || kind==ui.engine.EV_BLUR
++}
++// Experiment only. Never reissue the event or change its displayed stamp.
++priv fn navigation_probe<WinId,Msg>(lw:ui.app.WindowSlot<WinId,Msg>,ev:ui.engine.HostEvent)->bool {
++    if ev.kind != ui.engine.EV_KEY || ev.a != ui.engine.HOST_KEY_DOWN
++        || (ev.mods != 0u32 && ev.mods != ui.engine.MOD_REPEAT) || !lw.focused
++        || lw.navigation_time == 0u64 || ev.t_ns < lw.navigation_time
++        || lw.session.has_work() { return false }
++    let .Some(p) = lw.mac_pending else { return false }
++    let .Some(pick) = lw.navigation_pick else { return false }
++    let scene = lw.session.scene
++    let id = scene.focused()
++    if lw.mac_identity != .Some(p.identity) || ev.t_ns < p.armed_ns
++        || pick.stamp.window != p.submission.stamp.window
++        || p.submission.stamp.rev != scene.routing.revision
++        || scene.control(id) != .Some(pick) || lw.navigation_rect.is_none()
++        || scene.rect_of(id) != lw.navigation_rect { return false }
++    ui.navigation_paint(scene)
+ }
++
+ priv fn mac_can_route<WinId,Msg>(lw:ui.app.WindowSlot<WinId,Msg>,ev:ui.engine.HostEvent)->bool {
+-    !lw.mac_receipts || mac_lifecycle(ev.kind) || (lw.mac_identity.is_some()
++    !lw.mac_receipts || mac_lifecycle(ev.kind) || navigation_probe(lw,ev) || (lw.mac_identity.is_some()
+        && lw.mac_pending.is_none() && lw.mac_presented_ns>0u64
+        && ev.t_ns >= lw.mac_presented_ns && lw.focused)
+ }
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -4205,6 +4205,17 @@
+     motion.Pose { x, v: 0.0 }
+ }
+ 
++// Rebuilds rotate message blocks even when all controls survive.
++pub fn navigation_paint<Msg>(w: Scene<Msg>) -> bool {
++    let shown = w.routing.displayed
++    let next = w.routing.submitted
++    shown.block.is_some() && shown.block == next.block && next.focus.is_none()
++        && shown.top_modal.is_none() && next.top_modal.is_none()
++        && shown.occluded.is_empty() && next.occluded.is_empty()
++        && w.field_route(w.focused()).is_none() && w.eph.preedit.is_none()
++        && bound_owned_key_slot(w, .Down, ui.Mods {}).is_some()
++}
++
+ @budget(max_heap_allocs: 0)
+ fn bound_owned_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32)> {
+     let .Some(b) = w.routing.displayed.block else { return .None }
