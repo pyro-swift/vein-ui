@@ -25,17 +25,17 @@ priv fn draw(s:Pair, mut v:ui.View<Msg>) {
 }
 
 priv fn upload(mut win:ui.Window, source:image.Image, trace:bool) -> Images needs {ui.WindowHost} fails {image.Error} {
-    let l=image.resize(source,1,1)?
-    let b=image.resample(source,1,1,.Bilinear)?
+    let lanczos=image.resize(source,1,1)?
+    let bilinear=image.resample(source,1,1,.Bilinear)?
     if trace {
         let p=source.pixels.view_of()
         let _=dbg("rgba=${p[0]},${p[1]},${p[2]},${p[3]},${p[4]},${p[5]},${p[6]},${p[7]}")
-        let _=dbg("resize=${l.pixels[0]},${l.pixels[1]},${l.pixels[2]},${l.pixels[3]} resample=${b.pixels[0]},${b.pixels[1]},${b.pixels[2]},${b.pixels[3]}")
+        let _=dbg("resize=${lanczos.pixels[0]},${lanczos.pixels[1]},${lanczos.pixels[2]},${lanczos.pixels[3]} resample=${bilinear.pixels[0]},${bilinear.pixels[1]},${bilinear.pixels[2]},${bilinear.pixels[3]}")
     }
     let ids=Images {
         original:win.upload_image(source.pixels,2,1),
-        lanczos:win.upload_image(l.pixels,1,1),
-        bilinear:win.upload_image(b.pixels,1,1),
+        lanczos:win.upload_image(lanczos.pixels,1,1),
+        bilinear:win.upload_image(bilinear.pixels,1,1),
     }
     for id in [ids.original,ids.lanczos,ids.bilinear] {assert !id.is_none() && !id.is_external()}
     ids
