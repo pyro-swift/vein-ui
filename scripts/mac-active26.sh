@@ -12,7 +12,7 @@ cp -R "$out/ws/pkg" "$out/plain/"
 "$repo/scripts/stage-blood26-mac-host.sh" "$out/ws" --accepted-frame-trace >"$out/mac-stage.txt"
 if "$stage" "$out/ws" >"$out/no-outline.log" 2>&1; then exit 1; fi
 grep -Fq 'pkg/ui/a11y.blood: FAILED' "$out/no-outline.log"
-xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototypes -fsyntax-only "$fixture/active/observer.m"
+xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototypes -fsyntax-only -I"$fixture" "$fixture/active/observer.m"
 
 for profile in stock staged outline trace active direct; do
     echo "Profile $profile"
@@ -33,15 +33,7 @@ for profile in stock staged outline trace active direct; do
             expected=0 ;;
         direct) sample="$fixture"; expected=0 ;;
     esac
-    echo 'Workspace { members:["pkg/ui","pkg/ui/app","pkg/ui/authority","pkg/ui/doc","pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/verify","sample"] }' >workspace.blood
-    mkdir -p sample
-    cp "$fixture/package.blood" "$sample/observer.m" sample/
-    cp "$fixture/$metadata.blood" sample/metadata.blood
-    if [[ $profile == stock ]]; then
-        cp "$sample/main.blood" sample/
-    else
-        sed 's/ui.WindowHost, Observer/ui.WindowHost, ui.MacReceiptHost, Observer/g' "$sample/main.blood" >sample/main.blood
-    fi
+    "$repo/scripts/stage-mac-hierarchy26-sample.sh" "$sample" "$metadata"
     "$blood" --db "$out/$profile-db" build hierarchy.main -o "$out/$profile-probe"
     if [[ $profile == active ]]; then
         "$blood" --db "$out/$profile-db" test pkg/ui/a11y_tests.blood | tee "$out/a11y-tests.log"

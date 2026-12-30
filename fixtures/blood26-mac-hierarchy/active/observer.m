@@ -1,7 +1,4 @@
-#import <AppKit/AppKit.h>
-#import <QuartzCore/CAMetalLayer.h>
-#include <stdio.h>
-#include <stdint.h>
+#import "keyboard.h"
 
 enum {
     StepWarmup = 0, StepRow, StepList, StepWrapper, StepSettled, StepMoved, StepSorted,
@@ -9,29 +6,9 @@ enum {
     StepLeave, StepDisabled, StepOverscan
 };
 
-extern void *blood_mac_nswindow(uint64_t host);
 uint64_t vein_hierarchy_ax(uint64_t host, uint64_t step);
 
-static NSView *metal_view(NSView *view) {
-    if ([view.layer isKindOfClass:CAMetalLayer.class]) return view;
-    for (NSView *child in view.subviews) {
-        NSView *found = metal_view(child);
-        if (found) return found;
-    }
-    return nil;
-}
-
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "AX step=%llu failed %s\n", step, #test); return 9; } } while (0)
-
-static void down(NSWindow *window) {
-    unichar code = NSDownArrowFunctionKey;
-    NSString *text = [NSString stringWithCharacters:&code length:1];
-    for (NSEventType type = NSEventTypeKeyDown; type <= NSEventTypeKeyUp; ++type) {
-        [NSApp postEvent:[NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:0
-            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
-            context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:125] atStart:NO];
-    }
-}
 
 uint64_t vein_hierarchy_ax(uint64_t host, uint64_t step) {
     static id<NSAccessibility> peer, original, replacement, revealed;
@@ -111,7 +88,7 @@ uint64_t vein_hierarchy_ax(uint64_t host, uint64_t step) {
             case StepRow: peer = rows[1]; original = rows[2]; break;
             case StepList: CHECK(focus == original); break;
             case StepWrapper: CHECK(focus == peer); break;
-            case StepSettled: CHECK(focus == peer); down(window); break;
+            case StepSettled: CHECK(focus == peer); post_down(window); break;
             case StepMoved: // Queue a press just before replacing the displayed route.
                 CHECK(focus == original && [original accessibilityPerformPress]);
                 break;
