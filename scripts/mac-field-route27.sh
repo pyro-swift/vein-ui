@@ -5,6 +5,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 [[ $(uname -sm) == 'Darwin arm64' && ( $# == 1 || ( $# == 2 && ( $2 == --baseline || $2 == --ordered ) ) ) ]] ||
     { echo "usage: $0 <Blood-0.0.27-pin> [--baseline|--ordered]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
+source "$repo/scripts/mac-field-patches27.sh"
 fixture="$repo/fixtures/blood27-mac-field-route"
 python3 "$fixture/test_overlap.py"
 status=0
@@ -22,7 +23,7 @@ for profile in stock mac mac-outline; do
         cd "$out/$profile"
         count=15
         if [[ ${2:-} == --ordered ]]; then
-            git apply "$repo/patches/blood-v0.0.27-mac-field-ordered.patch"
+            git apply "$field_ordered_patch"
             # Separate NSTextInputClient semantics have their own candidates.
             test_args+=(--skip-tag unmark --skip-tag replacement)
             count=30
