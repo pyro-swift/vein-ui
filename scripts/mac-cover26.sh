@@ -3,6 +3,11 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 [[ $# == 1 && $(uname -sm) == 'Darwin arm64' ]] || exit 2
+controls_only=${VEIN_COVER_CONTROLS_ONLY:-0}
+if [[ $controls_only != 0 && $controls_only != 1 ]]; then
+    echo "VEIN_COVER_CONTROLS_ONLY must be 0 or 1" >&2
+    exit 2
+fi
 source "$repo/scripts/prepare-blood26-portable.sh" "$1"
 fixture="$repo/fixtures/blood26-mac-cover"
 mkdir "$out/stock"
@@ -44,7 +49,8 @@ done
 (cd "$out" && shasum -a 256 -c "$repo/evidence/blood26-mac-cover/diagnostics.sha256")
 xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototypes -fsyntax-only "$fixture/driver.m"
 
-profiles=(stock ws stock-meter receipt-meter trial)
+controls=(stock ws stock-meter receipt-meter)
+profiles=("${controls[@]}" trial)
 for profile in "${profiles[@]}"; do
     cd "$out/$profile"
     "$blood" --db "$out/$profile-db" build cover.main -o "$out/$profile-probe"
@@ -60,8 +66,15 @@ for profile in ws probe; do
         --engine native --timeout 30 --show-output
 done
 
-# A later clean run cannot erase the archived receipt-time failure.
-python3 "$fixture/test_check.py" CoverCheck.test_original_arrival_rejects_the_trial_and_does_not_prove_timely_recovery
+# A later clean run cannot erase either failure.
+if [[ $controls_only == 1 ]]; then
+    echo "CONTROLS ONLY. Trial built but will not run. Verifying the original archived measurements."
+    (cd "$repo" && shasum -a 256 -c evidence/blood26-mac-cover/stale.sha256) | sed 's/^/SHA-256 /'
+    python3 "$fixture/check.py" "$repo"/evidence/blood26-mac-cover/*.log | sed 's/^/Original capture /'
+    profiles=("${controls[@]}")
+fi
+python3 "$fixture/test_negatives.py"
+echo "PRODUCTION REJECTED. Archived trials exposed a stale receipt and a stale first drawable (AX 10 after sample 11)."
 for profile in "${profiles[@]}"; do
     for mode in idle periodic; do
         echo "Profile $profile $mode"
@@ -73,4 +86,4 @@ for profile in "${profiles[@]}"; do
         fi
     done
 done
-echo "PARTIAL RESEARCH ONLY. Cover probe REJECTED for production. Archived first receipt was stale."
+echo "Cover probe REJECTED for production. Fewer covered draws, stale data on exposure."
