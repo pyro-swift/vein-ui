@@ -1,3 +1,16 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -832,6 +832,10 @@
+ /// and a row whose list disappeared are no longer valid native elements.
+ fn offscreen_row(decl: Decl, shown: ui.engine.Shown, curr: SemTree, old: Sem) -> bool {
+     if !(old.role is .ListItem) || old.pos_in_set == 0 { return false }
++    // An outline reports only emitted rows. A voice-only copy carries the
++    // previous slice's bounds and selection even after the row leaves it.
++    let part = old.outline >> 8u16
++    if part == 2u16 || part == 3u16 { return false }
+     let .Some(i) = decl.find(old.parent) else { return false }
+     let ix = i.to_u64()
+     let .List(at) = decl.kind[ix] else { return false }
 --- a/pkg/ui/mac/a11y_mac.m
 +++ b/pkg/ui/mac/a11y_mac.m
 @@ -283,16 +283,36 @@

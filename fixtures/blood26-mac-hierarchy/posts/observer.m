@@ -46,14 +46,21 @@ static void snapshot(id<NSAccessibility> target, NSAccessibilityNotificationName
     for (NSUInteger i = 0; i < rows.count; i++) {
         id<NSAccessibility> row = rows[i];
         assert(row.accessibilityParent == list && [row.accessibilityRole isEqual:NSAccessibilityRowRole]);
-        assert([row.accessibilityLabel isEqual:i ? @"Same" : @"Parent"]);
-        assert(row.accessibilityIndex == (NSInteger)(40 + i));
+        // The stock and active controls retain E at its old bounds and index.
+        BOOL shifted = phase >= 19;
+        BOOL retained = shifted && row == seen[4];
+        assert([row.accessibilityLabel isEqual:(shifted || i) ? @"Same" : @"Parent"]);
+        assert(row.accessibilityIndex == (retained ? 41 : (NSInteger)((shifted ? 50 : 40) + i)));
         assert(row.isAccessibilityFocused == (focus == row));
-        assert(NSIntersectsRect(row.accessibilityFrame, list.accessibilityFrame) == (i < 3));
+        assert(NSIntersectsRect(row.accessibilityFrame, list.accessibilityFrame) == (i < 3 || retained));
         NSString *letter = tag(row);
         [order appendString:letter];
         if (row.isAccessibilitySelected) [flags appendString:letter];
         if (row.isAccessibilityDisclosed) [expanded appendString:letter];
+    }
+    if (!name && phase >= 19 && [rows indexOfObjectIdenticalTo:seen[4]] == NSNotFound) {
+        assert(![seen[4] isAccessibilityEnabled] && ![seen[4] accessibilityPerformPress]);
+        fprintf(stderr, "Retired step=%llu id=E enabled=0 press=0\n", phase);
     }
     NSMutableString *visible = [NSMutableString string];
     if ([list.accessibilityRole isEqual:NSAccessibilityOutlineRole]) {
