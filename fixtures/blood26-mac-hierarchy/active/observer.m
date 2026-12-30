@@ -3,6 +3,12 @@
 #include <stdio.h>
 #include <stdint.h>
 
+enum {
+    StepWarmup = 0, StepRow, StepList, StepWrapper, StepSettled, StepMoved, StepSorted,
+    StepRemoved, StepReinserted, StepOffscreen, StepRevealed, StepCollapsed, StepParent,
+    StepLeave, StepDisabled, StepOverscan
+};
+
 extern void *blood_mac_nswindow(uint64_t host);
 uint64_t vein_hierarchy_ax(uint64_t host, uint64_t step);
 
@@ -32,12 +38,13 @@ uint64_t vein_hierarchy_ax(uint64_t host, uint64_t step) {
     @autoreleasepool {
         NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
         if (!window || !window.isVisible || !window.isKeyWindow) return 0;
+        CHECK(step <= StepOverscan);
         CHECK([window.title isEqualToString:@"Vein active row"]);
         NSView *view = metal_view(window.contentView);
         CHECK(view && ((CAMetalLayer *)view.layer).device);
         id<NSAccessibility> group = view.accessibilityChildren.firstObject;
         if (!group) return 0;
-        if (!step) {
+        if (step == StepWarmup) {
             fprintf(stderr, "AX VoiceOver=%d scale=%.2f\n", NSWorkspace.sharedWorkspace.isVoiceOverEnabled,
                     window.backingScaleFactor);
             return 1;
@@ -46,30 +53,30 @@ uint64_t vein_hierarchy_ax(uint64_t host, uint64_t step) {
         CHECK(children.count == 2);
         id<NSAccessibility> header = children.firstObject, list = children.lastObject;
         NSArray *rows = list.accessibilityChildren;
-        BOOL collapsed = step >= 11 && step <= 14;
-        NSUInteger count = collapsed ? 1 : step == 7 ? 2 : step == 15 ? 4 : 3;
+        BOOL collapsed = step >= StepCollapsed && step <= StepDisabled;
+        NSUInteger count = collapsed ? 1 : step == StepRemoved ? 2 : step == StepOverscan ? 4 : 3;
         if (rows.count != count) return 0;
         id<NSAccessibility> focus = [view accessibilityFocusedUIElement];
-        id<NSAccessibility> parent = step == 10 ? nil : rows[0];
-        id<NSAccessibility> selected = collapsed || step == 10 ? rows[0]
-            : step >= 3 && step <= 6 ? rows[2] : rows[1];
-        BOOL baseline = (step == 2 && focus == list) || (step == 3 && focus == group);
+        id<NSAccessibility> parent = step == StepRevealed ? nil : rows[0];
+        id<NSAccessibility> selected = collapsed || step == StepRevealed ? rows[0]
+            : step >= StepWrapper && step <= StepSorted ? rows[2] : rows[1];
+        BOOL baseline = (step == StepList && focus == list) || (step == StepWrapper && focus == group);
         id<NSAccessibility> expected = group;
         switch (step) {
-            case 1: case 3: case 4: case 6: expected = rows[1]; break;
-            case 2: case 5: case 8: case 10: expected = rows[2]; break;
-            case 12: expected = parent; break;
-            case 13: expected = header; break;
+            case StepRow: case StepWrapper: case StepSettled: case StepSorted: expected = rows[1]; break;
+            case StepList: case StepMoved: case StepReinserted: case StepRevealed: expected = rows[2]; break;
+            case StepParent: expected = parent; break;
+            case StepLeave: expected = header; break;
         }
-        if (step == 15) {
+        if (step == StepOverscan) {
             CHECK(!NSIntersectsRect([rows[3] accessibilityFrame], list.accessibilityFrame));
             CHECK(focus == group);
         }
         if (!baseline && focus != expected) return 0;
-        if (step == 4 && header.accessibilitySortDirection != NSAccessibilitySortDirectionDescending) return 0;
-        if (step == 6 && rows[1] != original) return 0;
-        if (step == 10 && [rows[0] accessibilityIndex] != 41) return 0;
-        CHECK(list.accessibilityRowCount == (collapsed ? 99997 : step == 7 ? 99999 : 100000));
+        if (step == StepSettled && header.accessibilitySortDirection != NSAccessibilitySortDirectionDescending) return 0;
+        if (step == StepSorted && rows[1] != original) return 0;
+        if (step == StepRevealed && [rows[0] accessibilityIndex] != 41) return 0;
+        CHECK(list.accessibilityRowCount == (collapsed ? 99997 : step == StepRemoved ? 99999 : 100000));
         CHECK(!parent || parent.isAccessibilityExpanded == !collapsed);
         CHECK([group.accessibilityRole isEqual:NSAccessibilityGroupRole] && [group.accessibilityLabel isEqual:@"Items"]);
         CHECK([header.accessibilityRole isEqual:NSAccessibilityButtonRole]);
@@ -78,15 +85,16 @@ uint64_t vein_hierarchy_ax(uint64_t host, uint64_t step) {
         if (outline) {
             CHECK([list.accessibilitySelectedRows isEqual:@[selected]]);
             CHECK([list.accessibilityRows isEqual:rows] && (!parent || parent.isAccessibilityDisclosed == !collapsed));
-            CHECK(header.accessibilitySortDirection == (step < 4 || step >= 6 ? NSAccessibilitySortDirectionAscending
-                                                                : NSAccessibilitySortDirectionDescending));
+            BOOL ascending = step < StepSettled || step >= StepSorted;
+            CHECK(header.accessibilitySortDirection == (ascending ? NSAccessibilitySortDirectionAscending
+                                                                  : NSAccessibilitySortDirectionDescending));
         } else {
-            CHECK(step <= 3 && !parent.isAccessibilityDisclosed && !list.accessibilitySelectedRows.count);
+            CHECK(step <= StepWrapper && !parent.isAccessibilityDisclosed && !list.accessibilitySelectedRows.count);
         }
         for (NSUInteger i = 0; i < rows.count; i++) {
             id<NSAccessibility> row = rows[i];
             CHECK(row.accessibilityParent == list && [row.accessibilityRole isEqual:NSAccessibilityRowRole]);
-            CHECK(row.accessibilityIndex == (step == 10 ? 41 : 40) + (NSInteger)i);
+            CHECK(row.accessibilityIndex == (step == StepRevealed ? 41 : 40) + (NSInteger)i);
             CHECK([row.accessibilityLabel isEqual:row == parent ? @"Parent" : @"Same"]);
             CHECK(row.accessibilityDisclosureLevel == (outline && row != parent));
             CHECK(row.isAccessibilitySelected == (row == selected));
@@ -100,33 +108,39 @@ uint64_t vein_hierarchy_ax(uint64_t host, uint64_t step) {
                 focus.accessibilityIndex, selected.accessibilityIndex, parent.isAccessibilityDisclosed, header.accessibilitySortDirection);
         if (baseline) return 5;
         switch (step) {
-            case 1: peer = rows[1]; original = rows[2]; break;
-            case 2: CHECK(focus == original); break;
-            case 3: CHECK(focus == peer); break;
-            case 4: CHECK(focus == peer); down(window); break;
-            case 5: // Queue a press just before replacing the displayed route.
+            case StepRow: peer = rows[1]; original = rows[2]; break;
+            case StepList: CHECK(focus == original); break;
+            case StepWrapper: CHECK(focus == peer); break;
+            case StepSettled: CHECK(focus == peer); down(window); break;
+            case StepMoved: // Queue a press just before replacing the displayed route.
                 CHECK(focus == original && [original accessibilityPerformPress]);
                 break;
-            case 6:
+            case StepSorted:
                 CHECK(focus == original && selected == peer && [original accessibilityPerformPress]);
                 break;
-            case 7:
+            case StepRemoved:
                 CHECK(!original.isAccessibilityEnabled && ![original accessibilityPerformPress]);
                 break;
-            case 8:
+            case StepReinserted: {
                 replacement = rows[2];
-                CHECK(replacement != original && ![original accessibilityPerformPress]);
+                CHECK(replacement != original && focus == replacement);
+                BOOL retiredPress = [original accessibilityPerformPress];
+                fprintf(stderr, "AX reinserted index=%ld enabled=%d retiredEnabled=%d retiredPress=%d\n",
+                        replacement.accessibilityIndex, replacement.isAccessibilityEnabled,
+                        original.isAccessibilityEnabled, retiredPress);
+                CHECK(replacement.isAccessibilityEnabled && !original.isAccessibilityEnabled && !retiredPress);
                 break;
-            case 9: CHECK(rows[2] == replacement); break;
-            case 10:
+            }
+            case StepOffscreen: CHECK(rows[2] == replacement); break;
+            case StepRevealed:
                 revealed = rows[2];
                 CHECK(rows[0] == peer && rows[1] == replacement && revealed != replacement);
                 break;
-            case 11:
+            case StepCollapsed:
                 CHECK(![revealed accessibilityPerformPress] && ![replacement accessibilityPerformPress]);
                 break;
-            case 14: CHECK(!parent.isAccessibilityEnabled); break;
-            case 15: peer = original = replacement = revealed = nil; break;
+            case StepDisabled: CHECK(!parent.isAccessibilityEnabled); break;
+            case StepOverscan: peer = original = replacement = revealed = nil; break;
         }
         return 1;
     }

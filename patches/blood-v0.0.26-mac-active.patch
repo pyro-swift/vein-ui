@@ -35,7 +35,7 @@
 +    // A retained offscreen voice cursor loses its composite when it leaves the slice.
 +    let .Some(option) = row.composite else { return owner }
 +    if !(option.role is .Option) { return owner }
-+    // Overscan can emit a row fully outside the list. Bounds are parent-relative.
++    // Check overscan against the list's own viewport only. Ancestor clips are not tested.
 +    let visible = clip_to(ui.Rect.new(0.0, 0.0, list.bounds.w, list.bounds.h), row.bounds)
 +    if visible.w > 0.0 && visible.h > 0.0 { row.id } else { owner }
 +}
