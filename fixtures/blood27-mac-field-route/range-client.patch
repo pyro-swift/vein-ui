@@ -1,0 +1,22 @@
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -3278,6 +3278,18 @@
+     // Fixture only. Exercise the native text client without a window or keyboard.
+-    if (kind == 287u && s->headless) {
++    if ((kind == 287u || kind == 288u) && s->headless) {
+         @autoreleasepool {
+             UiMetalView *view = [[UiMetalView alloc] initWithFrame:NSZeroRect];
+             view.shellHandle = host;
++            if (kind == 288u) {
++                NSRange request = NSMakeRange((NSUInteger)a, (NSUInteger)b);
++                switch (mods) {
++                    case 0: [view insertText:@"漢字" replacementRange:request]; break;
++                    case 1: [view insertText:@"\u200D" replacementRange:request]; break;
++                    case 2: [view insertText:@"，" replacementRange:request]; break;
++                    case 3: [view setMarkedText:@"注" selectedRange:NSMakeRange(1, 0)
++                              replacementRange:NSMakeRange(NSNotFound, 0)]; break;
++                    default: return 0;
++                }
++                return s->ime_handled_key;
++            }
+             NSRange current = NSMakeRange(NSNotFound, 0);
