@@ -17,7 +17,7 @@ grep -Fxq 'Active unmark cleared the candidate without a commit' "$out/original.
 for profile in mac mac-outline; do
     blood27_workspace "$out/$profile" "$profile"
     cd "$out/$profile"
-    git apply "$fixture/unmark-accept.patch"
+    git apply "$repo/patches/blood-v0.0.27-mac-field-unmark-accept.patch"
     "$fixture/build-client.sh" -o "$out/$profile-client"
     "$out/$profile-client"
 

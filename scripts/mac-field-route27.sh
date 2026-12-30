@@ -22,7 +22,7 @@ for profile in stock mac mac-outline; do
         cd "$out/$profile"
         count=15
         if [[ ${2:-} == --ordered ]]; then
-            git apply "$fixture/ordered.patch"
+            git apply "$repo/patches/blood-v0.0.27-mac-field-ordered.patch"
             # Separate NSTextInputClient semantics have their own candidates.
             test_args+=(--skip-tag unmark --skip-tag replacement)
             count=30

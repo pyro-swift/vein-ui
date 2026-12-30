@@ -1,4 +1,10 @@
 {
+  "native": [
+    "mac-field-unmark-accept",
+    "mac-field-range",
+    "mac-field-ordered",
+    "mac-field-unmark-bind"
+  ],
   "rebases": [
     "layout-environment",
     "controlled-hover",
@@ -30,7 +36,11 @@
     "web-composition": "41863e2713e7b228f431f5f47d93e038716af7537647bd091aa6738715449b00",
     "web-composite-keys": "3be404aa5051c0cf8ef3f14623758d7c55cb691ce9a75c7d7e22d4839b4fb403",
     "web-pointer-modifiers": "1ce4e2796a0b5d0efecbdc2a12a0cf9334de8b7e72d844c8657e2f1d4e285915",
-    "web-font-set": "c1742805c82fe80d1696aed014b8da277759950a950e2b328c4fca074420c9f5"
+    "web-font-set": "c1742805c82fe80d1696aed014b8da277759950a950e2b328c4fca074420c9f5",
+    "mac-field-unmark-accept": "d575e4a373ed8bb714005fb541926402089352277e1322103a1cd808b037c8b4",
+    "mac-field-range": "989e8e04bbd1924bb09f38f5b895ca2f888a8202420d3845c7f798e7a1e17b28",
+    "mac-field-ordered": "fdb1dcca9ee6592ad859c761e19f4cf051acf505ed60cc7bc931af67b1761c87",
+    "mac-field-unmark-bind": "285bc55d982fda5161616ff48c2b6c848f5e1782c123fc23c8903e59ab904cf2"
   },
   "profiles": {
     "stock": {
@@ -206,6 +216,26 @@
         "controlled-hover"
       ],
       "sha256": "511c1ed5c70a6c6b6c330284af1812dc1563321d84446889c368a2862520a9a6"
+    },
+    "mac-field": {
+      "base": "mac",
+      "patches": [
+        "mac-field-unmark-accept",
+        "mac-field-range",
+        "mac-field-ordered",
+        "mac-field-unmark-bind"
+      ],
+      "sha256": "861813413a49aa564da689eedb7476e0f3398f5cd8bf16ac4ec3e0488d8f20ea"
+    },
+    "mac-outline-field": {
+      "base": "mac-outline",
+      "patches": [
+        "mac-field-unmark-accept",
+        "mac-field-range",
+        "mac-field-ordered",
+        "mac-field-unmark-bind"
+      ],
+      "sha256": "06dc81ff1f01668206df01fd4fa5d02196a46221e3a342bbd39452a93ded54b1"
     }
   }
 }
