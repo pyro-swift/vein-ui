@@ -1,0 +1,226 @@
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -308,7 +308,10 @@
+     // Timestamps cannot order a tie. The FIFO prefix captured under the
+     // window lock includes even the headers Runner had already polled.
+     if ev.kind == ui.engine.EV_COMMIT && ev.t_ns == lw.mac_edit_since && lw.mac_prior_commits > 0u64 { return false }
+-    if (ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT) && lw.mac_edit.is_some() {
++    // Check Space before modifiers. A coalesced mark can leave bit 31 set on a tied key.
++    if ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_SPACE && ev.t_ns == lw.mac_edit_since { return false }
++    if lw.mac_edit.is_some() && (ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
++        || ui.engine.ordered_space(ev, lw.mac_edit)) {
+         return ev.t_ns >= lw.mac_edit_since && lw.mac_edit == ui.engine.edit_basis(lw.session.scene)
+     }
+     ev.t_ns >= lw.mac_presented_ns
+@@ -319,13 +322,13 @@
+ }
+
+ // Only ordered native edits can advance the expected revision or selection.
+-priv fn mac_finish_edit<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: u32) {
+-    if kind != ui.engine.EV_COMMIT && kind != ui.engine.EV_PREEDIT { return }
++priv fn mac_finish_edit<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: u32, space: bool) {
++    if kind != ui.engine.EV_COMMIT && kind != ui.engine.EV_PREEDIT && !space { return }
+     let .Some(edit) = lw.mac_edit else { return }
+     let next = ui.engine.edit_basis(lw.session.scene)
+     // A callback can transfer focus. Keep the original proof in that case,
+     // so the remaining batch cannot fall back to timestamp-only admission.
+-    if next is .Some(after) && edit.target == after.target
++    if next is .Some(after) && edit.target == after.target && edit.space_node == after.space_node
+         && edit.generation == after.generation && edit.focus_epoch == after.focus_epoch {
+         lw.mac_edit = next
+     }
+@@ -555,6 +558,7 @@
+     priv windowless_later_floor: u64 = 0u64
+     priv next_later_id: u64 = 1u64
+     priv route_ev_kind: u32 = 0u32
++    priv route_space: bool = false
+     priv closed_by_user: Vec<WinId> = []
+     priv shell_cmd_buf: ui.Cmds<Msg>
+     priv shell_cmd_floor: u64 = 0u64
+@@ -2188,7 +2192,8 @@
+         mac_sync(mut r.live[ix])
+         if r.live[ix].mac_receipts {
+             if !mac_lifecycle(ev.kind) && (mac_has_held(r, seq, r.mac_held)
+-                || ((ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT)
++                || ((ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
++                    || ui.engine.ordered_space(ev, r.live[ix].mac_edit))
+                 && r.live[ix].mac_pending.is_some() && r.live[ix].mac_edit.is_some()
+                 && mac_event_current(r.live[ix], ev))) {
+                 r.ev_buf.set(r.mac_held, ev)
+@@ -2236,17 +2241,19 @@
+                 replacement_utf16 = .Some((range[0], range[1]))
+             }
+         }
++        let space = ui.engine.ordered_space(ev, r.live[ix].mac_edit)
+         let (rd, pump) = ui.engine.RouteDriver.begin_step(mut r.live[ix].sh, ev, mut r.live[ix].session.scene, replacement_utf16)
+         if !(pump is .Done) {
+             r.route = move rd
+             r.cur_slot = ix
+             r.phase = .RouteEvent
+             r.route_ev_kind = ev.kind
++            r.route_space = space
+             return pump_to_turn(ix, move pump)
+         }
+         if !rd.alive() || r.live[ix].session.quit() { return finish_quit_route(mut r) }
+         mac_consumed(mut r.live[ix], ev.kind)
+-        mac_finish_edit(mut r.live[ix], ev.kind)
++        mac_finish_edit(mut r.live[ix], ev.kind, space)
+         if ev.kind == ui.engine.EV_RESIZE && r.live[ix].has_change {
+             queue_window_change_for(mut r, ix)
+         }
+@@ -2504,7 +2511,7 @@
+     r.route_ev_kind = 0u32
+     if !rd.alive() || r.live[ix].session.quit() { return finish_quit_route(mut r) }
+     mac_consumed(mut r.live[ix], ev_kind)
+-    if !rd.edit_revoked { mac_finish_edit(mut r.live[ix], ev_kind) }
++    if !rd.edit_revoked { mac_finish_edit(mut r.live[ix], ev_kind, r.route_space) }
+     if ev_kind == ui.engine.EV_RESIZE && r.live[ix].has_change {
+         queue_window_change_for(mut r, ix)
+     }
+@@ -2592,7 +2599,7 @@
+             if r.cur_slot < r.live.len() {
+                 if r.route.before_dispatch() && r.ev_i > 0u64 {
+                     let kind = r.ev_buf.get(r.ev_i - 1u64).kind
+-                    if kind == ui.engine.EV_COMMIT || kind == ui.engine.EV_PREEDIT { r.ev_i -= 1u64 }
++                    if kind == ui.engine.EV_COMMIT || kind == ui.engine.EV_PREEDIT || r.route_space { r.ev_i -= 1u64 }
+                 } else {
+                     mac_consumed(mut r.live[r.cur_slot], r.route_ev_kind)
+                 }
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -2071,6 +2071,7 @@
+ /// Input is addressed by id and the displayed incarnation, never by node.
+ @derive(Copy)
+ pub struct FieldBinding {
++    ordered_space: bool = false
+     binding_generation: u64 = 0u64
+     node: u32
+     id: ui.Id
+@@ -2723,6 +2724,8 @@
+ /// font inherited from `style` or `Font.body()` when `style` is unset).
+ @derive(Copy)
+ pub struct FieldSpec {
++    /// Opt a plain View.field with a nonzero binding generation into ordered Mac Space.
++    ordered_space: bool = false
+     /// Stable through redraws and the field's own edits. Use a fresh nonzero generation
+     /// for every new draft or recipient, even with equal bytes. Zero opts out of continuity.
+     binding_generation: u64 = 0u64
+@@ -2903,7 +2906,9 @@
+
+ priv fn simple_field_declare_spec<Msg>(mut v: View<Msg>, key: str, label: str, value: str, spec: ui.FieldSpec) -> Option<str> {
+     let (slot, font) = resolve_field_slot_font(v.decl, spec)
+-    simple_field_declare(mut v, key, label, spec.w, spec.h, font, slot, value, spec.binding_generation)
++    let result = simple_field_declare(mut v, key, label, spec.w, spec.h, font, slot, value, spec.binding_generation)
++    v.fields[v.fields.len() - 1u64].ordered_space = spec.ordered_space
++    move result
+ }
+
+ /// Declares a single-line text field backed by a plain `str` with engine-held `TextField` state
+--- a/pkg/ui/slab/field.blood
++++ b/pkg/ui/slab/field.blood
+@@ -522,6 +522,7 @@
+ /// A displayed, still admitted Scene field and the live basis of its next edit.
+ @derive(Copy, Eq)
+ pub struct EditBasis {
++    space_node: Option<u32>
+     target: ui.authority.Target
+     generation: u64
+     focus_epoch: u64
+@@ -541,6 +542,7 @@
+     let route = w.field_route(f.id)?
+     if route.binding_generation != f.binding_generation || !(route.kind is .SingleLine) { return .None }
+     .Some(EditBasis {
++        space_node: plain_space_node(w, f, route.target)
+         target: route.target, generation: f.binding_generation, focus_epoch: w.eph.focus_epoch
+         epoch: w.eph.edit_epoch, revision: f.text_rev
+         selection: input_selection(w, f.id, f), declared: f.selection
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -4386,6 +4386,29 @@
+     }
+ }
+
++// Require the displayed visible field and its live declaration. A handler,
++// shortcut, overlay or different field position ends Space continuity.
++@budget(max_heap_allocs: 0)
++fn plain_space_node<Msg>(w: ui.Scene<Msg>, f: FieldBinding, target: ui.authority.Target) -> Option<u32> {
++    if !f.ordered_space || !focused_field_claims_key(w, .Space, ui.Mods {}) { return .None }
++    let pick = w.control(f.id)?
++    let layer = displayed_field_layer(w.routing.displayed, target)
++    if pick.target != target || layer.node != f.node || layer.overlay { return .None }
++    if is_member_input_handler(w.members, target.owner) { return .None }
++    if w.staged { return plain_space_decl(w.draft.decl, f) }
++    plain_space_decl(w.slab.v.decl, f)
++}
++
++@budget(max_heap_allocs: 0)
++priv fn plain_space_decl(d: Decl, f: FieldBinding) -> Option<u32> {
++    let i = f.node.to_u64()
++    if d.has_overlay || is_input_handler_node(d, i) || d.msg[i].is_some() { return .None }
++    for k in d.keys {
++        if k.owner == f.id || (k.owner.is_none() && k.key is .Space) { return .None }
++    }
++    .Some(f.node)
++}
++
+ priv fn plain_field_key(key: ui.KeyIn, mods: ui.Mods) -> bool {
+     if mods.cmd || mods.ctrl || mods.opt { return false }
+     match key {
+--- a/pkg/ui/window/core.blood
++++ b/pkg/ui/window/core.blood
+@@ -907,12 +907,25 @@
+     route_start_dispatch(move d, sh, mut w)
+ }
+
++pub fn plain_space(ev: HostEvent) -> bool {
++    ev.kind == EV_KEY && ev.a == HOST_KEY_SPACE && (ev.mods == 0u32 || ev.mods == MOD_REPEAT)
++}
++
++pub fn ordered_space(ev: HostEvent, edit: Option<EditBasis>) -> bool {
++    plain_space(ev) && edit is .Some(basis) && basis.space_node.is_some() && basis.preedit.is_none()
++}
++
+ fn RouteDriver.begin_tick<Msg: std.Clone>(ev: HostEvent, mut w: ui.Scene<Msg>) -> (RouteDriver, Pump<Msg>) {
+     if w.quit || ev.kind == EV_QUIT { return (RouteDriver {}, .Done) }
+     if ev.t_ns > w.now_ns {
+         if w.now_ns == 0u64 { w.rebase_clock(ev.t_ns) }
+         if ev.kind != EV_TICK {
+-            let before_tick: Option<EditBasis> = if ev.kind == EV_COMMIT || ev.kind == EV_PREEDIT { edit_basis(w) } else { .None }
++            let before_tick: Option<EditBasis> = if ev.kind == EV_COMMIT || ev.kind == EV_PREEDIT {
++                edit_basis(w)
++            } else if plain_space(ev) {
++                let edit = edit_basis(w)
++                if ordered_space(ev, edit) { edit } else { .None }
++            } else { .None }
+             let (idrv, pump) = InputDriver.begin_input(mut w, ui.Input.Tick { now_ns: ev.t_ns }, 0u64)
+             if !(pump is .Done) {
+                 return (RouteDriver { stage: .TickInput, input: move idrv, ev, before_tick }, move pump)
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -370,7 +370,12 @@
+     uint32_t head = s->inbox_head;
+     if (head == s->inbox_tail) return head;
+     HostEvent first = s->inbox[head];
+-    if (s->hold_edits != MAC_HOLD_FROM_HEAD && first.kind != UI_EV_COMMIT && first.kind != UI_EV_PREEDIT) return head;
++    // A settled receipt can precede the first poll. Process any queued
++    // revocation before releasing a stale Space, just as for a text header.
++    bool space = s->edit_generation && s->hold_edits == MAC_HOLD_NONE &&
++        first.kind == UI_INBOX_EV_KEY && first.a == UI_KEY_SPACE &&
++        (first.mods == 0 || first.mods == UI_MOD_REPEAT);
++    if (!space && s->hold_edits != MAC_HOLD_FROM_HEAD && first.kind != UI_EV_COMMIT && first.kind != UI_EV_PREEDIT) return head;
+     if (s->hold_edits == MAC_HOLD_NONE && first.t_ns >= s->edit_display_ns) return head;
+     // A revocation may already be queued when the receipt settles between
+     // polls. Process it first. No pointer, named key or activation can pass.
+@@ -558,6 +563,12 @@
+ }
+
+ static bool inbox_push_locked(MacShell *s, HostEvent ev) {
++    // A later clear can coalesce away the mark before Runner polls. Veto
++    // ordered Space at insertion under the mark lock. Preserve every key
++    // modifier and repeat bit for the ordinary strict route.
++    if (s->edit_generation && s->ime_preedit.len && ev.kind == UI_INBOX_EV_KEY && ev.a == UI_KEY_SPACE) {
++        ev.mods |= 1u << 31;
++    }
+     // Window focus can change twice before Runner sees either notification.
+     // Keep the interruption even when no ordinary blur event is delivered.
+     if (ev.kind == UI_EV_BLUR && (s->edit_generation || s->edit_focus != MAC_EDIT_CONTINUOUS)) {

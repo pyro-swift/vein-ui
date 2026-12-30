@@ -1,0 +1,9 @@
+--- a/kit/window_adapter.blood
++++ b/kit/window_adapter.blood
+@@ -69,5 +69,5 @@
+         let line=v.open_row_at("kit-commands",field_key.hash(),ui.Box {h:.Fixed(32.0),gap:6.0})
+         let field=v.style(ui.Style {border_w:1.0,radius:4.0,border:.Some(ui.Color.from_rgb(0x808080u32,0.32))})
+-        v.field(field_key,label,text,ui.FieldSpec {binding_generation:generation,h:.Fixed(32.0),style:field},|move next| .Edited {key:field_key.clone(),value:move next})
++        v.field(field_key,label,text,ui.FieldSpec {binding_generation:generation,ordered_space:generation!=0u64,h:.Fixed(32.0),style:field},|move next| .Edited {key:field_key.clone(),value:move next})
+         let style=v.style(ui.Style {text_align:.Some(.Center),radius:5.0})
+         v.button_box(action.key,action.label,.Fixed(button),.Fixed(32.0),style,.Activated(action.key.clone()))

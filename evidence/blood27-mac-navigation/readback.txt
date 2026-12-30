@@ -1,0 +1,317 @@
+BEGIN ordinary
+POST code=48 shift=false ms=0 after=AXButton [Workers]
+POST code=48 shift=false ms=306 after=AXButton [Utilization]
+POST code=48 shift=false ms=542 after=AXButton [Process exam]
+POST code=48 shift=false ms=776 after=AXButton [Dark mode]
+BEFORE AXButton [Dark mode]
+POST code=48 shift=false ms=1963 after=AXButton [Dark mode]
+POST code=48 shift=true ms=2199 after=AXButton [Process exam]
+POST code=48 shift=false ms=2430 after=AXButton [Dark mode]
+POST code=48 shift=false ms=2662 after=AXTextField [Search jobs] value=unavailable(.noValue)
+BEFORE AXTextField [Search jobs] value=unavailable(.noValue)
+POST code=48 shift=true ms=2963 after=AXTextField [Search jobs] value=unavailable(.noValue)
+POST code=48 shift=false ms=3199 after=AXButton [Clear]
+POST code=48 shift=true ms=3433 after=AXTextField [Search jobs] value=unavailable(.noValue)
+POST code=13 shift=true ms=3998 after=AXTextField [Search jobs] value=[W]
+POST code=31 shift=false ms=4122 after=AXTextField [Search jobs] value=[Wo]
+POST code=15 shift=false ms=4248 after=AXTextField [Search jobs] value=[Wor]
+POST code=40 shift=false ms=4372 after=AXTextField [Search jobs] value=[Work]
+POST code=14 shift=false ms=4496 after=AXTextField [Search jobs] value=[Worke]
+POST code=15 shift=false ms=4621 after=AXTextField [Search jobs] value=[Worker]
+BEFORE AXTextField [Search jobs] value=[Worker]
+POST code=49 shift=false ms=4961 after=AXTextField [Search jobs] value=[Worker]
+POST code=29 shift=false ms=5087 after=AXTextField [Search jobs] value=[Worker0]
+POST code=49 shift=false ms=5213 after=AXTextField [Search jobs] value=[Worker0 ]
+STATUS Sample 6   ·   Confirmed 0
+END ordinary
+pkg/ui/app/runner.blood:279: ARM at=1987966555363583
+pkg/ui/app/runner.blood:279: ARM at=1987966592238291
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987966614592584 now=1987966618093416 arm=1987966592238291
+consumer/window-task-monitor/exam.blood:237: REFRESH len=0 rev=1 tick=1
+pkg/ui/app/runner.blood:279: ARM at=1987967541088625
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987967564590751 now=1987967577325208 arm=1987967541088625
+KEY ts=1987967655497625 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987967655497625 presented=1987967564590751
+pkg/ui/app/runner.blood:279: ARM at=1987967656046083
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987967681257167 now=1987967690285791 arm=1987967656046083
+KEY ts=1987967886000208 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987967886000208 presented=1987967681257167
+pkg/ui/app/runner.blood:279: ARM at=1987967886556625
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987967906256709 now=1987967919863041 arm=1987967886556625
+KEY ts=1987968121546833 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987968121546833 presented=1987967906256709
+pkg/ui/app/runner.blood:279: ARM at=1987968122853875
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987968143756334 now=1987968156531833 arm=1987968122853875
+KEY ts=1987968355700166 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987968355700166 presented=1987968143756334
+pkg/ui/app/runner.blood:279: ARM at=1987968356544458
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987968377089167 now=1987968389807458 arm=1987968356544458
+consumer/window-task-monitor/exam.blood:237: REFRESH len=0 rev=1 tick=2
+pkg/ui/app/runner.blood:279: ARM at=1987968540567291
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987968568755542 now=1987968576153375 arm=1987968540567291
+consumer/window-task-monitor/exam.blood:237: REFRESH len=0 rev=1 tick=3
+pkg/ui/app/runner.blood:279: ARM at=1987969541056166
+KEY ts=1987969543333000 code=48
+pkg/ui/app/runner.blood:2098: DENY kind=7 t=1987969543333000 presented=0 identity=true pending=true focused=true
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987969560420292 now=1987969577285166 arm=1987969541056166
+KEY ts=1987969780304125 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987969780304125 presented=1987969560420292
+pkg/ui/app/runner.blood:279: ARM at=1987969781921500
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987969802086501 now=1987969816020833 arm=1987969781921500
+KEY ts=1987970010157541 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987970010157541 presented=1987969802086501
+pkg/ui/app/runner.blood:279: ARM at=1987970011501708
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987970035419417 now=1987970045758791 arm=1987970011501708
+KEY ts=1987970241834250 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987970241834250 presented=1987970035419417
+pkg/ui/app/runner.blood:279: ARM at=1987970243293291
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987970268752292 now=1987970277710916 arm=1987970243293291
+consumer/window-task-monitor/exam.blood:237: REFRESH len=0 rev=1 tick=4
+pkg/ui/app/runner.blood:279: ARM at=1987970540452416
+KEY ts=1987970542935416 code=48
+pkg/ui/app/runner.blood:2098: DENY kind=7 t=1987970542935416 presented=0 identity=true pending=true focused=true
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987970560418376 now=1987970577302000 arm=1987970540452416
+KEY ts=1987970779759291 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987970779759291 presented=1987970560418376
+pkg/ui/app/runner.blood:279: ARM at=1987970780903791
+2026-12-30 17:46:57.999 kit-consumer[76911:72787516] error messaging the mach port for IMKCFRunLoopWakeUpReliable
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987970810417917 now=1987970821058500 arm=1987970780903791
+KEY ts=1987971013310833 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987971013310833 presented=1987970810417917
+pkg/ui/app/runner.blood:279: ARM at=1987971014959208
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987971035417584 now=1987971049074083 arm=1987971014959208
+consumer/window-task-monitor/exam.blood:237: REFRESH len=0 rev=1 tick=5
+pkg/ui/app/runner.blood:279: ARM at=1987971541059541
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987971560416584 now=1987971575421916 arm=1987971541059541
+KEY ts=1987971579450875 code=13
+INSERT ts=1987971579675916 len=1 accepted=1 composed=0 byte=87 done=1987971579677333
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987971579675916 presented=1987971560416584
+POP len=1 byte=87
+pkg/ui/view.blood:2859: EDITOR search=true len=1 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:167: EDIT len=1 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:175: QUERY len=1 expected=true dropped=true rev=2 tick=5
+pkg/ui/app/runner.blood:279: ARM at=1987971591975166
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987971618749792 now=1987971627356250 arm=1987971591975166
+KEY ts=1987971702997500 code=31
+INSERT ts=1987971703071583 len=1 accepted=1 composed=0 byte=111 done=1987971703072916
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987971703071583 presented=1987971618749792
+POP len=1 byte=111
+pkg/ui/view.blood:2859: EDITOR search=true len=2 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:167: EDIT len=2 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:175: QUERY len=2 expected=true dropped=true rev=3 tick=5
+pkg/ui/app/runner.blood:279: ARM at=1987971714375541
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987971735416209 now=1987971748031791 arm=1987971714375541
+KEY ts=1987971827536083 code=15
+INSERT ts=1987971827709458 len=1 accepted=1 composed=0 byte=114 done=1987971827712958
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987971827709458 presented=1987971735416209
+POP len=1 byte=114
+pkg/ui/view.blood:2859: EDITOR search=true len=3 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:167: EDIT len=3 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:175: QUERY len=3 expected=true dropped=true rev=4 tick=5
+pkg/ui/app/runner.blood:279: ARM at=1987971838507000
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987971860416042 now=1987971873154875 arm=1987971838507000
+KEY ts=1987971951543541 code=40
+INSERT ts=1987971951649250 len=1 accepted=1 composed=0 byte=107 done=1987971951651375
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987971951649250 presented=1987971860416042
+POP len=1 byte=107
+pkg/ui/view.blood:2859: EDITOR search=true len=4 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:167: EDIT len=4 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:175: QUERY len=4 expected=true dropped=true rev=5 tick=5
+pkg/ui/app/runner.blood:279: ARM at=1987971964360791
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987971985415792 now=1987971998021875 arm=1987971964360791
+KEY ts=1987972075950250 code=14
+INSERT ts=1987972076066125 len=1 accepted=1 composed=0 byte=101 done=1987972076070250
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987972076066125 presented=1987971985415792
+POP len=1 byte=101
+pkg/ui/view.blood:2859: EDITOR search=true len=5 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:167: EDIT len=5 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:175: QUERY len=5 expected=true dropped=true rev=6 tick=5
+pkg/ui/app/runner.blood:279: ARM at=1987972085860500
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987972110415500 now=1987972119398791 arm=1987972085860500
+KEY ts=1987972200536416 code=15
+INSERT ts=1987972200639916 len=1 accepted=1 composed=0 byte=114 done=1987972200641875
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987972200639916 presented=1987972110415500
+POP len=1 byte=114
+pkg/ui/view.blood:2859: EDITOR search=true len=6 expected=true dropped=false
+consumer/window-task-monitor/exam.blood:167: EDIT len=6 expected=true dropped=false
+consumer/window-task-monitor/exam.blood:175: QUERY len=6 expected=true dropped=false rev=7 tick=5
+pkg/ui/app/runner.blood:279: ARM at=1987972213467541
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987972235415292 now=1987972247196250 arm=1987972213467541
+consumer/window-task-monitor/exam.blood:237: REFRESH len=6 rev=7 tick=6
+pkg/ui/app/runner.blood:279: ARM at=1987972538917416
+KEY ts=1987972540468708 code=49
+pkg/ui/app/runner.blood:2098: DENY kind=7 t=1987972540468708 presented=0 identity=true pending=true focused=true
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987972560414667 now=1987972574210250 arm=1987972538917416
+KEY ts=1987972666813750 code=29
+INSERT ts=1987972666921583 len=1 accepted=1 composed=0 byte=48 done=1987972666923541
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987972666921583 presented=1987972560414667
+POP len=1 byte=48
+pkg/ui/view.blood:2859: EDITOR search=true len=7 expected=false dropped=false
+consumer/window-task-monitor/exam.blood:167: EDIT len=7 expected=false dropped=false
+consumer/window-task-monitor/exam.blood:175: QUERY len=7 expected=false dropped=false rev=8 tick=6
+pkg/ui/app/runner.blood:279: ARM at=1987972672199333
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987972693747792 now=1987972706433250 arm=1987972672199333
+KEY ts=1987972792515958 code=49
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987972792515958 presented=1987972693747792
+pkg/ui/view.blood:2859: EDITOR search=true len=8 expected=false dropped=false
+consumer/window-task-monitor/exam.blood:167: EDIT len=8 expected=false dropped=false
+consumer/window-task-monitor/exam.blood:175: QUERY len=8 expected=false dropped=false rev=9 tick=6
+pkg/ui/app/runner.blood:279: ARM at=1987972796040125
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987972827080917 now=1987972829081208 arm=1987972796040125
+BEGIN outline
+POST code=48 shift=false ms=0 after=AXButton [Workers]
+POST code=48 shift=false ms=235 after=AXButton [Utilization]
+POST code=48 shift=false ms=470 after=AXButton [Process exam]
+POST code=48 shift=false ms=705 after=AXButton [Dark mode]
+BEFORE AXButton [Dark mode]
+POST code=48 shift=false ms=967 after=AXButton [Dark mode]
+POST code=48 shift=true ms=1202 after=AXButton [Process exam]
+POST code=48 shift=false ms=1435 after=AXButton [Dark mode]
+POST code=48 shift=false ms=1670 after=AXTextField [Search jobs] value=unavailable(.noValue)
+BEFORE AXTextField [Search jobs] value=unavailable(.noValue)
+POST code=48 shift=true ms=1967 after=AXTextField [Search jobs] value=unavailable(.noValue)
+POST code=48 shift=false ms=2202 after=AXButton [Clear]
+POST code=48 shift=true ms=2434 after=AXTextField [Search jobs] value=unavailable(.noValue)
+POST code=13 shift=true ms=3001 after=AXTextField [Search jobs] value=[W]
+POST code=31 shift=false ms=3123 after=AXTextField [Search jobs] value=[Wo]
+POST code=15 shift=false ms=3247 after=AXTextField [Search jobs] value=[Wor]
+POST code=40 shift=false ms=3374 after=AXTextField [Search jobs] value=[Work]
+POST code=14 shift=false ms=3498 after=AXTextField [Search jobs] value=[Worke]
+POST code=15 shift=false ms=3622 after=AXTextField [Search jobs] value=[Worker]
+BEFORE AXTextField [Search jobs] value=[Worker]
+POST code=49 shift=false ms=3965 after=AXTextField [Search jobs] value=[Worker]
+POST code=29 shift=false ms=4090 after=AXTextField [Search jobs] value=[Worker0]
+POST code=49 shift=false ms=4216 after=AXTextField [Search jobs] value=[Worker0 ]
+STATUS Sample 5   ·   Confirmed 0
+END outline
+pkg/ui/app/runner.blood:279: ARM at=1987973496856666
+pkg/ui/app/runner.blood:279: ARM at=1987973532651750
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987973556246209 now=1987973567961291 arm=1987973532651750
+consumer/window-task-monitor/exam.blood:237: REFRESH len=0 rev=1 tick=1
+pkg/ui/app/runner.blood:279: ARM at=1987974480426166
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987974506244459 now=1987974514703708 arm=1987974480426166
+KEY ts=1987974516165916 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987974516165916 presented=1987974506244459
+pkg/ui/app/runner.blood:279: ARM at=1987974517074666
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987974539577709 now=1987974550892583 arm=1987974517074666
+KEY ts=1987974750961458 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987974750961458 presented=1987974539577709
+pkg/ui/app/runner.blood:279: ARM at=1987974752305416
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987974772910626 now=1987974786570875 arm=1987974752305416
+KEY ts=1987974986643666 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987974986643666 presented=1987974772910626
+pkg/ui/app/runner.blood:279: ARM at=1987974988056833
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987975014576875 now=1987975023171875 arm=1987974988056833
+KEY ts=1987975220920000 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987975220920000 presented=1987975014576875
+pkg/ui/app/runner.blood:279: ARM at=1987975222679958
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987975247909792 now=1987975257438750 arm=1987975222679958
+consumer/window-task-monitor/exam.blood:237: REFRESH len=0 rev=1 tick=2
+pkg/ui/app/runner.blood:279: ARM at=1987975482000041
+KEY ts=1987975483447666 code=48
+pkg/ui/app/runner.blood:2098: DENY kind=7 t=1987975483447666 presented=0 identity=true pending=true focused=true
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987975506242626 now=1987975517808041 arm=1987975482000041
+KEY ts=1987975718387583 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987975718387583 presented=1987975506242626
+pkg/ui/app/runner.blood:279: ARM at=1987975720076208
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987975739575584 now=1987975754999750 arm=1987975720076208
+KEY ts=1987975951465125 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987975951465125 presented=1987975739575584
+pkg/ui/app/runner.blood:279: ARM at=1987975952610833
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987975972908417 now=1987975987419750 arm=1987975952610833
+KEY ts=1987976185774083 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987976185774083 presented=1987975972908417
+pkg/ui/app/runner.blood:279: ARM at=1987976187202375
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987976206241376 now=1987976221710750 arm=1987976187202375
+consumer/window-task-monitor/exam.blood:237: REFRESH len=0 rev=1 tick=3
+pkg/ui/app/runner.blood:279: ARM at=1987976481948541
+KEY ts=1987976483427125 code=48
+pkg/ui/app/runner.blood:2098: DENY kind=7 t=1987976483427125 presented=0 identity=true pending=true focused=true
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987976506240792 now=1987976517372541 arm=1987976481948541
+KEY ts=1987976717882250 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987976717882250 presented=1987976506240792
+pkg/ui/app/runner.blood:279: ARM at=1987976719443458
+2026-12-30 17:47:03.934 kit-consumer[76954:72788127] error messaging the mach port for IMKCFRunLoopWakeUpReliable
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987976747907042 now=1987976756441750 arm=1987976719443458
+KEY ts=1987976950667416 code=48
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987976950667416 presented=1987976747907042
+pkg/ui/app/runner.blood:279: ARM at=1987976952130458
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987976972906667 now=1987976985534125 arm=1987976952130458
+consumer/window-task-monitor/exam.blood:237: REFRESH len=0 rev=1 tick=4
+pkg/ui/app/runner.blood:279: ARM at=1987977481546458
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987977506238959 now=1987977515207375 arm=1987977481546458
+KEY ts=1987977516964166 code=13
+INSERT ts=1987977517216666 len=1 accepted=1 composed=0 byte=87 done=1987977517218125
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987977517216666 presented=1987977506238959
+POP len=1 byte=87
+pkg/ui/view.blood:2859: EDITOR search=true len=1 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:167: EDIT len=1 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:175: QUERY len=1 expected=true dropped=true rev=2 tick=4
+pkg/ui/app/runner.blood:279: ARM at=1987977530495458
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987977556238917 now=1987977564643500 arm=1987977530495458
+KEY ts=1987977639167708 code=31
+INSERT ts=1987977639283416 len=1 accepted=1 composed=0 byte=111 done=1987977639285583
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987977639283416 presented=1987977556238917
+POP len=1 byte=111
+pkg/ui/view.blood:2859: EDITOR search=true len=2 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:167: EDIT len=2 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:175: QUERY len=2 expected=true dropped=true rev=3 tick=4
+pkg/ui/app/runner.blood:279: ARM at=1987977649717333
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987977672905334 now=1987977684181958 arm=1987977649717333
+KEY ts=1987977763448125 code=15
+INSERT ts=1987977763572125 len=1 accepted=1 composed=0 byte=114 done=1987977763574375
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987977763572125 presented=1987977672905334
+POP len=1 byte=114
+pkg/ui/view.blood:2859: EDITOR search=true len=3 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:167: EDIT len=3 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:175: QUERY len=3 expected=true dropped=true rev=4 tick=4
+pkg/ui/app/runner.blood:279: ARM at=1987977776170000
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987977797905126 now=1987977810617583 arm=1987977776170000
+KEY ts=1987977890116583 code=40
+INSERT ts=1987977890284625 len=1 accepted=1 composed=0 byte=107 done=1987977890288333
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987977890284625 presented=1987977797905126
+POP len=1 byte=107
+pkg/ui/view.blood:2859: EDITOR search=true len=4 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:167: EDIT len=4 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:175: QUERY len=4 expected=true dropped=true rev=5 tick=4
+pkg/ui/app/runner.blood:279: ARM at=1987977900017458
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987977931238209 now=1987977933693083 arm=1987977900017458
+KEY ts=1987978014313750 code=14
+INSERT ts=1987978014415791 len=1 accepted=1 composed=0 byte=101 done=1987978014417375
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987978014415791 presented=1987977931238209
+POP len=1 byte=101
+pkg/ui/view.blood:2859: EDITOR search=true len=5 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:167: EDIT len=5 expected=true dropped=true
+consumer/window-task-monitor/exam.blood:175: QUERY len=5 expected=true dropped=true rev=6 tick=4
+pkg/ui/app/runner.blood:279: ARM at=1987978028188875
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987978047904667 now=1987978062635875 arm=1987978028188875
+KEY ts=1987978140162541 code=15
+INSERT ts=1987978140210500 len=1 accepted=1 composed=0 byte=114 done=1987978140211625
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987978140210500 presented=1987978047904667
+POP len=1 byte=114
+pkg/ui/view.blood:2859: EDITOR search=true len=6 expected=true dropped=false
+consumer/window-task-monitor/exam.blood:167: EDIT len=6 expected=true dropped=false
+consumer/window-task-monitor/exam.blood:175: QUERY len=6 expected=true dropped=false rev=7 tick=4
+pkg/ui/app/runner.blood:279: ARM at=1987978147465541
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987978172904417 now=1987978181317125 arm=1987978147465541
+consumer/window-task-monitor/exam.blood:237: REFRESH len=6 rev=7 tick=5
+pkg/ui/app/runner.blood:279: ARM at=1987978479493708
+KEY ts=1987978480635125 code=49
+pkg/ui/app/runner.blood:2098: DENY kind=7 t=1987978480635125 presented=0 identity=true pending=true focused=true
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987978497903792 now=1987978513751083 arm=1987978479493708
+KEY ts=1987978606045833 code=29
+INSERT ts=1987978606081000 len=1 accepted=1 composed=0 byte=48 done=1987978606081916
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1987978606081000 presented=1987978497903792
+POP len=1 byte=48
+pkg/ui/view.blood:2859: EDITOR search=true len=7 expected=false dropped=false
+consumer/window-task-monitor/exam.blood:167: EDIT len=7 expected=false dropped=false
+consumer/window-task-monitor/exam.blood:175: QUERY len=7 expected=false dropped=false rev=8 tick=5
+pkg/ui/app/runner.blood:279: ARM at=1987978608190833
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987978631236959 now=1987978642062583 arm=1987978608190833
+KEY ts=1987978731524875 code=49
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1987978731524875 presented=1987978631236959
+pkg/ui/view.blood:2859: EDITOR search=true len=8 expected=false dropped=false
+consumer/window-task-monitor/exam.blood:167: EDIT len=8 expected=false dropped=false
+consumer/window-task-monitor/exam.blood:175: QUERY len=8 expected=false dropped=false rev=9 tick=5
+pkg/ui/app/runner.blood:279: ARM at=1987978733429416
+pkg/ui/app/runner.blood:228: DISPLAY presented=1987978756236751 now=1987978767758416 arm=1987978733429416

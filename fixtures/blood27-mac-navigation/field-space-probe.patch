@@ -1,0 +1,52 @@
+--- a/probe/edit_tests.blood
++++ b/probe/edit_tests.blood
+@@ -22,6 +22,11 @@
+     transfer: bool = false
+     return_focus: bool = false
+     submit: bool = false
++    space: bool = false
++    handler: Handler = .None
++    button: bool = false
++    scrim: bool = false
++    reorder: bool = false
+     locked: bool = false
+ }
+
+@@ -33,19 +38,34 @@
+
+ priv fn draw_query(_id: ui.app.Main, q: Query, mut v: ui.View<Edit>) {
+     v.col("root", ui.Box.fill()) { mut v =>
++        if q.reorder { v.text("first", "First", ui.StyleId.none()) }
+         if !q.retired {
+             if q.locked {
+                 let locked = ui.TextField { read_only: true, value: q.text.clone() }
+                 v.text_field("search", "Search", locked, ui.FieldSpec { binding_generation: q.generation }) { move change => Edit { value: move change.text } }
+             } else if q.generation == 0u64 {
+-                v.field("search", "Search", q.text, ui.FieldSpec {}) { move text => Edit { value: move text } }
++                v.field("search", "Search", q.text, ui.FieldSpec { ordered_space: q.space }) { move text => Edit { value: move text } }
+             } else if q.rebound {
+-                v.field("search", "Search", q.other, ui.FieldSpec { binding_generation: 2u64 }) { move text => Edit { value: move text, other: true } }
++                v.field("search", "Search", q.other, ui.FieldSpec { binding_generation: 2u64, ordered_space: q.space }) { move text => Edit { value: move text, other: true } }
+             } else {
+-                v.field("search", "Search", q.text, ui.FieldSpec { binding_generation: q.generation }) { move text => Edit { value: move text } }
++                v.field("search", "Search", q.text, ui.FieldSpec { binding_generation: q.generation, ordered_space: q.space }) { move text => Edit { value: move text } }
++            }
++            if q.handler == .Binding { v.on_key(.Space, ui.Mods {}, Edit { value: "binding", other: true }) }
++            if q.handler == .Scope { v.key(.Space, ui.Mods {}, Edit { value: "scope", other: true }) }
++            if q.handler == .Input {
++                v.on_input { move e =>
++                    if e.kind is .Key { .Send(Edit { value: "input", other: true }) } else { .Pass }
++                }
+             }
+             if q.disabled { v.describe(ui.DISABLED, "") }
+             if q.submit { v.on_key(.Enter, ui.Mods {}, Edit { value: "submitted", other: true }) }
++        }
++        if q.button {
++            v.button_box("button", "Action", .Fixed(72.0), .Fixed(28.0), ui.StyleId.none(), Edit { value: "action", other: true })
++        }
++        if q.scrim {
++            let style = v.style(ui.Style { overlay: true, blocks_input: true })
++            v.text("scrim", "Cover", style)
+         }
+         if q.two_fields {
+             v.field("second", "Other", q.other, ui.FieldSpec { binding_generation: 2u64 }) { move text => Edit { value: move text, other: true } }
