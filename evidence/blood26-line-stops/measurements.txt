@@ -1,0 +1,132 @@
+Vein #250 at base 8a897ade830b64897a4034c2859e18e62999c1c8 plus the inputs listed in inputs.sha256
+2026-12-30 UTC, macOS 26.5.2 (25F84) arm64, native headless Metal at 1x and 2x
+PARTIAL. Immutable displayed stops unavailable. Offscreen pixels and synthetic Scene input only.
+No physical or onscreen evidence. No other operating system or browser qualified.
+Blood 0.0.26 stock archive vs portable stage with Mac receipts for full replay.
+Hostless replay uses the same stock version and the portable stage only.
+
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+
+Strict control in a disposable copy of each full profile.
+Changed only sample/mac_tests.blood:70 from assert routes.stops.len() == 0 to assert routes.stops.len() == count.
+Ran the immutable runs test alone with --engine native --timeout 30 --show-output.
+stock, expected exit 1, excerpt
+sample/mac_tests.blood:69: LINE bytes=23 advance=108.10986 native=10 frame=1 downs=1 displayed=0
+blood trap: assertion_failed in line_stops:line_stops.probe_line at sample/mac_tests.blood:70
+listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0
+ws, expected exit 1, excerpt
+sample/mac_tests.blood:69: LINE bytes=23 advance=108.10986 native=10 frame=1 downs=1 displayed=0
+blood trap: assertion_failed in line_stops:line_stops.probe_line at sample/mac_tests.blood:70
+listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0
+
+Full diagnostic output. Per-profile logs were byte-identical.
+scripts/line-stops26.sh "$pin"
+354968af1862f1e020e8a18b27c6294948aeaa86801b7c21ede124b54dddeca8  stock.log
+354968af1862f1e020e8a18b27c6294948aeaa86801b7c21ede124b54dddeca8  ws.log
+query-v2 test scope=reaching
+line_stops.View advance diverges from the live host above the single-line byte limit (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:181: BUDGET bytes=4096 matched=40512.0
+sample/mac_tests.blood:189: BUDGET bytes=4097 view=39331.203 direct=40521.89
+
+line_stops.a displayed editable field rejects an old byte selection after a dropped replacement (depth 0, Direct) native
+  pass cases=1
+sample/line_tests.blood:142: EDIT displayed_rev=1 live_rev=2 old_rejected=true changes=2
+
+line_stops.a raw read-only field can shape the controls but cannot deliver a range (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:137: READONLY shaped=11 displayed=0 changes=0
+
+line_stops.empty and over-budget lines never acquire a hostless stop route (depth 0, Direct) native
+  pass cases=1
+sample/line_tests.blood:90: HOSTLESS over_budget=4097 native=0 fallback=8.8
+
+line_stops.immutable runs accept later input without carrying native stops in the displayed route (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:21: STOP byte=0 x=0.0
+sample/mac_tests.blood:21: STOP byte=1 x=9.890625
+sample/mac_tests.blood:21: STOP byte=2 x=19.78125
+sample/mac_tests.blood:21: STOP byte=5 x=29.671875
+sample/mac_tests.blood:21: STOP byte=6 x=39.5625
+sample/mac_tests.blood:21: STOP byte=9 x=55.43799
+sample/mac_tests.blood:21: STOP byte=10 x=65.32861
+sample/mac_tests.blood:21: STOP byte=21 x=88.32861
+sample/mac_tests.blood:21: STOP byte=22 x=98.21924
+sample/mac_tests.blood:21: STOP byte=23 x=108.10986
+sample/mac_tests.blood:69: LINE bytes=23 advance=108.10986 native=10 frame=1 downs=1 displayed=0
+sample/mac_tests.blood:21: STOP byte=0 x=0.0
+sample/mac_tests.blood:21: STOP byte=1 x=9.890625
+sample/mac_tests.blood:21: STOP byte=2 x=19.78125
+sample/mac_tests.blood:21: STOP byte=3 x=29.671875
+sample/mac_tests.blood:21: STOP byte=4 x=39.5625
+sample/mac_tests.blood:21: STOP byte=5 x=49.453125
+sample/mac_tests.blood:21: STOP byte=6 x=59.34375
+sample/mac_tests.blood:21: STOP byte=8 x=118.109375
+sample/mac_tests.blood:21: STOP byte=10 x=108.50781
+sample/mac_tests.blood:21: STOP byte=12 x=98.90625
+sample/mac_tests.blood:21: STOP byte=13 x=89.015625
+sample/mac_tests.blood:21: STOP byte=14 x=69.234375
+sample/mac_tests.blood:21: STOP byte=15 x=79.125
+sample/mac_tests.blood:21: STOP byte=16 x=127.71094
+sample/mac_tests.blood:21: STOP byte=17 x=137.60156
+sample/mac_tests.blood:21: STOP byte=18 x=147.49219
+sample/mac_tests.blood:21: STOP byte=19 x=157.38281
+sample/mac_tests.blood:21: STOP byte=20 x=167.27344
+sample/mac_tests.blood:69: LINE bytes=20 advance=167.27344 native=18 frame=1 downs=1 displayed=0
+sample/mac_tests.blood:84: BIDI byte=8 prefix=68.94531 full=118.109375
+sample/mac_tests.blood:21: STOP byte=0 x=0.0
+sample/mac_tests.blood:21: STOP byte=1 x=9.890625
+sample/mac_tests.blood:21: STOP byte=2 x=19.78125
+sample/mac_tests.blood:21: STOP byte=3 x=28.0
+sample/mac_tests.blood:21: STOP byte=4 x=37.890625
+sample/mac_tests.blood:21: STOP byte=5 x=47.78125
+sample/mac_tests.blood:21: STOP byte=6 x=47.78125
+sample/mac_tests.blood:21: STOP byte=7 x=57.671875
+sample/mac_tests.blood:21: STOP byte=8 x=67.5625
+sample/mac_tests.blood:21: STOP byte=9 x=77.453125
+sample/mac_tests.blood:21: STOP byte=10 x=87.34375
+sample/mac_tests.blood:69: LINE bytes=10 advance=87.34375 native=11 frame=1 downs=1 displayed=0
+
+line_stops.raw boundaries differ from normalized field bytes and reject interior guesses (depth 0, Direct) native
+  pass cases=1
+sample/line_tests.blood:63: BYTES raw=10 normalized=9 mixed=23
+
+line_stops.resizing and shifting a run leaves input relative to the group (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:163: SCROLL old=1 new=2 shift=-12.0 x=20.0
+
+line_stops.same-slot rebind updates View advance while an existing field keeps its old stops (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:21: STOP byte=0 x=0.0
+sample/mac_tests.blood:21: STOP byte=1 x=3.5546875
+sample/mac_tests.blood:21: STOP byte=2 x=7.109375
+sample/mac_tests.blood:21: STOP byte=3 x=10.6640625
+sample/mac_tests.blood:21: STOP byte=4 x=14.21875
+sample/mac_tests.blood:111: FONT old=38.53125 reused=38.53125 fresh=14.21875
+
+ok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0
+
+Hostless diagnostic output. Per-profile logs were byte-identical.
+scripts/line-stops26.sh "$pin" --portable
+4cd1710680555ae81c20904e6978f1832903c4c78e41f8ee4df8735662ecd769  stock.log
+4cd1710680555ae81c20904e6978f1832903c4c78e41f8ee4df8735662ecd769  ws.log
+query-v2 test scope=reaching
+line_stops.a displayed editable field rejects an old byte selection after a dropped replacement (depth 0, Direct) native
+  pass cases=1
+sample/line_tests.blood:142: EDIT displayed_rev=1 live_rev=2 old_rejected=true changes=2
+
+line_stops.empty and over-budget lines never acquire a hostless stop route (depth 0, Direct) native
+  pass cases=1
+sample/line_tests.blood:90: HOSTLESS over_budget=4097 native=0 fallback=8.8
+
+line_stops.raw boundaries differ from normalized field bytes and reject interior guesses (depth 0, Direct) native
+  pass cases=1
+sample/line_tests.blood:63: BYTES raw=10 normalized=9 mixed=23
+
+ok listed=0 picked=3 executed=3 passed=3 failed=0 skipped=0 refused=0
