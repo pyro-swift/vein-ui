@@ -1,0 +1,150 @@
+--- a/pkg/ui/mac/a11y_mac.m
++++ b/pkg/ui/mac/a11y_mac.m
+@@ -283,16 +283,36 @@
+         if (is_outline_row(row.outlinePart)) [rows addObject:row];
+     }
+     return rows;
++}
++
++// Use the same direct list viewport as outline_focus. Also clip to the
++// host's visible bounds. Do not manufacture targets for unrealized rows.
++- (BOOL)visibleOutlineTarget {
++    UiA11yStore *st = self.store;
++    NSView *view = st.hostView;
++    if (!view.window.isVisible || view.window.isMiniaturized || view.isHiddenOrHasHiddenAncestor) return NO;
++    NSRect clip = view.visibleRect;
++    if (is_outline_row(self.outlinePart)) {
++        UiA11yElement *list = st.byId[@(self.parentId)];
++        if (list.outlinePart != OutlineList) return NO;
++        clip = NSIntersectionRect(clip, [st viewFrameForElement:list]);
++    }
++    return NSIntersectsRect(clip, [st viewFrameForElement:self]);
+ }
+ 
+ - (NSArray *)accessibilityVisibleRows {
+-    return self.outlinePart == OutlineList ? self.accessibilityRows : [super accessibilityVisibleRows];
++    if (self.outlinePart != OutlineList) return [super accessibilityVisibleRows];
++    NSMutableArray *visible = [NSMutableArray array];
++    for (UiA11yElement *row in self.childList) {
++        if (is_outline_row(row.outlinePart) && row.visibleOutlineTarget) [visible addObject:row];
++    }
++    return visible;
+ }
+ 
+ - (NSArray *)accessibilitySelectedRows {
+     if (self.outlinePart != OutlineList) return [super accessibilitySelectedRows];
+     NSMutableArray *selected = [NSMutableArray array];
+-    for (UiA11yElement *row in self.accessibilityRows) {
++    for (UiA11yElement *row in self.accessibilityVisibleRows) {
+         if (row.isAccessibilitySelected) [selected addObject:row];
+     }
+     return selected;
+@@ -609,6 +629,32 @@
+     }
+ }
+ 
++// Capture only realized identities before an incremental update can mutate
++// flags or retire an object. A reorder changes order, not set membership.
++@interface UiOutlineSnapshot : NSObject
++@property (nonatomic, strong) UiA11yElement *list;
++@property (nonatomic, copy) NSArray *rows;
++@property (nonatomic, copy) NSSet *selection;
++@property (nonatomic) NSInteger count;
++@end
++@implementation UiOutlineSnapshot
++@end
++
++static NSArray<UiOutlineSnapshot *> *outline_snapshots(UiA11yStore *st) {
++    NSMutableArray *result = nil;
++    for (UiA11yElement *list in st.order) {
++        if (list.outlinePart != OutlineList) continue;
++        UiOutlineSnapshot *prior = [UiOutlineSnapshot new];
++        prior.list = list;
++        prior.rows = list.accessibilityRows;
++        prior.selection = [NSSet setWithArray:list.accessibilitySelectedRows];
++        prior.count = list.accessibilityRowCount;
++        if (!result) result = [NSMutableArray array];
++        [result addObject:prior];
++    }
++    return result;
++}
++
+ bool ui_mac_a11y_update(
+     UiMacA11y *a,
+     const UiA11yNode *nodes, uint64_t node_count,
+@@ -621,6 +667,8 @@
+     if (node_count > 0 && !nodes) return false;
+     if (removed_count > 0 && !removed) return false;
+     @autoreleasepool {
++        NSArray *outlines = st.hostView && (node_count || removed_count) ? outline_snapshots(st) : nil;
++        NSMutableArray *headers = nil, *disclosures = nil;
+         uint64_t prev_focus = st.focusId;
+         UiA11yElement *prev_focus_el = (prev_focus != 0uLL) ? st.byId[@(prev_focus)] : nil;
+         bool structure_changed = false;
+@@ -738,6 +786,18 @@
+             bool matches = (n->role == UI_A11Y_ROLE_LIST && part == OutlineList)
+                 || (n->role == UI_A11Y_ROLE_LIST_ITEM && is_outline_row(part))
+                 || (n->role == UI_A11Y_ROLE_BUTTON && is_sort_button(part));
++            if (view && !is_new) {
++                if (matches && part == OutlineBranch && el.outlinePart == OutlineBranch &&
++                    ((el.flagsRaw ^ n->flags) & UI_A11Y_FLAG_EXPANDED)) {
++                    if (!disclosures) disclosures = [NSMutableArray array];
++                    [disclosures addObject:el];
++                }
++                if (n->role == UI_A11Y_ROLE_BUTTON && (is_sort_button(el.outlinePart) || is_sort_button(part)) &&
++                    el.outlinePart != part) {
++                    if (!headers) headers = [NSMutableArray array];
++                    [headers addObject:el];
++                }
++            }
+             el.outlinePart = matches ? part : 0;
+             el.outlineLevel = matches && n->role == UI_A11Y_ROLE_LIST_ITEM ? (uint8_t)n->reserved : 0;
+             el.flagsRaw = n->flags;
+@@ -843,16 +903,45 @@
+         bool did_focus_change = (next_focus != prev_focus) || (next_focus_el != prev_focus_el);
+ 
+         if (view) {
+-            if (structure_changed || bounds_changed) {
++            // Links, flags and projected focus must all be queryable before posting.
++            NSMutableArray *changed = nil;
++            for (UiA11yElement *header in headers) {
++                if (!header.visibleOutlineTarget) continue;
++                if (!changed) changed = [NSMutableArray array];
++                [changed addObject:header];
++            }
++            for (UiOutlineSnapshot *prior in outlines) {
++                UiA11yElement *list = prior.list;
++                if (list.outlinePart != OutlineList || !list.visibleOutlineTarget) continue;
++                if (![prior.rows isEqualToArray:list.accessibilityRows]) {
++                    if (!changed) changed = [NSMutableArray array];
++                    [changed addObject:list];
++                }
++                if (prior.count != list.accessibilityRowCount)
++                    NSAccessibilityPostNotification(list, NSAccessibilityRowCountChangedNotification);
++                if (![prior.selection isEqualToSet:[NSSet setWithArray:list.accessibilitySelectedRows]])
++                    NSAccessibilityPostNotification(list, NSAccessibilitySelectedRowsChangedNotification);
++            }
++            for (UiA11yElement *row in disclosures) {
++                if (!row.visibleOutlineTarget) continue;
++                NSAccessibilityNotificationName name = row.isAccessibilityDisclosed
++                    ? NSAccessibilityRowExpandedNotification : NSAccessibilityRowCollapsedNotification;
++                NSAccessibilityPostNotification(row, name);
++            }
++            if (changed.count) {
++                NSDictionary *info = @{ NSAccessibilityUIElementsKey: changed };
++                NSAccessibilityPostNotificationWithUserInfo(view, NSAccessibilityLayoutChangedNotification, info);
++            } else if (structure_changed || bounds_changed) {
+                 NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
+             }
+             for (UiA11yElement *tel in title_changed_els) {
+                 NSAccessibilityPostNotification(tel, NSAccessibilityTitleChangedNotification);
+             }
+             for (UiA11yElement *vel in value_changed_els) {
++                if (is_outline_row(vel.outlinePart) && !vel.visibleOutlineTarget) continue;
+                 NSAccessibilityPostNotification(vel, NSAccessibilityValueChangedNotification);
+             }
+-            if (did_focus_change) {
++            if (did_focus_change && (!is_outline_row(next_focus_el.outlinePart) || next_focus_el.visibleOutlineTarget)) {
+                 id target = next_focus_el ? (id)next_focus_el : (id)view;
+                 NSAccessibilityPostNotification(target, NSAccessibilityFocusedUIElementChangedNotification);
+             }
