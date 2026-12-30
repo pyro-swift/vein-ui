@@ -19,6 +19,7 @@ Run gates from the repository root. Most scripts are tied to a specific Blood re
 | [mac-native-scale26.sh](mac-native-scale26.sh) | Fractional Metal document backing, hidden-window comparison and owner-only preview build ([scope](../docs/mac-exact-viewport26.md)) |
 | [mac-canvas-faces26.sh](mac-canvas-faces26.sh) | [Projected canvas faces](../docs/canvas-faces26.md), admission and offscreen Metal pixels on Blood 0.0.26 |
 | [mac-view-paint26.sh](mac-view-paint26.sh), [web-triangles26.sh](web-triangles26.sh) `--view-paint` | [Ordinary view experiment](../docs/ordinary-view-paint26.md) on Blood 0.0.26, with separate Mac and Web checks |
+| [mac-image-alpha26.sh](mac-image-alpha26.sh) | [Metal image filtering](../docs/image-alpha26.md) on stock and staged Blood 0.0.26, headless. Use `--baseline` to reproduce the known failures. |
 | [mac-ordinary-resize.sh](mac-ordinary-resize.sh) | Headless Mac ordinary Runner programmatic resize and wrapped text on stock Metal (0.0.26) |
 | [win-uia-incarnation.ps1](win-uia-incarnation.ps1) | Optional Blood 0.0.26 UIA stale-provider regression (native, no window) |
 | [stage-win-d3d11.py](stage-win-d3d11.py) | Optional Windows D3D11 renderer stage with an explicit version and source |
