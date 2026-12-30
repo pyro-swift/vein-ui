@@ -2,15 +2,11 @@
 # Launch only via run-mac-onscreen-gates.sh.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $(uname -sm) == 'Darwin arm64' && ( $# == 1 || ( $# == 2 && $2 == --blood27 ) ) ]] || exit 2
+source "$repo/scripts/prepare-mac-gate.sh" mac-active-trace "$@"
+fixture="$repo/fixtures/blood26-mac-hierarchy"
 if [[ ${2:-} == --blood27 ]]; then
-    source "$repo/scripts/prepare-blood27.sh" "$1"
-    fixture="$repo/fixtures/blood26-mac-hierarchy"
-    blood27_workspace "$out/ws" mac-active-trace
     blood27_workspace "$out/plain" mac-outline
 else
-    source "$repo/scripts/prepare-blood26-portable.sh" "$1"
-    fixture="$repo/fixtures/blood26-mac-hierarchy"
     stage="$repo/scripts/stage-blood26-mac-outline-posts.sh"
     mkdir "$out/stock" "$out/plain" "$out/no-active"
     cp -R "$out/ws/pkg" "$out/plain/"
