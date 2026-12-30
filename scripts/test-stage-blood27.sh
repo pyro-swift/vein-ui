@@ -17,6 +17,11 @@ refuse() {
     fi
     cat "$tmp/refused"
 }
+git init -q pkg
+GIT_DIR="$tmp/missing" GIT_CEILING_DIRECTORIES="$tmp/ws" refuse portable
+grep -Fq 'Git checkout' "$tmp/refused"
+diff -qr "$stock/pkg/ui" pkg/ui
+mv pkg/.git "$tmp/pkg-git"
 printf '\n' >>pkg/ui/step.blood
 refuse portable
 grep -Fq 'stock UI mismatch' "$tmp/refused"
@@ -24,7 +29,7 @@ cmp "$stock/pkg/ui/view.blood" pkg/ui/view.blood
 cp "$stock/pkg/ui/step.blood" pkg/ui/
 # Neither corrupt patch bytes nor a false postimage may publish partial changes.
 mkdir "$tmp/scripts" "$tmp/patches"
-cp "$stage" "$tmp/scripts/"
+cp "$stage" "$repo/scripts/blood27_stage.py" "$tmp/scripts/"
 cp "$repo/patches/"blood-v0.0.26-{composite,layout-environment}.patch \
     "$repo/patches/"blood-v0.0.27-{layout-environment.rebase.patch,profiles.json} "$tmp/patches/"
 stage="$tmp/scripts/stage-blood27.py"

@@ -2,15 +2,12 @@
 # Run both native profiles even when stock fails the acceptance test.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $(uname -sm) == 'Darwin arm64' && ( $# == 1 || ( $# == 2 && ( $2 == --baseline || $2 == --blood27 ) ) ) ]] || {
-    echo "usage: $0 <pin> [--baseline|--blood27] on arm64 macOS with Metal" >&2
-    exit 2
-}
-if [[ ${2:-} == --blood27 ]]; then
-    source "$repo/scripts/prepare-blood27.sh" "$1"
-    blood27_workspace "$out/ws" mac-image
+if [[ $# == 2 && $2 == --baseline ]]; then
+    source "$repo/scripts/prepare-mac-gate.sh" mac-image "$1"
 else
-    source "$repo/scripts/prepare-blood26-portable.sh" "$1"
+    source "$repo/scripts/prepare-mac-gate.sh" mac-image "$@"
+fi
+if [[ ${2:-} != --blood27 ]]; then
     mkdir "$out/stock"
     git -C "$pin/source" archive "$source" pkg/{ui,abi,color,gpu,motion,verify} | tar -xf - -C "$out/stock"
     "$repo/scripts/stage-blood26-mac-host.sh" "$out/ws" >"$out/mac-stage.txt"

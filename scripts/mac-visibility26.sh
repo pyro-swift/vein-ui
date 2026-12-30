@@ -2,12 +2,8 @@
 # Launch only via run-mac-onscreen-gates.sh.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $(uname -sm) == 'Darwin arm64' && ( $# == 1 || ( $# == 2 && $2 == --blood27 ) ) ]] || exit 2
-if [[ ${2:-} == --blood27 ]]; then
-    source "$repo/scripts/prepare-blood27.sh" "$1"
-    blood27_workspace "$out/ws" mac
-else
-    source "$repo/scripts/prepare-blood26-portable.sh" "$1"
+source "$repo/scripts/prepare-mac-gate.sh" mac "$@"
+if [[ ${2:-} != --blood27 ]]; then
     mkdir "$out/stock"
     git -C "$pin/source" archive "$source" pkg/{ui,abi,color,gpu,motion,verify} | tar -xf - -C "$out/stock"
     "$repo/scripts/stage-blood26-mac-host.sh" "$out/ws" >"$out/mac-stage.txt"

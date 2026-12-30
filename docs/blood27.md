@@ -19,7 +19,7 @@ git clone --depth 1 --branch v0.0.27 https://github.com/anomalyco/blood.git "$pi
 scripts/qualify-blood27.sh "$pin"
 ```
 
-The [setup](../scripts/prepare-blood27.sh) checks the release manifest, target archive, upgrade notes, API diff, source commit, UI tree, fresh compiler and sysroot, and exact host banner. A VM-only `ui.doc` consumer tests grapheme-safe UTF-16 replacement. A native `ui.Scene` consumer and the untouched phase-zero and slab suites then run on stock. Only after these pass does the gate create derivatives. The portable suite includes explicit compiler refusals and a 100,000-row logical replay.
+The [setup](../scripts/prepare-blood27.sh) checks the release manifest, target archive, upgrade notes, API diff, source commit, UI tree, fresh compiler and sysroot, and exact host banner. A VM-only `ui.doc` consumer tests grapheme-safe UTF-16 replacement. A native `ui.Scene` consumer and the untouched phase-zero and slab suites then run on stock. Only after these pass does the gate create derivatives. The portable suite includes explicit compiler refusals and a 100,000-row logical replay with a 320 pt viewport and 80 pt overscan. See the [separate frozen framework exam](../evidence/blood27/README.md#framework-budgets) for the 280×160 pt list and 40 pt overscan.
 
 | Additional command | Scope |
 |---|---|
@@ -43,7 +43,11 @@ python3 scripts/stage-blood27.py "$ws" portable
 python3 scripts/stage-blood27.py "$ws" mac-outline --from portable
 ```
 
-By default each profile starts from stock. `--from` accepts only a verified ancestor of the requested profile. The UI digest hashes the sorted relative filenames under `pkg/ui` in UTF-8, each followed by NUL and the raw SHA-256 of its contents. No symlinks or Git checkouts are admitted. The stage checks each predecessor and derivative before replacing the disposable UI directory. Copy test-specific files afterwards. Discard the workspace to roll back, then run the [0.0.26 quickstart](toolchains.md#quickstart). No installed toolchain or shared checkout needs patching.
+By default each profile starts from stock. `--from` accepts only a verified ancestor of the requested profile. The UI digest hashes the sorted relative filenames under `pkg/ui` in UTF-8, each followed by NUL and the raw SHA-256 of its contents.
+
+Both 0.0.27 staging commands use [the same checks](../scripts/blood27_stage.py). They reject symlinks in the package and Git checkouts including `pkg/.git` before staging. They verify the complete input, apply changes to a private copy and check each derived UI digest before replacing the disposable UI directory. The receipt identifies the exact manifest bytes used.
+
+Copy test-specific files afterwards. Discard the workspace to roll back, then run the [0.0.26 quickstart](toolchains.md#quickstart). No installed toolchain or shared checkout needs patching.
 
 ### Carry inventory from 0.0.26
 
@@ -74,4 +78,4 @@ python3 scripts/stage-win-d3d11.py "$ws" "$renderer" --blood-version 0.0.27
 python3 scripts/stage-blood27.py "$ws" win-d3d11-uia --from d3d11
 ```
 
-Use `win-d3d11` to omit the provider guard. The separate C regression in an x64 Visual Studio shell is `scripts/win-uia-incarnation.ps1 -BloodSource <source> -BloodVersion 0.0.27`. [Windows object checks](../evidence/blood27/platform.txt) leave the runtime banner, native UIA action and displayed D3D11 input gates pending.
+The standalone .27 D3D11 step requires the full `stock` digest and checks the full `d3d11` postimage before publishing. Both include files outside the Windows-specific manifests. Use `win-d3d11` to omit the provider guard. The separate C regression in an x64 Visual Studio shell is `scripts/win-uia-incarnation.ps1 -BloodSource <source> -BloodVersion 0.0.27`. [Windows object checks](../evidence/blood27/platform.txt) leave the runtime banner, native UIA action and displayed D3D11 input gates pending.

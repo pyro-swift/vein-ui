@@ -3,7 +3,9 @@
 import argparse
 import importlib.util
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 
 spec = importlib.util.spec_from_file_location("d3d11_stage", Path(__file__).with_name("stage-win-d3d11.py"))
@@ -19,6 +21,48 @@ def expect_refusal(action):
     raise AssertionError("unsafe stage was accepted")
 
 
+def snapshot(root):
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_extra_patch(root, renderer, stem):
+    # Exercise the same version selection as a standalone CLI invocation.
+    scripts = root / "scripts"
+    patches = root / "patches"
+    scripts.mkdir()
+    patches.mkdir()
+    for name in ("stage-win-d3d11.py", "blood27_stage.py"):
+        shutil.copy(Path(__file__).with_name(name), scripts)
+    for path in stem.parent.glob(stem.name + ".*"):
+        shutil.copy(path, patches)
+    shutil.copy(stem.parent / "blood-v0.0.27-profiles.json", patches)
+    before = snapshot(root / "pkg")
+    patch = patches / (stem.name + ".patch")
+    original = patch.read_text()
+
+    def refuse(hunk, reason):
+        patch.write_text(original + hunk)
+        result = subprocess.run([sys.executable, scripts / "stage-win-d3d11.py", root, renderer,
+                                 "--blood-version", "0.0.27"], capture_output=True, text=True)
+        assert result.returncode and reason in result.stderr, result
+        assert snapshot(root / "pkg") == before
+
+    refuse("""diff --git a/pkg/ui/view.blood b/pkg/ui/view.blood
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -1 +1,2 @@
++// unexpected change
+ namespace ui.engine
+""", "d3d11 postimage mismatch")
+    refuse("""diff --git a/pkg/unlisted b/pkg/unlisted
+new file mode 100644
+--- /dev/null
++++ b/pkg/unlisted
+@@ -0,0 +1 @@
++unexpected
+""", "outside pkg/ui")
+
+
 def run(canonical, renderer, version):
     stem = mod.stem_for(version)
     canonical = canonical.resolve()
@@ -27,6 +71,9 @@ def run(canonical, renderer, version):
     original_manifest = (canonical / "pkg/ui/package.blood").read_bytes()
 
     def fresh(path):
+        if version == "0.0.27":
+            shutil.copytree(canonical / "pkg/ui", path / "pkg/ui")
+            return path
         path.mkdir()
         for name in rows:
             destination = path / name
@@ -42,6 +89,23 @@ def run(canonical, renderer, version):
         # No silent replacement or second overlay.
         expect_refusal(lambda: mod.stage(good, renderer, stem))
         mod.check(good.resolve(), mod.manifest(".after.sha256", stem))
+
+        if version == "0.0.27":
+            for name in ("view.blood", "unlisted.blood"):
+                changed = fresh(root / name)
+                with (changed / "pkg/ui" / name).open("ab") as f:
+                    f.write(b"\n")
+                before = snapshot(changed)
+                expect_refusal(lambda: mod.stage(changed, renderer, stem))
+                assert snapshot(changed) == before
+            test_extra_patch(fresh(root / "extra"), renderer, stem)
+
+            checkout = fresh(root / "checkout-pkg")
+            subprocess.run(["git", "init", "-q", checkout / "pkg"], check=True)
+            before = snapshot(checkout)
+            expect_refusal(lambda: mod.stage(checkout, renderer, stem))
+            assert snapshot(checkout) == before
+            print("PASS complete .27 UI, changed and unlisted files, extra patch hunks, pkg/.git and refusal integrity")
 
         stale = fresh(root / "stale")
         shell = stale / "pkg/ui/win/shell_win.c"
@@ -65,7 +129,7 @@ def run(canonical, renderer, version):
 
         # Deliberately fail after applying the patch. Both modified original
         # files must be restored and the imported native tree removed.
-        invalid = root / "bad-postimage"
+        invalid = root / stem.name
         for suffix in (".canonical.sha256", ".renderer.sha256", ".after.sha256", ".lock.json", ".patch"):
             src = Path(str(stem) + suffix)
             dst = Path(str(invalid) + suffix)
@@ -75,7 +139,9 @@ def run(canonical, renderer, version):
         digest = mod.manifest(".after.sha256", invalid)["pkg/ui/package.blood"]
         post.write_text(text.replace(digest + "  pkg/ui/package.blood", "0" * 64 + "  pkg/ui/package.blood"))
         rollback = fresh(root / "rollback")
+        before = snapshot(rollback)
         expect_refusal(lambda: mod.stage(rollback, renderer, invalid))
+        assert snapshot(rollback) == before
         assert not (rollback / "pkg/ui/native").exists()
         mod.check(rollback.resolve(), rows)
 
@@ -139,7 +205,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("canonical", type=Path)
     p.add_argument("renderer", nargs="?", type=Path)
-    p.add_argument("--blood-version", choices=("0.0.22", "0.0.25", "0.0.26", "0.0.27"), default="0.0.22")
+    p.add_argument("--blood-version", choices=mod.VERSIONS, default="0.0.22")
     p.add_argument("--runner-receipts-only", action="store_true")
     a = p.parse_args()
     if a.runner_receipts_only:

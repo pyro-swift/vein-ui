@@ -1,6 +1,6 @@
 Linux x86_64 in an offline Ubuntu 26.04 container under OrbStack on arm64 macOS
+PARTIAL — software Vulkan and Xvfb only. Physical GPU and display, Wayland, IME, AT-SPI/Orca and soak remain open.
 wgpu-native 29.0.1.1, release archive SHA-256 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
-Vulkan software rasterization, Xvfb, no physical GPU or compositor qualification
 
 Stock queries identical to portable.txt with Linux native query
 test pkg/ui/linux_shell_tests.blood -k 'headless LinuxShell' --engine native --timeout 120 --show-output
@@ -42,6 +42,22 @@ saved PNG: /tmp/vein.png (ok)
   last frame: 1 quads, 2 text runs, 3 strokes, 1 images, viewport 640x400@2x
   frames: 0 paint, 0 relayout, 2 rebuild
 e795b57eb6c44e48af32262ce3fa026030cff513f3f5e5189573f0f77a2f0cb9  /tmp/vein.png
+
+Icon control, Linux software renderer
+The two-frame stock and portable ui.smoke.main PNGs were byte-identical
+to linux-smoke.png. The file icon at pkg/ui/examples/smoke.blood:59 takes
+the folder path at pkg/ui/linux/shell_linux.c:1795. Linux explicitly maps
+that path to U+25A0. The solid square is expected. Fire (U+1F525) passes
+through as text. Its hollow box indicates missing coverage on this host.
+FreeType FT_Get_Char_Index for the UiText primary and fallback, followed by
+FcCharSetHasChar over the Fontconfig face list, gave these results.
+
+primary /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf #0 U+25A0=3704 U+1F525=0 U+1F21A=0
+fallback /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf #0 U+25A0=3704 U+1F525=0 U+1F21A=0
+U+1F525 fontconfig coverage 0 of 38 faces
+
+Replacing fire with U+1F600 in a disposable sample changed only the
+emoji slot. This leaves arbitrary emoji and mixed-script fallback open.
 
 Ordinary ui-smoke in Xvfb, xdotool focus, resize and Escape
 Title Blood UI smoke
