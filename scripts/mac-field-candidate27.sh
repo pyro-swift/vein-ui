@@ -34,13 +34,7 @@ for profile in "${profiles[@]}"; do
     mkdir "$out/$profile-probe"
     cp -R pkg "$out/$profile-probe/"
     cd "$out/$profile-probe"
-    for patch in client clock range-client expiry-clock; do git apply "$fixture/$patch.patch"; done
-    mkdir probe
-    cp "$fixture/package.blood" probe/
-    cat "$fixture/edit_tests.blood" "$fixture/receipt-tests.inc" >probe/edit_tests.blood
-    git apply "$fixture/ordered-probe.patch"
-    cat "$fixture"/{ordered-tests,range-tests,range-ordered,unmark-bind-tests,expiry-tests,marked-range-tests}.inc >>probe/edit_tests.blood
-    echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
+    "$repo/scripts/stage-mac-field-probe27.sh" "$members"
     check_tests runner 51 probe/
 
     cd "$out/$profile"

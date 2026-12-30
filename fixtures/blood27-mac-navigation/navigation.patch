@@ -1,13 +1,28 @@
 --- a/replay.swift
 +++ b/replay.swift
-@@ -11,5 +11,5 @@
+@@ -3,5 +3,5 @@
+ import ApplicationServices
+
+-enum ReplayError: Error { case authorization, stage, window, focus, key, readback, missedOverlap }
++enum ReplayError: Error { case authorization, stage, window, focus, key, readback, missedOverlap, fieldRead(AXError) }
+
+ func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+@@ -11,5 +11,13 @@
  }
 
 -func trial(_ stage: URL, wait: Int, phase: Int) throws {
++func fieldObservation(_ status: AXError, _ raw: CFTypeRef?, expected: String) throws -> String {
++    // The pinned Mac host returns nil for an empty field. Report the missing value explicitly.
++    if status == .noValue && raw == nil && expected.isEmpty { return "value=unavailable(.noValue)" }
++    guard status == .success else { throw ReplayError.fieldRead(status) }
++    guard let actual = raw as? String, actual == expected else { throw ReplayError.readback }
++    return "value=[\(actual)]"
++}
++
 +func trial(_ stage: URL) throws {
      let root = try String(contentsOf: stage.appendingPathComponent("ws/kit_window_root/main.blood"), encoding: .utf8)
      guard root.contains("kit_window_process_exam.initial()") else { throw ReplayError.stage }
-@@ -39,20 +39,48 @@
+@@ -39,20 +47,48 @@
            attribute(windows[0], "AXTitle") as? String == "Process monitor exam" else { throw ReplayError.window }
 
 -    func searchField() throws -> AXUIElement {
@@ -28,15 +43,15 @@
 +        let role = attribute(item, "AXRole") as? String
 +        let name = (attribute(item, "AXTitle") ?? attribute(item, "AXDescription")) as? String
 +        let field = expected == "Search jobs"
-+        guard name == expected, role == (field ? "AXTextField" : "AXButton") else {
++        guard let name, name == expected, let role, role == (field ? "AXTextField" : "AXButton") else {
 +            fputs("Unexpected E01 focus at \(expected) (role \(role ?? "missing"))\n", stderr)
 +            throw ReplayError.focus
 +        }
-+        if field {
-+            let read = attribute(item, "AXValue")
-+            guard (read == nil && value.isEmpty) || read as? String == value else { throw ReplayError.readback }
-+        }
-+        return "\(role!) [\(name!)]" + (field ? " value=[\(value)]" : "")
++        let focus = "\(role) [\(name)]"
++        guard field else { return focus }
++        var raw: CFTypeRef?
++        let status = AXUIElementCopyAttributeValue(item, "AXValue" as CFString, &raw)
++        return try focus + " " + fieldObservation(status, raw, expected: value)
      }
 
 -    func post(_ key: CGKeyCode, _ text: String? = nil) throws {
@@ -66,7 +81,7 @@
 +            event.flags = shift || text == "W" ? .maskShift : []
              if let text {
                  let units = Array(text.utf16)
-@@ -63,9 +91,4 @@
+@@ -63,9 +99,4 @@
      }
 
 -    for _ in 0..<5 {
@@ -76,7 +91,7 @@
 -    _ = try searchField()
      func readLog() throws -> String { try String(contentsOf: trace, encoding: .utf8) }
      // Follow only new output from this child. A second arm or a late read
-@@ -89,32 +112,54 @@
+@@ -89,42 +120,67 @@
          throw ReplayError.missedOverlap
      }
 -    let startOffset = try readLog().count
@@ -104,14 +119,15 @@
 +        let ax = try focus(name, value: value)
 +        print("POST code=\(key) shift=\(shift || text == "W") ms=\(Int((before - start) * 1000)) after=\(ax)")
 +    }
-+    func target(_ name: String, _ value: String = "", shift: Bool = false) throws {
++    enum Gesture { case tab, shiftTab, space }
++    func target(_ gesture: Gesture, _ name: String, _ value: String = "") throws {
 +        let offset = try readLog().count
 +        _ = try observe(["REFRESH len=\(value.count) rev=\(value.count + 1) ", "ARM at="], after: offset)
 +        print("BEFORE", try focus(name, value: value))
-+        if value.isEmpty {
-+            try stroke(48, nil, name, shift: shift)
-+        } else {
-+            try stroke(49, " ", name, value)
++        switch gesture {
++        case .tab: try stroke(48, nil, name, value)
++        case .shiftTab: try stroke(48, nil, name, value, shift: true)
++        case .space: try stroke(49, " ", name, value)
          }
 -        offsets.append(Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
 -        try post(CGKeyCode(key), String(character))
@@ -134,11 +150,11 @@
 +    for name in ["Workers", "Utilization", "Process exam", theme] {
 +        try stroke(48, nil, name)
 +    }
-+    try target(theme)
++    try target(.tab, theme)
 +    try stroke(48, nil, "Process exam", shift: true)
 +    try stroke(48, nil, theme)
 +    try stroke(48, nil, search)
-+    try target(search, shift: true)
++    try target(.shiftTab, search)
 +    try stroke(48, nil, "Clear")
 +    try stroke(48, nil, search, shift: true)
 +    _ = try observe(emptyDisplay, after: readLog().count)
@@ -148,7 +164,7 @@
 +        value.append(character)
 +        try stroke(CGKeyCode(key), String(character), search, value)
 +    }
-+    try target(search, value)
++    try target(.space, search, value)
 +    _ = try focus(search, value: value)
 +    try stroke(29, "0", search, "Worker0")
 +    _ = try focus(search, value: "Worker0")
@@ -157,7 +173,8 @@
 +    print("END", profile)
      fflush(stdout)
  }
-@@ -122,7 +167,7 @@
+
++#if !TEST_AX_READBACK
  do {
      let stages = CommandLine.arguments.dropFirst()
 -    guard (1...2).contains(stages.count) else { throw ReplayError.stage }
@@ -167,3 +184,6 @@
 +    for stage in stages { try trial(URL(fileURLWithPath: stage)) }
  } catch {
      fputs("Incomplete E01 trial: \(error)\n", stderr)
+     exit(1)
+ }
++#endif

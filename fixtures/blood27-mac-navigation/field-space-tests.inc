@@ -322,6 +322,29 @@ test "field Space never uses a timestamp tie to edit the replacement draft" {
     }
 }
 
+test "a coalesced mark cannot send a tied Space to the replacement draft" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        let p = Probe.space_field()
+        defer p.runner.close()
+        p.post(RECEIPT_CLOCK, 0)
+        defer { p.post(RECEIPT_CLOCK, -1) }
+        p.redraw()
+        p.send(MARK)
+        p.space_key()
+        p.send(CLEAR)
+        p.q.rebound = true
+        p.runner.invalidate(ui.app.MAIN)
+        p.resolve(DISPLAY)
+        p.check_ime(false)
+        assert p.q.history.len() == 0u64 && p.q.text == "" && p.q.other == ""
+
+        p.post(RECEIPT_CLOCK, 1)
+        p.space_key()
+        p.turn()
+        assert p.q.history.len() == 1u64 && p.q.text == "" && p.q.other == " "
+    }
+}
+
 test "field Space edits Worker0 at the admitted caret and the handler keeps fresh Enter" {
     provide { ui.WindowHost, ui.MacReceiptHost } {
         let p = Probe.space_field()

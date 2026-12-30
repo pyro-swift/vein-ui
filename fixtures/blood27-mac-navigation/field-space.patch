@@ -5,8 +5,8 @@
      // window lock includes even the headers Runner had already polled.
      if ev.kind == ui.engine.EV_COMMIT && ev.t_ns == lw.mac_edit_since && lw.mac_prior_commits > 0u64 { return false }
 -    if (ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT) && lw.mac_edit.is_some() {
-+    // A named key has no paired commit to order a tie at a new edit interval.
-+    if ui.engine.plain_space(ev) && ev.t_ns == lw.mac_edit_since { return false }
++    // Check Space before modifiers. A coalesced mark can leave bit 31 set on a tied key.
++    if ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_SPACE && ev.t_ns == lw.mac_edit_since { return false }
 +    if lw.mac_edit.is_some() && (ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
 +        || ui.engine.ordered_space(ev, lw.mac_edit)) {
          return ev.t_ns >= lw.mac_edit_since && lw.mac_edit == ui.engine.edit_basis(lw.session.scene)

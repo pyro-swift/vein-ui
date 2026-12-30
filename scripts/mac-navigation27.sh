@@ -21,6 +21,8 @@ shasum -a 256 -c "$fixture/control.sha256"
 git apply "$fixture/navigation.patch"
 if [[ $2 == --typecheck-only ]]; then
     /usr/bin/swiftc -module-cache-path "$work/swift-cache" -typecheck replay.swift
+    cat replay.swift "$fixture/test-readback.swift" >test-readback.swift
+    /usr/bin/swift -module-cache-path "$work/swift-cache" -DTEST_AX_READBACK test-readback.swift
     exit 0
 fi
 /usr/bin/swift -module-cache-path "$work/swift-cache" replay.swift "$work/mac-dev" "$work/mac-outline-dev" | tee navigation.txt
