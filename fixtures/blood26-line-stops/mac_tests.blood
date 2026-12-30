@@ -1,0 +1,203 @@
+namespace line_stops
+
+priv fn open_window(scale: ui.BackingScale) -> ui.Window needs { ui.WindowHost } {
+    let win = ui.Window.open(320.0, 48.0, "Line probe", .Light, .Headless { scale })
+    assert win.is_open() && win.window_display().is_none()
+    win
+}
+
+// Test-only host oracle. A nonzero helper result alone can mean portable fallback.
+priv fn native_stops(win: ui.Window, value: str, face: u8) -> Vec<ui.authority.GlyphStop> needs { ui.WindowHost } {
+    let at = boundaries(value)
+    let bytes = std.bytes.of_str(value)
+    let direct = Vec.filled<f32>(at.len(), 0.0)
+    let handle = win.host_handle()
+    assert ui.WindowHost.field_offsets(handle, bytes.view_of(), 16.0, face.to_u64(),
+        at.view_of(), mut direct.view_of_mut()) == at.len()
+    let xs: Vec<f32> = []
+    assert ui.host_field_offsets(handle, bytes, 16.0, face.to_u64(), at, mut xs) == at.len()
+    assert xs.len() == at.len()
+    let stops: Vec<ui.authority.GlyphStop> = []
+    for i in 0..at.len() {
+        assert std.f32.is_finite(xs[i]) && xs[i] == direct[i]
+        let stop = ui.authority.GlyphStop { byte: at[i], x: direct[i] }
+        stops.push(stop)
+        let _ = dbg("STOP byte=${stop.byte} x=${stop.x}")
+    }
+    stops
+}
+
+priv fn x_at(stops: Vec<ui.authority.GlyphStop>, byte: u64) -> f32 {
+    for stop in stops {
+        if stop.byte == byte { return stop.x }
+    }
+    assert false
+    0.0
+}
+
+priv fn paint(mut win: ui.Window, mut scene: ui.Scene<f32>, line: Line) -> f32 needs { ui.WindowHost } {
+    let kind = scene.step_host_with(line, mut win, draw)
+    assert !(kind is .Idle) && win.present_offscreen(mut scene, kind, false) > 0
+    // A successful flush only returns timing. Require actual offscreen ink too.
+    let pixels = win.pixel_size()
+    let n = pixels.w.to_u64() * pixels.h.to_u64() * 4
+    let bgra = Vec.filled<u8>(n, 0u8)
+    assert n > 0 && win.read_pixels(mut bgra.view_of_mut()) == n
+    let ink = false
+    for i in 0..n / 4 {
+        if bgra[i * 4] != bgra[n - 4] { ink = true; break }
+    }
+    assert ink
+    let run = line_run(win, scene, line)
+    let advance = win.measure_text(line.value, 16.0, run.face, "")
+    assert advance > 0.0 && std.f32.abs(std.simd.f32x4.to_array(run.rect)[2] - advance) < 0.01
+    advance
+}
+
+priv fn probe_line(mut win: ui.Window, value: str, count: u64) -> Vec<ui.authority.GlyphStop> needs { ui.WindowHost } {
+    let line = Line { value: value.clone() }
+    let scene = ui.Scene.open<f32>(16, 320.0, 48.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let stops = native_stops(win, value, line.face)
+    assert stops.len() == count
+    let advance = paint(mut win, mut scene, line)
+    assert x_at(stops, 0) == 0.0 && std.f32.abs(x_at(stops, value.len()) - advance) < 0.01
+    let .Some(pick) = scene.control(ui.key("line")) else { assert false; return [] }
+    scene.input_with(mut line, .Down { x: 20.0, y: 12.0 }, draw, update)
+    scene.input_with(mut line, .Up { x: 20.0, y: 12.0 }, draw, update)
+    assert line.downs == 1 && line.x == 20.0
+    assert scene.control(ui.key("line")) == .Some(pick)
+    let routes = scene.latch.routes()
+    assert routes.stamp == pick.stamp && ui.authority.field_route(routes, pick).is_none()
+    let _ = dbg("LINE bytes=${value.len()} advance=$advance native=${stops.len()} frame=${pick.stamp.rev} downs=${line.downs} displayed=${routes.stops.len()}")
+    assert routes.stops.len() == 0
+    stops
+}
+
+test "immutable runs accept later input without carrying native stops in the displayed route" {
+    provide { ui.WindowHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let _ = probe_line(mut win, "A é 中 👩‍💻 Z", 10)
+        let bidi = probe_line(mut win, "Latin אבג 123 end", 18)
+        let prefix = win.measure_text("Latin א", 16.0, ui.FACE_MONO, "")
+        let full = x_at(bidi, 8)
+        assert full > x_at(bidi, 10)
+        let digit = x_at(bidi, 14)
+        assert x_at(bidi, 6) < digit && digit < full
+        assert prefix > 0.0 && std.f32.abs(prefix - full) > 1.0
+        let _ = dbg("BIDI byte=8 prefix=$prefix full=$full")
+        let raw = probe_line(mut win, controls(), 11)
+        assert x_at(raw, 5) == x_at(raw, 6)
+    }
+}
+
+test "same-slot rebind updates View advance while an existing field keeps its old stops" {
+    provide { ui.WindowHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open<f32>(16, 320.0, 48.0)
+        defer scene.close()
+        let line = Line { value: "iiii", face: ui.FACE_USER }
+        let field = ui.TextField {}
+        field.set(line.value)
+        let font = ui.FieldFont { size: 16.0, face: line.face }
+        assert win.font(line.face, "Menlo", 0u8)
+        field.layout(win.host_handle(), font, 300.0)
+        let old = paint(mut win, mut scene, line)
+        assert win.font(line.face, "Helvetica", 0u8)
+        scene.invalidate()
+        let fresh = paint(mut win, mut scene, line)
+        field.layout(win.host_handle(), font, 300.0)
+        let .Some(reused) = field.byte_x(4) else { assert false; return }
+        let stops = native_stops(win, line.value, line.face)
+        assert std.f32.abs(x_at(stops, 4) - fresh) < 0.01
+        assert std.f32.abs(old - fresh) > 1.0 && std.f32.abs(reused - old) < 0.01
+        let _ = dbg("FONT old=$old reused=$reused fresh=$fresh")
+    }
+}
+
+test "a raw read-only field can shape the controls but cannot deliver a range" {
+    provide { ui.WindowHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open<ui.FieldChange>(16, 320.0, 48.0)
+        defer scene.close()
+        // Deliberately bypass TextField.set normalization for this negative control.
+        let s = FieldProbe { field: ui.TextField { read_only: true, value: controls() } }
+        s.field.layout(win.host_handle(), ui.FieldFont { size: 16.0, face: ui.FACE_MONO }, 300.0)
+        let stops: Vec<ui.authority.GlyphStop> = []
+        assert s.field.append_stops(mut stops) == 11
+        let native = native_stops(win, s.field.value, ui.FACE_MONO)
+        assert stops.len() == native.len()
+        for i in 0..stops.len() {
+            assert stops[i].byte == native[i].byte && stops[i].x == native[i].x
+        }
+        let tie = x_at(stops, 5)
+        assert tie == x_at(stops, 6) && s.field.hit(tie) == 6
+        let kind = scene.step_host_with(s, mut win, field_draw)
+        assert win.present_offscreen(mut scene, kind, false) > 0
+        let .Some(r) = scene.rect_of(ui.key("field")) else { assert false; return }
+        scene.input_with(mut s, .Down { x: r.x + 10.0, y: r.y + 20.0 }, field_draw, apply_field)
+        scene.input_with(mut s, .Move { x: r.x + 80.0, y: r.y + 20.0 }, field_draw, apply_field)
+        scene.input_with(mut s, .Up { x: r.x + 80.0, y: r.y + 20.0 }, field_draw, apply_field)
+        if scene.eph.selection is .Some(sel) { assert sel.anchor == sel.head }
+        assert s.changes == 0 && s.field.selection.is_empty() && s.field.value == controls()
+        assert scene.latch.routes().stops.len() == 0 && scene.field_route(ui.key("field")).is_none()
+        let _ = dbg("READONLY shaped=${stops.len()} displayed=${scene.latch.routes().stops.len()} changes=${s.changes}")
+    }
+}
+
+test "resizing and shifting a run leaves input relative to the group" {
+    provide { ui.WindowHost } {
+        let win = open_window(.Retina2x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open<f32>(16, 320.0, 48.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let line = Line { value: "A é 中 👩‍💻 Z" }
+        let advance = paint(mut win, mut scene, line)
+        let id = ui.key("line")
+        let .Some(old) = scene.control(id) else { assert false; return }
+        line.scroll = 12.0
+        win.set_logical_size(80, 48)
+        scene.input_with(mut line, .Resize { width: 80.0, height: 48.0 }, draw, update)
+        scene.invalidate()
+        assert paint(mut win, mut scene, line) == advance
+        assert win.pixel_size().w == 160
+        let .Some(current) = scene.control(id) else { assert false; return }
+        assert old.stamp != current.stamp && old.target == current.target
+        let run = line_run(win, scene, line)
+        let shift = std.simd.f32x2.to_array(run.shift)[0]
+        assert shift == -12.0
+        scene.input_with(mut line, .Down { x: 20.0, y: 12.0 }, draw, update)
+        let _ = dbg("SCROLL old=${old.stamp.rev} new=${current.stamp.rev} shift=$shift x=${line.x}")
+        assert line.downs == 1 && line.x == 20.0 && scene.latch.routes().stops.len() == 0
+    }
+}
+
+test "View advance diverges from the live host above the single-line byte limit" {
+    provide { ui.WindowHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open<f32>(16, 320.0, 48.0)
+        defer scene.close()
+        let line = Line { value: "" }
+        let empty = scene.step_host_with(line, mut win, draw)
+        assert win.present_offscreen(mut scene, empty, false) > 0
+        check_empty_line(win, scene)
+        for _ in 0..4096 { line.value.push("i") }
+        scene.invalidate()
+        let limit = paint(mut win, mut scene, line)
+        let _ = dbg("BUDGET bytes=${line.value.len()} matched=$limit")
+        line.value.push("i")
+        scene.invalidate()
+        let kind = scene.step_host_with(line, mut win, draw)
+        assert win.present_offscreen(mut scene, kind, false) > 0
+        let measured = over_budget_width(win, scene, line)
+        let direct = win.measure_text(line.value, 16.0, line.face, "")
+        let _ = dbg("BUDGET bytes=${line.value.len()} view=$measured direct=$direct")
+        assert measured > 0.0 && direct > 0.0 && std.f32.abs(measured - direct) > 1.0
+    }
+}
