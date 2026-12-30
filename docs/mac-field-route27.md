@@ -1,6 +1,14 @@
 # Mac text delivery during redraw on Blood 0.0.27
 
-**Keep [#287](https://github.com/pyro-swift/vein-ui/issues/287) open.** Both ordinary and outline E01 lost an accepted character during a 1 Hz refresh. The existing receipt check also prevented a stale edit to a different draft. Leave the [qualified profiles](blood27.md) unchanged. The [0.0.26 reproduction](mac-field-route26.md) remains available.
+**Keep [#287](https://github.com/pyro-swift/vein-ui/issues/287) open.** Both ordinary and outline E01 lost an accepted character during a 1 Hz refresh. The existing receipt check also prevented a stale edit to a different draft. The [qualified profiles](blood27.md) and Kit lock remain unchanged. The [0.0.26 reproduction](mac-field-route26.md) remains available.
+
+## Ordered delivery experiment
+
+In [the synchronized replay at `59831c4`](../evidence/blood27-mac-field-route/59831c4/README.md), each experimental build delivered the second `r` once after the matching refresh displayed. Both reached eight edits and focused AXValue `Worker 0`. The [earlier control](../evidence/blood27-mac-field-route/6d705c2/README.md) ended with `Worke 0` on both paths.
+
+Only Search jobs in the disposable E01 build opted in. Its [binding generation](../fixtures/blood27-mac-field-route/search-binding.patch) survives refresh and local edits and changes on Clear or an external filter. Blood keeps the complete payload in its FIFO. [Ordered routing](../fixtures/blood27-mac-field-route/ordered.md) checks the displayed editing state again before dispatch.
+
+The [headless tests and limits](../evidence/blood27-mac-field-route/59831c4/README.md#headless-regressions) cover the earlier stale edit after a focus round trip, interrupted composition and late presentation. A zero generation keeps strict receipt admission and cancellation on unmark. Explicit replacement ranges on nonempty insertions affect unbound fields too. The candidate still needs compatibility review and production qualification.
 
 ## What failed on a live Mac
 

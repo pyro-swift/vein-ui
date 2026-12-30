@@ -1,0 +1,76 @@
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -91,6 +91,7 @@
+     bool               custom_headless;
+     // Synthetic receipt source for the isolated headless test only.
+     UiMacReceipt       test_receipt;
++    UiMacReceipt       late_receipt;
+     uint64_t           test_serial;
+     uint64_t           test_layer;
+     uint64_t           test_device;
+@@ -424,7 +425,10 @@
+     );
+ }
+
++// Give Runner, native input and callbacks the same clock on the probe thread.
++static _Thread_local uint64_t test_now_ns;
+ static uint64_t mac_mono_ns(void) {
++    if (test_now_ns) return test_now_ns;
+     static uint64_t s_numer = 1u;
+     static uint64_t s_denom = 1u;
+     static dispatch_once_t s_once;
+@@ -3344,4 +3348,11 @@
+ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
+     BORROW_SHELL(s, host);
+     if (!s) return 0;
++    // Freeze at the current host time, advance by nanoseconds, or restore the clock.
++    if (kind == 289u && s->headless) {
++        if (a == 0) test_now_ns = mac_mono_ns();
++        else if (a < 0) test_now_ns = 0;
++        else test_now_ns += (uint64_t)a;
++        return 1;
++    }
+     // Fixture only. Exercise the native text client without a window or keyboard.
+@@ -3371,11 +3382,25 @@
+                 case 1: s->hold_display = true; return 1;
+                 case 2: return s->hold_display && s->test_receipt.submit_serial != 0;
+-                case 4: s->hold_display = false; return 1;
++                case 4:
++                    // The callback may precede Runner's next poll.
++                    s->test_receipt.presented_ns = shell_now_ns(s);
++                    s->hold_display = false;
++                    return 1;
+                 case 5: s->test_receipt.status = UI_MAC_RECEIPT_DROPPED; s->hold_display = false; return 1;
+                 case 6: s->test_layer++; s->hold_display = false; return 1;
+                 case 12: s->test_device++; s->hold_display = false; return 1;
+                 case 13: s->reject_arm = true; return 1;
+                 case 14: return !s->reject_arm;
++                case 16:
++                    s->late_receipt = s->test_receipt;
++                    return s->hold_display && s->late_receipt.submit_serial;
++                case 17: return s->test_receipt.submit_serial == s->late_receipt.submit_serial;
++                case 18:
++                    if (!s->hold_display || s->test_receipt.submit_serial <= s->late_receipt.submit_serial) return 0;
++                    s->late_receipt.presented_ns = shell_now_ns(s);
++                    return 1;
++                case 19: return !s->late_receipt.submit_serial;
++                case 20: return s->test_serial == s->late_receipt.submit_serial;
+                 case 3: [view insertText:@"r" replacementRange:current]; break;
+                 case 7: [view setMarkedText:@"candidate" selectedRange:NSMakeRange(9, 0) replacementRange:current]; break;
+                 case 8: [view unmarkText]; break;
+@@ -5836,9 +5856,14 @@
+     BORROW_SHELL(s, host);
+     if (!s || !s->metal) return 0uLL;
+     if (s->headless) {
++        if (s->late_receipt.presented_ns) {
++            *out = s->late_receipt;
++            s->late_receipt = (UiMacReceipt){0};
++            return 1;
++        }
+         if (s->hold_display || !s->test_receipt.submit_serial) return 0;
+         *out = s->test_receipt;
+-        out->presented_ns = shell_now_ns(s);
++        if (!out->presented_ns) out->presented_ns = shell_now_ns(s);
+         s->test_receipt.submit_serial = 0;
+         return 1;
+     }

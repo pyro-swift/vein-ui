@@ -1,0 +1,110 @@
+--- a/probe/edit_tests.blood
++++ b/probe/edit_tests.blood
+@@ -14,15 +14,21 @@
+     other: str = ""
+     history: Vec<str> = []
+     sampled: bool = false
++    generation: u64 = 1u64
+     rebound: bool = false
+     two_fields: bool = false
+     retired: bool = false
++    disabled: bool = false
++    transfer: bool = false
++    return_focus: bool = false
++    submit: bool = false
+     locked: bool = false
+ }
+
+ priv struct Edit {
+     value: str
+     other: bool = false
++    timer: bool = false
+ }
+
+ priv fn draw_query(_id: ui.app.Main, q: Query, mut v: ui.View<Edit>) {
+@@ -30,21 +36,30 @@
+         if !q.retired {
+             if q.locked {
+                 let locked = ui.TextField { read_only: true, value: q.text.clone() }
+-                v.text_field("search", "Search", locked, ui.FieldSpec {}) { move change => Edit { value: move change.text } }
++                v.text_field("search", "Search", locked, ui.FieldSpec { binding_generation: q.generation }) { move change => Edit { value: move change.text } }
++            } else if q.generation == 0u64 {
++                v.field("search", "Search", q.text, ui.FieldSpec {}) { move text => Edit { value: move text } }
+             } else if q.rebound {
+-                v.field("search", "Search", q.other, ui.FieldSpec {}) { move text => Edit { value: move text, other: true } }
++                v.field("search", "Search", q.other, ui.FieldSpec { binding_generation: 2u64 }) { move text => Edit { value: move text, other: true } }
+             } else {
+-                v.field("search", "Search", q.text, ui.FieldSpec {}) { move text => Edit { value: move text } }
++                v.field("search", "Search", q.text, ui.FieldSpec { binding_generation: q.generation }) { move text => Edit { value: move text } }
+             }
++            if q.disabled { v.describe(ui.DISABLED, "") }
++            if q.submit { v.on_key(.Enter, ui.Mods {}, Edit { value: "submitted", other: true }) }
+         }
+         if q.two_fields {
+-            v.field("second", "Other", q.other, ui.FieldSpec {}) { move text => Edit { value: move text, other: true } }
++            v.field("second", "Other", q.other, ui.FieldSpec { binding_generation: 2u64 }) { move text => Edit { value: move text, other: true } }
+         }
+         v.text("status", if q.sampled { "New" } else { "Old" }, ui.StyleId.none())
+     }
+ }
+
+ priv fn edit_query(mut q: Query, move edit: Edit, mut _cmds: ui.Cmds<Edit>) {
++    if edit.timer { q.text = move edit.value; return }
++    if q.transfer && q.history.len() == 0u64 {
++        _cmds.focus(ui.key("root").child("second"))
++        if q.return_focus { _cmds.focus(ui.key("root").child("search")) }
++    }
+     q.history.push(edit.value.clone())
+     if edit.other { q.other = move edit.value } else { q.text = move edit.value }
+ }
+@@ -69,9 +84,10 @@
+     p.post(287u32, code)
+ }
+
+-priv fn Probe.open(two_fields: bool = false) -> Probe needs { ui.WindowHost, ui.MacReceiptHost } {
++priv fn Probe.open(two_fields: bool = false, generation: u64 = 1u64) -> Probe needs { ui.WindowHost, ui.MacReceiptHost } {
+     let p = Probe { runner: ui.app.Runner.open_headless<ui.app.Main, Edit>(.Retina2x) }
+     p.q.two_fields = two_fields
++    p.q.generation = generation
+     p.runner.set_idle_wait_ms(0u64)
+     p.turn()
+     assert p.runner.is_open(ui.app.MAIN)
+@@ -141,6 +157,7 @@
+     }
+ }
+
++@tag("replacement")
+ test "a native replacement range changes only the requested text" {
+     provide { ui.WindowHost, ui.MacReceiptHost } {
+         let p = Probe.open()
+@@ -162,8 +179,12 @@
+     p.q.sampled = true
+     p.runner.invalidate(ui.app.MAIN)
+     p.turn()
+-    assert original.is_some() && original == p.route()
+-    if p.q.history.len() == 0u64 { assert original == p.empty_binding() }
++    assert original is .Some(before) && p.route() is .Some(after) && before.target == after.target
++    if rebound {
++        assert p.empty_binding() is .Some(field) && field.binding_generation == 2u64
++    } else {
++        assert original == p.route()
++    }
+     p.check_ime(false)
+ }
+
+@@ -190,6 +211,7 @@
+     }
+ }
+
++@tag("unmark")
+ test "unmark accepts active marked text once and idle unmark is inert" {
+     provide { ui.WindowHost, ui.MacReceiptHost } {
+         let p = Probe.open()
+@@ -385,6 +407,7 @@
+     provide { ui.WindowHost, ui.MacReceiptHost } { assert finish_marked(CLEAR, "!", 0u64) }
+ }
+
++@tag("unmark")
+ test "unmark during status redraw accepts the active candidate before fresh text" {
+     provide { ui.WindowHost, ui.MacReceiptHost } { assert finish_marked(UNMARK, "candidate!", 1u64) }
+ }

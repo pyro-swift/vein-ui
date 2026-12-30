@@ -30,18 +30,94 @@ def successful_delivery():
             .replace("REFRESH len=7 rev=8", "REFRESH len=8 rev=9"))
 
 
+def synchronized_pair(control=False):
+    """A focused child settles an empty refresh, then defers the sixth commit."""
+    events = []
+    for t in range(10, 60, 10):
+        events += [f"KEY ts={t} code=48", f"ROUTE kind=7 t={t} presented=5"]
+    events += ["REFRESH len=0 rev=1 tick=3", "ARM at=60", "DISPLAY presented=70 now=71 arm=60"]
+    display = 70
+    for n, (char, code) in enumerate(zip("Worker 0", (13, 31, 15, 40, 14, 15, 49, 29)), 1):
+        t = 100 * n
+        if n == 6:
+            events += ["REFRESH len=5 rev=6 tick=4", "ARM at=590"]
+        events.append(f"KEY ts={t} code={code}")
+        if char == " ":
+            events.append(f"ROUTE kind=7 t={t} presented={display}")
+        else:
+            events.append(f"INSERT ts={t+1} len=1 accepted=1 composed=0 byte={ord(char)} done={t+2}")
+            if n == 6:
+                if control:
+                    events += ["DENY kind=16 t=601 presented=0 identity=true pending=true focused=true",
+                               "POP len=1 byte=114"]
+                events.append("DISPLAY presented=610 now=615 arm=590")
+                display = 610
+                if control:
+                    continue
+            events += [f"ROUTE kind=16 t={t+1} presented={display}", f"POP len=1 byte={ord(char)}"]
+        if control and n > 6:
+            n -= 1
+            prefix = f"len={n} expected=false dropped=true"
+        else:
+            prefix = f"len={n} expected=true dropped={'true' if n < 6 else 'false'}"
+        events += [f"EDITOR search=true {prefix}", f"EDIT {prefix}",
+                   f"QUERY {prefix} rev={n+1} tick={3 if n < 6 else 4}"]
+    result = "false read Worke 0" if control else "true read Worker 0"
+    return "".join(f"result {profile} 120 0 [0, 120, 240, 360, 480, 940, 1060, 1180] match {result}\n"
+                   + "\n".join(events) + "\n" for profile in ("ordinary", "outline"))
+
+
 class OverlapTest(unittest.TestCase):
-    def check(self, log, *, baseline=False, valid=False):
+    def check(self, log, *, baseline=False, valid=False, synchronized=False):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "trace.txt"
             path.write_text(log)
             command = [sys.executable, str(HERE / "check-overlap.py"), str(path)]
             if baseline:
                 command.append("--baseline")
+            if synchronized:
+                command.append("--synchronized")
             result = subprocess.run(command, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0 if valid else 1, result.stdout + result.stderr)
         if not valid:
             self.assertIn("Incomplete or unexpected E01 trace", result.stderr)
+
+    def test_synchronized_delivery(self):
+        self.check(synchronized_pair(), synchronized=True, valid=True)
+
+    def test_synchronized_control(self):
+        self.check(synchronized_pair(control=True), synchronized=True, baseline=True, valid=True)
+        self.check(synchronized_pair(control=True), synchronized=True)
+        self.check(synchronized_pair(), synchronized=True, baseline=True)
+
+    def test_prefix_must_follow_the_completed_empty_refresh(self):
+        self.check(synchronized_pair().replace("REFRESH len=0", "REFRESH len=2", 1), synchronized=True)
+
+    def test_the_next_tick_must_be_the_target(self):
+        self.check(synchronized_pair().replace("tick=4", "tick=6", 1), synchronized=True)
+
+    def test_synchronized_transaction(self):
+        for source, bad in (
+            ("byte=87 done=102", "byte=111 done=102"),
+            ("POP len=1 byte=111", "POP len=1 byte=87"),
+            ("KEY ts=600", "KEY ts=300"),
+            ("KEY ts=600", "KEY ts=589"),
+            ("done=602", "done=600"),
+            ("done=602", "done=610"),
+            ("arm=590", "arm=589"),
+            ("t=601 presented=610", "t=610 presented=610"),
+            ("t=601 presented=610", "t=601 presented=0"),
+            ("EDITOR search=true", "EDITOR search=false"),
+            ("QUERY len=2 expected=true", "QUERY len=2 expected=false"),
+            ("EDIT len=6 expected=true dropped=false", "EDIT len=6 expected=true dropped=false\nEDIT len=6 expected=true dropped=false"),
+            ("0, 120, 240", "0, 120"),
+            ("0, 120, 240", "0, 120, 120"),
+            ("read Worker 0", "read Worke 0"),
+        ):
+            with self.subTest(bad=bad):
+                log = synchronized_pair().replace(source, bad, 1)
+                self.assertNotEqual(log, synchronized_pair())
+                self.check(log, synchronized=True)
 
     def test_recorded_refusal(self):
         self.check(CAPTURE, baseline=True, valid=True)
