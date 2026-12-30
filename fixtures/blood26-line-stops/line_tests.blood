@@ -1,0 +1,143 @@
+namespace line_stops
+
+priv struct Line {
+    value: str
+    face: u8 = ui.FACE_MONO
+    scroll: f32 = 0.0
+    downs: u64 = 0
+    x: f32 = 0.0
+}
+
+priv fn draw(s: Line, mut v: ui.View<f32>) {
+    let font = ui.Font.sized(16.0, s.face)
+    let width = v.measure_text(s.value, font)
+    let group = v.open_stack("line", ui.Box { w: .Fill, h: .Fill })
+    assert v.paint_text(s.value, ui.PaintText {
+        at: ui.Rect.new(0.0, 0.0, width, 28.0)
+        color: ui.Color.from_rgb(0x111111u32, 1.0)
+        shift_x: -s.scroll
+        font
+    })
+    v.end(move group)
+    v.on_input(|move event| match event.kind {
+        .Down { .. } => .Send(event.x)
+        _ => .Pass
+    })
+}
+
+priv fn update(mut s: Line, move x: f32, move c: ui.Cmds<f32>) -> ui.Cmds<f32> {
+    s.downs += 1
+    s.x = x
+    c
+}
+
+priv fn controls() -> str {
+    let raw = " A\tB "
+    raw.push_char(std.text.Char(0x1bu32))
+    raw.push(" Z  ")
+    raw
+}
+
+priv fn boundaries(value: str) -> Vec<u64> {
+    let bytes: Vec<u64> = [0]
+    let at = 0u64
+    while at < value.len() {
+        let next = value.next_grapheme(at)
+        assert next > at && next <= value.len()
+        assert ui.doc.boundary(value, next, .Before) == next
+        bytes.push(next)
+        at = next
+    }
+    bytes
+}
+
+test "raw boundaries differ from normalized field bytes and reject interior guesses" {
+    let text = "A é 中 👩‍💻 Z"
+    let expected: Vec<u64> = [0, 1, 2, 5, 6, 9, 10, 21, 22, 23]
+    assert boundaries(text) == expected
+    assert ui.doc.boundary(text, 3, .Before) == 2
+    assert ui.doc.boundary(text, 14, .After) == 21
+    let field = ui.TextField {}
+    field.set(controls())
+    assert controls().len() == 10 && field.value == " A B  Z  "
+    let _ = dbg("BYTES raw=${controls().len()} normalized=${field.value.len()} mixed=${text.len()}")
+}
+
+test "empty and over-budget lines never acquire a hostless stop route" {
+    let line = Line { value: "" }
+    let win = ui.Window.headless(.Light)
+    let scene = ui.Scene.open<f32>(16, 320.0, 48.0)
+    defer scene.close()
+    let _ = scene.step_outline_with(line, mut win, ui.OutlineText {}, draw)
+    assert scene.control(ui.key("line")).is_some()
+    assert win.core.fb.runs.len() == 0 && scene.latch.routes().stops.len() == 0
+    for _ in 0..4097 { line.value.push("i") }
+    scene.invalidate()
+    let _ = scene.step_outline_with(line, mut win, ui.OutlineText {}, draw)
+    assert scene.control(ui.key("line")).is_some()
+    assert win.core.fb.runs.len() == 1 && win.core.fb.runs[0].byte_len == 4097
+    assert scene.latch.routes().stops.len() == 0
+    provide { ui.WindowHost } {
+        let xs: Vec<f32> = [17.0]
+        assert ui.host_field_offsets(0, std.bytes.of_str("A"), 16.0, 0, [0, 1], mut xs) == 0
+        assert xs.len() == 0
+        // A hostless TextField still supplies a plausible position.
+        let field = ui.TextField {}
+        field.set("A")
+        field.layout(0, ui.FieldFont { size: 16.0 }, 120.0)
+        let guessed = field.byte_x(1) ?? 0.0
+        assert guessed > 0.0
+        let _ = dbg("HOSTLESS over_budget=${line.value.len()} native=${xs.len()} fallback=$guessed")
+    }
+}
+
+priv struct FieldProbe { field: ui.TextField, changes: u64 = 0 }
+
+priv fn field_draw(s: FieldProbe, mut v: ui.View<ui.FieldChange>) {
+    v.text_field("field", "Probe", s.field, ui.FieldSpec {
+        font: .Some(ui.Font.sized(16.0, ui.FACE_MONO))
+    }, |move change| move change)
+}
+
+priv fn apply_field(mut s: FieldProbe, move change: ui.FieldChange, move c: ui.Cmds<ui.FieldChange>) -> ui.Cmds<ui.FieldChange> {
+    s.changes += 1
+    let _ = s.field.apply_change(change)
+    c
+}
+
+test "a displayed editable field rejects an old byte selection after a dropped replacement" {
+    let s = FieldProbe { field: ui.TextField {} }
+    s.field.set("é")
+    provide { ui.WindowHost } { s.field.layout(0, ui.FieldFont { size: 16.0, face: ui.FACE_MONO }, 300.0) }
+    let scene = ui.Scene.open<ui.FieldChange>(16, 320.0, 48.0)
+    defer scene.close()
+    let shell = ui.FakeShell {}
+    let _ = scene.step_outline_with(s, mut shell, ui.OutlineText {}, field_draw)
+    let id = ui.key("field")
+    scene.input_with(mut s, .Focus(id), field_draw, apply_field)
+    let .Some(old) = scene.field_route(id) else { assert false; return }
+    assert old.stop_count == 2 && scene.latch.routes().stops[1].byte == 3
+    let select = ui.FieldChange {
+        operation: .Select
+        selection: ui.doc.Selection { anchor: 0, caret: 3 }
+        basis: .Some(old.text_rev)
+    }
+    assert scene.edit_field_with(mut s, id, select, field_draw, apply_field)
+    assert s.changes == 1 && s.field.selection == select.selection
+    scene.auto_confirm = false
+    s.field.set("abc")
+    scene.invalidate()
+    let _ = scene.step_outline_with(s, mut shell, ui.OutlineText {}, field_draw)
+    let .Some(stamp) = scene.prepared_stamp() else { assert false; return }
+    let next = ui.authority.Submission { stamp, device_gen: 1, fence: 2 }
+    assert scene.submit_present(next)
+    assert !scene.confirm_present(ui.authority.Submission { fence: 3, ..next }, .Displayed)
+    assert scene.confirm_present(next, .Dropped)
+    assert scene.field_route(id) == .Some(old)
+    assert !scene.edit_field_with(mut s, id, select, field_draw, apply_field)
+    assert s.changes == 1 && s.field.selection.is_empty() && s.field.value == "abc"
+    let fresh = ui.FieldChange { basis: .Some(s.field.rev), ..select }
+    assert scene.edit_field_with(mut s, id, fresh, field_draw, apply_field)
+    assert s.changes == 2 && s.field.selection == fresh.selection
+    let _ = dbg("EDIT displayed_rev=${old.text_rev} live_rev=${s.field.rev} old_rejected=true changes=${s.changes}")
+}
