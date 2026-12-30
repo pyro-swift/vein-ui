@@ -54,6 +54,27 @@ static bool fresh_commit(uint64_t host, TextView *view) {
     return true;
 }
 
+#ifdef TEST_BOUND_IME
+void blood_mac_receipt_hold_edits(uint64_t, uint64_t, uint64_t, uint64_t);
+
+// Change the binding before Scene has seen the queued mark. No inactive cursor
+// or empty setMarkedText can mask a stale native snapshot in this control.
+static bool rebind(uint64_t host, TextView *view, uint64_t before, uint64_t after) {
+    HostEvent events[4];
+    blood_mac_receipt_hold_edits(host, 0, 0, before);
+    [view setMarkedText:@"old" selectedRange:NSMakeRange(3, 0)
+        replacementRange:NSMakeRange(NSNotFound, 0)];
+    CHECK([view hasMarkedText]);
+    blood_mac_receipt_hold_edits(host, 0, 0, after);
+    CHECK(![view hasMarkedText]);
+    [view unmarkText];
+    [view unmarkText];
+    CHECK(blood_ui_poll(host, 0, events, 4) == 0);
+    CHECK(blood_ui_ime_commit(host, NULL, 0) == 0);
+    return fresh_commit(host, view);
+}
+#endif
+
 static bool resume_then_cancel(uint64_t host, TextView *view) {
     HostEvent events[4];
     NSRange current = NSMakeRange(NSNotFound, 0);
@@ -134,6 +155,9 @@ static bool discard(uint64_t host, TextView *view, bool adopt) {
     UiImeCursor inactive = {0};
     DiscardView *proxy = [[DiscardView alloc] initWithFrame:NSZeroRect];
     proxy.context = [[DiscardContext alloc] initWithClient:view];
+#ifdef TEST_BOUND_IME
+    blood_mac_receipt_hold_edits(host, 0, 0, adopt ? 3 : 4);
+#endif
     [view setMarkedText:@"drop" selectedRange:NSMakeRange(0, 4)
         replacementRange:NSMakeRange(NSNotFound, 0)];
     ui_shell_test_set_theme_views(host, NULL, NULL, NULL, (__bridge void *)proxy, false);
@@ -159,7 +183,12 @@ int main(void) {
         TextView *view = [[NSClassFromString(@"UiMetalView") alloc] initWithFrame:NSZeroRect];
         view.shellHandle = host;
         UiImeCursor active = { .active = 1 };
-        bool ok = view && blood_ui_set_ime_cursor(host, &active, 1) && accept_once(host, view)
+        bool ok = view && blood_ui_set_ime_cursor(host, &active, 1);
+#ifdef TEST_BOUND_IME
+        ok = ok && rebind(host, view, 0, 1) && rebind(host, view, 1, 0)
+                && rebind(host, view, 1, 2);
+#endif
+        ok = ok && accept_once(host, view)
                   && resume_then_cancel(host, view) && full_inbox(host, view)
                   && discard(host, view, true) && discard(host, view, false);
         if (blood_ui_close(host)) return 2;
