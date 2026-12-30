@@ -1,0 +1,293 @@
+--- a/pkg/ui/ui_ime.h
++++ b/pkg/ui/ui_ime.h
+@@ -87,6 +87,10 @@
+     uint32_t len;
+     uint32_t cap; // capacity of heap in bytes (including NUL) when heap != NULL, else 0
+     char     inl[UI_IME_INLINE_CAP];
++    // Mac commit only. New queue entries are zero-initialized, including reused slots.
++    bool     has_replacement;
++    uint64_t replacement_start;
++    uint64_t replacement_length;
+ } UiImeBuf;
+
+ static inline const char *ui_ime_buf_data(const UiImeBuf *b) {
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -1759,5 +1759,4 @@
+ // --- NSTextInputClient (CJK / dead-key IME; queries read committed s->ime_cursor snapshot) ---
+ - (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+-    (void)replacementRange;
+     BORROW_SHELL(s, self.shellHandle);
+     if (!s) return;
+@@ -1840,4 +1839,13 @@
+         }
+         accepted = true;
++    }
++    if (accepted && raw_len && replacementRange.location != NSNotFound) {
++        // The header and this exact payload are still under the same shell lock.
++        UiImeCommitQueue *q = &s->ime_commits;
++        UiImeBuf *slots = q->heap ? q->heap : q->inl;
++        UiImeBuf *item = &slots[q->tail ? q->tail - 1u : ui_ime_commit_queue_cap(q) - 1u];
++        item->has_replacement = true;
++        item->replacement_start = replacementRange.location;
++        item->replacement_length = replacementRange.length;
+     }
+     bool wake = pushed && !s->headless && !s->ime_in_key && !tl_live_poll.in_appkit_send;
+@@ -5088,4 +5096,20 @@
+ }
+
++// The single event consumer peeks before reading the FIFO. Size probes never advance it.
++uint64_t blood_mac_commit_range(uint64_t host, uint64_t *out, uint64_t cap) {
++    BORROW_SHELL(s, host);
++    if (!s || !out || cap < 2u) return 0;
++    pthread_mutex_lock(&s->mu);
++    UiImeCommitQueue *q = &s->ime_commits;
++    UiImeBuf *slots = q->heap ? q->heap : q->inl;
++    bool present = q->count && slots[q->head].has_replacement;
++    if (present) {
++        out[0] = slots[q->head].replacement_start;
++        out[1] = slots[q->head].replacement_length;
++    }
++    pthread_mutex_unlock(&s->mu);
++    return present;
++}
++
+ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
+     BORROW_SHELL(s, host);
+--- a/pkg/ui/mac/ui_abi.h
++++ b/pkg/ui/mac/ui_abi.h
+@@ -113,6 +113,8 @@
+ uint64_t blood_mac_receipt_identity(uint64_t host, UiMacReceiptIdentity *out, uint64_t out_len);
+ uint64_t blood_mac_receipt_arm(uint64_t host, uint64_t window_id, uint64_t stamp_rev);
+ uint64_t blood_mac_receipt_poll(uint64_t host, UiMacReceipt *out, uint64_t out_len);
++// Optional UTF-16 location and length of the oldest queued commit.
++uint64_t blood_mac_commit_range(uint64_t host, uint64_t *out, uint64_t cap);
+ uint64_t blood_mac_receipt_test_inject(
+     uint64_t host,
+     uint64_t host_handle,
+--- a/pkg/ui/host/abi.blood
++++ b/pkg/ui/host/abi.blood
+@@ -699,6 +699,7 @@
+         status: u32,
+         presented_ns: u64,
+     ) -> u64 = "blood_mac_receipt_test_inject"
++    fn commit_range(host: u64, mut out: [u64]) -> u64 = "blood_mac_commit_range"
+ }
+
+ /// Queries the linked platform host's capability bitmask without opening a window.
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -2113,7 +2113,15 @@
+             r.live[ix].focused = false
+             queue_window_change_for(mut r, ix)
+         }
+-        let (rd, pump) = ui.engine.RouteDriver.begin_step(mut r.live[ix].sh, ev, mut r.live[ix].session.scene)
++        // Keep the range on the same driver as its header, even across a timer callback.
++        let replacement_utf16: Option<(u64, u64)> = .None
++        if ev.kind == ui.engine.EV_COMMIT {
++            let range: [u64; 2] = [0u64, 0u64]
++            if ui.MacReceiptHost.commit_range(r.live[ix].sh.host_handle(), mut range) == 1u64 {
++                replacement_utf16 = .Some((range[0], range[1]))
++            }
++        }
++        let (rd, pump) = ui.engine.RouteDriver.begin_step(mut r.live[ix].sh, ev, mut r.live[ix].session.scene, replacement_utf16)
+         if !(pump is .Done) {
+             r.route = move rd
+             r.cur_slot = ix
+--- a/pkg/ui/window/core.blood
++++ b/pkg/ui/window/core.blood
+@@ -660,7 +660,8 @@
+
+ /// Maps an IME preedit/commit host event carrying its UTF-8 payload into the input a declarative
+ /// field routes. A zero-length preedit clears the composition; commit keeps the whole scalar run.
+-pub fn HostEvent.ime_input(ev: ui.engine.HostEvent, move text: str) -> Option<ui.Input> {
++pub fn HostEvent.ime_input(ev: ui.engine.HostEvent, move text: str,
++    replacement_utf16: Option<(u64, u64)> = .None) -> Option<ui.Input> {
+     if ev.kind == ui.engine.EV_PREEDIT {
+         if ev.mods == 0u32 || text.len == 0 {
+             Option<ui.Input>.Some { value: ui.Input.Preedit { text: "", cursor_start: 0u32, cursor_end: 0u32 } }
+@@ -671,7 +672,7 @@
+         }
+     } else if ev.kind == ui.engine.EV_COMMIT {
+         Option<ui.Input>.Some {
+-            value: ui.Input.Commit { text: move text, composed: (ev.mods & ui.engine.COMMIT_COMPOSED) != 0u32 }
++            value: ui.Input.Commit { text: move text, composed: (ev.mods & ui.engine.COMMIT_COMPOSED) != 0u32, replacement_utf16 }
+         }
+     } else {
+         Option<ui.Input>.None
+@@ -692,10 +693,11 @@
+
+ /// Decodes a host event into window input, reading the window's active preedit or draining its
+ /// committed IME text when the event is `EV_PREEDIT` or `EV_COMMIT`.
+-pub fn Window.event_input(sh: ui.Window, ev: ui.engine.HostEvent, pointer_x: f32, pointer_y: f32) -> Option<ui.Input> needs { ui.WindowHost } {
++pub fn Window.event_input(sh: ui.Window, ev: ui.engine.HostEvent, pointer_x: f32, pointer_y: f32,
++    replacement_utf16: Option<(u64, u64)> = .None) -> Option<ui.Input> needs { ui.WindowHost } {
+     if ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT {
+         let text = ui.field_ime_text(sh.core.host_handle(), ev)
+-        ev.ime_input(move text)
++        ev.ime_input(move text, replacement_utf16)
+     } else {
+         ev.input(pointer_x, pointer_y)
+     }
+@@ -730,6 +732,7 @@
+     input: InputDriver = InputDriver.idle()
+     step_ctx: ui.StepCtx = ui.StepCtx {}
+     step_text: HostText = HostText.headless()
++    replacement_utf16: Option<(u64, u64)> = .None
+     ev: HostEvent = HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+     flags: u8 = 0u8
+     measure_passes: u8 = 0u8
+@@ -845,7 +848,7 @@
+     let decoded: Option<ui.Input> = if d.ev.kind == EV_KEY_UP || d.ev.kind == EV_MODS {
+         .None
+     } else {
+-        sh.event_input(d.ev, w.eph.pointer_x, w.eph.pointer_y)
++        sh.event_input(d.ev, w.eph.pointer_x, w.eph.pointer_y, d.replacement_utf16)
+     }
+     if sh.core.host_handle() != 0u64 {
+         if decoded is .Some(.Key { key, mods })
+@@ -986,8 +989,10 @@
+     provide { LiveMeasureTextHost } { RouteDriver.after_route_draw_measured(move d, sh, mut w) }
+ }
+
+-fn RouteDriver.begin_step_measured<Msg: std.Clone>(mut sh: ui.Window, ev: HostEvent, mut w: ui.Scene<Msg>) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost, MeasureTextHost } {
++fn RouteDriver.begin_step_measured<Msg: std.Clone>(mut sh: ui.Window, ev: HostEvent, mut w: ui.Scene<Msg>,
++    replacement_utf16: Option<(u64, u64)> = .None) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost, MeasureTextHost } {
+     let (d, pump) = RouteDriver.begin_tick(ev, mut w)
++    d.replacement_utf16 = replacement_utf16
+     if !(pump is .Done) {
+         return (move d, move pump)
+     }
+@@ -997,8 +1002,9 @@
+     route_start_step(move d, mut sh, mut w)
+ }
+
+-fn RouteDriver.begin_step<Msg: std.Clone>(mut sh: ui.Window, ev: HostEvent, mut w: ui.Scene<Msg>) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost } {
+-    provide { LiveMeasureTextHost } { RouteDriver.begin_step_measured(mut sh, ev, mut w) }
++fn RouteDriver.begin_step<Msg: std.Clone>(mut sh: ui.Window, ev: HostEvent, mut w: ui.Scene<Msg>,
++    replacement_utf16: Option<(u64, u64)> = .None) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost } {
++    provide { LiveMeasureTextHost } { RouteDriver.begin_step_measured(mut sh, ev, mut w, replacement_utf16) }
+ }
+
+ fn RouteDriver.after_step_draw_measured<Msg: std.Clone>(move d: RouteDriver, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> (RouteDriver, Pump<Msg>) needs { ui.WindowHost, MeasureTextHost } {
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -104,7 +104,8 @@
+     /// Active IME preedit updated in the focused field; an empty `text` clears composition.
+     Preedit { text: str, cursor_start: u32 = 0u32, cursor_end: u32 = 0u32 }
+     /// Committed text for the focused field (`composed` is true when IME preedit preceded it).
+-    Commit { text: str, composed: bool = false }
++    /// Explicit replacements carry a UTF-16 (location, length) in committed text.
++    Commit { text: str, composed: bool = false, replacement_utf16: Option<(u64, u64)> = .None }
+     /// Drop pointer capture without committing a click (blur or pointer cancellation).
+     Cancel
+     /// Focus or activate an enabled control in the last presented frame by stable identity.
+@@ -2500,7 +2501,8 @@
+         ui.Input.Pan { x, y, dy } => ui.Input.Pan { x, y, dy }
+         ui.Input.Key { key, mods } => ui.Input.Key { key, mods }
+         ui.Input.Preedit { text, cursor_start, cursor_end } => ui.Input.Preedit { text: text.clone(), cursor_start, cursor_end }
+-        ui.Input.Commit { text, composed } => ui.Input.Commit { text: text.clone(), composed }
++        ui.Input.Commit { text, composed, replacement_utf16 } =>
++            ui.Input.Commit { text: text.clone(), composed, replacement_utf16 }
+         ui.Input.Cancel => ui.Input.Cancel
+         ui.Input.Focus { id } => ui.Input.Focus { id }
+         ui.Input.Activate { id } => ui.Input.Activate { id }
+@@ -5198,14 +5200,14 @@
+             }
+             (paint_if(ui.engine.field_preedit(mut w, text, cursor_start, cursor_end)), .Done)
+         }
+-        ui.Input.Commit { text, composed } => {
++        ui.Input.Commit { text, composed, replacement_utf16 } => {
+             // Keep deferred selection parked across a composed commit after an empty preedit.
+             let hold_deferred = composed && w.eph.deferred_selection is .Some
+                 && w.eph.caret is .Some(c) && !ui.engine.field_busy_local(w, c.field)
+             if needs_field_refresh(w) && !hold_deferred {
+                 return .Ready { need: .Idle, action: .Refresh { event: ui.engine.clone_input(ev) } }
+             }
+-            let prep = ui.engine.field_commit(mut w, text, composed)
++            let prep = ui.engine.field_commit(mut w, text, composed, replacement_utf16)
+             match move prep.pending {
+                 .Some(p) => (ui.engine.FrameKind.Idle, .Commit { pending: move p, had: prep.had })
+                 .None => (paint_if(prep.had), .Done)
+--- a/pkg/ui/field/input.blood
++++ b/pkg/ui/field/input.blood
+@@ -117,6 +117,8 @@
+     /// Set for offsets derived from a specific text snapshot. An unstamped
+     /// continuation after a write must use the editor's live selection.
+     basis: Option<u64> = .None
++    /// Explicit committed byte range. Keep selection directional for Undo.
++    replacement: Option<ui.doc.Selection> = .None
+ }
+
+ @budget(max_heap_allocs: 0)
+@@ -127,6 +129,15 @@
+
+ pub fn TextField.apply_change(mut f: TextField, change: FieldChange) -> FieldAction {
+     if change.basis is .Some(rev) && rev != f.rev { return .Pass }
++    if change.replacement is .Some(range) {
++        if !(change.operation is .Commit) || f.read_only || change.basis is .None
++            || field_boundary(f.value, range.anchor, false) != range.anchor
++            || field_boundary(f.value, range.caret, false) != range.caret { return .Pass }
++        let clean = field_single_line(change.text)
++        if clean.len == 0u64 { return .Handled }
++        f.select(change.selection.anchor, change.selection.caret)
++        return field_edit(mut f, range.start(), range.end(), clean, .Separate, change.time_ns)
++    }
+     let s = change.selection
+     if s.anchor != f.selection.anchor || s.caret != f.selection.caret {
+         f.select(s.anchor, s.caret)
+--- a/pkg/ui/slab/field.blood
++++ b/pkg/ui/slab/field.blood
+@@ -986,7 +986,36 @@
+     w.eph.set_preedit(f.id, bytes.view_of(), cs, ce)
+ }
+
+-fn field_commit<Msg>(mut w: ui.Scene<Msg>, text: str, composed: bool) -> CommitPrep {
++// Consume whole graphemes only. An offset inside a surrogate or cluster fails.
++@budget(max_heap_allocs: 0)
++priv fn advance_utf16(bytes: [u8], start: u64, limit: u64, units: u64) -> Option<u64> {
++    let p = start
++    let left = units
++    while left != 0u64 {
++        if left > limit - p { return .None }
++        let next = ui.next_utf8_cluster(bytes, p, limit)
++        let n = ui.edit_utf16(bytes, p, next - p, next - p).to_u64()
++        if n == 0u64 || n > left { return .None }
++        left -= n
++        p = next
++    }
++    .Some(p)
++}
++
++@budget(max_heap_allocs: 0)
++priv fn replacement_selection<Msg>(w: ui.Scene<Msg>, field: ui.Id, start: u64, count: u64) -> Option<ui.doc.Selection> {
++    let (base, size) = current_span(w, field)?
++    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
++    let at = base.to_u64()
++    let end = at + size.to_u64()
++    if end > bytes.len { return .None }
++    // Never add two unchecked NSRange values, even for an out-of-bounds request.
++    let lo = advance_utf16(bytes, at, end, start)?
++    let hi = advance_utf16(bytes, lo, end, count)?
++    .Some(ui.doc.Selection { anchor: lo - at, caret: hi - at })
++}
++
++fn field_commit<Msg>(mut w: ui.Scene<Msg>, text: str, composed: bool, replacement_utf16: Option<(u64, u64)>) -> CommitPrep {
+     let .Some(f) = focused_single_field(w) else { return CommitPrep { pending: .None, had: false } }
+     let field = f.id
+     let (had, pre) = w.eph.take_commit_preedit(field)
+@@ -994,6 +1023,14 @@
+     if clean.len == 0u64 {
+         let flushed = flush_deferred_selection(mut w)
+         return CommitPrep { pending: .None, had: had || flushed }
++    }
++    if replacement_utf16 is .Some((start, count)) {
++        let .Some(sel) = replacement_selection(w, field, start, count) else {
++            return CommitPrep { pending: .None, had }
++        }
++        let edit = field_change_at(w, field, ui.FieldOperation.Commit, move clean, input_selection(w, field, f), f.text_rev)
++        edit.change.replacement = .Some(sel)
++        return CommitPrep { pending: .Some(move edit), had }
+     }
+     let op = if composed || pre { ui.FieldOperation.Commit } else { ui.FieldOperation.Type }
+     let pending = field_change(mut w, field, op, move clean)
