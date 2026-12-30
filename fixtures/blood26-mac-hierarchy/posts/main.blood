@@ -1,0 +1,145 @@
+namespace hierarchy
+
+priv extern service Observer {
+    @target(os="macos") priv fn ax(host: u64, step: u64) -> u64 = "vein_hierarchy_ax";
+}
+
+priv const FOCUS: u64 = 1u64
+priv const SELECT: u64 = 2u64
+priv const DOWN: u64 = 3u64
+priv const SORT: u64 = 4u64
+priv const REORDER: u64 = 5u64
+priv const PRESS: u64 = 6u64
+priv const EVICT: u64 = 7u64
+priv const REINSERT: u64 = 8u64
+priv const COLLAPSE: u64 = 9u64
+priv const EXPAND: u64 = 10u64
+priv const OVERSCAN: u64 = 11u64
+priv const HIDDEN: u64 = 12u64
+priv const REDRAW: u64 = 13u64
+priv const PLAIN: u64 = 14u64
+priv const CHOOSE: u64 = 15u64
+priv const LEAVE: u64 = 16u64
+priv const RESUME: u64 = 17u64
+priv const VOICE: u64 = 18u64
+priv const SHIFT: u64 = 19u64
+priv const RESELECT: u64 = 20u64
+
+@derive(Copy)
+priv enum Message { Frame(u64), Press(u64), Down }
+priv struct State {
+    step: u64 = 0u64
+    keys: u64 = 0u64
+    presses: u64 = 0u64
+}
+
+priv fn draw(_id: ui.app.Main, state: State, mut v: ui.View<Message>) {
+    let step = state.step
+    let active = if step < DOWN { "2" } else if step >= OVERSCAN { "4" } else { "3" }
+    let marked = step < PLAIN || step >= RESUME
+    let first = if step >= SHIFT { 50u64 } else { 40u64 }
+    let chosen = if step == RESELECT { 12u64 } else if step < SELECT || step >= CHOOSE { 2u64 } else { 3u64 }
+    let size = if step == COLLAPSE { 1u64 } else if step == EVICT { 2u64 }
+        else if step >= OVERSCAN && step < RESUME { 4u64 } else { 3u64 }
+    let group = v.open_col("group", ui.Box.fill())
+    v.button("sort", "Name", .Press(0u64))
+    if step < PLAIN { sort_state(mut v, step < SORT) }
+    let rows = v.open_list("rows", ui.Box.fixed(240.0, 96.0), ui.ListAt {
+        first, end: first + size, anchor: first, top: 0.0, sticky: .None
+        count: if step == COLLAPSE { 99998u64 } else { 100000u64 }
+    })
+    for i in 0u64..size {
+        let key = if step >= SHIFT { 11u64 + i }
+            else if step >= REORDER && step < EVICT && i > 0u64 { 4u64 - i } else { i + 1u64 }
+        let label = if key == 1u64 { "Parent" } else { "Same" }
+        let item = v.open_row("${key}", ui.Box.fixed(240.0, 32.0))
+        v.text("text", label, ui.StyleId.none())
+        v.decorative()
+        v.end(move item)
+        v.describe_label(label)
+        v.on_click(.Press(key))
+        let hidden = key == 4u64 && step >= HIDDEN
+        if marked {
+            row_state(mut v, key == 1u64 || key == 4u64, (key == 1u64 && step != COLLAPSE) || hidden, key == chosen || hidden)
+        } else {
+            v.describe(ui.SELECTABLE | (if key == chosen { ui.SELECTED } else { 0u8 }), "")
+        }
+    }
+    v.end(move rows)
+    if marked { list_state(mut v, ui.key("group").child("rows").child(active)) }
+    v.end(move group)
+    v.describe_label("Items")
+    v.on_input(|move _e| { .Pass })
+    v.on_key(.Down, ui.Mods {}, .Down)
+}
+
+priv fn update(mut state: State, move m: Message, mut cmds: ui.Cmds<Message>) {
+    match m {
+        .Frame(step) => {
+            state.step = step
+            if step == FOCUS { cmds.focus(ui.key("group")) }
+            if step == LEAVE { cmds.focus(ui.key("group").child("sort")) }
+        }
+        .Down => {
+            assert state.step == SELECT && state.keys == 0u64
+            state.keys += 1u64
+            state.step = DOWN
+        }
+        .Press(key) => {
+            assert state.step == REORDER && key == 3u64 && state.presses == 0u64
+            state.presses += 1u64
+            state.step = PRESS
+        }
+    }
+}
+
+// Observe a settled public route between Runner turns, including focus repaints.
+priv fn settled(mut r: ui.app.Runner<ui.app.Main, Message>, step: u64) -> u64 {
+    let .Some(slot) = r.take_slot(0u64) else { return 0u64 }
+    defer r.restore_slot(0u64, move slot)
+    let scene = slot.session.scene
+    let header = ui.key("group").child("sort")
+    if step > 0u64 && scene.focused() != (if step >= LEAVE { header } else { ui.key("group") }) { return 0u64 }
+    let .Some(pick) = scene.control(header) else { return 0u64 }
+    if slot.session.has_work() || pick.stamp.rev != scene.routing.revision { return 0u64 }
+    pick.stamp.rev
+}
+
+priv fn replay() -> u8 needs { ui.WindowHost, Observer, std.sys.Stdio } {
+    let r = ui.app.Runner.open<ui.app.Main, Message>()
+    defer r.close()
+    r.set_idle_wait_ms(5u64)
+    let state = State {}
+    let last = 0u64
+    let stop = ui.WindowHost.now_ns() + 8000000000u64
+    for step in 0u64..(RESELECT + 1u64) {
+        if step == VOICE {
+            // Submit a voice cursor through the owned window inbox. It has no reducer action.
+            assert r.with_window(ui.app.MAIN, |mut window| {
+                let bits = ui.key("group").child("rows").child("2").bits
+                assert window.post_event(ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_VOICE,
+                    (bits & 0xFFFFFFFFu64).to_u32().to_i32(), (bits >> 32u64).to_u32().to_i32())
+            })
+        } else if step != 0u64 && step != DOWN && step != PRESS {
+            assert r.send(mut state, ui.app.MAIN, .Frame(step), update)
+        }
+        loop {
+            assert ui.WindowHost.now_ns() < stop
+            assert r.next(mut state, |_s, mut shell| {
+                shell.window(ui.app.MAIN, "Vein outline posts", 260.0, 180.0)
+            }, draw, update)
+            if state.step != step && step != VOICE { continue }
+            let rev = settled(mut r, step)
+            if rev <= last || Observer.ax(r.window_handle(ui.app.MAIN), step) == 0u64 { continue }
+            last = rev
+            std.sys.Stdio.eprintln("Route step=${step} rev=${rev} keys=${state.keys} presses=${state.presses}")
+            break
+        }
+    }
+    assert state.keys == 1u64 && state.presses == 1u64
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { ui.WindowHost, Observer } { replay() }
+}

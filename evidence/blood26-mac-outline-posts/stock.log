@@ -1,0 +1,55 @@
+Window VoiceOver=0 scale=2.00
+Read step=0 list=AXList count=100000 rows=ABC visible= focus=warmup flags=B selected= disclosed= sort=0
+Route step=0 rev=1 keys=0 presses=0
+Post step=1 name=AXFocusedUIElementChanged to=group role=AXGroup hints= list=AXList count=100000 rows=ABC visible= focus=group flags=B selected= disclosed= sort=0
+Read step=1 list=AXList count=100000 rows=ABC visible= focus=group flags=B selected= disclosed= sort=0
+Route step=1 rev=2 keys=0 presses=0
+Read step=2 list=AXList count=100000 rows=ABC visible= focus=group flags=C selected= disclosed= sort=0
+Route step=2 rev=3 keys=0 presses=0
+Read step=3 list=AXList count=100000 rows=ABC visible= focus=group flags=C selected= disclosed= sort=0
+Route step=3 rev=4 keys=1 presses=0
+Read step=4 list=AXList count=100000 rows=ABC visible= focus=group flags=C selected= disclosed= sort=0
+Route step=4 rev=5 keys=1 presses=0
+Post step=5 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXList count=100000 rows=ACB visible= focus=group flags=C selected= disclosed= sort=0
+Read step=5 list=AXList count=100000 rows=ACB visible= focus=group flags=C selected= disclosed= sort=0
+Route step=5 rev=6 keys=1 presses=0
+Read step=6 list=AXList count=100000 rows=ACB visible= focus=group flags=C selected= disclosed= sort=0
+Route step=6 rev=7 keys=1 presses=1
+Post step=7 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXList count=100000 rows=AB visible= focus=group flags= selected= disclosed= sort=0
+Read step=7 list=AXList count=100000 rows=AB visible= focus=group flags= selected= disclosed= sort=0
+Retired step=7 id=C enabled=0 press=0
+Route step=7 rev=8 keys=1 presses=1
+Post step=8 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXList count=100000 rows=ABD visible= focus=group flags=D selected= disclosed= sort=0
+Read step=8 list=AXList count=100000 rows=ABD visible= focus=group flags=D selected= disclosed= sort=0
+Retired step=8 id=C enabled=0 press=0
+Route step=8 rev=9 keys=1 presses=1
+Post step=9 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXList count=99998 rows=A visible= focus=group flags= selected= disclosed= sort=0
+Read step=9 list=AXList count=99998 rows=A visible= focus=group flags= selected= disclosed= sort=0
+Route step=9 rev=10 keys=1 presses=1
+Post step=10 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXList count=100000 rows=AEF visible= focus=group flags=F selected= disclosed= sort=0
+Read step=10 list=AXList count=100000 rows=AEF visible= focus=group flags=F selected= disclosed= sort=0
+Route step=10 rev=11 keys=1 presses=1
+Post step=11 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXList count=100000 rows=AEFG visible= focus=group flags=F selected= disclosed= sort=0
+Read step=11 list=AXList count=100000 rows=AEFG visible= focus=group flags=F selected= disclosed= sort=0
+Route step=11 rev=12 keys=1 presses=1
+Read step=12 list=AXList count=100000 rows=AEFG visible= focus=group flags=FG selected= disclosed= sort=0
+Route step=12 rev=13 keys=1 presses=1
+Read step=13 list=AXList count=100000 rows=AEFG visible= focus=group flags=FG selected= disclosed= sort=0
+Route step=13 rev=14 keys=1 presses=1
+Read step=14 list=AXList count=100000 rows=AEFG visible= focus=group flags=F selected= disclosed= sort=0
+Route step=14 rev=15 keys=1 presses=1
+Read step=15 list=AXList count=100000 rows=AEFG visible= focus=group flags=E selected= disclosed= sort=0
+Route step=15 rev=16 keys=1 presses=1
+Post step=16 name=AXFocusedUIElementChanged to=header role=AXButton hints= list=AXList count=100000 rows=AEFG visible= focus=header flags=E selected= disclosed= sort=0
+Read step=16 list=AXList count=100000 rows=AEFG visible= focus=header flags=E selected= disclosed= sort=0
+Route step=16 rev=17 keys=1 presses=1
+Post step=17 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXList count=100000 rows=AEF visible= focus=header flags=E selected= disclosed= sort=0
+Read step=17 list=AXList count=100000 rows=AEF visible= focus=header flags=E selected= disclosed= sort=0
+Route step=17 rev=18 keys=1 presses=1
+Read step=18 list=AXList count=100000 rows=AEF visible= focus=header flags=E selected= disclosed= sort=0
+Route step=18 rev=19 keys=1 presses=1
+Post step=19 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXList count=100000 rows=HIJE visible= focus=header flags=E selected= disclosed= sort=0
+Read step=19 list=AXList count=100000 rows=HIJE visible= focus=header flags=E selected= disclosed= sort=0
+Route step=19 rev=20 keys=1 presses=1
+Read step=20 list=AXList count=100000 rows=HIJE visible= focus=header flags=IE selected= disclosed= sort=0
+Route step=20 rev=21 keys=1 presses=1

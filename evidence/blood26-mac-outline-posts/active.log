@@ -1,0 +1,82 @@
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1970986540519292 backing=2
+Window VoiceOver=0 scale=2.00
+Read step=0 list=AXOutline count=100000 rows=ABC visible=ABC focus=warmup flags=B selected=B disclosed=A sort=1
+Route step=0 rev=3 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=4 serial=3 presented_ns=1970986565519251 backing=2
+Post step=1 name=AXFocusedUIElementChanged to=B role=AXRow hints= list=AXOutline count=100000 rows=ABC visible=ABC focus=B flags=B selected=B disclosed=A sort=1
+Read step=1 list=AXOutline count=100000 rows=ABC visible=ABC focus=B flags=B selected=B disclosed=A sort=1
+Route step=1 rev=4 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=5 serial=4 presented_ns=1970986590519167 backing=2
+Read step=2 list=AXOutline count=100000 rows=ABC visible=ABC focus=B flags=C selected=C disclosed=A sort=1
+Route step=2 rev=5 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=6 serial=5 presented_ns=1970986615519084 backing=2
+Post step=3 name=AXFocusedUIElementChanged to=C role=AXRow hints= list=AXOutline count=100000 rows=ABC visible=ABC focus=C flags=C selected=C disclosed=A sort=1
+Read step=3 list=AXOutline count=100000 rows=ABC visible=ABC focus=C flags=C selected=C disclosed=A sort=1
+Route step=3 rev=6 keys=1 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=7 serial=6 presented_ns=1970986657185626 backing=2
+Read step=4 list=AXOutline count=100000 rows=ABC visible=ABC focus=C flags=C selected=C disclosed=A sort=2
+Route step=4 rev=7 keys=1 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=8 serial=7 presented_ns=1970986703018834 backing=2
+Post step=5 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXOutline count=100000 rows=ACB visible=ACB focus=C flags=C selected=C disclosed=A sort=2
+Read step=5 list=AXOutline count=100000 rows=ACB visible=ACB focus=C flags=C selected=C disclosed=A sort=2
+Route step=5 rev=8 keys=1 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=9 serial=8 presented_ns=1970986736352001 backing=2
+Read step=6 list=AXOutline count=100000 rows=ACB visible=ACB focus=C flags=C selected=C disclosed=A sort=2
+Route step=6 rev=9 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=10 serial=9 presented_ns=1970986769685251 backing=2
+Post step=7 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXOutline count=100000 rows=AB visible=AB focus=group flags= selected= disclosed=A sort=2
+Post step=7 name=AXFocusedUIElementChanged to=group role=AXGroup hints= list=AXOutline count=100000 rows=AB visible=AB focus=group flags= selected= disclosed=A sort=2
+Read step=7 list=AXOutline count=100000 rows=AB visible=AB focus=group flags= selected= disclosed=A sort=2
+Retired step=7 id=C enabled=0 press=0
+Route step=7 rev=10 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=11 serial=10 presented_ns=1970986794685167 backing=2
+Post step=8 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXOutline count=100000 rows=ABD visible=ABD focus=D flags=D selected=D disclosed=A sort=2
+Post step=8 name=AXFocusedUIElementChanged to=D role=AXRow hints= list=AXOutline count=100000 rows=ABD visible=ABD focus=D flags=D selected=D disclosed=A sort=2
+Read step=8 list=AXOutline count=100000 rows=ABD visible=ABD focus=D flags=D selected=D disclosed=A sort=2
+Retired step=8 id=C enabled=0 press=0
+Route step=8 rev=11 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=12 serial=11 presented_ns=1970986828018376 backing=2
+Post step=9 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXOutline count=99998 rows=A visible=A focus=group flags= selected= disclosed= sort=2
+Post step=9 name=AXFocusedUIElementChanged to=group role=AXGroup hints= list=AXOutline count=99998 rows=A visible=A focus=group flags= selected= disclosed= sort=2
+Read step=9 list=AXOutline count=99998 rows=A visible=A focus=group flags= selected= disclosed= sort=2
+Route step=9 rev=12 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=13 serial=12 presented_ns=1970986861351584 backing=2
+Post step=10 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXOutline count=100000 rows=AEF visible=AEF focus=F flags=F selected=F disclosed=A sort=2
+Post step=10 name=AXFocusedUIElementChanged to=F role=AXRow hints= list=AXOutline count=100000 rows=AEF visible=AEF focus=F flags=F selected=F disclosed=A sort=2
+Read step=10 list=AXOutline count=100000 rows=AEF visible=AEF focus=F flags=F selected=F disclosed=A sort=2
+Route step=10 rev=13 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=14 serial=13 presented_ns=1970986894684834 backing=2
+Post step=11 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXOutline count=100000 rows=AEFG visible=AEFG focus=group flags=F selected=F disclosed=A sort=2
+Post step=11 name=AXFocusedUIElementChanged to=group role=AXGroup hints= list=AXOutline count=100000 rows=AEFG visible=AEFG focus=group flags=F selected=F disclosed=A sort=2
+Read step=11 list=AXOutline count=100000 rows=AEFG visible=AEFG focus=group flags=F selected=F disclosed=A sort=2
+Route step=11 rev=14 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=15 serial=14 presented_ns=1970986919684751 backing=2
+Read step=12 list=AXOutline count=100000 rows=AEFG visible=AEFG focus=group flags=FG selected=FG disclosed=AG sort=2
+Route step=12 rev=15 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=16 serial=15 presented_ns=1970986944684667 backing=2
+Read step=13 list=AXOutline count=100000 rows=AEFG visible=AEFG focus=group flags=FG selected=FG disclosed=AG sort=2
+Route step=13 rev=16 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=17 serial=16 presented_ns=1970986969684584 backing=2
+Read step=14 list=AXList count=100000 rows=AEFG visible= focus=group flags=F selected= disclosed= sort=0
+Route step=14 rev=17 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=18 serial=17 presented_ns=1970986994684542 backing=2
+Read step=15 list=AXList count=100000 rows=AEFG visible= focus=group flags=E selected= disclosed= sort=0
+Route step=15 rev=18 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=19 serial=18 presented_ns=1970987028017709 backing=2
+Post step=16 name=AXFocusedUIElementChanged to=header role=AXButton hints= list=AXList count=100000 rows=AEFG visible= focus=header flags=E selected= disclosed= sort=0
+Read step=16 list=AXList count=100000 rows=AEFG visible= focus=header flags=E selected= disclosed= sort=0
+Route step=16 rev=19 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=20 serial=19 presented_ns=1970987053017667 backing=2
+Post step=17 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXOutline count=100000 rows=AEF visible=AEF focus=header flags=E selected=E disclosed=A sort=0
+Read step=17 list=AXOutline count=100000 rows=AEF visible=AEF focus=header flags=E selected=E disclosed=A sort=0
+Route step=17 rev=20 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=21 serial=20 presented_ns=1970987086350876 backing=2
+Read step=18 list=AXOutline count=100000 rows=AEF visible=AEF focus=header flags=E selected=E disclosed=A sort=0
+Route step=18 rev=21 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=22 serial=21 presented_ns=1970987119684126 backing=2
+Post step=19 name=AXLayoutChanged to=view role=AXUnknown hints= list=AXOutline count=100000 rows=HIJE visible=HIJE focus=header flags=E selected=E disclosed= sort=0
+Read step=19 list=AXOutline count=100000 rows=HIJE visible=HIJE focus=header flags=E selected=E disclosed= sort=0
+Route step=19 rev=22 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=23 serial=22 presented_ns=1970987144684042 backing=2
+Read step=20 list=AXOutline count=100000 rows=HIJE visible=HIJE focus=header flags=IE selected=IE disclosed= sort=0
+Route step=20 rev=23 keys=1 presses=1
