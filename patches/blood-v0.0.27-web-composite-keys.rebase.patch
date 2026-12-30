@@ -1,0 +1,23 @@
+--- a/blood-v0.0.26-web-composite-keys.patch
++++ b/blood-v0.0.26-web-composite-keys.patch
+@@ -2,4 +2,4 @@
+ +++ b/pkg/ui/web/js/host.js
+-@@ -340,6 +340,7 @@
+- export function semantics(access, accessOverlay, send, commit, getPointerMode = null) {
++@@ -347,6 +347,7 @@
++ ) {
+    const containers = accessOverlay ? [access, accessOverlay] : [access]
+@@ -10,6 +10,6 @@
+    const parked = new Set()
+-@@ -567,7 +568,20 @@
+-       }
++@@ -648,7 +649,20 @@
+        return
+      }
++     noteTab(e.key === 'Tab' && e.keyCode !== 229 ? e : false)
+ -    const code = keyCode(e.key)
+@@ -32,3 +32,3 @@
+        // Emit zero-key sentinel when switching from pointer to keyboard so Blood clears
+-@@ -641,6 +655,8 @@
++@@ -722,6 +736,8 @@
+            const placeholder = readOnly ? '' : (c.name ?? '')

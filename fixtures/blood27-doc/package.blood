@@ -1,0 +1,5 @@
+Package {
+    name: "vein_doc_consumer"
+    caps: []
+    deps: [Dep { name: "ui.doc" }]
+}

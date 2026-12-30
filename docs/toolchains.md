@@ -1,5 +1,7 @@
 # Toolchains and platform evidence
 
+The [0.0.27 candidate](blood27.md) has a separate verified staging path. Consult the [scope, known failures and Kit handoff](../evidence/blood27/README.md) before adopting a profile.
+
 ## Current portable pin
 
 Blood 0.0.26, source commit `5e39bf1df33b6f948a10ad29dc8060682bf0233d`. The quickstart below stages this verified source and official release archive. Run [identity](../scripts/identity.sh) or the [portable suite](../scripts/keyed-collection.sh) on macOS arm64 or Linux x86-64.

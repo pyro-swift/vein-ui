@@ -2,15 +2,17 @@
 # Run both native profiles even when stock fails the acceptance test.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $(uname -sm) == 'Darwin arm64' && ( $# == 1 || ( $# == 2 && $2 == --baseline ) ) ]] || {
-    echo "usage: $0 <Blood-0.0.26-pin> [--baseline] on arm64 macOS with Metal" >&2
-    exit 2
-}
-source "$repo/scripts/prepare-blood26-portable.sh" "$1"
-mkdir "$out/stock"
-git -C "$pin/source" archive "$source" pkg/{ui,abi,color,gpu,motion,verify} | tar -xf - -C "$out/stock"
-"$repo/scripts/stage-blood26-mac-host.sh" "$out/ws" >"$out/mac-stage.txt"
-"$repo/scripts/stage-blood26-mac-image-retirement.sh" "$out/ws" >"$out/retirement-stage.txt"
+if [[ $# == 2 && $2 == --baseline ]]; then
+    source "$repo/scripts/prepare-mac-gate.sh" mac-image "$1"
+else
+    source "$repo/scripts/prepare-mac-gate.sh" mac-image "$@"
+fi
+if [[ ${2:-} != --blood27 ]]; then
+    mkdir "$out/stock"
+    git -C "$pin/source" archive "$source" pkg/{ui,abi,color,gpu,motion,verify} | tar -xf - -C "$out/stock"
+    "$repo/scripts/stage-blood26-mac-host.sh" "$out/ws" >"$out/mac-stage.txt"
+    "$repo/scripts/stage-blood26-mac-image-retirement.sh" "$out/ws" >"$out/retirement-stage.txt"
+fi
 status=0
 for profile in stock staged; do
     echo "Profile $profile"

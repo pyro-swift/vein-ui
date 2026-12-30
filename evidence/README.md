@@ -2,6 +2,10 @@
 
 Evidence records are immutable snapshots, not generated source or current status claims. A result belongs to its exact source, toolchain, backend and test scope. Read the record before using a number in a release claim.
 
+## Opt-in Blood 0.0.27
+
+[Qualification and exact Engine handoff](blood27/README.md)
+
 ## Current Blood 0.0.26 reference points
 
 - [Portable verification](blood26-portable/)

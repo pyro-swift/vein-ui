@@ -1,0 +1,7 @@
+--- a/blood-v0.0.26-controlled-hover.patch
++++ b/blood-v0.0.26-controlled-hover.patch
+@@ -14,3 +14,3 @@
+      ctx: StepCtx,
+- ) -> ui.engine.FrameKind needs { ui.engine.HostTextOps } {
++ ) -> ui.engine.FrameKind needs { ui.engine.HostTextOps, FieldStopHost } {
+ +    let controlled_wheel_repick = w.controlled_wheel_repick

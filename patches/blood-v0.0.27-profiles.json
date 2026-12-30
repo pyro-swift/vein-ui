@@ -1,0 +1,211 @@
+{
+  "rebases": [
+    "layout-environment",
+    "controlled-hover",
+    "mac-receipts",
+    "web-triangles",
+    "web-measured-text",
+    "web-backing-scale",
+    "web-composition",
+    "web-composite-keys"
+  ],
+  "patches": {
+    "composite": "b1c8cd35f099735cfe20b9bf06422cd2bcdc5288c703a94bb1defc704d80db97",
+    "layout-environment": "5f6fddc76b6e48cbbc6a19e6e49222a0cfd2080961bd1df2fe3661f5ff529cef",
+    "staged-style-tests": "2be1235638ac24802c55807c834ff1fda3185d1f3c89a1798e5406beb65f9870",
+    "controlled-hover": "2924e7f7bb5e39d1461213a34a140175c5caea606ceebe1237cca6896adcdda1",
+    "mac-receipts": "afeabdc967c4a16ec9275e00a24bf73f1c0d11e9aec7c88441b6be31504038fb",
+    "mac-accepted-frame": "c287a1425b38540aada5e7eda90864c5ff7aa67b98cac061ed547695eea1b33b",
+    "mac-hierarchy": "71bc6e53c8886e63f4eab48cfe4b17f454f2f37f172627d30028587f5d7ed163",
+    "mac-active": "59fe36b9f258d56b31051ca2027241f69b3ab0a08b8bf2843acde9f8d45f4c83",
+    "mac-outline-posts": "a4eb691d0771b89c9c317d364fc3e5181244fbf75c3c49e715af7957a30a34a1",
+    "mac-image-retirement": "6b63f28fcd351fd4c0b5c33db7261235272656ee01341c3882623c22f5a6a920",
+    "mac-exact-view": "881c2e0989971af6c3ef6fce09e9a4ddf70d8c917378e95a42e42d47a82774ec",
+    "mac-variable-font": "e43a0c7b7606d40c90b61da595038bfb8339f596d485d948950f44cd77ea20d1",
+    "win-uia-incarnation": "5573d5fa221a80025b7e0b87ed91753cf4407db4457246b7277b3b8b86077613",
+    "web-triangles": "28eaba851c8e0db1e92c35e6033c6eec2935e7612556c35230ecb564381f50c4",
+    "web-measured-text": "b24e57d4a9558065f934935d1fb724144808c968fe8cb57c20f63d7b21425cfa",
+    "web-triangle-aa": "56ffc2d97532c2ae058faf7ee92adeee71a4ef731208350b0cddb8c44c2089d7",
+    "web-backing-scale": "d176b36aeba673a708df95aab57f6cd54191ceb3da25c47f2f957107dbc3b8df",
+    "web-composition": "41863e2713e7b228f431f5f47d93e038716af7537647bd091aa6738715449b00",
+    "web-composite-keys": "3be404aa5051c0cf8ef3f14623758d7c55cb691ce9a75c7d7e22d4839b4fb403",
+    "web-pointer-modifiers": "1ce4e2796a0b5d0efecbdc2a12a0cf9334de8b7e72d844c8657e2f1d4e285915",
+    "web-font-set": "c1742805c82fe80d1696aed014b8da277759950a950e2b328c4fca074420c9f5"
+  },
+  "profiles": {
+    "stock": {
+      "sha256": "62a03007b220f6ac8de6fed417ffe25564cab95086102f5c7be254f1dd9452eb"
+    },
+    "portable": {
+      "base": "stock",
+      "patches": [
+        "composite",
+        "layout-environment"
+      ],
+      "sha256": "a2f3f002ad1a99b4a7c133367414592912559f8cafd4d3ceba7d0cf0f9ea28fc"
+    },
+    "portable-tests": {
+      "base": "portable",
+      "patches": [
+        "staged-style-tests"
+      ],
+      "sha256": "5b6b18493b77b95542281e016035505b8488afa52eb7ae71f430e511632c3cde"
+    },
+    "hover": {
+      "base": "portable",
+      "patches": [
+        "controlled-hover"
+      ],
+      "sha256": "b4648bed5cba6370acd7b382d1bf2ebca90a89e4ed57dfd2e0709051323eaf46"
+    },
+    "mac": {
+      "base": "portable",
+      "patches": [
+        "mac-receipts"
+      ],
+      "sha256": "56a407a763e0eb6ff0d179b30de6a65586d78d5b533d2edf4e93b22b8db7e2e7"
+    },
+    "mac-trace": {
+      "base": "mac",
+      "patches": [
+        "mac-accepted-frame"
+      ],
+      "sha256": "fea33b98dc56ae6f9fd09c0cf713cc02f41e6e74e034876a3f579b10d6ff9288"
+    },
+    "mac-hierarchy": {
+      "base": "mac",
+      "patches": [
+        "mac-hierarchy"
+      ],
+      "sha256": "602a8b46397820054fba8874452c722df049f655dbfad3241b2fa05e503c00f6"
+    },
+    "mac-active": {
+      "base": "mac-hierarchy",
+      "patches": [
+        "mac-active"
+      ],
+      "sha256": "400878b6d471095e03fe27394a59d303011fa7fd652cdcd751b6cfe506826778"
+    },
+    "mac-outline": {
+      "base": "mac-active",
+      "patches": [
+        "mac-outline-posts"
+      ],
+      "sha256": "fac89503f52d4a0bb49d4031655b9b020a6321adcb9cd17d7120bf4e0b708e07"
+    },
+    "mac-active-trace": {
+      "base": "mac-trace",
+      "patches": [
+        "mac-hierarchy",
+        "mac-active"
+      ],
+      "sha256": "3d22f5b058b61d2486270905822a2c19e3b1a667767d49c3ba5fd21e9d057c28"
+    },
+    "mac-outline-trace": {
+      "base": "mac-active-trace",
+      "patches": [
+        "mac-outline-posts"
+      ],
+      "sha256": "524e78f372b3f055ee7ab0433293f70ffb36d01f01b14580c3684e0f5709fead"
+    },
+    "mac-image": {
+      "base": "mac",
+      "patches": [
+        "mac-image-retirement"
+      ],
+      "sha256": "b5299571b2ffc952e8051c60117ba442426601f3eaa9d40a279a7d14d59213ac"
+    },
+    "mac-exact": {
+      "base": "mac",
+      "patches": [
+        "mac-exact-view"
+      ],
+      "sha256": "7f0338ff1419ba309847c22c0d1715ca56d1383fad7d0997bc90da306827e219"
+    },
+    "mac-font": {
+      "base": "mac",
+      "patches": [
+        "mac-variable-font"
+      ],
+      "sha256": "58c33d03704cc94c42ffdbc923b1c4884a63226a858e6c7c19a33820c0f9caa2"
+    },
+    "mac-kit": {
+      "base": "mac-outline",
+      "patches": [
+        "mac-image-retirement",
+        "mac-variable-font",
+        "controlled-hover"
+      ],
+      "sha256": "7e47eee2b03aaf1dd6d40ffe7fd635e622a973950e4bde56afac98cf11f55834"
+    },
+    "win-uia": {
+      "base": "portable",
+      "patches": [
+        "win-uia-incarnation"
+      ],
+      "sha256": "bf9244219bc2d708fb1bd3f6dbd8f127d297d44ab2a2b9f1958a5bf643604f7a"
+    },
+    "d3d11": {
+      "sha256": "27e4db97ccd7b4b34406f637631a1f7a62ee6c3da8b2512d68f57002b926748d"
+    },
+    "win-d3d11": {
+      "base": "d3d11",
+      "patches": [
+        "composite",
+        "layout-environment"
+      ],
+      "sha256": "775853f122c7525fdaa8f39ef391019fbd02dfb1dbb8530fe106fd4678f983b8"
+    },
+    "win-d3d11-uia": {
+      "base": "win-d3d11",
+      "patches": [
+        "win-uia-incarnation"
+      ],
+      "sha256": "142a617a99f2c742651f6022c77928a22125927a1c340387854d2f2cc7286bb4"
+    },
+    "web-measured": {
+      "base": "portable",
+      "patches": [
+        "web-triangles",
+        "web-measured-text",
+        "web-triangle-aa"
+      ],
+      "sha256": "ec3aeccf02f4ca5a418f8c999d2328b6d1a245e72eaa882f4ef0f7337d6ee032"
+    },
+    "web": {
+      "base": "web-measured",
+      "patches": [
+        "web-backing-scale",
+        "web-composition",
+        "web-composite-keys",
+        "web-pointer-modifiers"
+      ],
+      "sha256": "3b9852094bc60b67b931642be3378c32a35185547fefef0b74d0266f3a009d0b"
+    },
+    "web-font": {
+      "base": "web-measured",
+      "patches": [
+        "web-font-set",
+        "web-backing-scale",
+        "web-composition",
+        "web-composite-keys",
+        "web-pointer-modifiers"
+      ],
+      "sha256": "044417e271d94a86893419b0807e66db980b6d1eacd6f59ade44d1245e5b829c"
+    },
+    "web-hover": {
+      "base": "web",
+      "patches": [
+        "controlled-hover"
+      ],
+      "sha256": "85203d8d21ff1df96dff82f1187c0913c7e87ea6f3eca3a6595baf2b57dbbd47"
+    },
+    "web-font-hover": {
+      "base": "web-font",
+      "patches": [
+        "controlled-hover"
+      ],
+      "sha256": "511c1ed5c70a6c6b6c330284af1812dc1563321d84446889c368a2862520a9a6"
+    }
+  }
+}

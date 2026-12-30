@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
+[[ $# == 1 || ( $# == 2 && $2 == --browser ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser]" >&2; exit 2; }
+source "$repo/scripts/prepare-blood27.sh" "$1"
+clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
+ld=${WASM_LD:-$(command -v wasm-ld || true)}
+if [[ ! -x "$ld" ]] && command -v rustc >/dev/null; then
+    ld="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/^host:/ {print $2}')/bin/gcc-ld/wasm-ld"
+fi
+[[ -x "$clang" && -x "$ld" ]] || { echo 'Set WASM_CLANG and WASM_LD to installed executables' >&2; exit 2; }
+{ node --version; "$ld" --version; shasum -a 256 "$clang" "$ld"; } | tee -a "$out/pin.txt"
+git --no-replace-objects -C "$pin/source" archive "$source" std tools/ui-preview | tar -xf - -C "$out/stock"
+
+copy_host() {
+    cp "$1/pkg/ui/web/js/"{abi,editor,host,render,trap,window}.js "$2/"
+    cp "$1/pkg/ui/linux/shaders.wgsl.inc" "$2/ui.wgsl"
+    (cd "$2" && shasum -a 256 *) >"$2.sha256"
+}
+
+build_preview() (
+    local build="$out/$1-build" fixture="$repo/fixtures/$2"
+    mkdir -p "$build/bc" "$out/$1"
+    cp -R "$out/stock/pkg" "$out/stock/std" "$out/stock/tools" "$build/"
+    cd "$build"
+    mkdir pkg/preview
+    cp tools/ui-preview/{frame,package}.blood "$fixture/view.blood" pkg/preview/
+    echo "Workspace { members:[$members,\"std\",\"pkg/ui/web\",\"pkg/preview\"] }" >workspace.blood
+    : >imports.txt
+    if [[ $1 == fonts ]]; then
+        python3 "$repo/scripts/stage-blood27.py" . web-font
+        (cd "$fixture/fonts" && shasum -a 256 -c SHA256SUMS)
+        cp "$fixture/index.html" "$fixture/fonts/"{*.ttf,*LICENSE.txt,SHA256SUMS} "$out/$1/"
+        python3 - <<'PY'
+from pathlib import Path
+for file, old, new in [
+    ('package', 'path: "../ui/web" } }', 'path: "../ui/web" }, allow_ffi: true }'),
+    ('frame', 's.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, on)',
+     'provide { ui.web.BrowserTextHost, ui.web.BrowserTextProbe } { s.surface.step_measured_with(mut s.model, now_ns, kind, mods, a, b, draw, on) }')
+]:
+    path = Path(f'pkg/preview/{file}.blood')
+    original = path.read_text()
+    if original.count(old) != 1:
+        raise SystemExit(f'Unexpected preview template {path}')
+    path.write_text(original.replace(old, new))
+PY
+        printf '%s\n' blood_web_font_metrics_v1 blood_web_measure_text_v1 >imports.txt
+    else
+        cp "$fixture/native_probe.blood" pkg/preview/
+        sed -e '/data-example/d' -e "s/data-height=\"134\"/data-height=\"$3\"/" tools/ui-preview/index.html >"$out/$1/index.html"
+        if [[ $1 == paint/stock ]]; then
+            echo '<style>#surface{position:fixed;left:0;top:0;width:128px;margin:0;border-radius:0;outline:0;background:black}</style>' >>"$out/$1/index.html"
+        fi
+    fi
+    export BLOOD_STD_STORE=0
+    "$blood" --db "$build/db" load .
+    if [[ $1 != fonts ]]; then
+        "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
+        grep -Fq 'executed=27 passed=27 failed=0 skipped=0 refused=0' native.log
+    fi
+    "$blood" --db "$build/db" build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o "$build/ir"
+    grep -Fxq 'target: wasm32-unknown-unknown' ir/MANIFEST.txt
+    shasum -a 256 ir/*.ll >ir.sha256
+    for file in ir/*.ll; do
+        "$clang" --target=wasm32-unknown-unknown -x ir -emit-llvm -c -O0 "$file" -o "bc/$(basename "$file" .ll).bc"
+    done
+    shasum -a 256 -c ir.sha256 >ir-check.log
+    "$ld" --gc-sections --stack-first -z stack-size=1048576 --no-entry --export-if-defined=__wasm_call_ctors \
+        --export-memory --lto-O3 -O3 --strip-all --allow-undefined-file=imports.txt bc/*.bc -o "$out/$1/surface.wasm"
+    node - "$out/$1/surface.wasm" <<'JS'
+const fs = require('node:fs'), assert = require('node:assert/strict')
+const imports = WebAssembly.Module.imports(new WebAssembly.Module(fs.readFileSync(process.argv[2])))
+const expected = fs.readFileSync('imports.txt','utf8').split('\n').filter(Boolean)
+assert.deepEqual(imports.map(i => [i.module, i.kind, i.name]).sort(), expected.map(name => ['env','function',name]))
+console.log('Verified preview imports', expected)
+JS
+    copy_host . "$out/$1"
+)
+
+build_preview triangles web-triangle26 240
+build_preview paint/stock blood26-view-paint 64
+build_preview fonts font-roles26
+blood27_workspace "$out/web" web
+for pair in 'triangles patched' 'paint/stock paint/patched'; do
+    read -r original staged <<< "$pair"
+    mkdir "$out/$staged"
+    cp "$out/$original/"{index.html,surface.wasm} "$out/$staged/"
+    copy_host "$out/web" "$out/$staged"
+    cmp "$out/$original/surface.wasm" "$out/$staged/surface.wasm"
+done
+if [[ ${2:-} == --browser ]]; then
+    unset LANES DPRS RAW_ONLY
+    export WEB_COMPOSITION=1 CHROME_PATH="${CHROME:?Set CHROME to the local executable}"
+    node "$repo/fixtures/web-composition26/pixels.cjs" "$out/patched" | tee "$out/composition.log"
+    node "$repo/fixtures/web-triangle26/smoke.cjs" "$out/patched" | tee "$out/triangles.log"
+    node "$repo/fixtures/web-triangle26/zoom.cjs" "$out/patched" | tee "$out/zoom.log"
+    node "$repo/fixtures/blood26-view-paint/probe.cjs" "$out/paint" | tee "$out/paint.log"
+    node "$repo/fixtures/font-roles26/browser.cjs" "$out/fonts" "$out/captures" | tee "$out/fonts.log"
+fi
+echo "Web evidence: $out"

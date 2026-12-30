@@ -1,0 +1,82 @@
+Blood v0.0.27 Web | Apple Silicon macOS | selected local evidence
+PARTIAL — headless browser composition. Physical displays, mobile, screen readers, memory residency and long soaks remain open.
+
+Source 635fdfc3b31d20361847ba01d5da6d3fd8193937
+pkg/ui tree e899f50c8da8e98976f5ef6e2c5a22707985cb95
+Profiles SHA-256 ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307
+blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+LLD 23.1.5 (Rust LLVM 0a5579eb649d3634a9c30ac873300cc2944fa070)
+Node v22.23.2
+Chrome 159.0.8154.113 headless, --enable-gpu --use-angle=metal
+WebGPU vendor apple, architecture metal-3, isFallbackAdapter false
+
+Run scripts/web-blood27.sh <pin> --browser with CHROME, PLAYWRIGHT_MODULE
+and optional WASM_CLANG / WASM_LD. Omit --browser for a build-only replay.
+
+Unpatched package controls
+Pure consumer      executed=1 passed=1 failed=0 skipped=0 refused=0
+Native UI          executed=48 passed=48 failed=0 skipped=0 refused=0
+Triangle + Surface executed=27 passed=27 failed=0 skipped=0 refused=0
+Paint + Surface    executed=27 passed=27 failed=0 skipped=0 refused=0
+ABI v2, 32 words, 128 bytes. abi_check, window_render_test and
+window_trap_test passed on pristine stock, web-measured, web, web-font,
+web-hover and web-font-hover. The measured bridge passed on all five
+staged profiles. Both font profiles passed the ink-extent test.
+Staging refused changed input, a changed patch, a wrong expected
+postimage, a repeated stage and a mismatched predecessor. Failed patch
+and postimage checks left the previous pkg/ui byte-identical.
+
+Additional headless native controlled-hover check on the Web source trees
+Copy fixtures/controlled-hover26/controlled_wheel_repick_tests.blood into
+pkg/ui/routing/ after staging and test that file with --engine native.
+web             executed=4 passed=3 failed=1 skipped=0 refused=0
+web-hover       executed=4 passed=4 failed=0 skipped=0 refused=0
+web-font-hover  executed=4 passed=4 failed=0 skipped=0 refused=0
+The default profile retained the previous hovered row after scrolling.
+Line 38 expected the newly visible row. This is a Scene-level control.
+
+wasm32-unknown-unknown outputs (SHA-256 in this run)
+8df8198a4152465fe6eb7202b3f05bd812081e577ba9d29580623fcd636ea61f  triangles + patched
+9441b61ff7dffcc9db953422cd6967e0d006c98401628ba041b627341651fa60  paint/stock + paint/patched
+ff8718d870d6df12e5f3572932026ac1e1f74d4e7b0ddcc16bb8302ab636249b  fonts
+Both matched pairs used 71 IR shards and zero imports.
+Registered fonts used 75 IR shards and two env functions.
+Verified preview imports [ 'blood_web_font_metrics_v1', 'blood_web_measure_text_v1' ]
+
+Stock behavior and independent negative controls
+- web-triangle26/smoke.cjs saw the native triangle plane on both renderers.
+  Both failed the opaque red sample with 0,0,0,255. A separate WebGPU
+  control with triangle support but without AA failed mixed outer coverage.
+- web-composition26/pixels.cjs failed reported path invariance on WebGPU.
+  Direct 252,243,243,255 and interleaved 252,233,236,255.
+- web-triangle26/zoom.cjs timed out on the first DPR-only transition.
+- Stock lacked createTextBridge and registeredTextExtent. Test-only
+  additions to window_render_test.js reproduced missing focused navigation
+  and invalid pointer default suppression. A second pointer diagnostic
+  logged the suppression result and reached modifiers [0,0,0] vs [15,2,8].
+
+Replayed browser observations, confirmed with implementation 496ff9d
+- web-triangle26/smoke.cjs passed WebGPU and Canvas 2D at DPR 1, 1.25,
+  2 plus adapter rejection at DPR 1. The fixture covered click, Space,
+  focus retention, resize, clipping, idle, teardown and device loss.
+  sharp shifted WebGPU 1 interior samples 1224 max channel delta 1
+  opaque mixed WebGPU 1 interior minimum 255 edge AA pixels 28
+  sharp shifted Canvas 2D 1 interior samples 1224 max channel delta 0
+  PASS GPU loss: explicit retirement, reload, fresh paint and input
+- web-composition26/pixels.cjs passed all eight cases. Reported WebGPU
+  direct and interleaved both yielded 252,233,236,255.
+- web-triangle26/zoom.cjs passed DPR, pinch, page metrics and listener
+  teardown on GPU, Canvas 2D and rejection paths.
+  PASS DPR-only physical raster gpu 2 {"backing":[1952,960],"steps":3,"diff":0,"total":1781760}
+- blood26-view-paint/probe.cjs passed both renderers at DPR 1, 1.25, 2,
+  2.5. All-sharp fills had zero seams after staging. The soft WebGPU
+  sample retained the existing tolerance, up to 31 seam pixels at 1.25.
+- font-roles26/browser.cjs passed the Inter and IBM Plex Mono probes
+  at DPR 1, 1.25 and 2 on both renderers. Missing font left zero owned
+  registrations. The test includes clipped and overhanging text.
+  PASS delayed all-or-nothing and failed font profile { failure: 'Error: Web font load failed: 404', owned: 0 }
+
+These are browser-composed observations on one Mac. Scale changes use
+CDP emulation. Physical displays, mobile devices, native input methods,
+screen readers, long soaks and memory residency remain unverified here.

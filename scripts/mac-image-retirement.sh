@@ -2,10 +2,11 @@
 # Owned ordinary Metal image-retirement gate. Run serially with other onscreen tests.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 && $(uname -sm) == 'Darwin arm64' ]] || exit 2
-source "$repo/scripts/prepare-blood26-portable.sh" "$1"
-"$repo/scripts/stage-blood26-mac-host.sh" "$out/ws"
-"$repo/scripts/stage-blood26-mac-image-retirement.sh" "$out/ws"
+source "$repo/scripts/prepare-mac-gate.sh" mac-image "$@"
+if [[ ${2:-} != --blood27 ]]; then
+    "$repo/scripts/stage-blood26-mac-host.sh" "$out/ws"
+    "$repo/scripts/stage-blood26-mac-image-retirement.sh" "$out/ws"
+fi
 cd "$out/ws"
 echo 'Workspace { members:["pkg/ui","pkg/ui/app","pkg/ui/authority","pkg/ui/doc","pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/verify"] }' >workspace.blood
 cp "$repo/fixtures/blood26-mac-receipts/"{receipt_tests,image_retirement_tests}.blood pkg/ui/app/

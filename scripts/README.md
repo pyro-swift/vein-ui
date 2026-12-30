@@ -2,6 +2,8 @@
 
 Run gates from the repository root. Most scripts are tied to a specific Blood release. Read the script's usage and pin before running it; historical gates are not a test suite for current main.
 
+For the [Blood 0.0.27 candidate](../docs/blood27.md), start with [qualify-blood27.sh](qualify-blood27.sh). Select the [verified profile stage](stage-blood27.py), [local Web build](web-blood27.sh) or the serial Mac runner with `--blood27` as needed.
+
 | Entry point | Scope |
 |---|---|
 | [check-invariants.sh](check-invariants.sh) | Repository checks, no Blood toolchain |

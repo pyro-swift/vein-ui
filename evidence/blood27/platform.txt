@@ -1,0 +1,133 @@
+Blood 0.0.27 desktop cross-compilation, #283
+PARTIAL — no physical Windows host, MSVC link, UIA/NVDA runtime, displayed
+D3D11 input, hardware residency or soak. Linux software runs are in linux.txt.
+
+The source was 635fdfc3b31d20361847ba01d5da6d3fd8193937 and pkg/ui tree
+e899f50c8da8e98976f5ef6e2c5a22707985cb95. Engine sources came from
+827a3b026dd717f18c78cefd8825cbe4d68e0cff (engine tree 59b94a9d746f53fe8c21f662cf3625b0904f565e).
+The profile manifest at replay had SHA-256 ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307.
+
+Release SHA-256 checks
+The official manifest matched 7601c4ded26900f8f0223a9a6fa65b8d715552dbe40bd9b4fd11b62ae6e5ca65.
+The archives matched both the manifest and release asset digests. Compiler
+and sysroot hashes below were computed from fresh archive members.
+
+Linux x86_64
+cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a  blood-0.0.27-linux-x86_64.tar.gz
+56875836675404255cedcf0958773d954955e3f8b75611410aecd569285cbf6f  blood
+86e1cf62295ce6d7ebfb5ae54f04c18ad73e7d9dc37600717b48695cef56d883  std-store/sysroot.k2
+
+Windows x86_64
+38552892462cdf22eb3e1cf50a91ad9946105e298c2b87b2864ae0acc6eb0051  blood-0.0.27-windows-x86_64.zip
+161fd80cb00db60b481deeab6209e09143ab60dff1ece01ba8898e1ee0c79fa1  bin/blood.exe
+472c998306eafa0b8ff67a0c0ce377c7fa3c968e1831a538a881c4847c2cc99e  share/blood/std-store/sysroot.k2
+
+Expected Windows banner, derived only. No Windows executable ran.
+blood 0.0.27 (#7bcb4607, store vintage #b6a0044a)
+
+Static compiler image identities from the release stage records
+mac/blood fcb6d629d8d06cd367f572eb842008e45f3f36520cc4718a373129bc22ed4334
+linux/blood b574eb11249aa674e87c962c203581a5d1aedd23f5938d2ea30b65d9b8e9491a
+win/bin/blood.exe 7bcb4607ff3d2dffb2a16878b9166ced682d41cc4e9a838b1b390569b1aac2e9
+
+Replay the 272-byte v7 record check in compiler/drive_core/identity/stage_record.blood.
+Use std.hash.blake3_derive_key("b2.stage-ids.record.v1", rec[0..240]) to
+verify the last 32 bytes, then std.enc.hex_32(std.hash.blake3_derive_key(
+"b2.stage-ids.image.v1", rec)). The release pins the common store vintage
+in compiler/drive_core/identity/store_vintage_tests.blood. The macOS
+compiler reported the matching image and store IDs at runtime.
+
+D3D11 staging
+The stock Windows package still selects D3D12. The optional diagnostic
+uses vertopolkaLF/blood-ui-d3d11@415fa115a1b23ec2ff1b4430134447b8d0c219b1,
+native tree 63c53dcb64cf92cdf9ff66f8253244e5e69895bb. Fourteen of the 22
+earlier canonical files changed. The .27 gate checks 28 canonical files,
+18 renderer files and 46 postimages. It also checks all 431 stock and 449
+resulting pkg/ui files against the profile lock. Changed view.blood, added
+files, extra patch hunks and pkg/.git were refused without changing inputs.
+The former include "ui_win.h" triggered
+[lower] rejected emit: native include "../ui_host_abi.h" escapes package root
+in win/ui_win.h. The package-relative "../win/ui_win.h" resolves it.
+
+Staging replay with implementation 496ff9d on macOS arm64, selected stdout
+Blood 0.0.27 profile=d3d11 ui_sha256=27e4db97ccd7b4b34406f637631a1f7a62ee6c3da8b2512d68f57002b926748d manifest_sha256=ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307
+Staged explicit D3D11 for pristine Blood 0.0.27. No Vein receipt adapter.
+PASS complete .27 UI, changed and unlisted files, extra patch hunks, pkg/.git and refusal integrity
+PASS exact D3D11 source/postimage; double-stage, stale canonical, wrong renderer and Git worktree refused; rollback and input integrity passed
+
+Blood object checks
+The macOS arm64 release compiler emitted LLVM IR. Apple Clang 21.0.0
+compiled each shard. The checks matched the manifest entry and target,
+shard sizes and triples, x64 COFF or ELF object headers, and selected C
+source bytes. D3D11 uses native/d3d11_win.c and BLOOD_UI_D3D11_EXPERIMENT.
+The 1 Hz fixture is evidence/win-d3d11-blood25/upstream_probe.blood.
+
+pristine x86_64-pc-windows-msvc D3D12 ui.smoke.main 74/74 objects, 5 native sources matched
+engine-portable x86_64-pc-windows-msvc D3D12 vein_keyed_collection.main 102/102 objects, 5 native sources matched
+pristine x86_64-unknown-linux-gnu wgpu ui.smoke.main 74/74 objects, 6 native sources matched
+engine-portable x86_64-unknown-linux-gnu wgpu vein_keyed_collection.main 102/102 objects, 6 native sources matched
+final-d3d11 x86_64-pc-windows-msvc D3D11 ui.smoke.main 74/74 objects, 5 native sources matched
+tick-pristine x86_64-pc-windows-msvc D3D12 ui.upstream_probe.main 76/76 objects, 5 native sources matched
+tick-include x86_64-pc-windows-msvc D3D11 ui.upstream_probe.main 76/76 objects, 5 native sources matched
+engine-win-d3d11 x86_64-pc-windows-msvc D3D11 vein_keyed_collection.main 102/102 objects, 5 native sources matched
+engine-win-d3d11-uia x86_64-pc-windows-msvc D3D11 vein_keyed_collection.main 102/102 objects, 5 native sources matched
+
+Windows native C object checks
+A separate offline Linux x86_64 container compiled each selected C source
+unchanged with MinGW-w64 headers. 64 86 is the AMD64 COFF machine field.
+d3d11-uia below is the composed win-d3d11-uia profile.
+
+Ubuntu clang version 21.1.8 (6ubuntu1)
+mingw-w64-x86-64-dev	13.0.0-2ubuntu1
+stock linux/wayland_stubs.c PASS  64 86
+stock win/d3d12_win.c PASS  64 86
+stock win/text_win.c PASS  64 86
+stock win/shell_win.c PASS  64 86
+stock win/uia_win.c PASS  64 86
+d3d11 linux/wayland_stubs.c PASS  64 86
+d3d11 native/d3d11_win.c PASS  64 86
+d3d11 win/text_win.c PASS  64 86
+d3d11 win/shell_win.c PASS  64 86
+d3d11 win/uia_win.c PASS  64 86
+d3d11-uia linux/wayland_stubs.c PASS  64 86
+d3d11-uia native/d3d11_win.c PASS  64 86
+d3d11-uia win/text_win.c PASS  64 86
+d3d11-uia win/shell_win.c PASS  64 86
+d3d11-uia win/uia_win.c PASS  64 86
+
+Minimal replay
+Use separate git archives of the pinned Blood source for each workspace.
+Export std, pkg/{ui,abi,color,gpu,motion,verify}. For the UI entries, start
+from evidence/win-d3d11-blood25/workspace.blood and add "std" to members.
+For the Engine entry, replace "pkg/ui/app" and "pkg/ui/examples" with
+"engine" and "fixtures/keyed-collection" and copy both from Engine.
+Run the selected profile before copying the 1 Hz probe to pkg/ui/examples.
+Leave stock untouched. For portable use scripts/stage-blood27.py "$ws" portable.
+For D3D11 use these commands from the Engine root, omitting the final
+command for renderer-only smoke and 1 Hz checks.
+
+python3 scripts/test-stage-win-d3d11.py "$ws" "$renderer" --blood-version 0.0.27
+python3 scripts/stage-win-d3d11.py "$ws" "$renderer" --blood-version 0.0.27
+python3 scripts/stage-blood27.py "$ws" win-d3d11-uia --from d3d11
+
+Use win-d3d11 instead for the portable stage without the UIA guard.
+For each entry and target above, set fresh absolute paths for out and blood.
+Run from the workspace with local caches outside it.
+
+export BLOOD_STD_STORE=0 BLOOD_CC=clang BLOOD_NO_VERDICT_CACHE=1
+export BLOOD_OBJ_CACHE="$out/obj" BLOOD_PKG_CACHE="$out/pkg"
+mkdir -p "$out/objects"
+"$blood" --db "$out/db" build "$entry" --offline --target "$target" --emit ir -o "$out/ir"
+for f in "$out"/ir/*.ll; do
+  clang --target="$target" -Wno-override-module -O0 -x ir -c "$f" -o "$out/objects/$(basename "$f" .ll).o"
+done
+
+For the Windows C checks, run in ir/native/p0000 for each profile and set
+src to each native-src path relative to that directory. Use opts="" for stock
+and opts="-Inative -DBLOOD_UI_D3D11_EXPERIMENT" for the D3D11 profiles.
+
+clang-21 --target=x86_64-w64-windows-gnu --sysroot=/usr/x86_64-w64-mingw32 -O0 -std=c23 -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE -DCOBJMACROS -I. -Iwin -Imac $opts -c "$src" -o "$out/$(basename "$src" .c).o"
+
+These separate object checks establish no Windows SDK or MSVC link,
+Windows runtime banner, display, input, UIA behavior, D3D11 presentation
+authority or resource result. Linux desktop execution is outside this check.

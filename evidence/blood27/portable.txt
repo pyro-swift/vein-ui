@@ -1,0 +1,107 @@
+Blood 0.0.27 on macOS 26.5.2 (25F84) arm64
+PARTIAL — logical FakeShell replay. No native latency, hardware memory, assistive speech or two-hour soak qualification.
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+blood 0.0.27 (#fcb6d629, store vintage #b6a0044a)
+cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a  blood-0.0.27-macos-arm64.tar.gz
+46658db85fb6f459f9c483be2286b0ebd7692dee026e1f2144df73248adda9cc  blood
+7f7bdafb6fd2902b00ceb24172149ad37c1653d314e653e0a8654db55d9fa44d  std-store/sysroot.k2
+01ef624f7ccfc81e1c314393ff19d3edb1515035e8edef6d2547d8ff53d79174  UPGRADE.md
+e677efe10427e11ab2acb676cd35d6918479ec673b2afccf4aa3de1c26630aff  api-diff.txt
+
+Independent pristine queries in the workspace from prepare-blood27.sh
+test pkg/ui/slab_layout_tests.blood pkg/ui/phase0_contract_tests.blood pkg/ui/slab_tests.blood
+test pkg/ui/focus_visible_tests.blood pkg/ui/a11y_tests.blood pkg/ui/s_tier_input_tests.blood
+test pkg/ui/mac_smoke_tests.blood -k 'macOS Metal centers' --engine native --timeout 100 --show-output
+ok listed=0 picked=92 executed=92 passed=92 failed=0 skipped=0 refused=0
+ok listed=0 picked=81 executed=81 passed=81 failed=0 skipped=0 refused=0
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+
+scripts/qualify-blood27.sh <pin> on Mac, selected stdout
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+ok listed=0 picked=48 executed=48 passed=48 failed=0 skipped=0 refused=0
+Blood 0.0.27 profile=portable-tests ui_sha256=5b6b18493b77b95542281e016035505b8488afa52eb7ae71f430e511632c3cde manifest_sha256=ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307
+ok listed=0 picked=354 executed=354 passed=354 failed=0 skipped=0 refused=0
+refused vein_identity_replay.an owned node cannot be made its own child: [access] rejected use_after_move: use of moved value `node` (moved at expr 7) — `.clone()` `node` before moving it (vein_identity_replay:vein_identity_replay.an owned node cannot be made its own child) at fixtures/identity/identity_tests.blood:5:5 (expr 4)
+refused vein_identity_replay.Permit cannot clone into another owner: [access] rejected not_copyable: `.clone()` on a type parameter needs `std.Clone` in its bounds (`<T: std.Clone>`); `.copy()` needs a bitwise-copyable value: use `.clone()` for an owner, `.to_owned()` for a view, or mark the type `@derive(Copy)` when every field copies (vein_identity_replay:vein_identity_replay.Permit cannot clone into another owner) at fixtures/identity/identity_tests.blood:7:18 (expr 18)
+refused vein_identity_replay.Permit cannot become Copy: [contract] rejected invalid_copy: field `value` holds a type not declared `@derive(Copy)`, which never copies: drop `Copy` from the type's `@derive(...)`, or change the field (CopiedPermit) (in fixtures/identity/identity_tests.blood:2:1)
+refused vein_identity_replay.Permit must be consumed: [access] rejected linear_not_consumed: linear value `p` must be consumed before scope exit; a `linear` value must be consumed exactly once: pass it on to the function that consumes it (`close(move x)`, `send(move x)`), or return it (vein_identity_replay:vein_identity_replay.Permit must be consumed) at fixtures/identity/identity_tests.blood:5:13 (expr 10)
+refused vein_identity_replay.Tree cannot clone into another owner: [access] rejected not_copyable: `.clone()` on a type parameter needs `std.Clone` in its bounds (`<T: std.Clone>`); `.copy()` needs a bitwise-copyable value: use `.clone()` for an owner, `.to_owned()` for a view, or mark the type `@derive(Copy)` when every field copies (vein_identity_replay:vein_identity_replay.Tree cannot clone into another owner) at fixtures/identity/identity_tests.blood:5:18 (expr 9)
+refused vein_identity_replay.Tree cannot become Copy: [contract] rejected invalid_copy: field `value` holds a type not declared `@derive(Copy)`, which never copies: drop `Copy` from the type's `@derive(...)`, or change the field (CopiedTree) (in fixtures/identity/identity_tests.blood:2:1)
+refused vein_identity_replay.Tree must close: [access] rejected linear_not_consumed: linear value `t` must be consumed before scope exit (vein_identity_replay:vein_identity_replay.Tree must close) at fixtures/identity/identity_tests.blood:4:12 (expr 7)
+refused vein_keyed_collection.list binding duplicate cannot replay deferred action: [access] rejected not_copyable: `.clone()` on a type parameter needs `std.Clone` in its bounds (`<T: std.Clone>`); `.copy()` needs a bitwise-copyable value: use `.clone()` for an owner, `.to_owned()` for a view, or mark the type `@derive(Copy)` when every field copies (vein_keyed_collection:vein_keyed_collection.list binding duplicate cannot replay deferred action) at fixtures/keyed-collection/collection_tests.blood:26:21 (expr 37)
+refused vein_keyed_collection.KeyedList cannot become Copy: [contract] rejected invalid_copy: field `value` holds a type not declared `@derive(Copy)`, which never copies: drop `Copy` from the type's `@derive(...)`, or change the field (CopiedList) (in fixtures/keyed-collection/collection_tests.blood:2:1)
+refused vein_keyed_collection.KeyedList must close: [access] rejected linear_not_consumed: linear value `l` must be consumed before scope exit (vein_keyed_collection:vein_keyed_collection.KeyedList must close) at fixtures/keyed-collection/collection_tests.blood:4:12 (expr 9)
+records=100000 iterations=64 viewport=320pt overscan=80pt seed_step=173+i_mod_7*19 jump_every_8=i*127+2 estimated_open_ns=2413333 open_allocated_bytes=17054356 open_allocations=95 peak_row_slots=23 peak_hits=15 sampled_rows=1407 peak_rows_measured=23 logical_commits=64 fake_presented=64 batch_allocated_bytes=10342616 batch_allocations=7908 median_ns=38125 p95_ns=45125 max_ns=316542
+
+Exact staging controls, implementation 496ff9d
+The first refusal covers a Git repository rooted at pkg. The last covers an enclosing checkout.
+Stage refused: refusing to stage in a Git checkout
+Stage refused: stock UI mismatch
+Stage refused: composite patch mismatch
+Stage refused: portable postimage mismatch
+Blood 0.0.27 profile=portable ui_sha256=a2f3f002ad1a99b4a7c133367414592912559f8cafd4d3ceba7d0cf0f9ea28fc manifest_sha256=ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307
+Stage refused: stock UI mismatch
+Stage refused: mac-active UI mismatch
+Blood 0.0.27 profile=mac-outline ui_sha256=fac89503f52d4a0bb49d4031655b9b020a6321adcb9cd17d7120bf4e0b708e07 manifest_sha256=ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307
+Stage refused: refusing to stage in a Git checkout
+PASS exact stage, changed source/patch/postimage, repeated stage, wrong profile and nested checkout refusal
+
+#56 frozen portable comparison, implementation 496ff9d on macOS arm64
+The preceding keyed collection result uses a 320 pt viewport with 80 pt
+overscan. The dashboard below uses the 280x160 pt list with 40 pt overscan
+specified in docs/framework-exam-budgets.md.
+
+The historical fixture alone was refused at exam.blood:156 because
+ui.FieldSelection was renamed to ui.doc.Selection. The fixture also
+needs explicit dependencies on ui.doc and ui.authority. Only the
+disposable workspace changes. Keep the .22 fixture and its script intact.
+
+Run from the repository root in Bash with pin set to the .27 release.
+set -euo pipefail
+repo=$(pwd -P)
+source "$repo/scripts/prepare-blood27.sh" "$pin"
+blood27_workspace "$out/ws" portable
+cd "$out/ws"
+mkdir fixtures
+cp -R "$repo/fixtures/framework-exam" fixtures/
+cp -R "$repo/engine" engine
+mv fixtures/framework-exam/dashboard.blood engine/exam_dashboard.blood
+echo "Workspace { members:[$members,\"engine\",\"fixtures/framework-exam\"] }" >workspace.blood
+sed -i '' 's/ui\.FieldSelection/ui.doc.Selection/g' fixtures/framework-exam/exam.blood
+sed -i '' 's/deps: \[/deps: [Dep { name: "ui.authority" }, Dep { name: "ui.doc" }, /' fixtures/framework-exam/package.blood
+shasum -a 256 fixtures/framework-exam/{exam,main,exam_tests,package}.blood engine/exam_dashboard.blood
+"$blood" --db "$out/db" test fixtures/framework-exam/exam_tests.blood --show-output
+"$blood" --db "$out/db" build vein_framework_exam.main -o "$out/framework-exam"
+python3 - "$out/framework-exam" <<'BENCH'
+import resource, subprocess, sys
+p = subprocess.run([sys.argv[1]], capture_output=True, text=True)
+print(p.stdout, end="")
+print(p.stderr, end="")
+print(f"process_peak_rss_bytes={resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss} exit={p.returncode}")
+sys.exit(p.returncode)
+BENCH
+
+Selected output
+efcce45f906e2362060ab7ed68c9027b751ac896bc36fc69459fd3452cb4ade2  fixtures/framework-exam/exam.blood
+072c747a09b1806546b9abeb0e837ced15d0c61838e66b9dd8ce7932b5bf1802  fixtures/framework-exam/main.blood
+e26b7e7b6135ae80e36a8f5dedf6ad5e734cc252bd526390ba05c051e7fbc5a7  fixtures/framework-exam/exam_tests.blood
+4c00c9a5000b4452c65850429131a44abd124c69e3824af69ac889c44639fbaa  fixtures/framework-exam/package.blood
+67c7f49195ec88ac8e6bf81f6b75f18d26d3c1d4e7adc2d4ba5d6bec6839a606  engine/exam_dashboard.blood
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+records=100000 viewport=900x640 list_viewport=280x160 overscan=40 seed=0 peak_rows=13 peak_hits=15 peak_quads=55 peak_runs=37 sampled_rows=12 fake_presentations=27 elapsed_ns=8827500 cumulative_allocated_bytes=52647428 allocations=2362
+process_peak_rss_bytes=39403520 exit=0
+
+Same-source .26 rollback comparison using scripts/prepare-blood26-portable.sh
+with the same five source hashes, explicit dependencies and selection type
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+records=100000 viewport=900x640 list_viewport=280x160 overscan=40 seed=0 peak_rows=13 peak_hits=15 peak_quads=55 peak_runs=37 sampled_rows=12 fake_presentations=27 elapsed_ns=9624958 cumulative_allocated_bytes=52646676 allocations=2357
+process_peak_rss_bytes=38289408 exit=0
+
+The .22 portable record (evidence/framework-56-portable/bench.txt) also
+peaked at 13 rows, 15 hits, 55 quads and 37 text runs, below 32/128/512/128.
+Its standalone process recorded 8,463,875 ns and 31,571,968 peak RSS bytes,
+51,581,252 bytes allocated and 1,606 allocations. The .27 process recorded
+more allocations and higher peak RSS. Both are single-run observations.
+PARTIAL — the native .27 cold start, input-to-visible, peak RSS, GPU
+residency, leak, 100-window and two-hour gates still require a native run.

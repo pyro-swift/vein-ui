@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit, diagnostic-only D3D11 overlay on explicit .22 or pristine .25/.26 Windows staging inputs."""
+"""Explicit, diagnostic-only D3D11 overlay on explicit .22 or pristine .25/.26/.27 Windows staging inputs."""
 import argparse
 import hashlib
 import io
@@ -9,11 +9,12 @@ import shutil
 import subprocess
 import tarfile
 
+VERSIONS = ("0.0.22", "0.0.25", "0.0.26", "0.0.27")
 PATCHES = Path(__file__).resolve().parents[1] / "patches"
 
 
 def stem_for(version):
-    if version not in ("0.0.22", "0.0.25", "0.0.26"):
+    if version not in VERSIONS:
         raise ValueError("unsupported D3D11 staging version")
     return PATCHES / f"blood-v{version}-win-d3d11"
 
@@ -44,7 +45,7 @@ def check(root, rows):
             raise ValueError(f"SHA256 mismatch: {name}")
 
 
-def renderer_bytes(repo, stem=STEM):
+def renderer_bytes(repo, stem, expected):
     pin = json.loads(Path(str(stem) + ".lock.json").read_text())
     revision = pin["commit"] + ":pkg/ui/native"
     git = ["git", "--no-replace-objects", "-C", str(repo)]
@@ -53,7 +54,6 @@ def renderer_bytes(repo, stem=STEM):
         raise ValueError("D3D11 renderer tree mismatch")
     # Never trust mutable checkout bytes or execute the upstream build scripts.
     archive = subprocess.check_output(git + ["archive", "--format=tar", revision])
-    expected = manifest(".renderer.sha256", stem)
     files = {}
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
         for member in tar:
@@ -70,6 +70,8 @@ def renderer_bytes(repo, stem=STEM):
 
 
 def outside_git(path):
+    if any((directory / ".git").exists() for directory in (path, *path.parents)):
+        raise ValueError("staging directory cannot be inside a Git worktree")
     result = subprocess.run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"],
                             capture_output=True, text=True)
     if result.returncode == 0 and result.stdout.strip() == "true":
@@ -79,13 +81,36 @@ def outside_git(path):
 def stage(workspace, renderer_repo, stem=STEM):
     root = workspace.resolve()
     outside_git(root)
+    if stem.name == stem_for("0.0.27").name:
+        from blood27_stage import read_manifest, stage_ui
+        lock, manifest_sha = read_manifest()
+        with stage_ui(root, "stock", "d3d11", lock, manifest_sha) as work:
+            stage_renderer(work, renderer_repo, stem)
+            pkg = work / "pkg"
+            if set(work.iterdir()) != {pkg} or set(pkg.iterdir()) != {pkg / "ui"}:
+                raise ValueError("D3D11 patch wrote outside pkg/ui")
+        print("Staged explicit D3D11 for pristine Blood 0.0.27. No Vein receipt adapter.")
+        return
+    stage_renderer(root, renderer_repo, stem)
+    if stem == stem_for("0.0.25"):
+        print("Staged experimental D3D11 for pristine Blood .25; no Vein receipt adapter.")
+    elif stem == stem_for("0.0.26"):
+        print("Staged explicit D3D11 for pristine Blood 0.0.26; no Vein receipt adapter.")
+    else:
+        print("Staged explicit experimental D3D11 ordinary renderer; strict GPU-custody profile unavailable.")
+
+
+def stage_renderer(root, renderer_repo, stem):
     native = root / "pkg/ui/native"
     if native.exists() or native.is_symlink():
         raise ValueError("require a fresh canonical Windows workspace without a native overlay")
     before = manifest(".canonical.sha256", stem)
     after = manifest(".after.sha256", stem)
     check(root, before)
-    files = renderer_bytes(renderer_repo, stem)
+    renderer = manifest(".renderer.sha256", stem)
+    files = renderer_bytes(renderer_repo, stem, renderer)
+    if stem.name == stem_for("0.0.27").name and after.keys() != before.keys() | files.keys():
+        raise ValueError("D3D11 stage file set changed")
     # The .25 link and capability changes touch two existing files; the .22
     # overlay only changes the package manifest. Preserve both on refusal.
     originals = {name: (root / name).read_bytes() for name in before if before[name] != after[name]}
@@ -94,7 +119,7 @@ def stage(workspace, renderer_repo, stem=STEM):
     try:
         for name, data in files.items():
             (root / name).write_bytes(data)
-        check(root, manifest(".renderer.sha256", stem))
+        check(root, renderer)
         subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
         subprocess.run(["git", "apply", patch], cwd=root, check=True)
         check(root, after)
@@ -104,12 +129,6 @@ def stage(workspace, renderer_repo, stem=STEM):
             (root / name).write_bytes(data)
         shutil.rmtree(native)
         raise
-    if stem == stem_for("0.0.25"):
-        print("Staged experimental D3D11 for pristine Blood .25; no Vein receipt adapter.")
-    elif stem == stem_for("0.0.26"):
-        print("Staged explicit D3D11 for pristine Blood 0.0.26; no Vein receipt adapter.")
-    else:
-        print("Staged explicit experimental D3D11 ordinary renderer; strict GPU-custody profile unavailable.")
 
 
 def stage_runner(workspace, stem=RUNNER_STEM):
@@ -139,8 +158,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
     parser.add_argument("renderer_repo", nargs="?", type=Path, help="local Git repository containing the exact pinned public renderer commit")
-    parser.add_argument("--blood-version", choices=("0.0.22", "0.0.25", "0.0.26"), default="0.0.22",
-                        help=".22 exact Vein native stage (default), or .25/.26 pristine Blood renderer")
+    parser.add_argument("--blood-version", choices=VERSIONS, default="0.0.22",
+                        help=".22 exact Vein native stage (default), or .25/.26/.27 pristine Blood renderer")
     parser.add_argument("--runner-receipts-only", action="store_true",
                         help="apply the opt-in .22 Runner overlay after exact composed D3D11 staging")
     args = parser.parse_args()

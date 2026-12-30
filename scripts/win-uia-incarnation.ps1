@@ -1,15 +1,20 @@
 param(
     [Parameter(Mandatory=$true)][string]$BloodSource,
-    [string]$ClangExe = "clang.exe"
+    [string]$ClangExe = "clang.exe",
+    [ValidateSet("0.0.26", "0.0.27")][string]$BloodVersion = "0.0.26"
 )
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
 $Source = (Resolve-Path -LiteralPath $BloodSource).Path
 $Pin = "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
 $UiTree = "b3426c1b1eb57aec47bd85e4e2729298e14d70dd"
+if ($BloodVersion -eq "0.0.27") {
+    $Pin = "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+    $UiTree = "e899f50c8da8e98976f5ef6e2c5a22707985cb95"
+}
 if ((git -C $Source rev-parse HEAD) -ne $Pin -or
     (git -C $Source rev-parse "${Pin}:pkg/ui") -ne $UiTree) {
-    throw "Expected official Blood 0.0.26 source checkout"
+    throw "Expected official Blood $BloodVersion source checkout"
 }
 # Run in an x64 Visual Studio developer shell with Clang on PATH.
 $Out = Join-Path ([System.IO.Path]::GetTempPath()) ("vein-uia-" + [Guid]::NewGuid().ToString("N"))
