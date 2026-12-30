@@ -1,11 +1,15 @@
 namespace restore
 
+priv fn arm_and_pause(host: u64, state: Option<bool>) -> bool needs { vein_mac_visibility.Host } {
+    let armed = vein_mac_visibility.arm_restore(host)
+    if armed { assert state != .Some(true) && vein_mac_visibility.arm_restore(host) }
+    state == .Some(false) && armed
+}
+
 priv fn pause(host: u64, hidden: bool) -> bool needs { vein_mac_visibility.Host } {
     let state = vein_mac_visibility.sample(host)
-    assert state == .Some(!hidden)
-    let armed = vein_mac_visibility.arm_restore(host)
-    assert armed == hidden && armed == vein_mac_visibility.arm_restore(host)
-    state == .Some(false) && armed
+    if state is .Some(shown) { assert shown != hidden }
+    arm_and_pause(host, state)
 }
 
 // The delayed token is captured by AppKit at miniaturize and evaluated
@@ -29,4 +33,24 @@ priv fn check_retirement(delayed: u64) needs { ui.WindowHost, vein_mac_visibilit
     replacement.close()
     assert !replacement.is_open() && !vein_mac_visibility.arm_restore(fresh)
     std.sys.Stdio.eprintln("Reused slot old=${delayed} new=${fresh} stale=refused visible=refused zero_wait=shown closed=refused")
+}
+
+test "a refused arm keeps the ordinary refresh subscription" {
+    provide { ui.WindowHost, vein_mac_visibility.Host } {
+        let r = ui.app.Runner.open_headless<ui.app.Main, Message>()
+        defer r.close()
+        r.set_idle_wait_ms(500u64)
+        assert !pause(0u64, true)
+        // Keep the known-hidden sample but force the provider to refuse the arm.
+        let s = State { paused: arm_and_pause(0u64, .Some(false)) }
+        assert !s.paused
+        r.wake_now()
+        for _ in 0u64..10u64 {
+            assert r.next(mut s, declare, |_, _, mut v| {
+                v.text("value", "Fallback", ui.StyleId.none())
+            }, |mut state, move _msg, mut _cmds| { state.timers += 1u64 })
+            if s.timers > 0u64 { break }
+        }
+        assert r.is_open(ui.app.MAIN) && s.timers == 1u64
+    }
 }
