@@ -1,0 +1,9 @@
+namespace hierarchy
+
+priv fn row_state(mut v: ui.View<Message>, _branch: bool, expanded: bool, selected: bool) {
+    v.describe_composite(ui.CompositeSem { role: .Option, expanded, selected })
+}
+priv fn list_state(mut v: ui.View<Message>, active: ui.Id) {
+    v.describe_composite(ui.CompositeSem { role: .ListBox, active })
+}
+priv fn sort_state(mut _v: ui.View<Message>, _ascending: bool) {}
