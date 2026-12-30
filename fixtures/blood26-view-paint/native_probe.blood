@@ -1,0 +1,9 @@
+namespace preview
+
+test "ordinary paint exposes both clipped fills and two rectangles" {
+    let surface=ui.web.Surface.open<Msg>(128.0,64.0,true)
+    let model=Model {}
+    let frame=surface.step_with(mut model,1000u64,0u32,0u32,0,0,draw,on)
+    assert frame.tris==8u32 && frame.quads==2u32 && frame.clips>=2u32
+    assert frame.images==0u32 && frame.controls==0u32
+}

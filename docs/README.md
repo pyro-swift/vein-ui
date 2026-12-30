@@ -25,6 +25,7 @@ The engine is a portable retained UI contract over Blood. [Vein UI Kit](https://
 
 ## Rendering and assets
 
+- [Ordinary view paint and image lifetime](ordinary-view-paint26.md)
 - [Rendering capabilities](rendering-capability-spec.md), [render replay](render-replay.md), [render parity](render-parity.md)
 - [Spatial paint](spatial-paint.md), [viewport](spatial-viewport.md), [picking](spatial-pick.md), [Web spatial](web-spatial.md)
 - [Static assets](static-assets-contract.md), [async assets](async-assets-contract.md), [GIF](gif-assets-contract.md), [APNG](apng-assets-contract.md), [WebP](webp-assets-contract.md), [SVG motion](svg-motion-contract.md), [native asset qualification](native-assets-qualification.md)

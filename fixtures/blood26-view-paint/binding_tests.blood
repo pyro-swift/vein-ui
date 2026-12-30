@@ -1,0 +1,13 @@
+namespace preview
+
+// The accepted-frame stage cannot give a displayed lifetime to an offscreen upload.
+test "headless ordinary runner refuses an accepted image binding for valid pixels" {
+    provide {ui.WindowHost,ui.MacReceiptHost} {
+        let r=ui.app.Runner.open_headless<ui.app.Main,Msg>(.Retina2x)
+        defer r.close()
+        let s=Model {}
+        turn(mut r,mut s)
+        let rgba=icon(36u64)?
+        assert r.upload_image_binding(ui.app.MAIN,rgba.view_of(),36u64,36u64).is_none()
+    }
+}
