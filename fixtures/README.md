@@ -7,6 +7,7 @@ Fixtures are small independent consumers of the engine. They demonstrate the und
 | Identity and ownership | [identity/](identity/), [identity gate](../scripts/identity.sh) |
 | Layout and collections | [constraint-flow/](constraint-flow/), [responsive-grid/](responsive-grid/), [anchored-overlays/](anchored-overlays/), [keyed-collection/](keyed-collection/), [portable suite](../scripts/keyed-collection.sh) |
 | Environment, semantics and resources | [environment/](environment/), [composite-semantics/](composite-semantics/), [resource-gauges/](resource-gauges/) |
+| Projected canvas faces | [Independent consumer](blood26-canvas-faces/), [Metal and capacity gate](../scripts/mac-canvas-faces26.sh) |
 | Native window receipts and text on Blood 0.0.26 | [blood26-mac-receipts/](blood26-mac-receipts/README.md), [blood26-ordinary-text/](blood26-ordinary-text/README.md) |
 | Native input and rendering reference | [tracer/](tracer/), [framework-exam/](framework-exam/), [render-replay/](render-replay/) (historical gates) |
 | Current Web triangle host | [web-triangle26/](web-triangle26/) (0.0.26; isolated optional gate) |

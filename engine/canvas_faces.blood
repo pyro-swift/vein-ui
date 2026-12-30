@@ -1,0 +1,58 @@
+namespace vein_ui_engine
+
+// Each operation preflights one shape against the current canvas before emission.
+// False leaves it untouched. True includes zero area and Blood's normal culling.
+
+/// Fill between a projected segment and a horizontal baseline in the current
+/// canvas clip. Each point lies on or above the baseline (positive y points down).
+pub fn fill_trapezoid(mut ctx: ui.canvas.Ctx, left: ui.canvas.Pt, right: ui.canvas.Pt,
+                      baseline: f32, ink: ui.Color) -> bool {
+    try {
+        spatial_point(left)?
+        spatial_point(right)?
+        validate_points(baseline.abs())?
+        validate_color(.Some(ink))?
+    } catch { _ => return false }
+    if left.x > right.x || left.y > baseline || right.y > baseline { return false }
+    if left.x == right.x || (left.y == baseline && right.y == baseline) { return true }
+    let count = if left.y == baseline || right.y == baseline { 1u64 } else { 2u64 }
+    if count > ui.canvas.CTX_TRIS - ctx.tri_len() { return false }
+    let bottom_left = ui.canvas.Pt.new(left.x, baseline)
+    let bottom_right = ui.canvas.Pt.new(right.x, baseline)
+    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    // Use the same AB origin and vector in both triangles. Opposite winding
+    // gives complementary top-left ownership even on a rounded diagonal.
+    if left.y < baseline { ctx.tri_solid(right, bottom_left, left, ink, sharp) }
+    if right.y < baseline { ctx.tri_solid(right, bottom_left, bottom_right, ink, sharp) }
+    true
+}
+
+/// Fill an axis-aligned box using the same edge ownership as adjoining faces.
+pub fn fill_rect(mut ctx: ui.canvas.Ctx, top_left: ui.canvas.Pt, bottom_right: ui.canvas.Pt,
+                 ink: ui.Color) -> bool {
+    let top_right = ui.canvas.Pt.new(bottom_right.x, top_left.y)
+    fill_trapezoid(mut ctx, top_left, top_right, bottom_right.y, ink)
+}
+
+/// Four centered butt strokes. Require opaque ink and canvas alpha because the
+/// stroke ends overlap. Blood applies the existing clip and overlay to each line.
+pub fn outline_rect(mut ctx: ui.canvas.Ctx, top_left: ui.canvas.Pt, bottom_right: ui.canvas.Pt,
+                    ink: SpatialInk) -> bool {
+    try {
+        spatial_point(top_left)?
+        spatial_point(bottom_right)?
+        spatial_ink(ink)?
+    } catch { _ => return false }
+    if ink.color.a != 1.0 || ctx.alpha != 1.0 { return false }
+    if top_left.x > bottom_right.x || top_left.y > bottom_right.y { return false }
+    if top_left.x == bottom_right.x || top_left.y == bottom_right.y { return true }
+    if 4u64 > ui.canvas.CTX_STROKES - ctx.len() { return false }
+    let top_right = ui.canvas.Pt.new(bottom_right.x, top_left.y)
+    let bottom_left = ui.canvas.Pt.new(top_left.x, bottom_right.y)
+    let style = ui.canvas.StrokeStyle { ink: ink.color, width: ink.width }
+    ctx.line(top_left, top_right, style)
+    ctx.line(top_right, bottom_right, style)
+    ctx.line(bottom_right, bottom_left, style)
+    ctx.line(bottom_left, top_left, style)
+    true
+}

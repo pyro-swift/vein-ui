@@ -1,0 +1,43 @@
+Vein source and consumer 6bae6014bb14f4a83dd6f24fe6cdafd78e97879d
+Apple M5 Max (Mac17,7), macOS 26.5.2 (25F84), offscreen Metal
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+
+Portable .26 stage with the stock Metal renderer
+candidate=false runs the #251 upper zero and lower sharp controls.
+candidate=true tests the new helper at both original positions.
+query-v2 test scope=reaching
+preview.clipped faces and rectangle pixels at 1x and 1.25x (depth 0, Direct) native
+  pass cases=1
+sample/metal_tests.blood:45: candidate=false scale=1.0 offset=0 pixels=320 alpha=39..41 misses=26
+sample/metal_tests.blood:45: candidate=false scale=1.0 offset=28 pixels=320 alpha=41..41 misses=0
+sample/metal_tests.blood:45: candidate=true scale=1.0 offset=0 pixels=320 alpha=41..41 misses=0
+sample/metal_tests.blood:45: candidate=true scale=1.0 offset=28 pixels=320 alpha=41..41 misses=0
+sample/metal_tests.blood:159: scale=1.0 solid_pixels=1152 outline_differences=0
+sample/metal_tests.blood:45: candidate=false scale=1.25 offset=0 pixels=520 alpha=39..41 misses=30
+sample/metal_tests.blood:45: candidate=false scale=1.25 offset=35 pixels=520 alpha=41..75 misses=1
+sample/metal_tests.blood:48: candidate=false alpha(19,53)=75
+sample/metal_tests.blood:45: candidate=true scale=1.25 offset=0 pixels=520 alpha=41..41 misses=0
+sample/metal_tests.blood:45: candidate=true scale=1.25 offset=35 pixels=520 alpha=41..41 misses=0
+sample/metal_tests.blood:48: candidate=true alpha(19,53)=41
+sample/metal_tests.blood:159: scale=1.25 solid_pixels=1800 outline_differences=0
+
+preview.clipped faces and rectangle pixels at 2x and 2.5x (depth 0, Direct) native
+  pass cases=1
+sample/metal_tests.blood:45: candidate=false scale=2.0 offset=0 pixels=1280 alpha=39..41 misses=18
+sample/metal_tests.blood:45: candidate=false scale=2.0 offset=56 pixels=1280 alpha=41..41 misses=0
+sample/metal_tests.blood:45: candidate=true scale=2.0 offset=0 pixels=1280 alpha=41..41 misses=0
+sample/metal_tests.blood:45: candidate=true scale=2.0 offset=56 pixels=1280 alpha=41..41 misses=0
+sample/metal_tests.blood:159: scale=2.0 solid_pixels=4608 outline_differences=0
+sample/metal_tests.blood:45: candidate=false scale=2.5 offset=0 pixels=2000 alpha=39..41 misses=28
+sample/metal_tests.blood:45: candidate=false scale=2.5 offset=70 pixels=2000 alpha=41..41 misses=0
+sample/metal_tests.blood:45: candidate=true scale=2.5 offset=0 pixels=2000 alpha=41..41 misses=0
+sample/metal_tests.blood:45: candidate=true scale=2.5 offset=70 pixels=2000 alpha=41..41 misses=0
+sample/metal_tests.blood:159: scale=2.5 solid_pixels=7200 outline_differences=0
+
+ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0
