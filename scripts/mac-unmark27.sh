@@ -5,6 +5,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 [[ $(uname -sm) == 'Darwin arm64' && $# == 1 ]] ||
     { echo "usage: $0 <Blood-0.0.27-pin>" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
+source "$repo/scripts/mac-field-patches27.sh"
 fixture="$repo/fixtures/blood27-mac-field-route"
 
 cd "$out/stock"
@@ -17,7 +18,7 @@ grep -Fxq 'Active unmark cleared the candidate without a commit' "$out/original.
 for profile in mac mac-outline; do
     blood27_workspace "$out/$profile" "$profile"
     cd "$out/$profile"
-    git apply "$repo/patches/blood-v0.0.27-mac-field-unmark-accept.patch"
+    git apply "$field_unmark_accept_patch"
     "$fixture/build-client.sh" -o "$out/$profile-client"
     "$out/$profile-client"
 

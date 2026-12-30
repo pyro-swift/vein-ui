@@ -6,11 +6,12 @@ repo=$(cd "$fixture/../.." && pwd -P)
 [[ $(uname -sm) == 'Darwin arm64' && ( $# == 1 || ( $# == 2 && $2 == --baseline ) ) ]] ||
     { echo "usage: $0 <Blood-0.0.27-pin> [--baseline]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
+source "$repo/scripts/mac-field-patches27.sh"
 for profile in mac mac-outline; do
     echo "Native replacements on $profile"
     blood27_workspace "$out/$profile" "$profile"
     cd "$out/$profile"
-    if [[ ${2:-} != --baseline ]]; then git apply "$repo/patches/blood-v0.0.27-mac-field-range.patch"; fi
+    if [[ ${2:-} != --baseline ]]; then git apply "$field_range_patch"; fi
     git apply "$fixture/client.patch"
     git apply "$fixture/range-client.patch"
     mkdir probe

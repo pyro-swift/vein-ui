@@ -100,12 +100,11 @@ cp "$tmp/mac-outline/pkg/ui/step.blood" pkg/ui/
 (
     stage="$tmp/scripts/stage-blood27.py"
     cp "$repo/patches/blood-v0.0.27-profiles.json" "${candidate[@]}" "$tmp/patches/"
-    last=blood-v0.0.27-mac-field-unmark-bind.patch
-    echo >>"$tmp/patches/$last"
+    echo >>"$tmp/patches/${field_unmark_bind_patch##*/}"
     refuse mac-outline-field --from mac-outline
     grep -Fq 'mac-field-unmark-bind patch mismatch' "$tmp/refused"
     diff -qr "$tmp/mac-outline/pkg/ui" pkg/ui
-    cp "$repo/patches/$last" "$tmp/patches/"
+    cp "$field_unmark_bind_patch" "$tmp/patches/"
     corrupt_postimage mac-outline-field
     refuse mac-outline-field --from mac-outline
     grep -Fq 'mac-outline-field postimage mismatch' "$tmp/refused"
