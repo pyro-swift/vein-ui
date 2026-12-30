@@ -1,0 +1,59 @@
+namespace ui.app
+
+priv fn navigation_button(_state: u64, mut view: ui.View<u64>) {
+    view.button("first", "First", 1u64)
+    view.on_key(.Down, ui.Mods {}, 2u64)
+}
+
+priv fn navigation_submit(mut scene: ui.Scene<u64>, serial: u64) -> ui.authority.Submission {
+    let shell = ui.FakeShell {}
+    let kind = scene.step_with(0u64, mut shell, ui.OutlineText {}, navigation_button)
+    if serial == 2u64 { assert kind is .Paint }
+    let sub = ui.authority.Submission {
+        stamp: scene.prepared_stamp() ?? ui.authority.Stamp { window: 0u64, rev: 0u64 },
+        device_gen: 7u64, fence: serial
+    }
+    assert scene.submit_present(sub)
+    sub
+}
+
+test "Down during a focus paint requires current time and a live submission" {
+    let identity = ui.MacReceiptIdentity { host_handle: 5u64, device_gen: 7u64, layer_gen: 9u64 }
+    let slot = ui.app.WindowSlot<ui.app.Main, u64> {
+        id: ui.app.MAIN, seq: 2u64, sh: ui.Window.headless(.Dark),
+        session: ui.Session.open_in<u64>(2u64, 32u64, 320.0, 220.0),
+        spec: ui.app.WindowSpec.standard(320.0, 220.0),
+        host_vis: .Visible, focused: true, mac_receipts: true, mac_identity: .Some(identity)
+    }
+    defer slot.session.scene.close()
+    slot.session.scene.auto_confirm = false
+    slot.session.set_motion(.Instant)
+    let first = navigation_submit(mut slot.session.scene, 1u64)
+    assert slot.session.scene.confirm_present(first, .Displayed)
+    let id = ui.key("first")
+    let state = 0u64
+    slot.session.scene.input_with(mut state, .Focus { id }, navigation_button,
+        |mut _state, move _msg, move cmds| { assert false; cmds })
+    slot.navigation_pick = slot.session.scene.control(id)
+    slot.navigation_rect = slot.session.scene.rect_of(id)
+    slot.navigation_time = 100u64
+    let paint = navigation_submit(mut slot.session.scene, 2u64)
+    slot.session.dirty = false
+    let pending = MacPending { identity, submission: paint, armed_ns: 110u64 }
+    slot.mac_pending = .Some(pending)
+    let key = ui.engine.HostEvent {
+        kind: ui.engine.EV_KEY, mods: 0u32, a: ui.engine.HOST_KEY_DOWN, b: 125, t_ns: 115u64
+    }
+    assert mac_can_route(slot, key)
+    assert !mac_can_route(slot, ui.engine.HostEvent { t_ns: 109u64, ..key })
+    slot.mac_identity = .Some(ui.MacReceiptIdentity { layer_gen: 10u64, ..identity })
+    assert !mac_can_route(slot, key)
+    slot.mac_identity = .Some(identity)
+    slot.mac_pending = .Some(MacPending { submission: first, ..pending })
+    assert !mac_can_route(slot, key)
+    slot.mac_pending = .Some(pending)
+    assert mac_can_route(slot, key)
+    mac_retire(mut slot)
+    assert !slot.session.scene.confirm_present(paint, .Displayed)
+    assert !mac_can_route(slot, key)
+}
