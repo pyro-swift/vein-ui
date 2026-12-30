@@ -12,6 +12,7 @@ Fixtures are small independent consumers of the engine. They demonstrate the und
 | Immutable text and input on Blood 0.0.26 | [Independent consumer](blood26-line-stops/), [displayed stop limits](../docs/line-stops26.md) |
 | Confirmed immutable line geometry trial | [Independent consumer](blood26-line-route/), [headless Metal scope](../docs/line-route26.md) |
 | Restoring an unfocused Mac window on Blood 0.0.26 | [Independent consumer](blood26-mac-restore/), [wake and retirement evidence](../docs/mac-restore26.md) |
+| Covered Metal windows on Blood 0.0.26 | [Runner and AppKit sibling](blood26-mac-cover/), [drop and retry measurements](../docs/mac-cover26.md) |
 | Ordinary window visibility on Blood 0.0.26 | [Independent consumer](blood26-mac-visibility/), [AppKit comparison](../docs/mac-visibility26.md) |
 | Virtual row accessibility on Blood 0.0.26 | [Independent consumer](blood26-mac-hierarchy/), [AppKit comparison](../docs/mac-hierarchy26.md) |
 | Mac outline notifications on Blood 0.0.26 | [Runner and observer](blood26-mac-hierarchy/posts/), [posting boundary](../docs/mac-outline-posts26.md) |

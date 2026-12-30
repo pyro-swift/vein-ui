@@ -1,0 +1,41 @@
+occlusion warmup exposed=1 us=152725
+sample warmup value=1 ns=1973015473685208
+sample warmup value=2 ns=1973015971707416
+interval warmup us=1342751 start_ns=1973014848749166 key=1 sibling=0 visible=1 exposed=1 paused=0 width=320 value=2 ax=2 turns=9 samples=2 draws=3 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+Host=4294967297 scale=2.0
+sample exposed value=3 ns=1973016474002625
+sample exposed value=4 ns=1973016972487083
+interval exposed us=1154289 start_ns=1973016191605666 key=1 sibling=0 visible=1 exposed=1 paused=0 width=320 value=4 ax=4 turns=2 samples=2 draws=2 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+occlusion cover exposed=0 us=32160
+sample cover value=5 ns=1973017473334083
+interval cover us=370279 start_ns=1973017345951583 key=0 sibling=1 visible=1 exposed=0 paused=0 width=320 value=5 ax=5 turns=4 samples=1 draws=1 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample covered value=6 ns=1973017972071250
+sample covered value=7 ns=1973018473876625
+interval covered us=1150734 start_ns=1973017716287541 key=0 sibling=1 visible=1 exposed=0 paused=0 width=320 value=7 ax=7 turns=2 samples=2 draws=2 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample resize value=8 ns=1973018972685791
+interval resize us=368891 start_ns=1973018867071583 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=8 ax=8 turns=2 samples=1 draws=1 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample resized value=9 ns=1973019473153958
+sample resized value=10 ns=1973019972305583
+interval resized us=1153880 start_ns=1973019236018041 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=10 ax=10 turns=2 samples=2 draws=2 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+occlusion partial exposed=1 us=23158
+sample partial value=11 ns=1973020472746958
+sample partial value=12 ns=1973020972438416
+interval partial us=1081690 start_ns=1973020389965083 key=0 sibling=1 visible=1 exposed=1 paused=0 width=350 value=12 ax=12 turns=3 samples=2 draws=2 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample order-out value=13 ns=1973021473628250
+occlusion order-out exposed=0 us=21256
+interval order-out us=787048 start_ns=1973021471703666 key=0 sibling=1 visible=0 exposed=0 paused=1 width=350 value=13 ax=13 turns=2 samples=1 draws=1 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+interval hidden us=1153180 start_ns=1973022258839541 key=0 sibling=1 visible=0 exposed=0 paused=1 width=350 value=13 ax=13 turns=0 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample restore value=14 ns=1973023915235875
+interval restore us=745854 start_ns=1973023412064625 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=14 ax=14 turns=2 samples=1 draws=1 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample restored value=15 ns=1973024415502000
+sample restored value=16 ns=1973024913619291
+interval restored us=1153194 start_ns=1973024158002041 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=16 ax=16 turns=2 samples=2 draws=2 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+occlusion uncover exposed=1 us=20575
+sample uncover value=17 ns=1973025415518375
+sample uncover value=18 ns=1973025915426958
+interval uncover us=1100757 start_ns=1973025311273083 key=0 sibling=1 visible=1 exposed=1 paused=0 width=350 value=18 ax=18 turns=3 samples=2 draws=2 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample closing value=19 ns=1973026414265791
+occlusion closing exposed=0 us=16489
+interval closing us=367136 start_ns=1973026412072583 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=19 ax=19 turns=2 samples=1 draws=1 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+Closed covered key_changes=0
+Reused slot old=4294967297 new=8589934593 stale=refused

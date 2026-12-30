@@ -1,0 +1,15 @@
+occlusion warmup exposed=1 us=189320
+interval warmup us=1350692 start_ns=1973007685424458 key=1 sibling=0 visible=1 exposed=1 paused=0 width=320 value=0 ax=0 turns=7 samples=0 draws=1 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+Host=4294967297 scale=2.0
+interval exposed us=1151830 start_ns=1973009036202541 key=1 sibling=0 visible=1 exposed=1 paused=0 width=320 value=0 ax=0 turns=0 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+occlusion cover exposed=0 us=24753
+interval cover us=373936 start_ns=1973010188131041 key=0 sibling=1 visible=1 exposed=0 paused=0 width=320 value=0 ax=0 turns=3 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+interval covered us=1152732 start_ns=1973010562138666 key=0 sibling=1 visible=1 exposed=0 paused=0 width=320 value=0 ax=0 turns=0 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+interval resize us=367438 start_ns=1973011714901708 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=0 ax=0 turns=1 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+interval resized us=1153198 start_ns=1973012082368166 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=0 ax=0 turns=0 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+occlusion partial exposed=1 us=14737
+interval partial us=1102368 start_ns=1973013235610875 key=0 sibling=1 visible=1 exposed=1 paused=0 width=350 value=0 ax=0 turns=1 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+occlusion closing exposed=0 us=17028
+interval closing us=368274 start_ns=1973014338066041 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=0 ax=0 turns=1 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+Closed covered key_changes=0
+Reused slot old=4294967297 new=8589934593 stale=refused
