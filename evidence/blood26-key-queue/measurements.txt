@@ -1,5 +1,10 @@
-Vein fixture and gate 039187dd62bd4688c5f38fe588013f3733cbfd94
+Vein fixture and gate 51cce9699b8a078a013218c0a2b2ecb33befb67e
 2026-12-30 UTC, macOS 26.5.2 (25F84), arm64, native offscreen Metal 2x
+PASS synthetic queue and routing tests, 6/6 stock and 6/6 staged.
+PASS equal-time diagnostics, 1/1 per disposable profile.
+PARTIAL physical keyboard and actual OS repeat cadence were not tested. Repeat used MOD_REPEAT.
+Neither foreground presentation nor other hosts were exercised.
+
 archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
 24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
 c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
@@ -11,83 +16,91 @@ Target: arm64-apple-darwin25.5.0
 stock = pristine Blood 0.0.26 archive
 ws = portable and Mac receipt stages, headless path
 Fixed post time profiles are disposable diagnostic copies.
+Replay with scripts/mac-key-queue26.sh "$pin" as described in docs/key-queue26.md.
+The earlier synthetic run is archived separately in measurements-039187d.txt with the same hardware limits.
 
 Profile stock
 query-v2 test scope=reaching
 key_queue.Runner consumes two queued Downs in one turn and never replays them on blur (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:244: batch actions=2 first=1954791120906541 last=1954791120907041
+sample/queue_tests.blood:269: batch actions=2 first=1956139936862458 last=1956139936862791
 
 key_queue.a queued Down cannot reach a target that lost scene focus (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:107: queue focus admissions=2 polls=3 focus_moves=1 actions=0 repeats=0 releases=0
+sample/queue_tests.blood:122: queue focus admissions=2 polls=3 focus_moves=1 actions=0 repeats=0 releases=0
 
 key_queue.closing a window retires queued keys and its stale handle (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:107: queue retired admissions=1 polls=0 focus_moves=0 actions=0 repeats=0 releases=0
-sample/queue_tests.blood:107: queue replacement admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
+sample/queue_tests.blood:122: queue retired admissions=1 polls=0 focus_moves=0 actions=0 repeats=0 releases=0
+sample/queue_tests.blood:122: queue replacement admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
 
 key_queue.directly routing the same Down twice bypasses the inbox and fires twice (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:107: queue direct admissions=0 polls=1 focus_moves=0 actions=2 repeats=0 releases=0
+sample/queue_tests.blood:122: queue direct admissions=0 polls=1 focus_moves=0 actions=2 repeats=0 releases=0
 
 key_queue.one queued Down is consumed once even with a frame pending (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:107: queue pending admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
+sample/queue_tests.blood:122: queue pending admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
 
 key_queue.two queued presses survive separate drains and repeat and releases keep their meaning (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:107: queue presses admissions=5 polls=6 focus_moves=0 actions=3 repeats=1 releases=2
+sample/queue_tests.blood:122: queue presses admissions=5 polls=6 focus_moves=0 actions=3 repeats=1 releases=2
 
 ok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0
 Profile ws
 query-v2 test scope=reaching
 key_queue.Runner consumes two queued Downs in one turn and never replays them on blur (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:244: batch actions=2 first=1954795884588125 last=1954795884588625
+sample/queue_tests.blood:269: batch actions=2 first=1956144615959750 last=1956144615960208
 
 key_queue.a queued Down cannot reach a target that lost scene focus (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:107: queue focus admissions=2 polls=3 focus_moves=1 actions=0 repeats=0 releases=0
+sample/queue_tests.blood:122: queue focus admissions=2 polls=3 focus_moves=1 actions=0 repeats=0 releases=0
 
 key_queue.closing a window retires queued keys and its stale handle (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:107: queue retired admissions=1 polls=0 focus_moves=0 actions=0 repeats=0 releases=0
-sample/queue_tests.blood:107: queue replacement admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
+sample/queue_tests.blood:122: queue retired admissions=1 polls=0 focus_moves=0 actions=0 repeats=0 releases=0
+sample/queue_tests.blood:122: queue replacement admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
 
 key_queue.directly routing the same Down twice bypasses the inbox and fires twice (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:107: queue direct admissions=0 polls=1 focus_moves=0 actions=2 repeats=0 releases=0
+sample/queue_tests.blood:122: queue direct admissions=0 polls=1 focus_moves=0 actions=2 repeats=0 releases=0
 
 key_queue.one queued Down is consumed once even with a frame pending (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:107: queue pending admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
+sample/queue_tests.blood:122: queue pending admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
 
 key_queue.two queued presses survive separate drains and repeat and releases keep their meaning (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:107: queue presses admissions=5 polls=6 focus_moves=0 actions=3 repeats=1 releases=2
+sample/queue_tests.blood:122: queue presses admissions=5 polls=6 focus_moves=0 actions=3 repeats=1 releases=2
 
 ok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0
 Profile stock, fixed post time
 query-v2 test scope=reaching
 key_queue.Runner consumes two queued Downs in one turn and never replays them on blur (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:244: batch actions=2 first=10000000 last=10000000
+sample/queue_tests.blood:269: batch actions=2 first=10000000 last=10000000
 
 ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
 Profile ws, fixed post time
 query-v2 test scope=reaching
 key_queue.Runner consumes two queued Downs in one turn and never replays them on blur (depth 0, Direct) native
   pass cases=1
-sample/queue_tests.blood:244: batch actions=2 first=10000000 last=10000000
+sample/queue_tests.blood:269: batch actions=2 first=10000000 last=10000000
 
 ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
 
-Negative control in a disposable stock copy, expected failure.
-After poll_inputs_with returned Down, call route_event_with once with that same event.
+Negative control in a separate disposable stock copy, expected failure.
+At the end of Probe.poll, route the just-polled Down once more with route_event_with.
 query-v2 test scope=reaching
 key_queue.one queued Down is consumed once even with a frame pending (depth 0, Direct) native
   fail cases=1: sample/queue_tests.blood:85: negative after duplicate dispatch actions=2
-blood failure: assert failed in key_queue:key_queue.one queued Down is consumed once even with a frame pending (sample/queue_tests.blood:125)
+blood failure: assert failed in key_queue:key_queue.one queued Down is consumed once even with a frame pending (sample/queue_tests.blood:143)
 2 != 1
+
+sample/queue_tests.blood:85: negative after duplicate dispatch actions=2
+blood failure: assert failed in key_queue:key_queue.one queued Down is consumed once even with a frame pending (sample/queue_tests.blood:143)
+2 != 1
+
+  rerun: blood test 'key_queue.one queued Down is consumed once even with a frame pending' --engine native
 listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0

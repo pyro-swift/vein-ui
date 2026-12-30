@@ -10,17 +10,17 @@ The [host event][abi] carries no delivery identity. [Repeat metadata][repeat] di
 
 ## Replay and measurements
 
-Run from the Vein root on macOS arm64 with the [official 0.0.26 pin](toolchains.md). The [gate](../scripts/mac-key-queue26.sh) runs an [independent Blood consumer](../fixtures/blood26-key-queue/queue_tests.blood) with two focusable rectangles. The consumer counts actions in its update callback. It has no Kit or engine dependency.
+Run from the Vein root on macOS arm64 with `pin` set to the [official 0.0.26 pin directory](toolchains.md#quickstart). The [gate](../scripts/mac-key-queue26.sh) runs an [independent Blood consumer](../fixtures/blood26-key-queue/queue_tests.blood) with two focusable rectangles. The consumer counts actions in its update callback. It has no Kit or engine dependency.
 
 ```sh
 copy=$(mktemp -d)
-git archive 039187dd62bd4688c5f38fe588013f3733cbfd94 fixtures/blood26-key-queue scripts patches | tar -x -C "$copy"
-"$copy/scripts/mac-key-queue26.sh" "$BLOOD_PIN"
+git archive 51cce9699b8a078a013218c0a2b2ecb33befb67e fixtures/blood26-key-queue scripts patches | tar -x -C "$copy"
 shasum -a 256 -c evidence/blood26-key-queue/inputs.sha256
+"$copy/scripts/mac-key-queue26.sh" "$pin"
 scripts/check-invariants.sh
 ```
 
-On 2026-12-30 UTC, macOS 26.5.2 (25F84), arm64, Blood [5e39bf1][source], **6/6 passed on each profile**. The [record](../evidence/blood26-key-queue/measurements.txt) compares a pristine archive (`stock`) with the [portable](../scripts/stage-blood26-portable.sh) and [Mac receipt](../scripts/stage-blood26-mac-host.sh) stages together (`ws`). Each Window row starts after one verified Tab onto the target. An admission counts a successful post. A poll counts a nonblocking call reusing the same one-event buffer. Focus moves count observed scene focus changes.
+On 2026-12-30 UTC, macOS 26.5.2 (25F84), arm64, Blood [5e39bf1][source], **6/6 synthetic tests passed on each profile**. The [record](../evidence/blood26-key-queue/measurements.txt) compares a pristine archive (`stock`) with the [portable](../scripts/stage-blood26-portable.sh) and [Mac receipt](../scripts/stage-blood26-mac-host.sh) stages together (`ws`). Each Window row starts after one verified Tab onto the target. An admission counts a successful post. A poll counts a nonblocking call reusing the same one-event buffer. Focus moves count observed scene focus changes. Each probe checks that its window closed. The [previous run](../evidence/blood26-key-queue/measurements-039187d.txt) predates the shared close check.
 
 | Window sequence | Admissions | Polls | Focus moves | Down actions |
 |---|---:|---:|---:|---:|
@@ -31,11 +31,11 @@ On 2026-12-30 UTC, macOS 26.5.2 (25F84), arm64, Blood [5e39bf1][source], **6/6 p
 | Replacement, stale post rejected, fresh Down | 1 | 3 | 0 | 1 |
 | Direct control, identical Down routed twice, then poll | 0 | 1 | 0 | 2 |
 
-The repeat flag reached the reducer once. Both releases arrived and added zero Down actions. A disposable negative control explicitly routed the just-polled Down again. The pending-frame test failed on the second action.
+The injected `MOD_REPEAT` flag reached the reducer once. Both releases arrived and added zero Down actions. A disposable negative control explicitly routed the just-polled Down again. The pending-frame test failed on the second action.
 
 **Runner batch.** After focus and Tab setup, two Down posts produced two actions in one `Runner.next` turn. An empty turn, a posted blur and a final empty turn added no actions. Across these four turns there were three admissions and one observed window focus loss. The public producer chooses its own clock. Two extra disposable copies changed only the timestamp assigned in `blood_ui_post_event` to 10,000,000 ns. The same test passed 1/1 on each copy and both actions reported that exact value. The original profiles used the native clock.
 
-**Limits.** These are synthetic inputs to native headless Mac windows at 2×. The pending frame is scene work. The [staged receipt check](../patches/blood-v0.0.26-mac-receipts.patch#L128-L136) is [enabled only for onscreen windows](../patches/blood-v0.0.26-mac-receipts.patch#L177-L181). No physical keyboard, actual OS repeat cadence, foreground receipt in flight, saturated inbox, interrupted turn, transport retry or other host was tested. The result covers ordered delivery while a target remains eligible. It promises neither lossless delivery nor replay safety across transports.
+**PARTIAL** — Physical keyboard input and actual OS repeat cadence remain untested. Both runs used synthetic inputs to native headless Mac windows at 2×. The pending frame is scene work. The [staged receipt check](../patches/blood-v0.0.26-mac-receipts.patch#L128-L136) is [enabled only for onscreen windows](../patches/blood-v0.0.26-mac-receipts.patch#L177-L181). The tests did not exercise a foreground receipt in flight, saturated inbox, interrupted turn, transport retry or any other host. The result covers ordered delivery while a target remains eligible. It promises neither lossless delivery nor replay safety across transports.
 
 [source]: https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d
 [post]: https://github.com/anomalyco/blood/blob/5e39bf1df33b6f948a10ad29dc8060682bf0233d/pkg/ui/window/shell.blood#L235-L239
