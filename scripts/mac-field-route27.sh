@@ -6,6 +6,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
     { echo "usage: $0 <Blood-0.0.27-pin> [--baseline]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 fixture="$repo/fixtures/blood27-mac-field-route"
+python3 "$fixture/test_overlap.py"
 status=0
 for profile in stock mac mac-outline; do
     echo "Offscreen text profile $profile"
@@ -18,7 +19,7 @@ for profile in stock mac mac-outline; do
     else
         blood27_workspace "$out/$profile" "$profile"
         cd "$out/$profile"
-        count=14
+        count=15
     fi
     git apply "$fixture/client.patch"
     mkdir probe

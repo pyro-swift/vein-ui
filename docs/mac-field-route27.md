@@ -8,10 +8,10 @@ In the [serial replay](../evidence/blood27-mac-field-route/README.md), the produ
 
 | E01 profile | Refresh submission armed (ns) | Second r accepted (ns) | Presentation (ns) | Edits | Query and independent AXValue |
 |---|---:|---:|---:|---:|---|
-| [Ordinary](../evidence/blood27-mac-field-route/overlap.txt#L71-L91) | 1980536056521458 | 1980536058405416 | 1980536081313334 | 7 | `Worke 0` |
-| [Outline](../evidence/blood27-mac-field-route/overlap.txt#L166-L186) | 1980540711306625 | 1980540713362750 | 1980540731306209 | 7 | `Worke 0` |
+| [Ordinary](../evidence/blood27-mac-field-route/overlap.txt#L71-L91) | 1981322026680291 | 1981322030222916 | 1981322050778875 | 7 | `Worke 0` |
+| [Outline](../evidence/blood27-mac-field-route/overlap.txt#L166-L186) | 1981326963229375 | 1981326964350500 | 1981326988257500 | 7 | `Worke 0` |
 
-The timestamp from the text client matches the refused commit. Window identity and focus were present, a receipt was pending and presentation time was zero. Runner drained that `r`. There was no edit before the following Space. Both Space and zero reached the model. The model itself was short before AX readback.
+The timestamp from the text client matches the refused commit. Window identity and focus were present, a receipt was pending and presentation time was zero. Runner drained that `r`. There was no edit before the following Space. The [callback prefix flags](../fixtures/blood27-mac-field-route/prefix.patch) show that Space extended `Worke` directly. The final zero completed `Worke 0` before AX readback.
 
 ## Why a local admission change is unsafe
 
@@ -32,7 +32,7 @@ An exception based on the matching route, text revision and selection cannot dis
 
 Apple recommends [accepting active text on unmark](https://developer.apple.com/documentation/appkit/nstextinputclient/unmarktext%28%29) and provides [discardMarkedText](https://developer.apple.com/documentation/appkit/nstextinputcontext/discardmarkedtext%28%29) for cancelling a conversion session. [Rune’s tests](https://github.com/anomalyco/rune/blob/5db734e2097127b1c88eba0c9dcf24111fd91edc/crates/rune-window/src/macos/ime_tests.rs#L357-L385) distinguish these operations. Its [intermediate commit case](https://github.com/anomalyco/rune/blob/5db734e2097127b1c88eba0c9dcf24111fd91edc/crates/rune-window/src/macos/ime_tests.rs#L598-L617) also checks that a commit precedes resumed marked text. These are reference behaviors for the existing Blood editor.
 
-In the [client controls](../fixtures/blood27-mac-field-route/edit_tests.blood#L196-L235), Blood [unmarkText][unmark] clears the active candidate without committing it, even with no pending receipt. A separate cancellation sequence explicitly sets marked text to empty and supplies no insertion. During a pending status frame both operations clear the native snapshot yet leave the Scene marked after settlement. The fresh `!` clears it. The headless test does not call the system [input context discard path][discard].
+In the [client controls](../fixtures/blood27-mac-field-route/edit_tests.blood#L193-L233), Blood [unmarkText][unmark] clears the active candidate without committing it, even with no pending receipt. A separate cancellation sequence explicitly sets marked text to empty and supplies no insertion. During a pending status frame both operations clear the native snapshot yet leave the Scene marked after settlement. The fresh `!` clears it. The headless test does not call the system [input context discard path][discard].
 
 ## Required upstream guarantee
 
@@ -53,6 +53,6 @@ The [native tests](../fixtures/blood27-mac-field-route/) exercise a subset of th
 [field]: https://github.com/anomalyco/blood/blob/635fdfc3b31d20361847ba01d5da6d3fd8193937/pkg/ui/view.blood#L2769-L2849
 [receipt]: ../patches/blood-v0.0.26-mac-receipts.patch#L82-L159
 [deny]: ../patches/blood-v0.0.26-mac-receipts.patch#L286-L302
-[pair]: ../fixtures/blood27-mac-field-route/edit_tests.blood#L157-L193
+[pair]: ../fixtures/blood27-mac-field-route/edit_tests.blood#L158-L191
 [unmark]: https://github.com/anomalyco/blood/blob/635fdfc3b31d20361847ba01d5da6d3fd8193937/pkg/ui/mac/shell_mac.m#L1919-L1938
 [discard]: https://github.com/anomalyco/blood/blob/635fdfc3b31d20361847ba01d5da6d3fd8193937/pkg/ui/mac/shell_mac.m#L5018-L5040

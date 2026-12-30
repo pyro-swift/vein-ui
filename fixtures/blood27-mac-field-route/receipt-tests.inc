@@ -23,6 +23,12 @@ priv fn Probe.resolve(mut p: Probe, outcome: i32) needs { ui.WindowHost, ui.MacR
     p.turn()
 }
 
+priv fn Probe.poll_held(mut p: Probe) needs { ui.WindowHost, ui.MacReceiptHost } {
+    p.turn()
+    p.send(CHECK_HELD)
+    assert p.q.history.len() == 0u64 && p.q.text == ""
+}
+
 test "a focused field retains ordered repeated and composed commits through a status redraw" {
     provide { ui.WindowHost, ui.MacReceiptHost } {
         let p = Probe.open()
@@ -32,49 +38,60 @@ test "a focused field retains ordered repeated and composed commits through a st
         assert p.route() == field
         p.send(INSERT_R)
         p.send(INSERT_R)
-        p.turn()
-        p.send(CHECK_HELD)
+        p.poll_held()
         p.send(MARK)
-        p.turn()
-        p.send(CHECK_HELD)
+        p.poll_held()
         p.send(COMPOSE)
-        p.turn()
-        p.send(CHECK_HELD)
+        p.poll_held()
         p.resolve(DISPLAY)
         p.check_ime(false)
         assert field is .Some(before) && p.route() is .Some(after) && before.target == after.target
-        let _ = dbg("settled edits=${p.q.history.len()} query=${p.q.text}")
+        // Snapshot before posting fresh input so a missing settlement still
+        // records whether the next payload reached the right editor.
+        let settled = p.q.history.len()
+        let value = p.q.text.clone()
+        let _ = dbg("settled edits=${settled} query=${value}")
         p.send(FRESH)
         p.turn()
         p.check_ime(false)
         let _ = dbg("after fresh edits=${p.q.history.len()} query=${p.q.text}")
+        assert settled == 3u64 && value == "rré👩‍💻"
         assert p.q.history.len() == 4u64 && p.q.text == "rré👩‍💻!"
         assert p.q.history[0] == "r" && p.q.history[1] == "rr" && p.q.history[2] == "rré👩‍💻"
     }
 }
 
-test "a rejected receipt or a new layer or device retires the old commit without consuming the next one" {
-    provide { ui.WindowHost, ui.MacReceiptHost } {
-        for outcome in [DROP, NEW_LAYER, NEW_DEVICE] {
-            let p = Probe.open()
-            defer p.runner.close()
-            p.redraw()
-            p.send(INSERT_R)
-            p.send(CHECK_HELD)
-            p.resolve(outcome)
-            p.check_ime(false)
-            assert p.q.history.len() == 0u64 && p.q.text == ""
-            p.send(FRESH)
-            p.turn()
-            assert p.q.history.len() == 1u64 && p.q.text == "!"
-            p.check_ime(false)
-        }
+priv fn reject_stale_commit(poll_while_held: bool) needs { ui.WindowHost, ui.MacReceiptHost } {
+    for outcome in [DROP, NEW_LAYER, NEW_DEVICE] {
+        let p = Probe.open()
+        defer p.runner.close()
+        p.redraw()
+        p.send(INSERT_R)
+        if poll_while_held { p.poll_held() } else { p.send(CHECK_HELD) }
+        p.resolve(outcome)
+        p.check_ime(false)
+        assert p.q.history.len() == 0u64 && p.q.text == ""
+        p.send(FRESH)
+        p.turn()
+        assert p.q.history.len() == 1u64 && p.q.history[0] == "!" && p.q.text == "!"
+        p.check_ime(false)
     }
 }
 
+test "drop or layer or device change rejects an inbox commit and preserves fresh input" {
+    provide { ui.WindowHost, ui.MacReceiptHost } { reject_stale_commit(false) }
+}
+
+test "drop or layer or device change rejects a commit polled while held and preserves fresh input" {
+    provide { ui.WindowHost, ui.MacReceiptHost } { reject_stale_commit(true) }
+}
+
+@derive(Copy, Eq)
+priv enum FieldChange { Replace, Lock, Retire }
+
 test "an old native commit cannot mutate a replaced draft or reactivate a retired or read only field" {
     provide { ui.WindowHost, ui.MacReceiptHost } {
-        for mode in 0u64..3u64 {
+        for change in [FieldChange.Replace, FieldChange.Lock, FieldChange.Retire] {
             let p = Probe.open()
             defer p.runner.close()
             p.q.text = "old"
@@ -82,14 +99,16 @@ test "an old native commit cannot mutate a replaced draft or reactivate a retire
             p.turn()
             let .Some(original) = p.route() else { assert false; return }
             p.send(INSERT_R)
-            if mode == 0u64 { p.q.text = "new" }
-            if mode == 1u64 { p.q.locked = true }
-            if mode == 2u64 { p.q.retired = true }
+            match change {
+                .Replace => p.q.text = "new"
+                .Lock => p.q.locked = true
+                .Retire => p.q.retired = true
+            }
             p.redraw()
             p.resolve(DISPLAY)
             p.check_ime(false)
             assert p.q.history.len() == 0u64 && p.q.other == ""
-            if mode == 0u64 {
+            if change == .Replace {
                 let .Some(replaced) = p.route() else { assert false; return }
                 assert replaced.target == original.target && replaced.text_rev != original.text_rev
                 assert p.q.text == "new"
@@ -98,7 +117,7 @@ test "an old native commit cannot mutate a replaced draft or reactivate a retire
                 assert p.q.history.len() == 1u64 && p.q.text == "new!"
             } else {
                 assert p.q.text == "old"
-                if mode == 2u64 { assert p.route().is_none() }
+                if change == .Retire { assert p.route().is_none() }
             }
         }
     }

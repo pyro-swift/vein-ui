@@ -155,18 +155,23 @@ test "a native replacement range changes only the requested text" {
     }
 }
 
+priv fn Probe.redraw_with_commit(mut p: Probe, rebound: bool) needs { ui.WindowHost, ui.MacReceiptHost } {
+    let original = p.empty_binding()
+    p.send(INSERT_R)
+    p.q.rebound = rebound
+    p.q.sampled = true
+    p.runner.invalidate(ui.app.MAIN)
+    p.turn()
+    assert original.is_some() && original == p.route()
+    if p.q.history.len() == 0u64 { assert original == p.empty_binding() }
+    p.check_ime(false)
+}
+
 test "an unchanged binding keeps a queued native commit across a status redraw" {
     provide { ui.WindowHost, ui.MacReceiptHost } {
         let p = Probe.open()
         defer p.runner.close()
-        let original = p.empty_binding()
-        p.send(INSERT_R)
-        p.q.sampled = true
-        p.runner.invalidate(ui.app.MAIN)
-        p.turn()
-        assert original.is_some() && original == p.route()
-        if p.q.history.len() == 0u64 { assert original == p.empty_binding() }
-        p.check_ime(false)
+        p.redraw_with_commit(false)
         let _ = dbg("same binding edits=${p.q.history.len()} query=${p.q.text}")
         assert p.q.text == "r" && p.q.history.len() == 1u64
     }
@@ -176,15 +181,7 @@ test "a queued native commit must not follow an equal draft to a different bindi
     provide { ui.WindowHost, ui.MacReceiptHost } {
         let p = Probe.open()
         defer p.runner.close()
-        let original = p.empty_binding()
-        p.send(INSERT_R)
-        p.q.rebound = true
-        p.q.sampled = true
-        p.runner.invalidate(ui.app.MAIN)
-        p.turn()
-        assert original.is_some() && original == p.route()
-        if p.q.history.len() == 0u64 { assert original == p.empty_binding() }
-        p.check_ime(false)
+        p.redraw_with_commit(true)
         let _ = dbg("same field route edits=${p.q.history.len()} original=${p.q.text} replacement=${p.q.other}")
         assert p.q.text == "" && p.q.other == "" && p.q.history.len() == 0u64
         p.send(FRESH)

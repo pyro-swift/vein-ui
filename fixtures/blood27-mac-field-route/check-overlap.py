@@ -9,41 +9,73 @@ def require(condition, reason):
         raise SystemExit(f"Incomplete or unexpected E01 trace: {reason}")
 
 
+def take(events, pattern):
+    index, event = next(events, (-1, "<end>"))
+    match = re.fullmatch(pattern, event)
+    require(match, f"expected {pattern}, got {event}")
+    return index, match
+
+
+def overlap(lines, insert, timestamp):
+    # The accepted second r must follow the refresh's own arm. The first
+    # receipt event after insertion must settle it, without a replacement.
+    require(insert >= 3 and lines[insert - 3].startswith("REFRESH len=5 rev=6 "), "refresh")
+    arm = re.fullmatch(r"ARM at=(\d+)", lines[insert - 2])
+    require(lines[insert - 1].startswith("KEY "), "key must follow the refresh arm")
+    receipts = ((i, line) for i, line in enumerate(lines)
+                if i > insert and line.startswith(("ARM ", "DISPLAY ")))
+    settled, display = take(receipts, r"DISPLAY presented=(\d+) now=\d+")
+    require(arm and int(arm[1]) < int(timestamp) < int(display[1]), "no measured overlap")
+    return settled, f"arm={arm[1]} insert={timestamp} display={display[1]}"
+
+
 def check(profile, log, baseline):
     # One child per trial. Its AX result precedes the captured child log.
     ax, _, trace = log.partition("\n")
     require(ax.startswith(f"{profile} 120 0 ["), profile)
-    require(trace.count("KEY ts=") == 13 and trace.count("ROUTE kind=7 ") == 6, "key count")
-    inserts = re.findall(r"INSERT ts=(\d+) len=1 accepted=1 composed=0 fixture_r=(\d)", trace)
-    pops = re.findall(r"POP len=1 fixture_r=(\d)", trace)
-    require(trace.count("INSERT ts=") == trace.count("POP len=") == 7, "extra or missing commits")
-    require([flag for _, flag in inserts] == pops == list("0010010"), "insert or FIFO order")
-    decisions = re.findall(r"(ROUTE|DENY) kind=16 t=(\d+) ", trace)
-    require([ts for ts, _ in inserts] == [ts for _, ts in decisions], "admission order")
+    lines = [line.rsplit(": ", 1)[-1] for line in trace.splitlines()]
+    # Key production can run ahead of delivery. Match each admission to its
+    # timestamp and finish its callback before the next admission.
+    inputs = ((i, line) for i, line in enumerate(lines) if line.startswith(("KEY ", "INSERT ")))
+    effects = ((i, line) for i, line in enumerate(lines)
+               if line.startswith(("ROUTE ", "DENY ", "POP ", "EDIT ", "QUERY ")))
+    value = ""
+    for char in "\t" * 5 + "Worker 0":
+        source, key = take(inputs, r"KEY ts=(\d+)")
+        second_r = char == "r" and value == "Worke"
+        if char in "\t ":
+            admitted, _ = take(effects, rf"ROUTE kind=7 t={key[1]} presented=\d+")
+        else:
+            marker = int(char == "r")
+            source, commit = take(inputs, rf"INSERT ts=(\d+) len=1 accepted=1 composed=0 fixture_r={marker}")
+            require(int(key[1]) <= int(commit[1]), "insert predates key")
+            if second_r:
+                settled, timing = overlap(lines, source, commit[1])
+            if baseline and second_r:
+                denied, _ = take(effects, f"DENY kind=16 t={commit[1]} presented=0 "
+                                          "identity=true pending=true focused=true")
+                require(source < denied < settled, "refusal outside pending receipt")
+                take(effects, f"POP len=1 fixture_r={marker}")
+                continue
+            admitted, _ = take(effects, rf"ROUTE kind=16 t={commit[1]} presented=\d+")
+            take(effects, f"POP len=1 fixture_r={marker}")
+        require(source < admitted, "admission before input")
+        if char == "\t":
+            continue
 
-    # The second r was produced while the unrelated sampling frame was outstanding.
-    ts = inserts[5][0]
-    before, _, after = trace.partition(f"INSERT ts={ts} ")
-    arm = re.search(r"REFRESH len=5 [^\n]+\n[^\n]+ ARM at=(\d+)\nKEY ts=\d+\n$", before)
-    display = re.search(r"DISPLAY presented=(\d+)", after)
-    require(arm and display and int(arm[1]) < int(ts) < int(display[1]), "no measured overlap")
-    actions = [action for action, _ in decisions]
-    expected = ["ROUTE"] * 7
-    if baseline:
-        expected[5] = "DENY"
-        require(f"DENY kind=16 t={ts} presented=0 identity=true pending=true focused=true" in after,
-                "refusal requires a pending receipt with identity and focus")
-    require(actions == expected, f"{profile} admission {actions}")
-    edits = 7 if baseline else 8
-    lengths = [str(i) for i in range(1, edits + 1)]
-    require(re.findall(r" EDIT len=(\d+)", trace) == lengths, "editor callbacks")
-    queries = re.findall(r" QUERY len=(\d+) rev=(\d+) tick=\d+ complete=(\w+) target=(\w+)", trace)
-    require([(row[0], row[1]) for row in queries] == [(n, str(int(n) + 1)) for n in lengths],
-            "query history")
-    require(queries[-1][2:] == (("false", "true") if baseline else ("true", "false")), "final query")
-    require(ax.endswith(" match false read Worke 0" if baseline else " match true read Worker 0"),
-            "independent AXValue")
-    print(f"{profile} arm={arm[1]} insert={ts} display={display[1]} edits={edits} {ax.split('] ')[-1]}")
+        value += char
+        expected = str("Worker 0".startswith(value)).lower()
+        dropped = str("Worke 0".startswith(value)).lower()
+        edit, _ = take(effects, f"EDIT len={len(value)} expected={expected} dropped={dropped}")
+        if len(value) == 6:  # The second r or, in the recorded refusal, Space.
+            require(settled < edit, "sixth edit before display")
+        complete = str(value == "Worker 0").lower()
+        target = str(value == "Worke 0").lower()
+        take(effects, rf"QUERY len={len(value)} rev={len(value) + 1} tick=\d+ complete={complete} target={target}")
+
+    require(not any(inputs) and not any(effects), "extra input or delivery")
+    require(ax.endswith(f" match {complete} read {value}"), "independent AXValue")
+    print(f"{profile} {timing} edits={len(value)} {ax.split('] ')[-1]}")
 
 
 parser = argparse.ArgumentParser()

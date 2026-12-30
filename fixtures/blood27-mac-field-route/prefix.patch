@@ -1,0 +1,11 @@
+--- a/consumer/window-task-monitor/exam.blood
++++ b/consumer/window-task-monitor/exam.blood
+@@ -164,5 +164,7 @@
+ priv fn exam_set_query(mut s:ExamProcess,q:str) {
+-    let _=dbg("EDIT len=${q.len()}")
++    let expected="Worker 0".starts_with(q)
++    let dropped="Worke 0".starts_with(q)
++    let _=dbg("EDIT len=${q.len()} expected=${expected} dropped=${dropped}")
+     if s.table.query==q || s.revision==std.u64.MAX {return}
+     if s.table.query=="" {s.search_selection=s.table.selected.clone();s.search_expansion=s.table.expanded.clone()}
+     s.table.set_query(q);s.scroll=0u64;s.review_expired=false
