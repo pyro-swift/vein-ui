@@ -55,7 +55,7 @@ static bool fresh_commit(uint64_t host, TextView *view) {
 }
 
 #ifdef TEST_BOUND_IME
-void blood_mac_receipt_hold_edits(uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t blood_mac_receipt_hold_edits(uint64_t, uint64_t, uint64_t, uint64_t);
 
 // Change the binding before Scene has seen the queued mark. No inactive cursor
 // or empty setMarkedText can mask a stale native snapshot in this control.
