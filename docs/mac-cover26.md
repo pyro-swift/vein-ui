@@ -1,6 +1,6 @@
 # Covered Metal windows on Blood 0.0.26
 
-[Vein #282](https://github.com/pyro-swift/vein-ui/issues/282) asks whether useful sampling can continue without retrying an unpresentable scene. **PARTIAL research. Reject the probe for production.** Deferring the covered step reduced 67 draw callbacks to two for two samples. In a [later serial run](../evidence/blood26-mac-cover/arrival/trial-periodic.log), sample 10 was current at partial exposure and stale when its exact receipt arrived. Sample 11 appeared next. The recording does not establish when the host confirmed sample 11. Keep the normal receipt stage and the ordinary 500 ms subscription unchanged.
+[Vein #282](https://github.com/pyro-swift/vein-ui/issues/282) asks whether useful sampling can continue without retrying an unpresentable scene and still expose the latest value. **No for production.** Deferring the covered step reduced 67 draw callbacks to two for two samples in the original measurement. In a [later run](../evidence/blood26-mac-cover/stale/trial-periodic.log#L44-L55), sample 11 had already arrived when Metal first presented 10. The host confirmed 10 and published it to accessibility. Keep the normal receipt stage and the ordinary 500 ms subscription unchanged.
 
 ## Cause on the pinned host
 
@@ -71,31 +71,57 @@ The old driver recorded only the first acceptance time per phase. Serial 10 carr
 
 The [driver](../fixtures/blood26-mac-cover/driver.m) now timestamps every acceptance and post-sync AX value. The strict checker still rejects a stale receipt. For the isolated trial, `--research` can document a **negative** result when exactly one new sample arrives strictly between the first presentation and confirmation. It requires the very next positive presentation and exact receipt to carry that sample. Both receipts and their matching AX publications must complete before 200 ms from the same reveal start. An arrival at or before presentation makes an older frame stale. A different timestamp, premature AX change, displaced wake, lost focus authority or missing recovery evidence fails the replay. The original windowless input and frame identity checks still apply. A completed research run leaves the production rejection in place.
 
+### A sample before presentation
+
+The [next serial run](../evidence/blood26-mac-cover/stale/observations.txt) at `e6f2b80` measured a different failure. The probe submitted sample 10 at +17,065 µs. Sample 11 arrived **1.582376 ms before** the first positive Metal presentation. The [partial reveal](../evidence/blood26-mac-cover/stale/trial-periodic.log#L44-L61) began at uptime `1975187600123166` ns.
+
+| Elapsed ms | Uptime ns | Observation |
+|---:|---:|---|
+| 85.124209 | 1975187685247375 | The consumer received sample 11. |
+| 86.706585 | 1975187686829751 | Metal presented sample 10. |
+| 102.040917 | 1975187702164083 | The host confirmed 10, serial 9. Current sample was 11 and previous AX was 4. |
+| 102.085417 | 1975187702208583 | The view reported AX 10. |
+| 120.039876 | 1975187720163042 | Metal presented sample 11. |
+| 124.301084 | 1975187724424250 | The host confirmed 11, serial 10. Previous AX was 10. |
+| 124.335667 | 1975187724458833 | The view reported AX 11. |
+
+Both checks reject this run with `stale first drawable partial`. Recovery within 200 ms cannot make the first presentation current. The probe saved covered work, but the ordinary sample can change after submission and before presentation. This rules out adopting this deferral on the measured host.
+
 ## Reproduction, limits and rollback
 
 Run serially on an interactive Apple Silicon desktop using the [verified pin](toolchains.md). See [machine, commands and failures](../evidence/blood26-mac-cover/measurements.txt) and the [trace assertions](../fixtures/blood26-mac-cover/check.py). The two [windowless controls](../fixtures/blood26-mac-receipts/receipt_tests.blood) verify pending, stale, foreign, zero-time and unfocused refusal on both the receipt and probe sources. No actual pointer or key input was generated.
 
+**Full counterexample reproducer.** Run `scripts/run-mac-onscreen-gates.sh "$pin" --cover` with `VEIN_COVER_CONTROLS_ONLY` unset. It runs all five profiles in idle and periodic modes, including the experimental trial with its research checks. A stale first drawable exits nonzero under real timing. A later clean run cannot overturn either failure.
+
+**Controls only.** Run `VEIN_COVER_CONTROLS_ONLY=1 scripts/run-mac-onscreen-gates.sh "$pin" --cover` to build all five, run both windowless controls on both stages, verify the published evidence and run only stock, ws, stock-meter and receipt-meter onscreen in both modes. A successful exit applies only to these controls and evidence checks. Both modes of the launcher require the two archived counterexamples to fail for their exact reasons.
+
+**Offline replay.** The [current manifest](../evidence/blood26-mac-cover/stale.sha256) covers the original ten measurements, both failures and all three preceding cover manifests. The [negative tests](../fixtures/blood26-mac-cover/test_negatives.py) assert exit 1 and the complete diagnostic in strict and research modes. They also delay the stale callback and use synthetic timing changes on scratch copies to test frame identity and the AX deadline.
+
 ```sh
-scripts/run-mac-onscreen-gates.sh "$pin" --cover
-shasum -a 256 -c evidence/blood26-mac-cover/arrival.sha256
+shasum -a 256 -c evidence/blood26-mac-cover/stale.sha256
 python3 fixtures/blood26-mac-cover/check.py evidence/blood26-mac-cover/*.log
+python3 fixtures/blood26-mac-cover/test_negatives.py
 python3 fixtures/blood26-mac-cover/test_check.py
 scripts/check-invariants.sh
 ```
 
-The [current manifest](../evidence/blood26-mac-cover/arrival.sha256) includes the archived failure and both historical manifests. To reproduce the two expected rejections offline, run the following commands separately. Each exits 1. The [tests](../fixtures/blood26-mac-cover/test_check.py) assert both errors and use explicitly synthetic receipt times to exercise verified recovery.
+To reproduce the failures directly, run these commands separately. Each exits 1.
 
 ```sh
 python3 fixtures/blood26-mac-cover/check.py evidence/blood26-mac-cover/arrival/trial-periodic.log
 python3 fixtures/blood26-mac-cover/check.py --research evidence/blood26-mac-cover/arrival/trial-periodic.log
+python3 fixtures/blood26-mac-cover/check.py evidence/blood26-mac-cover/stale/trial-periodic.log
+python3 fixtures/blood26-mac-cover/check.py --research evidence/blood26-mac-cover/stale/trial-periodic.log
 ```
 
-Verify the [original cover inputs](../evidence/blood26-mac-cover/inputs.sha256) and the [rounding correction](../evidence/blood26-mac-cover/replay.sha256) against their respective revisions.
+Verify the [original cover inputs](../evidence/blood26-mac-cover/inputs.sha256), [rounding correction](../evidence/blood26-mac-cover/replay.sha256) and [first archived failure](../evidence/blood26-mac-cover/arrival.sha256) against their respective revisions.
 
 ```sh
 (
   set -eo pipefail
-  for pair in '875a9364b79d988bc956d5430b65c844096050d6 inputs' '234c2e2f810d48b09f439ac8ef7f494025b94cec replay'; do
+  for pair in '875a9364b79d988bc956d5430b65c844096050d6 inputs' \
+              '234c2e2f810d48b09f439ac8ef7f494025b94cec replay' \
+              'e6f2b80055e6633c3a73bcb67c438f8e3abdafae arrival'; do
     snapshot=$(mktemp -d)
     git archive "${pair% *}" | tar -xf - -C "$snapshot"
     manifest=evidence/blood26-mac-cover/${pair#* }.sha256
