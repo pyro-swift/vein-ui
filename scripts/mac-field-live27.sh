@@ -23,8 +23,8 @@ if [[ -n $mode ]]; then
     check+=(--synchronized)
     patches+=("$fixture/delivery.patch")
     if [[ $mode == --field-route27-candidate ]]; then
-        patches=("$fixture/unmark-accept.patch" "$fixture/range.patch" "$fixture/ordered.patch"
-                 "$fixture/unmark-bind.patch" "$fixture/search-binding.patch" "${patches[@]}")
+        source "$repo/scripts/mac-field-patches27.sh"
+        patches=("${candidate[@]}" "$fixture/search-binding.patch" "${patches[@]}")
     else
         check+=(--baseline)
     fi

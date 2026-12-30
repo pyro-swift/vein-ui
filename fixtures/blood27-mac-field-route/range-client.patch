@@ -1,6 +1,6 @@
 --- a/pkg/ui/mac/shell_mac.m
 +++ b/pkg/ui/mac/shell_mac.m
-@@ -3278,6 +3278,18 @@
+@@ -3278,6 +3278,19 @@
      // Fixture only. Exercise the native text client without a window or keyboard.
 -    if (kind == 287u && s->headless) {
 +    if ((kind == 287u || kind == 288u) && s->headless) {
@@ -15,6 +15,7 @@
 +                    case 2: [view insertText:@"，" replacementRange:request]; break;
 +                    case 3: [view setMarkedText:@"注" selectedRange:NSMakeRange(1, 0)
 +                              replacementRange:NSMakeRange(NSNotFound, 0)]; break;
++                    case 4: [view setMarkedText:@"r" selectedRange:NSMakeRange(1, 0) replacementRange:request]; break;
 +                    default: return 0;
 +                }
 +                return s->ime_handled_key;

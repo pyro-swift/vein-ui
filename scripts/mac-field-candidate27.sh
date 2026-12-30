@@ -6,7 +6,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
     { echo "usage: $0 <Blood-0.0.27-pin>" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 fixture="$repo/fixtures/blood27-mac-field-route"
-candidate=("$fixture"/{unmark-accept,range,ordered,unmark-bind}.patch)
+source "$repo/scripts/mac-field-patches27.sh"
 shasum -a 256 "${candidate[@]}" | tee "$out/candidate.sha256"
 
 check_tests() {
@@ -32,9 +32,9 @@ for profile in mac mac-outline mac-kit; do
     cp "$fixture/package.blood" probe/
     cat "$fixture/edit_tests.blood" "$fixture/receipt-tests.inc" >probe/edit_tests.blood
     git apply "$fixture/ordered-probe.patch"
-    cat "$fixture"/{ordered-tests,range-tests,range-ordered,unmark-bind-tests,expiry-tests}.inc >>probe/edit_tests.blood
+    cat "$fixture"/{ordered-tests,range-tests,range-ordered,unmark-bind-tests,expiry-tests,marked-range-tests}.inc >>probe/edit_tests.blood
     echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
-    check_tests runner 38 probe/
+    check_tests runner 46 probe/
 
     cd "$out/$profile"
     for test in pkg/ui/field/*_tests.blood pkg/ui/mac_shell_tests.blood; do
