@@ -19,7 +19,98 @@
      s->edit_generation = generation;
      pthread_mutex_unlock(&s->mu);
  }
-@@ -1977,9 +1982,18 @@
+@@ -1803,7 +1808,8 @@
+
+ // Called under s->mu. The FIFO owns a copy before a successful commit clears the mark.
+ static bool ime_enqueue_text_locked(MacShell *s, const uint8_t *utf8, size_t raw_len,
+-                                    uint32_t scalar, uint64_t ts, bool composed, bool *pushed) {
++                                    uint32_t scalar, uint64_t ts, bool composed,
++                                    NSRange replacement, bool *pushed) {
+     bool had_preedit = s->ime_preedit.len > 0u;
+     bool repeat = s->ime_in_key && s->ime_key_repeat && !composed;
+     uint32_t queued = ui_ime_commit_queue_push(&s->ime_commits, utf8, raw_len);
+@@ -1832,6 +1838,20 @@
+         return false;
+     }
+     *pushed = true;
++    // insertText names receiver storage directly. An implicit acceptance (including
++    // unmarkText) inherits only the active mark's original replacement span.
++    if (replacement.location == NSNotFound && had_preedit && s->ime_preedit.has_replacement) {
++        replacement = NSMakeRange(s->ime_preedit.replacement_start, s->ime_preedit.replacement_length);
++    }
++    if (replacement.location != NSNotFound) {
++        // The header and this exact payload are still under the same shell lock.
++        UiImeCommitQueue *q = &s->ime_commits;
++        UiImeBuf *slots = q->heap ? q->heap : q->inl;
++        UiImeBuf *item = &slots[q->tail ? q->tail - 1u : ui_ime_commit_queue_cap(q) - 1u];
++        item->has_replacement = true;
++        item->replacement_start = replacement.location;
++        item->replacement_length = replacement.length;
++    }
+     if (had_preedit) {
+         ui_ime_buf_clear(&s->ime_preedit);
+         s->ime_preedit_sel_start = 0u;
+@@ -1865,7 +1885,7 @@
+     bool had_preedit = s->ime_preedit.len > 0u;
+     bool composed = had_preedit || s->ime_had_preedit;
+     if (raw_len > 0u) {
+-        accepted = ime_enqueue_text_locked(s, utf8, raw_len, scalar, ts, composed, &pushed);
++        accepted = ime_enqueue_text_locked(s, utf8, raw_len, scalar, ts, composed, replacementRange, &pushed);
+     } else {
+         s->ime_had_preedit = false;
+         s->ime_key_repeat = false;
+@@ -1883,15 +1903,6 @@
+             }
+         }
+         accepted = true;
+-    }
+-    if (accepted && raw_len && replacementRange.location != NSNotFound) {
+-        // The header and this exact payload are still under the same shell lock.
+-        UiImeCommitQueue *q = &s->ime_commits;
+-        UiImeBuf *slots = q->heap ? q->heap : q->inl;
+-        UiImeBuf *item = &slots[q->tail ? q->tail - 1u : ui_ime_commit_queue_cap(q) - 1u];
+-        item->has_replacement = true;
+-        item->replacement_start = replacementRange.location;
+-        item->replacement_length = replacementRange.length;
+     }
+     bool wake = pushed && !s->headless && !s->ime_in_key && !tl_live_poll.in_appkit_send;
+     s->ime_handled_key = accepted;
+@@ -1911,7 +1922,6 @@
+ }
+
+ - (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
+-    (void)replacementRange;
+     BORROW_SHELL(s, self.shellHandle);
+     if (!s) return;
+     NSString *str = plain_string_from_ime(string);
+@@ -1938,6 +1948,14 @@
+     }
+     uint64_t ts = shell_now_ns(s);
+     pthread_mutex_lock(&s->mu);
++    bool starting = s->ime_preedit.len == 0u;
++    if (s->edit_generation && !starting && raw_len && replacementRange.location != NSNotFound) {
++        // Subsequent ranges are relative to the marked text. Accept whole-mark
++        // updates only. Cancel partial splices without slicing a grapheme.
++        const uint8_t *prior = (const uint8_t *)ui_ime_buf_data(&s->ime_preedit);
++        NSUInteger units = utf8_byte_offset_to_utf16(prior, s->ime_preedit.len, s->ime_preedit.len);
++        if (replacementRange.location != 0 || replacementRange.length != units) raw_len = 0;
++    }
+     if (!ui_ime_buf_set(&s->ime_preedit, utf8, raw_len)) {
+         s->ime_handled_key = false;
+         pthread_mutex_unlock(&s->mu);
+@@ -1945,6 +1963,11 @@
+         return;
+     }
+     copy_len = s->ime_preedit.len;
++    if (s->edit_generation && starting && copy_len && replacementRange.location != NSNotFound) {
++        s->ime_preedit.has_replacement = true;
++        s->ime_preedit.replacement_start = replacementRange.location;
++        s->ime_preedit.replacement_length = replacementRange.length;
++    }
+     if (sel_s > copy_len) sel_s = copy_len;
+     if (sel_e > copy_len) sel_e = copy_len;
+     if (s->ime_in_key && copy_len > 0u) s->ime_had_preedit = true;
+@@ -1977,9 +2000,19 @@
      bool pushed = false;
      s->ime_key_repeat = false;
      size_t len = s->ime_preedit.len;
@@ -36,12 +127,13 @@
 +    } else if (len) {
 +        const uint8_t *bytes = (const uint8_t *)ui_ime_buf_data(&s->ime_preedit);
 +        s->ime_handled_key = ime_enqueue_text_locked(
-+            s, bytes, len, ui_utf8_first_scalar(bytes, len), ts, true, &pushed);
++            s, bytes, len, ui_utf8_first_scalar(bytes, len), ts, true,
++            NSMakeRange(NSNotFound, 0), &pushed);
 +    }
      bool wake = pushed && !s->headless && !s->ime_in_key && !tl_live_poll.in_appkit_send;
      pthread_mutex_unlock(&s->mu);
      if (wake) post_wakeup_event();
-@@ -6318,6 +6332,28 @@
+@@ -6318,6 +6351,28 @@
              ok = false;
          }
 
@@ -70,7 +162,7 @@
          HostEvent commit = { 0 };
          uint8_t payload[2];
          if (ok && async_wake_fire_and_wait(h, "unmarkText", ^{
-@@ -6336,6 +6372,7 @@
+@@ -6336,6 +6391,7 @@
              ok = false;
          }
 
@@ -78,3 +170,30 @@
          if (ok && async_wake_fire_and_wait(h, "insertText", ^{
                  [view insertText:@"hi" replacementRange:NSMakeRange(NSNotFound, 0)];
              }, &ev, NULL)) {
+--- a/pkg/ui/ui_ime.h
++++ b/pkg/ui/ui_ime.h
+@@ -87,7 +87,7 @@
+     uint32_t len;
+     uint32_t cap; // capacity of heap in bytes (including NUL) when heap != NULL, else 0
+     char     inl[UI_IME_INLINE_CAP];
+-    // Mac commit only. New queue entries are zero-initialized, including reused slots.
++    // Mac commit or bound preedit. New queue entries are zero-initialized, including reused slots.
+     bool     has_replacement;
+     uint64_t replacement_start;
+     uint64_t replacement_length;
+@@ -105,6 +105,7 @@
+         b->cap = 0u;
+     }
+     b->len = 0u;
++    b->has_replacement = false;
+     if (b->heap) b->heap[0] = '\0';
+     else b->inl[0] = '\0';
+ }
+@@ -114,6 +115,7 @@
+     free(b->heap);
+     b->heap = NULL;
+     b->len = 0u;
++    b->has_replacement = false;
+     b->cap = 0u;
+     b->inl[0] = '\0';
+ }
