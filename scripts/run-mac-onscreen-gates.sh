@@ -6,7 +6,7 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
   echo "       $0 <pin> --metal-activity (standalone Metal, no Blood build)" >&2
   echo "       $0 <path-to-blood-v0.0.25-pin> --cpu-invalidation|--cpu-damage" >&2
   echo "       $0 <path-to-blood-v0.0.26-pin> --accepted-frame|--image-retirement|--hierarchy|--active|--outline-posts|--focus-repaint|--navigation|--visibility|--cover" >&2
-  echo "       $0 <path-to-blood-v0.0.27-pin> --blood27" >&2
+  echo "       $0 <path-to-blood-v0.0.27-pin> --blood27|--field-route27" >&2
   exit 2
 fi
 
@@ -55,6 +55,8 @@ elif [[ ${2:-} == --cover ]]; then
   GATES=(scripts/mac-cover26.sh)
 elif [[ ${2:-} == --visibility ]]; then
   GATES=(scripts/mac-visibility26.sh)
+elif [[ ${2:-} == --field-route27 ]]; then
+  GATES=(scripts/mac-field-live27.sh)
 elif [[ ${2:-} == --blood27 ]]; then
   GATES=(scripts/mac-accepted-frame.sh scripts/mac-image-retirement.sh scripts/mac-outline-posts26.sh scripts/mac-visibility26.sh)
 elif [[ $# -gt 1 ]]; then

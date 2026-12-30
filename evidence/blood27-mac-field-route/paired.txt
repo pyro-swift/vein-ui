@@ -1,0 +1,31 @@
+First uninstrumented pair stopped during setup
+result outline 320 0 [0, 321, 646, 971, 1296, 1622, 1946, 2280] match true read Worker 0
+Incomplete E01 trial: focus
+Separate uninstrumented pair
+result outline 320 0 [0, 325, 650, 971, 1296, 1621, 1945, 2270] match true read Worker 0
+result ordinary 320 0 [0, 322, 651, 977, 1316, 1642, 1966, 2298] match false read <other>
+result outline 120 0 [0, 122, 243, 368, 494, 623, 746, 871] match true read Worker 0
+result ordinary 120 0 [0, 125, 248, 369, 495, 616, 741, 866] match true read Worker 0
+result outline 550 0 [0, 556, 1111, 1664, 2218, 2773, 3325, 3881] match false read Worer 0
+result ordinary 550 0 [0, 554, 1107, 1660, 2215, 2768, 3323, 3876] match true read Worker 0
+result outline 320 145 [0, 325, 650, 975, 1301, 1621, 1946, 2272] match true read Worker 0
+result ordinary 320 145 [0, 335, 666, 991, 1316, 1642, 1970, 2295] match true read Worker 0
+result outline 120 145 [0, 125, 250, 375, 500, 625, 750, 876] match false read <other>
+result ordinary 120 145 [0, 125, 250, 375, 501, 625, 750, 874] match false read <other>
+result outline 550 145 [12, 567, 1123, 1678, 2230, 2781, 3336, 3889] match true read Worker 0
+result ordinary 550 145 [0, 568, 1121, 1675, 2228, 2783, 3337, 3892] match true read Worker 0
+Development sweep with the historical producer, result lines and denials only
+result ordinary 320 0 [0, 325, 650, 976, 1297, 1617, 1943, 2277] match true read Worker 0
+result ordinary 120 0 [0, 124, 245, 370, 495, 617, 740, 865] match true read Worker 0
+result ordinary 550 0 [0, 552, 1106, 1660, 2216, 2771, 3326, 3879] match true read Worker 0
+result ordinary 320 145 [0, 321, 647, 972, 1297, 1623, 1948, 2273] match true read Worker 0
+pkg/ui/app/runner.blood:2098: DENY kind=16 t=1979860821022708 presented=0 identity=true pending=true focused=true
+result ordinary 120 145 [0, 124, 250, 375, 512, 634, 757, 883] match false read <other>
+pkg/ui/app/runner.blood:2098: DENY kind=16 t=1979865297978166 presented=0 identity=true pending=true focused=true
+result ordinary 550 145 [0, 555, 1110, 1666, 2237, 2787, 3339, 3893] match false read <other>
+Incomplete E01 trial: window
+First synchronized development pair, result lines and denials only
+result ordinary 120 0 [0, 122, 247, 370, 491, 616, 742, 864] match false read Worke 0
+pkg/ui/app/runner.blood:2098: DENY kind=16 t=1979888705627958 presented=0 identity=true pending=true focused=true
+result outline 120 0 [0, 125, 250, 372, 497, 649, 774, 899] match false read Worke 0
+pkg/ui/app/runner.blood:2098: DENY kind=16 t=1979892978428666 presented=0 identity=true pending=true focused=true

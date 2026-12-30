@@ -1,0 +1,233 @@
+namespace field_probe
+
+// Headless fixture commands in client.patch. No synthetic commit header.
+priv const INSERT_R: i32 = 3
+priv const MARK: i32 = 7
+priv const UNMARK: i32 = 8
+priv const CLEAR: i32 = 15
+priv const COMPOSE: i32 = 9
+priv const FRESH: i32 = 10
+priv const REPLACE: i32 = 11
+
+priv struct Query {
+    text: str = ""
+    other: str = ""
+    history: Vec<str> = []
+    sampled: bool = false
+    rebound: bool = false
+    two_fields: bool = false
+    retired: bool = false
+    locked: bool = false
+}
+
+priv struct Edit {
+    value: str
+    other: bool = false
+}
+
+priv fn draw_query(_id: ui.app.Main, q: Query, mut v: ui.View<Edit>) {
+    v.col("root", ui.Box.fill()) { mut v =>
+        if !q.retired {
+            if q.locked {
+                let locked = ui.TextField { read_only: true, value: q.text.clone() }
+                v.text_field("search", "Search", locked, ui.FieldSpec {}) { move change => Edit { value: move change.text } }
+            } else if q.rebound {
+                v.field("search", "Search", q.other, ui.FieldSpec {}) { move text => Edit { value: move text, other: true } }
+            } else {
+                v.field("search", "Search", q.text, ui.FieldSpec {}) { move text => Edit { value: move text } }
+            }
+        }
+        if q.two_fields {
+            v.field("second", "Other", q.other, ui.FieldSpec {}) { move text => Edit { value: move text, other: true } }
+        }
+        v.text("status", if q.sampled { "New" } else { "Old" }, ui.StyleId.none())
+    }
+}
+
+priv fn edit_query(mut q: Query, move edit: Edit, mut _cmds: ui.Cmds<Edit>) {
+    q.history.push(edit.value.clone())
+    if edit.other { q.other = move edit.value } else { q.text = move edit.value }
+}
+
+priv struct Probe {
+    runner: ui.app.Runner<ui.app.Main, Edit>
+    q: Query = Query {}
+}
+
+priv fn Probe.turn(mut p: Probe) needs { ui.WindowHost, ui.MacReceiptHost } {
+    p.runner.wake_now()
+    assert p.runner.next(mut p.q,
+        |_s, mut sh| { sh.window(ui.app.MAIN, "Edit", 320.0, 200.0) },
+        draw_query, edit_query)
+}
+
+priv fn Probe.post(mut p: Probe, kind: u32, code: i32) needs { ui.WindowHost } {
+    assert p.runner.with_window(ui.app.MAIN, |mut w| { assert w.post_event(kind, 0u32, code, 0) })
+}
+
+priv fn Probe.send(mut p: Probe, code: i32) needs { ui.WindowHost } {
+    p.post(287u32, code)
+}
+
+priv fn Probe.open(two_fields: bool = false) -> Probe needs { ui.WindowHost, ui.MacReceiptHost } {
+    let p = Probe { runner: ui.app.Runner.open_headless<ui.app.Main, Edit>(.Retina2x) }
+    p.q.two_fields = two_fields
+    p.runner.set_idle_wait_ms(0u64)
+    p.turn()
+    assert p.runner.is_open(ui.app.MAIN)
+    p.post(ui.engine.EV_FOCUS, 0)
+    p.post(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB)
+    p.turn()
+    p.turn()
+    assert p.route().is_some()
+    move p
+}
+
+priv fn Probe.route(mut p: Probe, key: str = "search") -> Option<ui.authority.FieldRoute> {
+    let .Some(slot) = p.runner.take_slot(0u64) else { return .None }
+    defer p.runner.restore_slot(0u64, move slot)
+    slot.session.scene.field_route(ui.key("root").child(key))
+}
+
+priv fn Probe.empty_binding(mut p: Probe) -> Option<ui.authority.FieldRoute> {
+    let .Some(slot) = p.runner.take_slot(0u64) else { return .None }
+    defer p.runner.restore_slot(0u64, move slot)
+    let id = ui.key("root").child("search")
+    assert slot.session.scene.focused() == id && slot.session.scene.eph.selection.is_none()
+    assert slot.session.scene.eph.caret is .Some(caret) && caret.field == id && caret.at == 0u32
+    slot.session.scene.field_route(id)
+}
+
+priv fn Probe.check_ime(mut p: Probe, composing: bool) needs { ui.WindowHost } {
+    let .Some(slot) = p.runner.take_slot(0u64) else { assert false; return }
+    defer p.runner.restore_slot(0u64, move slot)
+    let empty: [u8; 0] = []
+    assert ui.WindowHost.ime_commit(slot.sh.host_handle(), mut empty) == 0u64
+    assert (ui.WindowHost.ime_preedit(slot.sh.host_handle(), mut empty) > 0u64) == composing
+    assert slot.session.scene.eph.preedit.is_some() == composing
+}
+
+test "native repeats and a composed run produce ordered complete values and an explicit clear is silent" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        let p = Probe.open()
+        defer p.runner.close()
+        p.send(INSERT_R)
+        p.send(INSERT_R)
+        p.turn()
+        assert p.q.history.len() == 2u64 && p.q.history[0] == "r" && p.q.history[1] == "rr"
+        p.turn()
+        p.send(MARK)
+        p.turn()
+        p.check_ime(true)
+        p.turn()
+        p.send(COMPOSE)
+        p.turn()
+        p.check_ime(false)
+        assert p.q.history.len() == 3u64 && p.q.text == "rré👩‍💻"
+        p.turn()
+        p.send(MARK)
+        p.turn()
+        p.check_ime(true)
+        p.turn()
+        p.send(CLEAR)
+        p.turn()
+        p.check_ime(false)
+        assert p.q.history.len() == 3u64
+        p.turn()
+        p.send(FRESH)
+        p.turn()
+        assert p.q.history.len() == 4u64 && p.q.text == "rré👩‍💻!"
+        p.check_ime(false)
+    }
+}
+
+test "a native replacement range changes only the requested text" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        let p = Probe.open()
+        defer p.runner.close()
+        p.q.text = "old"
+        p.runner.invalidate(ui.app.MAIN)
+        p.turn()
+        p.send(REPLACE)
+        p.turn()
+        let _ = dbg("replace range 0..1 edits=${p.q.history.len()} query=${p.q.text}")
+        assert p.q.history.len() == 1u64 && p.q.text == "rld"
+    }
+}
+
+priv fn Probe.redraw_with_commit(mut p: Probe, rebound: bool) needs { ui.WindowHost, ui.MacReceiptHost } {
+    let original = p.empty_binding()
+    p.send(INSERT_R)
+    p.q.rebound = rebound
+    p.q.sampled = true
+    p.runner.invalidate(ui.app.MAIN)
+    p.turn()
+    assert original.is_some() && original == p.route()
+    if p.q.history.len() == 0u64 { assert original == p.empty_binding() }
+    p.check_ime(false)
+}
+
+test "an unchanged binding keeps a queued native commit across a status redraw" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        let p = Probe.open()
+        defer p.runner.close()
+        p.redraw_with_commit(false)
+        let _ = dbg("same binding edits=${p.q.history.len()} query=${p.q.text}")
+        assert p.q.text == "r" && p.q.history.len() == 1u64
+    }
+}
+
+test "a queued native commit must not follow an equal draft to a different binding" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        let p = Probe.open()
+        defer p.runner.close()
+        p.redraw_with_commit(true)
+        let _ = dbg("same field route edits=${p.q.history.len()} original=${p.q.text} replacement=${p.q.other}")
+        assert p.q.text == "" && p.q.other == "" && p.q.history.len() == 0u64
+        p.send(FRESH)
+        p.turn()
+        assert p.q.text == "" && p.q.other == "!" && p.q.history.len() == 1u64
+    }
+}
+
+test "unmark accepts active marked text once and idle unmark is inert" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        let p = Probe.open()
+        defer p.runner.close()
+        p.send(MARK)
+        p.turn()
+        p.check_ime(true)
+        p.turn()
+        p.send(UNMARK)
+        p.turn()
+        p.check_ime(false)
+        p.turn()
+        p.send(UNMARK)
+        p.turn()
+        p.check_ime(false)
+        let _ = dbg("active then idle unmark edits=${p.q.history.len()} value=${p.q.text}")
+        assert p.q.text == "candidate" && p.q.history.len() == 1u64
+    }
+}
+
+test "an intermediate commit survives clearing and resuming marked text in one poll" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        let p = Probe.open()
+        defer p.runner.close()
+        p.send(MARK)
+        p.turn()
+        p.check_ime(true)
+        p.turn()
+        p.send(CLEAR)
+        p.send(COMPOSE)
+        p.send(MARK)
+        p.turn()
+        assert p.q.history.len() == 1u64 && p.q.text == "é👩‍💻"
+        p.check_ime(true)
+        p.turn()
+        p.send(CLEAR)
+        p.turn()
+        p.check_ime(false)
+        assert p.q.history.len() == 1u64
+    }
+}
