@@ -50,6 +50,8 @@ There were no receipt timeouts. Ordering out had zero settled work in all five s
 
 On the probe, partial exposure first submitted sample 10. Two drops preceded acceptance of sample 11, which arrived during recovery. The accessibility value was still 4 immediately before publication. At full exposure the corresponding transition was 12 to 16. Each reveal fired one exposure wake, including the idle reveal without a timer. A separate warmup wake occurred before the initial key window settled. The observer requested no input. Closing under cover and reopening the same slot with a fresh generation rejected the old handle.
 
+The checker uses each reveal's uptime interval to find the earliest positive Metal presentation across the whole log. The handler can report it after the receipt or even after another checkpoint. Its value must equal the latest sample at presentation. On receipt profiles the first accepted value and `VEIN_FRAME` timestamp must identify that same drawable. The probe also needs one wake between the preceding checkpoint and the first acceptance of each reveal. The optional warmup wake cannot satisfy either reveal.
+
 ## Reproduction, limits and rollback
 
 Run serially on an interactive Apple Silicon desktop using the [verified pin](toolchains.md). See [machine, commands and failures](../evidence/blood26-mac-cover/measurements.txt) and the [trace assertions](../fixtures/blood26-mac-cover/check.py). The two [windowless controls](../fixtures/blood26-mac-receipts/receipt_tests.blood) verify pending, stale, foreign, zero-time and unfocused refusal on both the receipt and probe sources. No actual pointer or key input was generated.
@@ -58,7 +60,23 @@ Run serially on an interactive Apple Silicon desktop using the [verified pin](to
 scripts/run-mac-onscreen-gates.sh "$pin" --cover
 shasum -a 256 -c evidence/blood26-mac-cover/inputs.sha256
 python3 fixtures/blood26-mac-cover/check.py evidence/blood26-mac-cover/*.log
+python3 fixtures/blood26-mac-cover/test_check.py
 scripts/check-invariants.sh
+```
+
+The [cover manifest](../evidence/blood26-mac-cover/inputs.sha256) pins the serial launcher with `--cover`. Seven earlier manifests still pin the launcher at `8723690`. To verify those snapshots offline, compare the recorded manifests and check their inputs in a temporary copy of that revision.
+
+```sh
+(
+  set -eo pipefail
+  snapshot=$(mktemp -d)
+  git archive 872369053fbe0123303467a3cc9e12512de92109 | tar -xf - -C "$snapshot"
+  for fixture in active focus-repaint hierarchy navigation outline-posts restore visibility; do
+    manifest=evidence/blood26-mac-$fixture/inputs.sha256
+    cmp "$manifest" "$snapshot/$manifest"
+    (cd "$snapshot" && shasum -a 256 -c "$manifest")
+  done
+)
 ```
 
 **Keep the probe experimental.** The sampled partial reveal was slower than the control and exceeded 100 ms. This is an exposure measurement, with no input-to-frame percentile or scanout claim. The 200 ms replay limit checks timely recovery. The separate idle reveal excludes assistance from periodic sampling. It grants no release qualification. Repeated timing trials, physical input under overlapping focus and exposure, startup behind a cover, active animation, other window types, multiple Runner slots, Spaces and different displays remain unverified. AppKit queries establish neither screen reader delivery nor speech. No energy, memory, GPU residency or other host claim follows.

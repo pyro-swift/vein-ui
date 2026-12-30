@@ -71,6 +71,17 @@ measured builds, excluding the two windowless test files copied after consumer b
 The original receipt validator passed for receipt-meter and trial in both modes.
 Changing one trial record at a time in offline scratch copies rejected extra draws,
 stale sample, early AX publication, lost wake, late acceptance and stale ownership.
-The shared serial dispatcher gained --cover. Prior fixture and measurement bytes are
-unchanged. Seven previous input lists update only dispatcher and dependent list hashes.
-The launcher and lists as used before this experiment remain at the Vein baseline.
+Only the cover manifest pins the shared dispatcher with --cover. The seven earlier
+manifests retain their bytes at 872369053fbe0123303467a3cc9e12512de92109.
+The archive replay in docs/mac-cover26.md verified all 210 entries at that revision.
+
+Review replay on 2b44dc6a3af84c94d7d6601b50f76a0eca8abc1e with the checker and tests
+in inputs.sha256. The ten logs are unchanged. No additional foreground run here.
+The old checker accepted a positive presentation of sample 10 after sample 11 arrived,
+two partial wakes with no full wake, and renamed profiles. The updated checker passed
+all ten logs and rejected all 90 cross-renames among the five profiles and two modes.
+python3 fixtures/blood26-mac-cover/test_check.py passed eight tests on scratch copies,
+including late callback delivery, a wrong receipt, stale samples and misplaced wakes.
+Both receipt profiles passed check_accepted_frames.py in idle and periodic modes.
+The windowless part of scripts/mac-cover26.sh (lines 1-62) rebuilt all five profiles,
+matched all nine diagnostic hashes and passed both receipt tests on ws and probe.
