@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/vertopolkaLF/blood-ui-d3d11",
+  "tag": "v0.1.0",
+  "commit": "415fa115a1b23ec2ff1b4430134447b8d0c219b1",
+  "native_tree": "63c53dcb64cf92cdf9ff66f8253244e5e69895bb",
+  "license": "MIT (renderer and upstream Anomaly notices retained)",
+  "blood_source": "635fdfc3b31d20361847ba01d5da6d3fd8193937",
+  "scope": "pristine Blood 0.0.27 Windows renderer, diagnostic only, no Vein receipt adapter",
+  "upstream": [
+    "https://github.com/anomalyco/blood/issues/8917",
+    "https://github.com/anomalyco/blood/issues/2752"
+  ],
+  "removal_issue": "https://github.com/pyro-swift/vein-ui/issues/204"
+}

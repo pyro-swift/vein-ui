@@ -1,0 +1,214 @@
+--- a/blood-v0.0.26-web-composition.patch
++++ b/blood-v0.0.26-web-composition.patch
+@@ -68,28 +68,5 @@
+ +fn web_tri_fs(in: QuadVOut) -> @location(0) vec4f { return web_premul_srgb(tri_linear(in)); }
+-diff --git a/pkg/ui/web/js/render.js b/pkg/ui/web/js/render.js
+-index 0dff169..715a1fe 100644
+ --- a/pkg/ui/web/js/render.js
+ +++ b/pkg/ui/web/js/render.js
+-@@ -929,15 +929,17 @@ export async function renderer(back, fail, overlay = null, forceCanvas2D = false
+-       device = await adapter.requestDevice()
+-       if (!device) throw Error('No WebGPU device')
+-       const format = navigator.gpu.getPreferredCanvasFormat()
+--      const target = format + '-srgb'
+-+      // The canvas and 2D labels composite encoded premultiplied sRGB.
+-+      // Blend the Web fragments in that same space, not an sRGB view.
+-+      const target = format
+-       passApi = await shapePass(device, await (await load(new URL('ui.wgsl', import.meta.url))).text(), target)
+-       gpu = back.getContext('webgpu')
+-       if (!gpu) throw Error('No WebGPU context')
+--      gpu.configure({ device, format, viewFormats: [target], alphaMode: 'premultiplied' })
+-+      gpu.configure({ device, format, alphaMode: 'premultiplied' })
+-       if (overlay) {
+-         overlayGpu = overlay.getContext('webgpu')
+-         if (!overlayGpu) throw Error('No WebGPU overlay context')
+--        overlayGpu.configure({ device, format, viewFormats: [target], alphaMode: 'premultiplied' })
+-+        overlayGpu.configure({ device, format, alphaMode: 'premultiplied' })
+-       }
+-       device.lost?.then?.(() => {
+-         if (!destroyed) fail(Error('Graphics device lost. Reload to reconnect.'))
+-@@ -1434,7 +1436,8 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
++@@ -1472,10 +1472,8 @@
+    return runs
+@@ -97,5 +74,42 @@
+  
+--// Identical shader, uniforms, instance stride and blend to pkg/ui/linux/wgpu_linux.c.
+-+// Shared shape shader, uniforms and instance stride with Linux; Web fragment
+-+// entry points encode premultiplied sRGB for the browser canvas.
++-// Converts linear-premultiplied (C_lin * a, a) loaded from an *-srgb offscreen target
++-// (hardware sRGB -> linear decode and [0, 1] blend clamping) into sRGB-encoded premultiplied
++-// (sRGB(C_lin) * a, a) as expected by WebGPU canvas alphaMode: 'premultiplied' and Canvas 2D
++-// drawImage. Writing directly to an *-srgb swapchain view stores sRGB(C_lin * a).
+++// Web fragments encode premultiplied sRGB before blending. Keep the upstream
+++// offscreen lifetime and present these bytes without a second transfer function.
++ const PRESENT_WGSL = `
++ @group(0) @binding(0) var src: texture_2d<f32>;
++ 
++@@ -1486,21 +1484,9 @@
++   return vec4<f32>(x, y, 0.0, 1.0);
++ }
++ 
++-fn lin_to_srgb(c: vec3<f32>) -> vec3<f32> {
++-  let lo = c * 12.92;
++-  let hi = 1.055 * pow(max(c, vec3<f32>(0.0031308)), vec3<f32>(1.0 / 2.4)) - 0.055;
++-  return select(hi, lo, c <= vec3<f32>(0.0031308));
++-}
++-
++ @fragment
++ fn present_fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
++-  let p = textureLoad(src, vec2<i32>(pos.xy), 0);
++-  if (!(p.a > 0.0)) {
++-    return vec4<f32>(0.0);
++-  }
++-  let a = min(p.a, 1.0);
++-  let straight = clamp(p.rgb / p.a, vec3<f32>(0.0), vec3<f32>(1.0));
++-  return vec4<f32>(min(lin_to_srgb(straight) * a, vec3<f32>(a)), a);
+++  return textureLoad(src, vec2<i32>(pos.xy), 0);
++ }
++ `
++ 
++@@ -1519,9 +1505,7 @@
++   return false
++ }
++ 
++-// Identical shader, uniforms, instance stride and blend to pkg/ui/linux/wgpu_linux.c,
++-// rendered into a fixed-point *-srgb offscreen target (matching native [0, 1] blend clamping)
++-// and encoded to sRGB-premultiplied on present.
+++// Web entry points use the shared Linux shader, uniforms and instance stride.
+  // Storage and clip buffers double on demand and upload directly from Wasm linear memory
+@@ -103,3 +117,12 @@
+  // clip fits in the frame's clips (staging interleaved or band-decreasing frames in stable
+-@@ -1445,17 +1448,17 @@ async function shapePass(device, code, format) {
++@@ -1530,25 +1514,24 @@
++   if (presentFormat !== 'bgra8unorm' && presentFormat !== 'rgba8unorm') {
++     throw Error(`Unsupported WebGPU canvas format: ${presentFormat}`)
++   }
++-  const linearFormat = presentFormat + '-srgb'
++   const module = device.createShaderModule({ code })
++   const presentModule = device.createShaderModule({ code: PRESENT_WGSL })
++   const over = { operation: 'add', srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
++-  const linearTargets = [{ format: linearFormat, blend: { color: over, alpha: over } }]
+++  const shapeTargets = [{ format: presentFormat, blend: { color: over, alpha: over } }]
+    const pipeline = await device.createRenderPipelineAsync({
+@@ -107,4 +130,4 @@
+      vertex: { module, entryPoint: 'quad_vs' },
+--    fragment: { module, entryPoint: 'quad_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
+-+    fragment: { module, entryPoint: 'web_quad_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
++-    fragment: { module, entryPoint: 'quad_fs', targets: linearTargets },
+++    fragment: { module, entryPoint: 'web_quad_fs', targets: shapeTargets },
+    })
+@@ -113,4 +136,4 @@
+      vertex: { module, entryPoint: 'tri_vs' },
+--    fragment: { module, entryPoint: 'tri_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
+-+    fragment: { module, entryPoint: 'web_tri_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
++-    fragment: { module, entryPoint: 'tri_fs', targets: linearTargets },
+++    fragment: { module, entryPoint: 'web_tri_fs', targets: shapeTargets },
+    })
+@@ -119,12 +142,19 @@
+      vertex: { module, entryPoint: 'stroke_vs' },
+--    fragment: { module, entryPoint: 'stroke_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
+-+    fragment: { module, entryPoint: 'web_stroke_fs', targets: [{ format, blend: { color: over, alpha: over } }] },
+-   })
+-   const allocate = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
+-   const uniforms = allocate(STRIDE.uniforms, GPUBufferUsage.UNIFORM)
+-diff --git a/pkg/ui/web/js/window_render_test.js b/pkg/ui/web/js/window_render_test.js
+-index 31ec89a..3c7bc60 100644
++-    fragment: { module, entryPoint: 'stroke_fs', targets: linearTargets },
+++    fragment: { module, entryPoint: 'web_stroke_fs', targets: shapeTargets },
++   })
++   const presentPipeline = await device.createRenderPipelineAsync({
++     layout: 'auto',
++@@ -1740,7 +1723,7 @@
++     try {
++       tex = device.createTexture({
++         size: [w, h],
++-        format: linearFormat,
+++        format: presentFormat,
++         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
++       })
++       view = tex.createView()
+ --- a/pkg/ui/web/js/window_render_test.js
+ +++ b/pkg/ui/web/js/window_render_test.js
+-@@ -8689,6 +8689,7 @@ function makeMockWindow() {
++@@ -9062,6 +9062,7 @@
+              kind: 'pipe',
+@@ -136,8 +166,9 @@
+            pipelines.push(pipe)
+-@@ -8796,7 +8797,8 @@ function makeMockWindow() {
+-         useGpu(env)
++@@ -9171,8 +9172,9 @@
+          const [kind, draw, destroy] = await renderer(env.makeCanvas('base'), () => assert.fail('unexpected fail'), env.makeCanvas('ov'))
+          assert.equal(kind, 'WebGPU')
+--        assert.deepEqual(env.pipelines.map(p => [p.entry, p.frag]), [['quad_vs', 'quad_fs'], ['tri_vs', 'tri_fs'], ['stroke_vs', 'stroke_fs']])
+-+        assert.deepEqual(env.pipelines.map(p => [p.entry, p.frag]), [['quad_vs', 'web_quad_fs'], ['tri_vs', 'web_tri_fs'], ['stroke_vs', 'web_stroke_fs']])
++         assert.deepEqual(env.pipelines.map(p => [p.entry, p.frag]), [
++-          ['quad_vs', 'quad_fs'], ['tri_vs', 'tri_fs'], ['stroke_vs', 'stroke_fs'], ['present_vs', 'present_fs'],
+++          ['quad_vs', 'web_quad_fs'], ['tri_vs', 'web_tri_fs'], ['stroke_vs', 'web_stroke_fs'], ['present_vs', 'present_fs'],
++         ])
+ +        assert.ok(env.pipelines.every(p => p.target === 'bgra8unorm'))
+@@ -146,3 +177,3 @@
+          assert.deepEqual(bindingList(env.bindGroups[0]), [0, 1, 3, 9])
+-@@ -8855,8 +8857,8 @@ function makeMockWindow() {
++@@ -9232,8 +9234,8 @@
+            }
+@@ -157 +188,60 @@
+          const sw = env.writes.find(w => w.bufferId === 4)
++@@ -9623,8 +9625,8 @@
++     }
++   })
++ }
++-// 38. WebGPU renders linear-premultiplied shapes into an offscreen *-srgb target and
++-//     presents sRGB-premultiplied pixels into the non-sRGB swapchain view (#10618).
+++// 38. WebGPU blends encoded premultiplied shapes in the canvas format and
+++//     preserves the upstream offscreen lifetime and alpha contract (#10618).
++ await withGpuTextureUsage(async () => {
++   const origGpu = Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, 'gpu')
++   const origFetch = globalThis.fetch
++@@ -9633,7 +9635,6 @@
++   globalThis.fetch = async () => ({ ok: true, async text() { return '// ui.wgsl' } })
++   try {
++     for (const fmt of ['bgra8unorm', 'rgba8unorm']) {
++-      const srgbFmt = fmt + '-srgb'
++       const env = makeMockWebGpu(fmt)
++       const {
++         pipelines, configs, viewArgs, textures, submits, destroyedAtSubmit, acquired, scopes,
++@@ -9652,7 +9653,7 @@
++       const byEntry = new Map(pipelines.map(p => [p.desc.vertex.entryPoint, p.desc]))
++       for (const name of ['quad_vs', 'tri_vs', 'stroke_vs']) {
++         const t = byEntry.get(name).fragment.targets[0]
++-        assert.equal(t.format, srgbFmt)
+++        assert.equal(t.format, fmt)
++         assert.equal(t.blend.color.srcFactor, 'one')
++         assert.equal(t.blend.color.dstFactor, 'one-minus-src-alpha')
++       }
++@@ -9660,10 +9661,8 @@
++       assert.equal(presentTarget.format, fmt)
++       assert.equal(presentTarget.blend, undefined)
++       const presentWgsl = byEntry.get('present_vs').fragment.module.code
++-      assert.match(presentWgsl, /if \(!\(p\.a > 0\.0\)\)/)
++-      assert.match(presentWgsl, /clamp\(p\.rgb \/ p\.a, vec3<f32>\(0\.0\), vec3<f32>\(1\.0\)\)/)
++-      assert.match(presentWgsl, /min\(lin_to_srgb\(straight\) \* a, vec3<f32>\(a\)\), a/)
++-      assert.match(presentWgsl, /select\(hi, lo, c <= vec3<f32>\(0\.0031308\)\)/)
+++      assert.match(presentWgsl, /return textureLoad\(src, vec2<i32>\(pos\.xy\), 0\)/)
+++      assert.doesNotMatch(presentWgsl, /lin_to_srgb/)
++ 
++       // Empty frame clears swapchain directly without allocating an offscreen texture.
++       const empty = { quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0 }
++@@ -9671,7 +9670,7 @@
++       assert.equal(textures.length, 0)
++       assert.deepEqual(submits[0][0].passes.map(p => [p.view, p.draws]), [['base#1', []]])
++ 
++-      // Same-size base + overlay share one *-srgb offscreen texture and present to non-sRGB.
+++      // Same-size base + overlay share one offscreen texture in the canvas format.
++       const qbuf = new ArrayBuffer(2 * STRIDE.quad)
++       writeQuad(qbuf, 0, { rect: [0, 0, 10, 10], flags: 0 })
++       writeQuad(qbuf, 1, { rect: [0, 0, 10, 10], flags: QUAD_OVERLAY })
++@@ -9680,7 +9679,7 @@
++       }
++       draw(twoQuads, 64, 32, 1)
++       assert.equal(textures.length, 1)
++-      assert.deepEqual(textures[0].desc, { size: [64, 32], format: srgbFmt, usage: 20 })
+++      assert.deepEqual(textures[0].desc, { size: [64, 32], format: fmt, usage: 20 })
++       assert.deepEqual(viewArgs.filter(a => a !== undefined), [])
++       const passSummary = submits[1][0].passes.map(p => [
++         p.view, p.pipeline.desc.vertex.entryPoint, p.draws,

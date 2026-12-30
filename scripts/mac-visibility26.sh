@@ -2,11 +2,16 @@
 # Launch only via run-mac-onscreen-gates.sh.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 && $(uname -sm) == 'Darwin arm64' ]] || exit 2
-source "$repo/scripts/prepare-blood26-portable.sh" "$1"
-mkdir "$out/stock"
-git -C "$pin/source" archive "$source" pkg/{ui,abi,color,gpu,motion,verify} | tar -xf - -C "$out/stock"
-"$repo/scripts/stage-blood26-mac-host.sh" "$out/ws" >"$out/mac-stage.txt"
+[[ $(uname -sm) == 'Darwin arm64' && ( $# == 1 || ( $# == 2 && $2 == --blood27 ) ) ]] || exit 2
+if [[ ${2:-} == --blood27 ]]; then
+    source "$repo/scripts/prepare-blood27.sh" "$1"
+    blood27_workspace "$out/ws" mac
+else
+    source "$repo/scripts/prepare-blood26-portable.sh" "$1"
+    mkdir "$out/stock"
+    git -C "$pin/source" archive "$source" pkg/{ui,abi,color,gpu,motion,verify} | tar -xf - -C "$out/stock"
+    "$repo/scripts/stage-blood26-mac-host.sh" "$out/ws" >"$out/mac-stage.txt"
+fi
 xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototypes -fsyntax-only \
     "$repo/host_mac/visibility/visibility.m" "$repo/fixtures/blood26-mac-visibility/observer.m" \
     "$repo/fixtures/blood26-mac-restore/driver.m"
@@ -17,7 +22,13 @@ for profile in stock-control receipts-control stock-armed receipts-armed \
     case "$profile" in
         stock*) cd "$out/stock" ;;
         receipts*) cd "$out/ws" ;;
-        hierarchy*) cd "$out/ws"; "$repo/scripts/stage-blood26-mac-hierarchy.sh" "$PWD" ;;
+        hierarchy*)
+            cd "$out/ws"
+            if [[ ${2:-} == --blood27 ]]; then
+                python3 "$repo/scripts/stage-blood27.py" "$PWD" mac-hierarchy --from mac
+            else
+                "$repo/scripts/stage-blood26-mac-hierarchy.sh" "$PWD"
+            fi ;;
     esac
     case "$profile" in
         *-control|*-armed) entry=restore; check=${profile#*-}; driver=driver.m ;;

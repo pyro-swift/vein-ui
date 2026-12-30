@@ -1,0 +1,82 @@
+--- a/blood-v0.0.26-web-backing-scale.patch
++++ b/blood-v0.0.26-web-backing-scale.patch
+@@ -1,6 +1,4 @@
+-diff --git a/pkg/ui/web/js/host.js b/pkg/ui/web/js/host.js
+-index f1953a1..164001c 100644
+ --- a/pkg/ui/web/js/host.js
+ +++ b/pkg/ui/web/js/host.js
+-@@ -200,6 +200,34 @@ const press = A11Y_ACT.press, focus = A11Y_ACT.focus
++@@ -200,6 +200,34 @@
+  const el = id => document.getElementById(id)
+@@ -39,3 +37,3 @@
+  const isEditableTarget = node => isInputElement(node) || (!!node && (node.tagName === 'TEXTAREA' || !!node.isContentEditable))
+-@@ -874,9 +902,9 @@ export async function start(opts = {}) {
++@@ -959,9 +987,9 @@
+    if (renRes.status === 'rejected') { removeCreatedOverlays(); throw renRes.reason }
+@@ -49,5 +47,5 @@
+    let detachWindowPointer = null, observer = null, sync = null, tornDown = false
+-   let lastInputWasPointer = false, lastFrame = null, lastStepNow = 0
+-   let showShapes = el('back-toggle')?.checked !== false, showLabels = el('labels-toggle')?.checked !== false, lastInterleaved = false
+-@@ -953,6 +981,7 @@ export async function start(opts = {}) {
++   let lastInputWasPointer = false, bloodPointerMode = false
++   let blurredSinceInput = false, syncKeyModeOnFocus = false
++@@ -1040,6 +1068,7 @@
+      lastInterleaved = false
+@@ -59,3 +57,3 @@
+      while (cleanups.length) cleanups.pop()()
+-@@ -1032,20 +1061,47 @@ export async function start(opts = {}) {
++@@ -1136,20 +1165,47 @@
+    }
+@@ -117,3 +115,3 @@
+    function readPoint(e) {
+-@@ -1235,6 +1291,10 @@ export async function start(opts = {}) {
++@@ -1367,6 +1423,10 @@
+      observer = new ResizeObserver(resize)
+@@ -128,4 +126,2 @@
+        teardown()
+-diff --git a/pkg/ui/web/js/render.js b/pkg/ui/web/js/render.js
+-index ea687e0..0dff169 100644
+ --- a/pkg/ui/web/js/render.js
+@@ -151,7 +147,5 @@
+  function paintRun(ink, r, scale) {
+-diff --git a/pkg/ui/web/js/window_render_test.js b/pkg/ui/web/js/window_render_test.js
+-index ca01a68..31ec89a 100644
+ --- a/pkg/ui/web/js/window_render_test.js
+ +++ b/pkg/ui/web/js/window_render_test.js
+-@@ -12,7 +12,19 @@ import { openWindow } from './window.js'
++@@ -12,7 +12,19 @@
+  import { decodeHalf, drawQuads2d, hasOverlayQuads, isSuppressedQuad, labels, readRuns, partitionQuads, renderer } from './render.js'
+@@ -176,3 +170,3 @@
+    const memory = new WebAssembly.Memory({ initial: 4 })
+-@@ -4472,15 +4484,24 @@ function makeMockWindow() {
++@@ -4571,15 +4583,24 @@
+    await runHost({}, async ({ hDoc, body, html, surface, hAccess, hOv, extBtn, extLink, extArea, extInp, extDiv, fake, winObj, triggerResize, setScrollMax }) => {
+@@ -204,4 +198,4 @@
+      const [wheelFn] = [...surface.listeners.get('wheel')]
+-@@ -7231,8 +7252,14 @@ function makeMockWindow() {
+-   }
++@@ -7604,8 +7625,14 @@
++   })
+  
+@@ -220,3 +214,3 @@
+        return node._ctx
+-@@ -7291,16 +7318,17 @@ function makeMockWindow() {
++@@ -7664,16 +7691,17 @@
+      const orig = {
+@@ -242,3 +236,3 @@
+          let startPromise
+-@@ -7334,11 +7362,22 @@ function makeMockWindow() {
++@@ -7707,10 +7735,21 @@
+        if (orig.ro === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = orig.ro
+@@ -251,3 +245,3 @@
+    }
+- 
+++
+ +  // A constrained WebGPU device must drive the host cap, not the Canvas fallback limit.
+@@ -261,5 +255,4 @@
+ +  })
+-+
++ 
+    await runPixelHost({ frame: bandedFrame }, async ({ doc, surface, backToggle, labelsToggle }) => {
+      const backEl = doc.getElementById('back')
+-     const labelsEl = doc.getElementById('labels')

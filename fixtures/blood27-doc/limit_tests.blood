@@ -1,0 +1,8 @@
+namespace vein_doc_consumer
+
+test "the UTF-16 edit budget preserves a joined emoji and returns a UTF-8 byte count" {
+    let limit = ui.doc.LengthLimit { unit: .Utf16, max: 7 }
+    let selection = ui.doc.Selection { anchor: 2, caret: 1 }
+    assert limit.fit_replace("abc", selection, "👩‍💻X") == 11
+    assert limit.fit_prefix("abc👩‍💻") == 3
+}
