@@ -1,0 +1,130 @@
+diff --git a/pkg/ui/web/js/host.js b/pkg/ui/web/js/host.js
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -1128,12 +1128,18 @@
+     const x = Math.round(16 * (e.clientX - box.left) * width / bw)
+     const y = Math.round(16 * (e.clientY - box.top) * height / bh)
+     return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null
++  }
++
++  // HostEvent.mods: UI_MOD_CMD, SHIFT, OPT and CTRL in ui_host_abi.h.
++  // Read the delivered pointer event; there is no retained modifier state.
++  function pointerMods(e) {
++    return (e.metaKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.ctrlKey ? 8 : 0)
+   }
+ 
+   function point(type, e) {
+     const pt = readPoint(e)
+     if (!pt) return false
+-    send(type, 0, pt[0], pt[1])
++    send(type, pointerMods(e), pt[0], pt[1])
+     return true
+   }
+ 
+@@ -1196,9 +1202,9 @@
+         if (point(ev.down, e)) send(ev.cancel)
+         return
+       }
+-      e.preventDefault()
+       const pt = readPoint(e)
+       if (!pt) return
++      e.preventDefault()
+       let captured = false
+       if (typeof surface.setPointerCapture === 'function') {
+         try {
+@@ -1217,7 +1223,7 @@
+           window.removeEventListener('pointercancel', onPointerCancel, capture)
+         }
+       }
+-      const frame = send(ev.down, 0, pt[0], pt[1])
++      const frame = send(ev.down, pointerMods(e), pt[0], pt[1])
+       if (frame && !tornDown && !access.contains(e.target) && !accessOverlay.contains(e.target)
+           && (!frame.focus || (!access.contains(document.activeElement) && !accessOverlay.contains(document.activeElement)))
+           && document.activeElement !== surface) {
+diff --git a/pkg/ui/web/js/window_render_test.js b/pkg/ui/web/js/window_render_test.js
+--- a/pkg/ui/web/js/window_render_test.js
++++ b/pkg/ui/web/js/window_render_test.js
+@@ -3032,7 +3032,8 @@
+     fake.calls.steps.length = 0
+     const pe = extra => ({ button: 0, isPrimary: true, pointerId: 1, clientX: 110, clientY: 70, target: surface, preventDefault() {}, ...extra })
+ 
+-    // Zero, negative, and NaN bounding boxes never emit steps or capture pointers.
++    // Invalid geometry does not capture or suppress native defaults.
++    let invalidPrevented = false
+     for (const badRect of [
+       { left: 0, top: 0, width: 0, height: 100 },
+       { left: 0, top: 0, width: 100, height: 0 },
+@@ -3042,21 +3043,22 @@
+     ]) {
+       setRect(badRect)
+       emitEvent(surface, 'pointermove', pe())
+-      emitEvent(surface, 'pointerdown', pe())
++      emitEvent(surface, 'pointerdown', pe({ preventDefault() { invalidPrevented = true } }))
+     }
+     assert.equal(fake.calls.steps.length, 0)
+     assert.equal(captures.length, 0)
++    assert.equal(invalidPrevented, false)
+ 
+     // Throwing setPointerCapture falls back to capture-phase window pointerup/cancel listeners.
+     setRect({ left: 10, top: 20, width: 200, height: 100 })
+     throwCapture = true
+-    emitEvent(surface, 'pointerdown', pe({ pointerId: 3, clientX: 110, clientY: 70 }))
++    emitEvent(surface, 'pointerdown', pe({ pointerId: 3, clientX: 110, clientY: 70, metaKey: true, shiftKey: true, altKey: true, ctrlKey: true }))
+     assert.equal(winObj.captureListeners.get('pointerup')?.size ?? 0, 1)
+     assert.equal(winObj.captureListeners.get('pointercancel')?.size ?? 0, 1)
+     assert.equal(winObj.bubbleListeners.get('pointerup')?.size ?? 0, 0)
+     assert.equal(winObj.bubbleListeners.get('pointercancel')?.size ?? 0, 0)
+-    emitEvent(surface, 'pointermove', pe({ pointerId: 3, clientX: 110, clientY: 45 }))
+-    const up3 = pe({ pointerId: 3, clientX: 110, clientY: 45 })
++    emitEvent(surface, 'pointermove', pe({ pointerId: 3, clientX: 110, clientY: 45, shiftKey: true }))
++    const up3 = pe({ pointerId: 3, clientX: 110, clientY: 45, ctrlKey: true })
+     // On #surface, window capture fires before #surface target; coordinates match and EV.up fires once.
+     winObj.emitCapture('pointerup', up3)
+     emitEvent(surface, 'pointerup', up3)
+@@ -3071,6 +3073,7 @@
+       [EV.move, 1600, 480],
+       [EV.up, 1600, 480],
+     ])
++    assert.deepEqual(fake.calls.steps.map(s => s.mods), [15, 2, 8])
+ 
+     // External element calling stopPropagation() on pointerup/pointercancel cannot block capture cleanup.
+     fake.calls.steps.length = 0
+@@ -3122,13 +3125,13 @@
+ 
+     // Normal down -> move -> up (with throwing releasePointerCapture guarded; no window fallback listeners).
+     throwRelease = true
+-    emitEvent(surface, 'pointerdown', pe({ pointerId: 5, clientX: 110, clientY: 70 }))
++    emitEvent(surface, 'pointerdown', pe({ pointerId: 5, clientX: 110, clientY: 70, shiftKey: true }))
+     assert.equal(winObj.listeners.get('pointerup')?.size ?? 0, 0)
+     assert.equal(winObj.listeners.get('pointercancel')?.size ?? 0, 0)
+     // Non-primary / secondary pointer events ignored while captured.
+     emitEvent(surface, 'pointerdown', pe({ pointerId: 6 }))
+     emitEvent(surface, 'pointermove', pe({ pointerId: 6, clientX: 150, clientY: 70 }))
+-    emitEvent(surface, 'pointermove', pe({ pointerId: 5, clientX: 110, clientY: 45 }))
++    emitEvent(surface, 'pointermove', pe({ pointerId: 5, clientX: 110, clientY: 45, metaKey: true, altKey: true }))
+     emitEvent(surface, 'pointerleave', pe({ pointerId: 5 })) // ignored while captured
+     emitEvent(surface, 'pointerup', pe({ pointerId: 5, clientX: 60, clientY: 70 }))
+     assert.deepEqual(fake.calls.steps.map(s => [s.kind, s.a, s.b]), [
+@@ -3136,6 +3139,7 @@
+       [EV.move, 1600, 480],
+       [EV.up, 800, 960],
+     ])
++    assert.deepEqual(fake.calls.steps.map(s => s.mods), [2, 5, 0])
+     assert.deepEqual(releases, [5])
+     throwRelease = false
+ 
+@@ -3170,10 +3174,13 @@
+     setRect({ left: 10, top: 20, width: 200, height: 100 })
+     const inp = makeEl('input')
+     fake.calls.steps.length = 0
+-    emitEvent(surface, 'pointerdown', pe({ pointerId: 11, target: inp }))
++    let inputPrevented = false
++    emitEvent(surface, 'pointerdown', pe({ pointerId: 11, target: inp, shiftKey: true, preventDefault() { inputPrevented = true } }))
+     emitEvent(surface, 'pointermove', pe({ pointerId: 11, target: inp }))
+     assert.deepEqual(fake.calls.steps.map(s => s.kind), [EV.down, EV.blur])
+     assert.equal(held.size, 0)
++    assert.deepEqual(fake.calls.steps.map(s => s.mods), [2, 0])
++    assert.equal(inputPrevented, false)
+ 
+     // teardown releases any active pointer capture and uncaptured window fallback listeners.
+     emitEvent(surface, 'pointerdown', pe({ pointerId: 12 }))
