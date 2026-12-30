@@ -1,10 +1,24 @@
 # Text commits during a Mac display update · #285
 
-**Keep the receipt check and one Blood editor.** In the [windowless experiment][fixture], the first difference occurred at `mac_can_route`. The staged Runner’s admission check refused the second `r` while an unrelated label update awaited confirmation. The field still had focus and the same target. The [external E01 readings][qa] show a similar symptom, but leave the first failing stage in that process unknown.
+**Keep the receipt check and one Blood editor.** In three [live E01 development trials][live], AppKit delivered a commit and the staged Runner refused it at `mac_can_route`. A display update was pending. The editor never received that commit. A [windowless control][fixture] reproduced the loss by changing only when an unrelated update was confirmed.
 
-## What the two observations establish
+## Where the live trials diverged
 
-[Kit E01][exam] registers a [one-second refresh][timer]. In [#285][issue], an independent process sent five Tabs, then a PID-targeted key-down/up pair with explicit Unicode for each character of `Worker 0`. One 320 ms pass read `Wrkr 0`. The [subsequent paired trials][qa] checked the focused field before each character, varied the starting delay and waited an extra 750 ms after typing. Eleven reported the full query. One outline trial at 120 ms reported `Worke 0`. Posting and checking focus cannot establish that AppKit received or translated a particular event. Both E01 builds matched the [same six receipt stage files][stage] including the shell and Runner. Their AX adapters differed. The sample cannot attribute the loss to the outline, typing speed or timer.
+[Kit E01][exam] registers a [one-second refresh][timer]. An external process sent five Tabs, then a PID-targeted down/up pair with explicit Unicode for each character of `Worker 0`. In the [original report][issue], one 320 ms pass read `Wrkr 0`. The [paired release trials][qa] checked Search jobs focus before each character, varied the initial delay and waited an extra 750 ms. Eleven reads matched and one outline trial returned `Worke 0`. These binaries had no internal trace. The first failing stage in those runs remains unknown.
+
+The [follow-up][replay] used the same producer with fresh `--dev` children and logging in disposable workspaces. Both profiles started from the [same six Mac receipt files][stage]. Each of the 12 children recorded 13 key downs, seven accepted one-byte inserts and six routed named keys (Tabs and Space). The seven commit timestamps matched Runner decisions in order. The FIFO returned seven one-byte payloads. Nine trials produced eight edits and the full query in both model and AX.
+
+| Development trial | Wait / initial delay (ms) | Refused commit position | Edits | Focused AXValue |
+|---|---:|---|---:|---|
+| [Outline][first] | 320 / 0 | First | 7 | `orker 0` |
+| [Outline][second] | 120 / 0 | Sixth, second `r` | 7 | `Worke 0` |
+| [Ordinary][fourth] | 320 / 0 | Fourth | 7 | `Worer 0` |
+
+In each miss a refresh preceded submission. The commit's timestamp matched a refusal with focus and identity present, a pending receipt and presentation time zero. Runner consumed the paired payload without an edit. The next confirmed presentation was later than the commit. With [145 ms initial delay][admit], the same second `r` reached the model after confirmation.
+
+The [trace][trace] identified `r` at insertion and FIFO pop and tested the model against `Worker 0` and `Worke 0`. For the other two misses it proved a seven-byte, incomplete model. The missing `W` and `k` are inferred from event order and the AX read. Stale AX alone cannot explain these short models. The trace did not measure the exact AX publication time or identify a unique cause for every lost character. The small sample and instrumentation preclude a comparison of loss rates.
+
+## Windowless control
 
 [The earlier Down experiment][down] demonstrated rejection during an outstanding submission with both AppKit and native inbox producers. Its probe excluded fields and composition. It established neither which text event was produced here nor what happened to its payload.
 
@@ -28,7 +42,7 @@ The [fixture][fixture] submits real Scene revisions with automatic confirmation 
 
 The [negative control][replacement] kept the same focused target while replacing `old` with `new`. Passing a delayed `r` directly to the Scene then produced `newr` once. A check of field key and generation alone would let an old edit alter replacement text.
 
-Before changing behavior, correlate one owned reproduction across dequeue, text client callback, inbox admission, payload read, receipt and route decision, `.Edited`, query revision and published AX value. If rejection accounts for the mismatch, address it in Blood `pkg/ui` at ordered admission. Require these tests before enabling a change.
+Investigate ordered admission in Blood `pkg/ui`. Before enabling a change, correlate receipt identity, each complete fixture payload, the `.Edited` callback, query revision and AX publication in an owned replay. Require these tests.
 
 - Preserve each event's order and original accepted authority. Keep its complete payload and composition state paired through settlement, interrupted turns and bursts. Deliver each eligible commit once, including repeats and multi-scalar text. Never reconstruct text from the first scalar.
 - Require the matching displayed receipt and continuity of the editing owner, binding, draft revision, selection and eligibility. Account for preceding accepted edits. Cancel on external replacement, remount or generation change, focus transfer, blur, hide, close, resize, lost device or layer, dropped receipt or timeout.
@@ -45,6 +59,13 @@ scripts/check-invariants.sh
 [replacement]: ../fixtures/blood26-mac-receipts/field_route_tests.blood#L113-L131
 [results]: ../evidence/blood26-mac-field-route/measurements.txt#L1-L20
 [qa]: ../evidence/blood26-mac-field-route/measurements.txt#L22-L45
+[replay]: ../evidence/blood26-mac-field-route/README.md
+[live]: ../evidence/blood26-mac-field-route/live.txt#L1-L28
+[first]: ../evidence/blood26-mac-field-route/live.txt#L30-L43
+[second]: ../evidence/blood26-mac-field-route/live.txt#L45-L64
+[fourth]: ../evidence/blood26-mac-field-route/live.txt#L66-L79
+[admit]: ../evidence/blood26-mac-field-route/live.txt#L81-L87
+[trace]: ../evidence/blood26-mac-field-route/trace.patch
 [stage]: ../patches/blood-v0.0.26-mac-receipts.after.sha256
 [down]: mac-navigation26.md
 [issue]: https://github.com/pyro-swift/vein-ui/issues/285

@@ -1,0 +1,87 @@
+2026-12-30 UTC · PARTIAL · macOS 26.5.2 (25F84) arm64, Metal, VoiceOver off
+E01 Kit 988963fca5bcb37c344c8054b242c60fccb51373, Vein 872369053fbe0123303467a3cc9e12512de92109
+Blood 0.0.26, source 5e39bf1df33b6f948a10ad29dc8060682bf0233d, Mac receipts, build --dev kit_window_root.main
+SHA-256 of the recorded inputs, binaries and complete logs
+a3a77dd29d15f43ea5bb21a81d64d0c8445e441443aa66ee22158f6ab8f68cc6  outline/kit-consumer
+76222f73fa064129d34aa8dba98b9bf0dab0aa50928f047e6340c6c1bf29cc8d  ordinary/kit-consumer
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b  toolchain/blood
+a8f38308f8ec4140c567b76d3ebc240df3845107916009bfe4322512e5f08b92  external8.swift
+60c4890da15d1cd6ef63a017d9d11a9b73fb1d6b8bc8fb6aec6deb6b117f59a4  outline/run.log
+01ba241be234cfaf9204a01d4ecc88a0c2c0f67f89b4556fb52d2f145563fd92  ordinary/run.log
+
+Result lines in run order. Columns use the same units as measurements.txt.
+Each child had 13 KEY, six kind 7 ROUTE, seven accepted one-byte INSERT (composed=0),
+seven matching kind 16 decision timestamps in order and seven one-byte POP with matching r flags.
+The nine matches each had eight EDIT and QUERY pairs, final len=8 rev=9 complete=true.
+Each miss had one DENY and seven EDIT and QUERY pairs. See the excerpts below.
+result outline 320 0 [0, 325, 649, 972, 1296, 1621, 1946, 2271] match false read orker 0
+result outline 120 0 [0, 125, 249, 374, 499, 624, 748, 874] match false read Worke 0
+result outline 550 0 [0, 553, 1107, 1662, 2217, 2772, 3327, 3881] match true read Worker 0
+result outline 320 145 [0, 325, 650, 975, 1300, 1625, 1950, 2272] match true read Worker 0
+result outline 120 145 [0, 125, 250, 375, 499, 623, 746, 870] match true read Worker 0
+result outline 550 145 [0, 550, 1106, 1661, 2215, 2768, 3322, 3877] match true read Worker 0
+result ordinary 320 0 [0, 324, 648, 971, 1296, 1621, 1943, 2268] match false read Worer 0
+result ordinary 120 0 [0, 123, 246, 371, 495, 620, 744, 869] match true read Worker 0
+result ordinary 550 0 [0, 554, 1109, 1663, 2217, 2771, 3324, 3880] match true read Worker 0
+result ordinary 320 145 [0, 321, 645, 969, 1294, 1619, 1943, 2267] match true read Worker 0
+result ordinary 120 145 [0, 125, 249, 373, 497, 618, 743, 868] match true read Worker 0
+result ordinary 550 145 [0, 550, 1105, 1660, 2216, 2770, 3324, 3879] match true read Worker 0
+
+outline 320 0 lines 27-38, then final QUERY at 91
+consumer/window-task-monitor/exam.blood:235: REFRESH len=0 rev=1 tick=2
+pkg/ui/app/runner.blood:279: ARM at=1976651877134250
+KEY ts=1976651886089208
+INSERT ts=1976651886347625 len=1 accepted=1 composed=0 fixture_r=0
+pkg/ui/app/runner.blood:2098: DENY kind=16 t=1976651886347625 presented=0 identity=true pending=true focused=true
+POP len=1 fixture_r=0
+pkg/ui/app/runner.blood:228: DISPLAY presented=1976651905110834 now=1976651919339875
+KEY ts=1976652211428916
+INSERT ts=1976652211660416 len=1 accepted=1 composed=0 fixture_r=0
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1976652211660416 presented=1976651905110834
+POP len=1 fixture_r=0
+consumer/window-task-monitor/exam.blood:165: EDIT len=1
+consumer/window-task-monitor/exam.blood:173: QUERY len=7 rev=8 tick=4 complete=false target=false
+
+outline 120 0 lines 171-189
+consumer/window-task-monitor/exam.blood:235: REFRESH len=5 rev=6 tick=3
+pkg/ui/app/runner.blood:279: ARM at=1976658391995625
+KEY ts=1976658400739250
+INSERT ts=1976658400808666 len=1 accepted=1 composed=0 fixture_r=1
+pkg/ui/app/runner.blood:2098: DENY kind=16 t=1976658400808666 presented=0 identity=true pending=true focused=true
+POP len=1 fixture_r=1
+pkg/ui/app/runner.blood:228: DISPLAY presented=1976658413438459 now=1976658417753875
+KEY ts=1976658523146750
+pkg/ui/app/runner.blood:2112: ROUTE kind=7 t=1976658523146750 presented=1976658413438459
+consumer/window-task-monitor/exam.blood:165: EDIT len=6
+consumer/window-task-monitor/exam.blood:173: QUERY len=6 rev=7 tick=3 complete=false target=false
+pkg/ui/app/runner.blood:279: ARM at=1976658528915541
+pkg/ui/app/runner.blood:228: DISPLAY presented=1976658546771584 now=1976658562798041
+KEY ts=1976658648641625
+INSERT ts=1976658648711458 len=1 accepted=1 composed=0 fixture_r=0
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1976658648711458 presented=1976658546771584
+POP len=1 fixture_r=0
+consumer/window-task-monitor/exam.blood:165: EDIT len=7
+consumer/window-task-monitor/exam.blood:173: QUERY len=7 rev=8 tick=3 complete=false target=true
+
+ordinary 320 0 lines 54-65, then final QUERY at 91
+consumer/window-task-monitor/exam.blood:235: REFRESH len=3 rev=4 tick=3
+pkg/ui/app/runner.blood:279: ARM at=1976714627380125
+KEY ts=1976714639953708
+INSERT ts=1976714640034500 len=1 accepted=1 composed=0 fixture_r=0
+pkg/ui/app/runner.blood:2098: DENY kind=16 t=1976714640034500 presented=0 identity=true pending=true focused=true
+POP len=1 fixture_r=0
+pkg/ui/app/runner.blood:228: DISPLAY presented=1976714646717834 now=1976714657216166
+KEY ts=1976714957987708
+INSERT ts=1976714958129916 len=1 accepted=1 composed=0 fixture_r=0
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1976714958129916 presented=1976714646717834
+POP len=1 fixture_r=0
+consumer/window-task-monitor/exam.blood:165: EDIT len=4
+consumer/window-task-monitor/exam.blood:173: QUERY len=7 rev=8 tick=4 complete=false target=false
+
+outline 120 145 (second r admitted) lines 487-492
+KEY ts=1976676563323375
+INSERT ts=1976676563489833 len=1 accepted=1 composed=0 fixture_r=1
+pkg/ui/app/runner.blood:2112: ROUTE kind=16 t=1976676563489833 presented=1976676471754751
+POP len=1 fixture_r=1
+consumer/window-task-monitor/exam.blood:165: EDIT len=6
+consumer/window-task-monitor/exam.blood:173: QUERY len=6 rev=7 tick=3 complete=false target=false
