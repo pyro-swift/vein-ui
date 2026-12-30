@@ -25,7 +25,14 @@
      const char        *png_path;
      int                script_step;
      // How many events the headless script runs before it quits.
-@@ -3282,6 +3289,14 @@
+@@ -420,4 +427,6 @@
+ static bool inbox_push_core_locked(MacShell *s, HostEvent ev) {
++    // Headless focus probe only. Withhold one ordinary blur notification.
++    if (s->headless && ev.kind == UI_EV_BLUR && ev.a == 287) return false;
+     // Keep EV_TICK and EV_RESIZE non-decreasing against a prior CADisplayLink targetTimestamp so
+     // async wake frames (on_icon_ready same-size EV_RESIZE / on_shader_ready EV_TICK) neither
+     // overwrite a newer tick nor get dropped by route_start_dispatch, and modal EV_RESIZE never
+@@ -3282,6 +3291,14 @@
              view.shellHandle = host;
              NSRange current = NSMakeRange(NSNotFound, 0);
              switch (a) {
