@@ -8,9 +8,10 @@ extern void *blood_mac_nswindow(uint64_t host);
 uint64_t vein_visibility_ready(uint64_t step, uint64_t first, uint64_t second, uint64_t panel);
 void vein_visibility_advance(uint64_t step, uint64_t first, uint64_t second);
 
+// Match the replay phases in main.blood. Startup and shutdown run only in Blood.
 enum {
-    Shown = 1, Covered, Minimized, WithPanel, AppHidden, AppRestored,
-    PanelHidden, Removed, Replaced
+    Shown = 1, Covered = 2, Minimized = 3, WithPanel = 4, AppHidden = 5,
+    AppRestored = 6, PanelHidden = 7, Removed = 8, Replaced = 9
 };
 
 // Queue just the generation associated with a real notification. Deliver it
@@ -46,6 +47,7 @@ static void report(uint64_t step, const char *name, NSWindow *window) {
 // Wait for real native state, independent of the observation under test.
 // Returning zero lets Runner service another turn without repeating an action.
 uint64_t vein_visibility_ready(uint64_t step, uint64_t first, uint64_t second, uint64_t panel) {
+    if (step < Shown || step > Replaced) abort();
     @autoreleasepool {
         NSWindow *a = first ? owned(first) : nil, *b = owned(second);
         NSWindow *p = panel ? owned(panel) : nil;
@@ -88,6 +90,14 @@ void vein_visibility_advance(uint64_t step, uint64_t first, uint64_t second) {
                 break;
             case WithPanel: [NSApp hide:nil]; break;
             case AppHidden: [NSApp unhide:nil]; break;
+            case AppRestored:
+            case PanelHidden:
+            case Removed:
+                // Runner declares the panel change, removal and replacement.
+                break;
+            default:
+                // Replaced ends the replay and has no next phase.
+                abort();
         }
     }
 }

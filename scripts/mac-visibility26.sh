@@ -24,6 +24,7 @@ for profile in stock receipts stock-observed receipts-observed hierarchy-observe
     [[ $profile == stock* ]] || hosts+=', ui.MacReceiptHost'
     extras=''
     if [[ $profile == *-observed ]]; then
+        expected_status=0
         hosts+=', vein_mac_visibility.Host'
         extras=',"observer"'
         mkdir -p observer
@@ -31,6 +32,7 @@ for profile in stock receipts stock-observed receipts-observed hierarchy-observe
         sed 's/deps: \[/deps: [Dep { name: "vein_mac_visibility", allow_ffi: true }, /' "$fixture/package.blood" >sample/package.blood
         cp "$fixture/observed.blood" sample/check.blood
     else
+        expected_status=5
         cp "$fixture/package.blood" sample/
         cp "$fixture/stock.blood" sample/check.blood
     fi
@@ -40,10 +42,8 @@ for profile in stock receipts stock-observed receipts-observed hierarchy-observe
     status=0
     "$out/$profile-probe" 2>&1 | tee "$out/$profile.log" || status=${PIPESTATUS[0]}
     echo "$profile exit=$status"
-    if [[ $profile == *-observed ]]; then
-        [[ $status == 0 ]]
-    else
-        [[ $status == 5 ]]
+    [[ $status == "$expected_status" ]]
+    if [[ $expected_status == 5 ]]; then
         grep -Fxq 'Visibility unavailable from unchanged WindowInfo and handle' "$out/$profile.log"
     fi
 done
