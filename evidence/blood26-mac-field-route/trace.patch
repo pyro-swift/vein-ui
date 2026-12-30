@@ -1,0 +1,84 @@
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -1806,6 +1806,7 @@
+     }
+     bool wake = pushed && !s->headless && !s->ime_in_key && !tl_live_poll.in_appkit_send;
+     s->ime_handled_key = accepted;
++    fprintf(stderr,"INSERT ts=%llu len=%zu accepted=%d composed=%d fixture_r=%d\n",(unsigned long long)ts,raw_len,accepted,composed,scalar==114u);
+     pthread_mutex_unlock(&s->mu);
+     free(heap_utf8);
+     if (wake) post_wakeup_event();
+@@ -3613,6 +3614,7 @@
+                             tl_live_poll.in_appkit_send = false;
+                         }
+                     } else if (t == NSEventTypeKeyDown) {
++                        fprintf(stderr,"KEY ts=%llu\n",(unsigned long long)ts);
+                         NSEventModifierFlags flags = e.modifierFlags;
+                         uint32_t mods = translate_mods(flags);
+                         uint32_t key_mods = mods | (e.isARepeat ? UI_MOD_REPEAT : 0u);
+@@ -4925,6 +4927,7 @@
+     size_t cap = out_cap > (uint64_t)SIZE_MAX ? SIZE_MAX : (size_t)out_cap;
+     pthread_mutex_lock(&s->mu);
+     uint64_t n = (uint64_t)ui_ime_commit_queue_pop(&s->ime_commits, out, cap);
++    fprintf(stderr,"POP len=%llu fixture_r=%d\n",(unsigned long long)n,n==1 && out[0]==114);
+     pthread_mutex_unlock(&s->mu);
+     return n;
+ }
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -225,6 +225,7 @@
+             if mac_displayed(p,x,now) && lw.mac_identity == .Some(p.identity) {
+                 if lw.session.scene.confirm_present(p.submission,.Displayed) {
+                     lw.mac_presented_ns=x.presented_ns
++                    let _=dbg("DISPLAY presented=${x.presented_ns} now=${now}")
+                     accepted=true
+                 }
+             }
+@@ -275,6 +276,7 @@
+                     let sub=ui.authority.Submission {stamp,device_gen:id.device_gen,fence:serial}
+                     if lw.session.scene.submit_present(sub) {
+                         lw.mac_pending=.Some(MacPending {identity:id,submission:sub,armed_ns})
++                        let _=dbg("ARM at=${armed_ns}")
+                     }
+                 }
+             }
+@@ -2093,6 +2095,7 @@
+             }
+             if ev.kind==ui.engine.EV_BLUR {mac_retire(mut r.live[ix]);r.live[ix].session.invalidate()}
+             if !mac_can_route(r.live[ix],ev) {
++                if ev.kind==ui.engine.EV_KEY || ev.kind==ui.engine.EV_TEXT || ev.kind==ui.engine.EV_COMMIT {let _=dbg("DENY kind=${ev.kind} t=${ev.t_ns} presented=${r.live[ix].mac_presented_ns} identity=${r.live[ix].mac_identity.is_some()} pending=${r.live[ix].mac_pending.is_some()} focused=${r.live[ix].focused}")}
+                 // Discard paired text data together with its refused event.
+                 if ev.kind==ui.engine.EV_PREEDIT || ev.kind==ui.engine.EV_COMMIT {
+                     let _=r.live[ix].sh.event_input(ev,0.0,0.0)
+@@ -2106,6 +2109,7 @@
+             ev = ui.engine.HostEvent { t_ns: r.host_clock_ns, ..ev }
+         }
+         if !r.live[ix].session.accepts_tick(ev) { continue }
++        if ev.kind==ui.engine.EV_KEY || ev.kind==ui.engine.EV_TEXT || ev.kind==ui.engine.EV_COMMIT {let _=dbg("ROUTE kind=${ev.kind} t=${ev.t_ns} presented=${r.live[ix].mac_presented_ns}")}
+         if ev.kind == ui.engine.EV_FOCUS {
+             r.live[ix].focused = true
+             queue_window_change_for(mut r, ix)
+--- a/consumer/window-task-monitor/exam.blood
++++ b/consumer/window-task-monitor/exam.blood
+@@ -164,9 +164,13 @@
+ priv fn exam_set_query(mut s:ExamProcess,q:str) {
++    let _=dbg("EDIT len=${q.len()}")
+     if s.table.query==q || s.revision==std.u64.MAX {return}
+     if s.table.query=="" {s.search_selection=s.table.selected.clone();s.search_expansion=s.table.expanded.clone()}
+     s.table.set_query(q);s.scroll=0u64;s.review_expired=false
+     if q=="" {s.table.selected=s.search_selection.clone();s.table.expanded=move s.search_expansion;s.search_expansion=[];s.search_selection=.None}
+     s.revision+=1u64;exam_rebuild(mut s)
++    let complete=s.table.query=="Worker 0"
++    let target=s.table.query=="Worke 0"
++    let _=dbg("QUERY len=${s.table.query.len()} rev=${s.revision} tick=${s.tick} complete=${complete} target=${target}")
+ }
+ pub fn exam_resize(mut s:ExamProcess,width:f32,height:f32) {
+     if !(width>=100.0 && height>=100.0 && width<=16384.0 && height<=16384.0){return}
+@@ -228,6 +232,7 @@
+ priv fn exam_sample(mut s:ExamProcess) {
+     if s.tick==std.u64.MAX || s.revision==std.u64.MAX {return}
+     s.tick+=1u64
++    let _=dbg("REFRESH len=${s.table.query.len()} rev=${s.revision} tick=${s.tick}")
+     let replaced=!s.replacement && s.review.pending().is_some() && s.review_target==.Some("job-42-8-1")
+     if replaced {
+         s.replacement=true
