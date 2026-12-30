@@ -11,7 +11,7 @@
  void blood_mac_receipt_hold_edits(uint64_t host, uint64_t hold, uint64_t display_ns, uint64_t generation) {
 @@ -320,6 +322,9 @@
      pthread_mutex_lock(&s->mu);
-     s->hold_edits = hold;
+     s->hold_edits = (enum MacEditHold)hold;
      s->edit_display_ns = display_ns;
 +    // setMarkedText and unmarkText share this lock. Retire the snapshot under
 +    // its original generation before publishing any replacement, including zero.

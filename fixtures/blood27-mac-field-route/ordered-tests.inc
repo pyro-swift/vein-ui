@@ -18,18 +18,23 @@ priv fn Probe.fresh_only(mut p: Probe) needs { ui.WindowHost, ui.MacReceiptHost 
 test "focus transfer revokes queued edits even on returning to the same displayed target" {
     provide { ui.WindowHost, ui.MacReceiptHost } {
         // The first accepted callback moves focus before Runner decodes the second.
-        let first = Probe.open(true)
-        defer first.runner.close()
-        first.q.transfer = true
-        first.send(INSERT_R)
-        first.send(COMPOSE)
-        first.turn()
-        first.check_ime(false)
-        assert first.q.history.len() == 1u64 && first.q.text == "r" && first.q.other == ""
-        first.turn()
-        first.send(FRESH)
-        first.turn()
-        assert first.q.history.len() == 2u64 && first.q.other == "!"
+        for trip in [false, true] {
+            let first = Probe.open(true)
+            defer first.runner.close()
+            first.q.transfer = true
+            first.q.return_focus = trip
+            first.send(INSERT_R)
+            first.send(COMPOSE)
+            first.turn()
+            first.check_ime(false)
+            assert first.q.history.len() == 1u64 && first.q.text == "r" && first.q.other == ""
+            first.turn()
+            assert first.route(if trip { "search" } else { "second" }).is_some()
+            first.send(FRESH)
+            first.turn()
+            assert first.q.history.len() == 2u64
+            if trip { assert first.q.text == "r!" } else { assert first.q.other == "!" }
+        }
         for poll in [false, true] {
             let p = Probe.open(true)
             defer p.runner.close()
@@ -151,16 +156,29 @@ test "a held commit cannot grant stale Enter or Space the right to edit or submi
     }
 }
 
-test "failure discards a buffered mark before the next editing session" {
+test "failure discards both buffered and already routed marks before a late unmark" {
     provide { ui.WindowHost, ui.MacReceiptHost } {
         for outcome in [DROP, NEW_LAYER, NEW_DEVICE] {
-            let p = Probe.open()
-            defer p.runner.close()
-            p.redraw()
-            p.send(MARK)
-            p.poll_held()
-            p.resolve(outcome)
-            p.fresh_only()
+            for routed in [false, true] {
+                let p = Probe.open()
+                defer p.runner.close()
+                if routed {
+                    p.send(MARK)
+                    p.turn()
+                    p.turn()
+                    p.check_ime(true)
+                    p.redraw()
+                } else {
+                    p.redraw()
+                    p.send(MARK)
+                    p.poll_held()
+                }
+                p.resolve(outcome)
+                p.check_ime(false)
+                p.send(UNMARK)
+                p.turn()
+                p.fresh_only()
+            }
         }
     }
 }

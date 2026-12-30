@@ -34,7 +34,7 @@ for profile in mac mac-outline mac-kit; do
     git apply "$fixture/ordered-probe.patch"
     cat "$fixture"/{ordered-tests,range-tests,range-ordered,unmark-bind-tests}.inc >>probe/edit_tests.blood
     echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
-    check_tests runner 36 probe/
+    check_tests runner 37 probe/
 
     cd "$out/$profile"
     for test in pkg/ui/field/*_tests.blood pkg/ui/mac_shell_tests.blood; do
