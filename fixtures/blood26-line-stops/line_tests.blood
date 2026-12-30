@@ -31,6 +31,29 @@ priv fn update(mut s: Line, move x: f32, move c: ui.Cmds<f32>) -> ui.Cmds<f32> {
     c
 }
 
+priv fn check_empty_line(win: ui.Window, scene: ui.Scene<f32>) {
+    assert win.core.fb.runs.len() == 0 && scene.latch.routes().stops.len() == 0
+}
+
+priv fn line_run(win: ui.Window, scene: ui.Scene<f32>, line: Line) -> ui.engine.TextRun {
+    let fb = win.core.fb
+    assert fb.runs.len() == 1
+    let run = fb.runs[0]
+    let off = run.byte_off.to_u64()
+    let len = run.byte_len.to_u64()
+    // The frame may reference the declaration bytes instead of copying them.
+    let bytes = if fb.text.len() > 0 { fb.text.view_of() } else { scene.slab.v.decl.bytes.view_of() }
+    assert bytes[off..off + len] == std.bytes.of_str(line.value).view_of()
+    assert run.size_milli == 1024 && run.face == line.face
+    run
+}
+
+priv fn over_budget_width(win: ui.Window, scene: ui.Scene<f32>, line: Line) -> f32 {
+    let run = line_run(win, scene, line)
+    assert run.byte_len == 4097 && scene.latch.routes().stops.len() == 0
+    std.simd.f32x4.to_array(run.rect)[2]
+}
+
 priv fn controls() -> str {
     let raw = " A\tB "
     raw.push_char(std.text.Char(0x1bu32))
@@ -70,13 +93,12 @@ test "empty and over-budget lines never acquire a hostless stop route" {
     defer scene.close()
     let _ = scene.step_outline_with(line, mut win, ui.OutlineText {}, draw)
     assert scene.control(ui.key("line")).is_some()
-    assert win.core.fb.runs.len() == 0 && scene.latch.routes().stops.len() == 0
+    check_empty_line(win, scene)
     for _ in 0..4097 { line.value.push("i") }
     scene.invalidate()
     let _ = scene.step_outline_with(line, mut win, ui.OutlineText {}, draw)
     assert scene.control(ui.key("line")).is_some()
-    assert win.core.fb.runs.len() == 1 && win.core.fb.runs[0].byte_len == 4097
-    assert scene.latch.routes().stops.len() == 0
+    assert over_budget_width(win, scene, line) > 0.0
     provide { ui.WindowHost } {
         let xs: Vec<f32> = [17.0]
         assert ui.host_field_offsets(0, std.bytes.of_str("A"), 16.0, 0, [0, 1], mut xs) == 0
