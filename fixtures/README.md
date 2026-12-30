@@ -10,6 +10,7 @@ Fixtures are small independent consumers of the engine. They demonstrate the und
 | Projected canvas faces | [Independent consumer](blood26-canvas-faces/), [Metal and capacity gate](../scripts/mac-canvas-faces26.sh) |
 | Native window receipts and text on Blood 0.0.26 | [blood26-mac-receipts/](blood26-mac-receipts/README.md), [blood26-ordinary-text/](blood26-ordinary-text/README.md) |
 | Immutable text and input on Blood 0.0.26 | [Independent consumer](blood26-line-stops/), [displayed stop limits](../docs/line-stops26.md) |
+| Confirmed immutable line geometry trial | [Independent consumer](blood26-line-route/), [headless Metal scope](../docs/line-route26.md) |
 | Ordinary window visibility on Blood 0.0.26 | [Independent consumer](blood26-mac-visibility/), [AppKit comparison](../docs/mac-visibility26.md) |
 | Virtual row accessibility on Blood 0.0.26 | [Independent consumer](blood26-mac-hierarchy/), [AppKit comparison](../docs/mac-hierarchy26.md) |
 | Mac navigation during repaint on Blood 0.0.26 | [Runner and Scene consumers](blood26-mac-navigation/), [counterexample](../docs/mac-navigation26.md) |

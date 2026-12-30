@@ -1,0 +1,5 @@
+Package {
+    name: "line_stops"
+    caps: []
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.authority" }, Dep { name: "ui.doc" }]
+}
