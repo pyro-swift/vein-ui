@@ -1,0 +1,82 @@
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -1052,7 +1052,7 @@
+                         has_change: decl_has_change
+                         last_info: .None
+                     }
+-                    if std.os.target_os() == OS_MACOS && !r.headless {
++                    if std.os.target_os() == OS_MACOS {
+                         lw.mac_receipts=true
+                         lw.session.scene.auto_confirm=false
+                         let _=lw.session.scene.a11y.swap_defer_sync(true)
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -89,6 +89,13 @@
+ typedef struct MacShell {
+     bool               headless;
+     bool               custom_headless;
++    // Synthetic receipt source for the isolated headless test only.
++    UiMacReceipt       test_receipt;
++    uint64_t           test_serial;
++    uint64_t           test_layer;
++    uint64_t           test_device;
++    bool               hold_display;
++    bool               reject_arm;
+     const char        *png_path;
+     int                script_step;
+     // How many events the headless script runs before it quits.
+@@ -3282,6 +3289,14 @@
+             view.shellHandle = host;
+             NSRange current = NSMakeRange(NSNotFound, 0);
+             switch (a) {
++                case 1: s->hold_display = true; return 1;
++                case 2: return s->hold_display && s->test_receipt.submit_serial != 0;
++                case 4: s->hold_display = false; return 1;
++                case 5: s->test_receipt.status = UI_MAC_RECEIPT_DROPPED; s->hold_display = false; return 1;
++                case 6: s->test_layer++; s->hold_display = false; return 1;
++                case 12: s->test_device++; s->hold_display = false; return 1;
++                case 13: s->reject_arm = true; return 1;
++                case 14: return !s->reject_arm;
+                 case 3: [view insertText:@"r" replacementRange:current]; break;
+                 case 7: [view setMarkedText:@"candidate" selectedRange:NSMakeRange(9, 0) replacementRange:current]; break;
+                 case 8: [view unmarkText]; break;
+@@ -5696,6 +5711,10 @@
+     if (!out || out_len == 0uLL) return 0uLL;
+     BORROW_SHELL(s, host);
+     if (!s || !s->metal) return 0uLL;
++    if (s->headless) {
++        *out = (UiMacReceiptIdentity){host, 1 + s->test_device, 1 + s->test_layer};
++        return 1;
++    }
+     // Offscreen identity has a real device, but no presentable layer.
+     if (s->headless)
+         return ui_metal_receipt_identity(s->metal, out) && out->layer_gen == 0uLL ? 1uLL : 0uLL;
+@@ -5705,6 +5724,15 @@
+
+ uint64_t blood_mac_receipt_arm(uint64_t host, uint64_t window_id, uint64_t stamp_rev) {
+     BORROW_SHELL(s, host);
++    if (s && s->headless) {
++        if (s->reject_arm) { s->reject_arm = false; return 0; }
++        s->test_receipt = (UiMacReceipt){
++            .host_handle = host, .device_gen = 1 + s->test_device, .layer_gen = 1 + s->test_layer,
++            .window_id = window_id, .stamp_rev = stamp_rev, .submit_serial = ++s->test_serial,
++            .status = UI_MAC_RECEIPT_DISPLAYED, .flags = UI_MAC_RECEIPT_FLAG_PRESENTED_TIME
++        };
++        return s->test_serial;
++    }
+     if (!s || !s->metal || s->headless || !s->window || !s->window.isVisible || s->window.isMiniaturized) return 0uLL;
+     return ui_metal_receipt_arm(s->metal, host, window_id, stamp_rev);
+ }
+@@ -5713,5 +5741,12 @@
+     if (!out || out_len == 0uLL) return 0uLL;
+     BORROW_SHELL(s, host);
+     if (!s || !s->metal) return 0uLL;
++    if (s->headless) {
++        if (s->hold_display || !s->test_receipt.submit_serial) return 0;
++        *out = s->test_receipt;
++        out->presented_ns = shell_now_ns(s);
++        s->test_receipt.submit_serial = 0;
++        return 1;
++    }
+     return ui_metal_receipt_poll(s->metal, out, out_len);
+ }

@@ -1,0 +1,30 @@
+query-v2 test scope=reaching
+field_probe.a native replacement range changes only the requested text (depth 0, Direct) native
+  fail cases=1: probe/edit_tests.blood:153: replace range 0..1 edits=1 query=oldr
+blood failure: assert failed in field_probe:field_probe.a native replacement range changes only the requested text (probe/edit_tests.blood:154)
+"oldr" != "rld"
+
+probe/edit_tests.blood:153: replace range 0..1 edits=1 query=oldr
+
+  rerun: blood test 'field_probe.a native replacement range changes only the requested text' --engine native
+field_probe.a queued native commit must not follow an equal draft to a different binding (depth 0, Direct) native
+  fail cases=1: probe/edit_tests.blood:188: same field route edits=1 original= replacement=r
+blood failure: assert failed in field_probe:field_probe.a queued native commit must not follow an equal draft to a different binding (probe/edit_tests.blood:189)
+"r" != ""
+
+probe/edit_tests.blood:188: same field route edits=1 original= replacement=r
+
+  rerun: blood test 'field_probe.a queued native commit must not follow an equal draft to a different binding' --engine native
+field_probe.an unchanged binding keeps a queued native commit across a status redraw (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:170: same binding edits=1 query=r
+
+field_probe.unmark accepts active marked text once and idle unmark is inert (depth 0, Direct) native
+  fail cases=1: probe/edit_tests.blood:211: active then idle unmark edits=0 value=
+blood failure: assert failed in field_probe:field_probe.unmark accepts active marked text once and idle unmark is inert (probe/edit_tests.blood:212)
+"" != "candidate"
+
+probe/edit_tests.blood:211: active then idle unmark edits=0 value=
+
+  rerun: blood test 'field_probe.unmark accepts active marked text once and idle unmark is inert' --engine native
+listed=0 picked=6 executed=6 passed=3 failed=3 skipped=0 refused=0

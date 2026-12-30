@@ -36,6 +36,7 @@ The engine is a portable retained UI contract over Blood. [Vein UI Kit](https://
 ## Platform integration
 
 - [Blood 0.0.27 opt-in staging, patch inventory and verification](blood27.md)
+- [Mac text delivery during redraw on Blood 0.0.27](mac-field-route27.md)
 - [Ordinary window visibility on Blood 0.0.26](mac-visibility26.md) and [waking a restored standard window](mac-restore26.md)
 - [Fully covered Metal windows on Blood 0.0.26](mac-cover26.md)
 - [Virtual row accessibility on Blood 0.0.26](mac-hierarchy26.md)

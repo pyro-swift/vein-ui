@@ -1,0 +1,73 @@
+--- a/replay.swift
++++ b/replay.swift
+@@ -2,7 +2,7 @@
+ import AppKit
+ import ApplicationServices
+
+-enum ReplayError: Error { case authorization, stage, window, focus, key, readback }
++enum ReplayError: Error { case authorization, stage, window, focus, key, readback, missedOverlap }
+
+ func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+     var value: CFTypeRef?
+@@ -18,10 +18,17 @@
+     let child = Process()
+     child.currentDirectoryURL = stage
+     child.executableURL = stage.appendingPathComponent("kit-consumer")
++    let trace = stage.appendingPathComponent("child-\(UUID().uuidString).log")
++    guard FileManager.default.createFile(atPath: trace.path, contents: nil) else { throw ReplayError.stage }
++    let output = try FileHandle(forWritingTo: trace)
++    child.standardOutput = output
++    child.standardError = output
+     try child.run()
+     defer {
+         if child.isRunning { child.terminate() }
+         child.waitUntilExit()
++        try? output.close()
++        if let log = try? String(contentsOf: trace, encoding: .utf8) { print(log, terminator: "") }
+     }
+
+     Thread.sleep(forTimeInterval: 1.3)
+@@ -66,12 +73,30 @@
+     let start = ProcessInfo.processInfo.systemUptime
+     for (key, character) in zip([13, 31, 15, 40, 14, 15, 49, 29], query) {
+         _ = try searchField()
++        if offsets.count == 5 {
++            // Phase-lock only the second r. Observe at most two 1 Hz periods.
++            let deadline = ProcessInfo.processInfo.systemUptime + 2
++            while true {
++                let log = try String(contentsOf: trace, encoding: .utf8)
++                if let tick = log.range(of: "REFRESH len=5 ", options: .backwards),
++                   log[tick.upperBound...].contains("ARM at=") { break }
++                guard child.isRunning, ProcessInfo.processInfo.systemUptime < deadline else { throw ReplayError.missedOverlap }
++                Thread.sleep(forTimeInterval: 0.001)
++            }
++            _ = try searchField()
++        }
+         offsets.append(Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
+         try post(CGKeyCode(key), String(character))
+         Thread.sleep(forTimeInterval: Double(wait) / 1000)
+     }
+     Thread.sleep(forTimeInterval: 0.75)
+     guard let value = attribute(try searchField(), "AXValue") as? String else { throw ReplayError.readback }
++    let log = try String(contentsOf: trace, encoding: .utf8)
++    guard let tick = log.range(of: "REFRESH len=5 "),
++          let arm = log.range(of: "ARM at=", range: tick.upperBound..<log.endIndex),
++          let next = log.range(of: "INSERT ts=", range: arm.upperBound..<log.endIndex),
++          let display = log.range(of: "DISPLAY presented=", range: arm.upperBound..<log.endIndex),
++          next.lowerBound < display.lowerBound else { throw ReplayError.missedOverlap }
+     let known = [query, "Worke 0", "orker 0", "Worer 0", "Wrkr 0"]
+     print("result", profile, wait, phase, offsets, "match", value == query, "read", known.contains(value) ? value : "<other>")
+     fflush(stdout)
+@@ -81,11 +106,7 @@
+     let stages = CommandLine.arguments.dropFirst()
+     guard (1...2).contains(stages.count) else { throw ReplayError.stage }
+     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { throw ReplayError.authorization }
+-    for phase in [0, 145] {
+-        for wait in [320, 120, 550] {
+-            for stage in stages { try trial(URL(fileURLWithPath: stage), wait: wait, phase: phase) }
+-        }
+-    }
++    for stage in stages { try trial(URL(fileURLWithPath: stage), wait: 120, phase: 0) }
+ } catch {
+     fputs("Incomplete E01 trial: \(error)\n", stderr)
+     exit(1)

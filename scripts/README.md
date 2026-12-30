@@ -20,6 +20,8 @@ For the [Blood 0.0.27 candidate](../docs/blood27.md), start with [qualify-blood2
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --focus-repaint` | [One Down across a focus repaint](../docs/mac-focus-repaint26.md) on stock and staged Blood 0.0.26 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --navigation` | [Down during paint and rebuild](../docs/mac-navigation26.md) on stock, receipts and a rejected Mac probe |
 | [mac-key-queue26.sh](mac-key-queue26.sh) | [Keyboard delivery](../docs/key-queue26.md) on stock and staged Blood 0.0.26, headless Mac |
+| [mac-field-route27.sh](mac-field-route27.sh) | [Blood 0.0.27 native field tests](../docs/mac-field-route27.md) offscreen. Use `--baseline` to require the recorded failures |
+| [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --field-route27` | [Serial E01 text and AX replay](../evidence/blood27-mac-field-route/README.md) on both profiles with a local Kit checkout |
 | [mac-field-route26.sh](mac-field-route26.sh) | [Mac text admission across a display update](../docs/mac-field-route26.md) in a windowless Blood 0.0.26 Scene |
 | [mac-ordinary-text.sh](mac-ordinary-text.sh) | Headless Mac ordinary Runner text geometry and readback (0.0.26) |
 | [line-stops26.sh](line-stops26.sh) `<pin> [--portable]` | [Immutable line diagnostics](../docs/line-stops26.md) on stock and staged Blood 0.0.26, headless Mac or hostless only |
