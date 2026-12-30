@@ -4,7 +4,7 @@
 
 On stock Blood 0.0.26 and on the Mac receipt stage, `Runner.window(.First)` returned the same 210 × 120 pt, 2×, unfocused `WindowInfo` and `Runner.window_handle(.First)` stayed unchanged across that minimize. The fixture verified both native states. `WindowKind.visible` is a declaration. `Runner.is_open` includes minimized windows.
 
-Blood already has the necessary native lookup. The optional [Mac package](../host_mac/visibility/) calls `blood_mac_nswindow` with the full generation-tagged handle. Blood checks its live host table and returns a reference scoped here to one autorelease pool. The package holds no window, notification, cache, timer or additional event loop. It needs no Blood patch.
+Blood already has the necessary native lookup. The optional [Mac package](../host_mac/visibility/) calls `blood_mac_nswindow` with the full generation-tagged handle. Blood checks its live host table and returns a reference scoped here to one autorelease pool. Sampling holds no window, notification, cache, timer or additional event loop. The separate [one-shot restore request](mac-restore26.md) is opt-in. Neither needs a Blood patch.
 
 | Result of `vein_mac_visibility.sample(host)` | Meaning for standard windows and ordinary floating panels |
 |---|---|
@@ -18,7 +18,7 @@ The observation is instantaneous. Sample after the ordinary reveal turn. An exis
 
 1. Add `host_mac/visibility` as a macOS workspace member and `Dep { name: "vein_mac_visibility", allow_ffi: true }` to the native root. Provide `vein_mac_visibility.Host` alongside the selected Blood services. Keep both the provider and the handle out of application UI types.
 2. After `Runner.next` returns, bind each session to `r.window_handle(key)`. Clear the prior observation when the handle changes. Retire the session and its pending work on close. Treat a queued notification only as a reason to sample its original handle, rejecting a mismatch with the live lifetime before dispatch. Never reassign work by key alone or persist native handles across sessions.
-3. In the existing change and refresh path, replace the Mac single-window search with `vein_mac_visibility.sample(session_handle)`. Emit one `WindowEvent.Visibility(shown)` per known transition. Suppress that session's application refresh only on known hidden. Preserve the existing refresh wake so restoration can be observed. On unknown, emit no visibility event and keep normal refresh. An idle application without wakes observes changes on its next ordinary turn. There is no guarantee of delivery for every intermediate transition.
+3. In the existing change and refresh path, replace the Mac single-window search with `vein_mac_visibility.sample(session_handle)`. Emit one `WindowEvent.Visibility(shown)` per known transition. Suppress that session's application refresh only on known hidden. With sampling alone, preserve the existing refresh wake so restoration can be observed. For a standard window on the qualified Mac Runner, follow the [restore contract](mac-restore26.md) before removing its periodic subscription. On unknown, emit no visibility event and keep normal refresh. An idle application without wakes observes changes on its next ordinary turn. There is no guarantee of delivery for every intermediate transition.
 4. Before promoting this in Kit, replay two sessions with refresh and event counters. Check no hidden sampling, continued sibling updates, one resume on restore and no stale delivery. Kit integration and scheduling policy are outside this engine fixture.
 
 ## Evidence and retirement
