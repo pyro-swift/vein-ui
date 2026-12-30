@@ -10,6 +10,7 @@ Run gates from the repository root. Most scripts are tied to a specific Blood re
 | [prepare-blood26-portable.sh](prepare-blood26-portable.sh), [stage-blood26-portable.sh](stage-blood26-portable.sh) | Verified toolchain setup and portable compatibility stage |
 | [stage-blood26-mac-host.sh](stage-blood26-mac-host.sh), [mac-accepted-frame.sh](mac-accepted-frame.sh) | Optional Metal receipt stage and native tracer |
 | [stage-blood26-mac-image-retirement.sh](stage-blood26-mac-image-retirement.sh), [mac-image-retirement.sh](mac-image-retirement.sh) | Optional ordinary Mac accepted image retirement stage and native gate |
+| [mac-key-queue26.sh](mac-key-queue26.sh) | [Keyboard delivery](../docs/key-queue26.md) on stock and staged Blood 0.0.26, headless Mac |
 | [mac-ordinary-text.sh](mac-ordinary-text.sh) | Headless Mac ordinary Runner text geometry and readback (0.0.26) |
 | [mac-native-scale26.sh](mac-native-scale26.sh) | Fractional Metal document backing, hidden-window comparison and owner-only preview build ([scope](../docs/mac-exact-viewport26.md)) |
 | [mac-canvas-faces26.sh](mac-canvas-faces26.sh) | [Projected canvas faces](../docs/canvas-faces26.md), admission and offscreen Metal pixels on Blood 0.0.26 |

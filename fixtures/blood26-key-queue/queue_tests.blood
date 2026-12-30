@@ -1,0 +1,281 @@
+namespace key_queue
+
+@derive(Copy)
+priv enum Message {
+    Click
+    Down { repeat: bool, time: u64 }
+    Up
+}
+
+@derive(Copy, Eq)
+priv struct Actions {
+    downs: u64 = 0u64
+    repeats: u64 = 0u64
+    releases: u64 = 0u64
+    first_time: u64 = 0u64
+    last_time: u64 = 0u64
+}
+
+priv fn draw(_actions: Actions, mut v: ui.View<Message>) {
+    v.col("root", ui.Box.fill()) { mut v =>
+        v.rect("target", ui.Box.fixed(80.0, 24.0))
+        v.on_click(.Click)
+        v.on_input_masked(ui.InputMask.keys(), |move ev| {
+            match ev.kind {
+                .Key { key: .Down, repeat } => .Send(.Down { repeat, time: ev.time_ns })
+                .KeyUp { key: .Down } => .Send(.Up)
+                _ => .Pass
+            }
+        })
+        v.rect("other", ui.Box.fixed(80.0, 24.0))
+        v.on_click(.Click)
+    }
+}
+
+priv fn update(mut s: Actions, move msg: Message, mut _cmds: ui.Cmds<Message>) {
+    match msg {
+        .Down { repeat, time } => {
+            if s.downs == 0u64 { s.first_time = time }
+            s.downs += 1u64
+            if repeat { s.repeats += 1u64 }
+            s.last_time = time
+        }
+        .Up => s.releases += 1u64
+        .Click => assert false
+    }
+}
+
+priv fn accept(mut s: Actions, move msg: Message, move cmds: ui.Cmds<Message>) -> ui.Cmds<Message> {
+    update(mut s, move msg, mut cmds)
+    cmds
+}
+
+priv struct Probe {
+    win: ui.Window
+    scene: ui.Scene<Message>
+    actions: Actions = Actions {}
+    events: Vec<ui.engine.HostEvent>
+    admitted: u64 = 0u64
+    polls: u64 = 0u64
+    moves: u64 = 0u64
+}
+
+priv fn Probe.frame(mut p: Probe) needs { ui.WindowHost } {
+    let kind = p.scene.step_host_with(p.actions, mut p.win, draw)
+    if !(kind is .Idle) { assert p.win.present_offscreen(mut p.scene, kind, false) > 0u64 }
+}
+
+priv fn Probe.post(mut p: Probe, kind: u32, code: i32, mods: u32 = 0u32) needs { ui.WindowHost } {
+    assert p.win.post_event(kind, mods, code, 0)
+    p.admitted += 1u64
+}
+
+// Reuse the one-slot buffer even on empty polls. poll_inputs_with returns
+// liveness, so stale bytes after an empty poll must never become an action.
+priv fn Probe.poll(mut p: Probe, expected: u32) needs { ui.WindowHost } {
+    let focus = p.scene.focused()
+    let before = p.actions
+    p.polls += 1u64
+    assert p.win.poll_inputs_with(0u64, mut p.events, mut p.scene, mut p.actions, ui.OutlineText {}, draw, accept)
+    if expected != 0u32 { assert p.events[0u64].kind == expected }
+    else { assert p.actions == before && p.scene.focused() == focus }
+    if p.scene.focused() != focus { p.moves += 1u64 }
+}
+
+priv fn Probe.open() -> Probe needs { ui.WindowHost } {
+    let win = ui.Window.open(128.0, 80.0, "Key queue", .Light, .Headless { scale: .Retina2x })
+    assert win.is_open() && win.window_display().is_none()
+    let scene = ui.Scene.open<Message>(32u64, 128.0, 80.0)
+    scene.prefer(.Instant)
+    let events = Vec.filled<ui.engine.HostEvent>(1u64, ui.engine.HostEvent {
+        kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64
+    })
+    let p = Probe { win: move win, scene: move scene, events: move events }
+    p.frame()
+    p.post(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB)
+    p.poll(ui.engine.EV_KEY)
+    p.frame()
+    assert p.scene.focused() == ui.key("root").child("target") && p.moves == 1u64
+    // Keep the initial Tab separate from each measured sequence.
+    p.admitted = 0u64
+    p.polls = 0u64
+    p.moves = 0u64
+    move p
+}
+
+priv fn Probe.close(mut p: Probe) needs { ui.WindowHost } {
+    p.scene.close()
+    p.win.close()
+    assert !p.win.is_open()
+}
+
+priv struct ExpectedCounts {
+    admissions: u64
+    polls: u64
+    focus_moves: u64
+    actions: u64
+    repeats: u64 = 0u64
+    releases: u64 = 0u64
+}
+
+priv fn Probe.check(p: Probe, name: str, expected: ExpectedCounts) {
+    let _ = dbg("queue ${name} admissions=${p.admitted} polls=${p.polls} focus_moves=${p.moves} actions=${p.actions.downs} repeats=${p.actions.repeats} releases=${p.actions.releases}")
+    assert p.admitted == expected.admissions
+    assert p.polls == expected.polls
+    assert p.moves == expected.focus_moves
+    assert p.actions.downs == expected.actions
+    assert p.actions.repeats == expected.repeats
+    assert p.actions.releases == expected.releases
+}
+
+test "one queued Down is consumed once even with a frame pending" {
+    provide { ui.WindowHost } {
+        let p = Probe.open()
+        defer p.close()
+        p.scene.invalidate()
+        assert p.scene.wants_frame_now()
+        p.post(ui.engine.EV_KEY, ui.engine.HOST_KEY_DOWN)
+        p.poll(ui.engine.EV_KEY)
+        assert p.actions.downs == 1u64
+        assert p.events[0u64].a == ui.engine.HOST_KEY_DOWN
+        p.poll(0u32)
+        assert p.actions.downs == 1u64
+        p.frame()
+        p.poll(0u32)
+        p.check("pending", ExpectedCounts {
+            admissions: 1u64, polls: 3u64, focus_moves: 0u64, actions: 1u64
+        })
+    }
+}
+
+test "two queued presses survive separate drains and repeat and releases keep their meaning" {
+    provide { ui.WindowHost } {
+        let p = Probe.open()
+        defer p.close()
+        p.post(ui.engine.EV_KEY, ui.engine.HOST_KEY_DOWN)
+        p.post(ui.engine.EV_KEY, ui.engine.HOST_KEY_DOWN)
+        p.poll(ui.engine.EV_KEY)
+        assert p.actions.downs == 1u64 && p.actions.repeats == 0u64
+        p.poll(ui.engine.EV_KEY)
+        assert p.actions.downs == 2u64 && p.actions.repeats == 0u64
+        p.post(ui.engine.EV_KEY, ui.engine.HOST_KEY_DOWN, ui.engine.MOD_REPEAT)
+        p.poll(ui.engine.EV_KEY)
+        assert p.actions.downs == 3u64 && p.actions.repeats == 1u64
+        for i in 1u64..3u64 {
+            p.post(ui.engine.EV_KEY_UP, ui.engine.HOST_KEY_DOWN)
+            p.poll(ui.engine.EV_KEY_UP)
+            assert p.actions.releases == i && p.actions.downs == 3u64
+        }
+        p.poll(0u32)
+        p.check("presses", ExpectedCounts {
+            admissions: 5u64, polls: 6u64, focus_moves: 0u64, actions: 3u64,
+            repeats: 1u64, releases: 2u64
+        })
+    }
+}
+
+test "a queued Down cannot reach a target that lost scene focus" {
+    provide { ui.WindowHost } {
+        let p = Probe.open()
+        defer p.close()
+        p.post(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB)
+        p.post(ui.engine.EV_KEY, ui.engine.HOST_KEY_DOWN)
+        p.poll(ui.engine.EV_KEY)
+        assert p.scene.focused() == ui.key("root").child("other")
+        p.poll(ui.engine.EV_KEY)
+        p.frame()
+        p.poll(0u32)
+        p.check("focus", ExpectedCounts {
+            admissions: 2u64, polls: 3u64, focus_moves: 1u64, actions: 0u64
+        })
+    }
+}
+
+test "closing a window retires queued keys and its stale handle" {
+    provide { ui.WindowHost } {
+        let old = Probe.open()
+        let stale = old.win.host_handle()
+        old.post(ui.engine.EV_KEY, ui.engine.HOST_KEY_DOWN)
+        old.close()
+        old.check("retired", ExpectedCounts {
+            admissions: 1u64, polls: 0u64, focus_moves: 0u64, actions: 0u64
+        })
+
+        let p = Probe.open()
+        defer p.close()
+        assert p.win.host_handle() != stale
+        assert ui.WindowHost.post_event(stale, ui.engine.EV_KEY.to_u64(), 0u64, ui.engine.HOST_KEY_DOWN.to_i64(), 0) == 0u64
+        p.poll(0u32)
+        assert p.actions.downs == 0u64
+        p.post(ui.engine.EV_KEY, ui.engine.HOST_KEY_DOWN)
+        p.poll(ui.engine.EV_KEY)
+        p.poll(0u32)
+        p.check("replacement", ExpectedCounts {
+            admissions: 1u64, polls: 3u64, focus_moves: 0u64, actions: 1u64
+        })
+    }
+}
+
+test "directly routing the same Down twice bypasses the inbox and fires twice" {
+    provide { ui.WindowHost } {
+        let p = Probe.open()
+        defer p.close()
+        let ev = ui.engine.HostEvent {
+            kind: ui.engine.EV_KEY, a: ui.engine.HOST_KEY_DOWN, b: 0, mods: 0u32, t_ns: 10000000u64
+        }
+        for i in 1u64..3u64 {
+            assert p.win.route_event_with(ev, mut p.scene, mut p.actions, draw, accept)
+            p.frame()
+            assert p.scene.focused() == ui.key("root").child("target")
+            assert p.actions.downs == i && p.actions.last_time == ev.t_ns
+        }
+        p.poll(0u32)
+        p.check("direct", ExpectedCounts {
+            admissions: 0u64, polls: 1u64, focus_moves: 0u64, actions: 2u64
+        })
+    }
+}
+
+priv fn turn(mut runner: ui.app.Runner<ui.app.Main, Message>, mut s: Actions) needs { ui.WindowHost } {
+    runner.wake_now()
+    assert runner.next(mut s,
+        |_s, mut sh| { sh.window(ui.app.MAIN, "Key batch", 128.0, 80.0) },
+        |_id, state, mut v| draw(state, mut v), update)
+}
+
+test "Runner consumes two queued Downs in one turn and never replays them on blur" {
+    provide { ui.WindowHost } {
+        let runner = ui.app.Runner.open_headless<ui.app.Main, Message>(.Retina2x)
+        defer runner.close()
+        runner.set_idle_wait_ms(0u64)
+        let s = Actions {}
+        turn(mut runner, mut s)
+        assert runner.with_window(ui.app.MAIN, |mut w| {
+            assert w.post_event(ui.engine.EV_FOCUS, 0u32, 0, 0)
+            assert w.post_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_TAB, 0)
+        })
+        turn(mut runner, mut s)
+        let .Some(focused) = runner.window(ui.app.MAIN) else { assert false; return }
+        assert focused.focused && s.downs == 0u64
+
+        runner.invalidate(ui.app.MAIN)
+        assert runner.with_window(ui.app.MAIN, |mut w| {
+            assert w.post_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_DOWN, 0)
+            assert w.post_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_DOWN, 0)
+        })
+        turn(mut runner, mut s)
+        assert s.downs == 2u64 && s.repeats == 0u64
+        assert s.first_time > 0u64 && s.last_time >= s.first_time
+        let _ = dbg("batch actions=${s.downs} first=${s.first_time} last=${s.last_time}")
+        turn(mut runner, mut s)
+        assert s.downs == 2u64
+        assert runner.with_window(ui.app.MAIN, |mut w| {
+            assert w.post_event(ui.engine.EV_BLUR, 0u32, 0, 0)
+        })
+        turn(mut runner, mut s)
+        let .Some(blurred) = runner.window(ui.app.MAIN) else { assert false; return }
+        assert !blurred.focused && s.downs == 2u64
+        turn(mut runner, mut s)
+        assert s.downs == 2u64
+    }
+}
