@@ -1,0 +1,11 @@
+--- a/pkg/ui/mac_shell_tests.blood
++++ b/pkg/ui/mac_shell_tests.blood
+@@ -3084,7 +3084,7 @@
+         }
+
+         // Clear leftover "keep" preedit and drain its PREEDIT(0).
+-        [v unmarkText];
++        [v setMarkedText:@"" selectedRange:NSMakeRange(0u, 0u) replacementRange:none];
+         if (blood_ui_poll(h, 0u, ev, 4u) != 1u || ev[0].kind != UI_EV_PREEDIT || ev[0].mods != 0u) {
+             blood_ui_close(h);
+             return 67;

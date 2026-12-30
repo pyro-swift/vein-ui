@@ -1,0 +1,252 @@
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -1756,6 +1756,47 @@
+     return [super accessibilityHitTest:point];
+ }
+
++// Called under s->mu. The FIFO owns a copy before a successful commit clears the mark.
++static bool ime_enqueue_text_locked(MacShell *s, const uint8_t *utf8, size_t raw_len,
++                                    uint32_t scalar, uint64_t ts, bool composed, bool *pushed) {
++    bool had_preedit = s->ime_preedit.len > 0u;
++    bool repeat = s->ime_in_key && s->ime_key_repeat && !composed;
++    uint32_t queued = ui_ime_commit_queue_push(&s->ime_commits, utf8, raw_len);
++    if (queued == 0u) return false;
++    inbox_drop_stale_preedit_locked(s);
++    bool need_clear = had_preedit && !inbox_tail_is_preedit_clear_locked(s);
++    uint32_t want = need_clear ? 2u : 1u;
++    while (inbox_free_locked(s) < want) {
++        if (!ui_inbox_evict_one(s->inbox, INBOX_CAP, s->inbox_head, &s->inbox_tail)) break;
++    }
++    if (inbox_free_locked(s) == 0u) {
++        ui_ime_commit_queue_unpush(&s->ime_commits);
++        return false;
++    }
++    if (need_clear && inbox_free_locked(s) >= 2u) {
++        *pushed = inbox_push_locked(s, (HostEvent){
++            .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts,
++        });
++    }
++    // With one inbox slot left, UI_COMMIT_COMPOSED clears preedit atomically.
++    uint32_t mods = (composed ? UI_COMMIT_COMPOSED : 0u) | (repeat ? UI_MOD_REPEAT : 0u);
++    if (!inbox_push_locked(s, (HostEvent){
++        .kind = UI_EV_COMMIT, .mods = mods, .a = (int32_t)queued, .b = (int32_t)scalar, .t_ns = ts,
++    })) {
++        ui_ime_commit_queue_unpush(&s->ime_commits);
++        return false;
++    }
++    *pushed = true;
++    if (had_preedit) {
++        ui_ime_buf_clear(&s->ime_preedit);
++        s->ime_preedit_sel_start = 0u;
++        s->ime_preedit_sel_end = 0u;
++    }
++    s->ime_had_preedit = false;
++    s->ime_key_repeat = false;
++    return true;
++}
++
+ // --- NSTextInputClient (CJK / dead-key IME; queries read committed s->ime_cursor snapshot) ---
+ - (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+     (void)replacementRange;
+@@ -1779,49 +1820,8 @@
+     bool accepted = false;
+     bool had_preedit = s->ime_preedit.len > 0u;
+     bool composed = had_preedit || s->ime_had_preedit;
+-    bool repeat = s->ime_in_key && s->ime_key_repeat && !composed;
+     if (raw_len > 0u) {
+-        uint32_t queued = ui_ime_commit_queue_push(&s->ime_commits, utf8, raw_len);
+-        if (queued > 0u) {
+-            inbox_drop_stale_preedit_locked(s);
+-            bool need_clear = had_preedit && !inbox_tail_is_preedit_clear_locked(s);
+-            uint32_t want = need_clear ? 2u : 1u;
+-            while (inbox_free_locked(s) < want) {
+-                if (!ui_inbox_evict_one(s->inbox, INBOX_CAP, s->inbox_head, &s->inbox_tail)) break;
+-            }
+-            if (inbox_free_locked(s) == 0u) {
+-                ui_ime_commit_queue_unpush(&s->ime_commits);
+-            } else {
+-                if (need_clear && inbox_free_locked(s) >= 2u &&
+-                    inbox_push_locked(s, (HostEvent){
+-                        .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts,
+-                    })) {
+-                    pushed = true;
+-                }
+-                uint32_t mods = (composed ? UI_COMMIT_COMPOSED : 0u)
+-                              | (repeat ? UI_MOD_REPEAT : 0u);
+-                if (inbox_push_locked(s, (HostEvent){
+-                    .kind = UI_EV_COMMIT,
+-                    .mods = mods,
+-                    .a = (int32_t)queued,
+-                    .b = (int32_t)scalar,
+-                    .t_ns = ts,
+-                })) {
+-                    // With one inbox slot left, UI_COMMIT_COMPOSED clears preedit atomically.
+-                    pushed = true;
+-                    accepted = true;
+-                    if (had_preedit) {
+-                        ui_ime_buf_clear(&s->ime_preedit);
+-                        s->ime_preedit_sel_start = 0u;
+-                        s->ime_preedit_sel_end = 0u;
+-                    }
+-                    s->ime_had_preedit = false;
+-                    s->ime_key_repeat = false;
+-                } else {
+-                    ui_ime_commit_queue_unpush(&s->ime_commits);
+-                }
+-            }
+-        }
++        accepted = ime_enqueue_text_locked(s, utf8, raw_len, scalar, ts, composed, &pushed);
+     } else {
+         s->ime_had_preedit = false;
+         s->ime_key_repeat = false;
+@@ -1922,17 +1922,12 @@
+     uint64_t ts = shell_now_ns(s);
+     pthread_mutex_lock(&s->mu);
+     bool pushed = false;
+-    bool had = s->ime_preedit.len > 0u;
+-    ui_ime_buf_clear(&s->ime_preedit);
+     s->ime_key_repeat = false;
+-    s->ime_preedit_sel_start = 0u;
+-    s->ime_preedit_sel_end = 0u;
+-    inbox_drop_stale_preedit_locked(s);
+-    if (had && !inbox_tail_is_preedit_clear_locked(s)) {
+-        pushed = inbox_push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .mods = 0u, .a = 0, .b = 0, .t_ns = ts });
+-    }
++    size_t len = s->ime_preedit.len;
++    const uint8_t *bytes = (const uint8_t *)ui_ime_buf_data(&s->ime_preedit);
++    s->ime_handled_key = len == 0u || ime_enqueue_text_locked(
++        s, bytes, len, ui_utf8_first_scalar(bytes, len), ts, true, &pushed);
+     bool wake = pushed && !s->headless && !s->ime_in_key && !tl_live_poll.in_appkit_send;
+-    s->ime_handled_key = true;
+     pthread_mutex_unlock(&s->mu);
+     if (wake) post_wakeup_event();
+ }
+@@ -5034,6 +5029,16 @@
+     return ok;
+ }
+
++// Discard the native candidate before AppKit can synchronously call unmarkText.
++static void ime_discard_locked(MacShell *s) {
++    if (s->ime_preedit.len > 0u) inbox_drop_stale_preedit_locked(s);
++    ui_ime_buf_clear(&s->ime_preedit);
++    s->ime_preedit_sel_start = 0u;
++    s->ime_preedit_sel_end = 0u;
++    s->ime_had_preedit = false;
++    s->ime_key_repeat = false;
++}
++
+ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint64_t count) {
+     BORROW_SHELL(s, host);
+     if (!s || !cursor || count == 0u) return 0u;
+@@ -5042,13 +5047,7 @@
+     pthread_mutex_lock(&s->mu);
+     deactivated = (s->ime_cursor.active != 0u && next.active == 0u);
+     s->ime_cursor = next;
+-    if (next.active == 0u) {
+-        ui_ime_buf_clear(&s->ime_preedit);
+-        s->ime_preedit_sel_start = 0u;
+-        s->ime_preedit_sel_end = 0u;
+-        s->ime_had_preedit = false;
+-        s->ime_key_repeat = false;
+-    }
++    if (next.active == 0u) ime_discard_locked(s);
+     pthread_mutex_unlock(&s->mu);
+     if (deactivated && !s->headless && s->metal_view) {
+         @autoreleasepool {
+@@ -5788,6 +5787,9 @@
+     if (ui_shell_core_live_active(&s->core)) return 0uLL;
+     if (!s->headless && ![NSThread isMainThread]) return 0uLL;
+     if (!s->headless) {
++        pthread_mutex_lock(&s->mu);
++        ime_discard_locked(s);
++        pthread_mutex_unlock(&s->mu);
+         @autoreleasepool {
+             if (s->metal_view) [s->metal_view.inputContext discardMarkedText];
+         }
+@@ -6133,7 +6135,7 @@
+ }
+
+ static bool async_wake_fire_and_wait(
+-    uint64_t host, const char *label, void (^fire)(void), HostEvent *out
++    uint64_t host, const char *label, void (^fire)(void), HostEvent *out, HostEvent *second
+ ) {
+     if (!async_wake_reset()) return false;
+     __block bool fired = false;
+@@ -6156,12 +6158,13 @@
+         uint64_t rem_ms = (wait_ns + 999999uLL) / 1000000uLL;
+         n = blood_ui_poll_live(host, rem_ms, evs, 8, NULL, 0);
+     }
+-    if (!fired || n != 1u || elapsed_ms >= 1000u) {
++    if (!fired || n != (second ? 2u : 1u) || elapsed_ms >= 1000u) {
+         fprintf(stderr, "async_wakes failed: %s n=%llu fired=%d elapsed_ms=%llu\n",
+                 label, (unsigned long long)n, fired ? 1 : 0, (unsigned long long)elapsed_ms);
+         return false;
+     }
+     *out = evs[0];
++    if (second) *second = evs[1];
+     return true;
+ }
+
+@@ -6219,7 +6222,7 @@
+
+         if (async_wake_fire_and_wait(h, "setFrameSize", ^{
+                 [view setFrameSize:NSMakeSize(320, 240)];
+-            }, &ev)) {
++            }, &ev, NULL)) {
+             if (!(ev.kind == 2u && ev.a == 320 * 16 && ev.b == 240 * 16)) {
+                 fprintf(stderr, "async_wakes failed: setFrameSize kind=%u a=%d b=%d\n",
+                         ev.kind, ev.a, ev.b);
+@@ -6233,7 +6236,7 @@
+                 [view setMarkedText:@"ka"
+                       selectedRange:NSMakeRange(2, 0)
+                    replacementRange:NSMakeRange(NSNotFound, 0)];
+-            }, &ev)) {
++            }, &ev, NULL)) {
+             if (!(ev.kind == UI_EV_PREEDIT && ev.mods == 2u)) {
+                 fprintf(stderr, "async_wakes failed: setMarkedText kind=%u mods=%u\n",
+                         ev.kind, ev.mods);
+@@ -6243,12 +6246,18 @@
+             ok = false;
+         }
+
++        HostEvent commit = { 0 };
++        uint8_t payload[2];
+         if (ok && async_wake_fire_and_wait(h, "unmarkText", ^{
+                 [view unmarkText];
+-            }, &ev)) {
+-            if (!(ev.kind == UI_EV_PREEDIT && ev.mods == 0u)) {
+-                fprintf(stderr, "async_wakes failed: unmarkText kind=%u mods=%u\n",
+-                        ev.kind, ev.mods);
++            }, &ev, &commit)) {
++            if (!(ev.kind == UI_EV_PREEDIT && ev.mods == 0u &&
++                  commit.kind == UI_EV_COMMIT && commit.mods == UI_COMMIT_COMPOSED &&
++                  commit.a == 2 && commit.b == 'k' && ev.t_ns == commit.t_ns &&
++                  blood_ui_ime_commit(h, payload, sizeof(payload)) == 2u &&
++                  memcmp(payload, "ka", 2u) == 0 && blood_ui_ime_commit(h, NULL, 0) == 0u)) {
++                fprintf(stderr, "async_wakes failed: expected clear and composed ka, kinds=%u,%u\n",
++                        ev.kind, commit.kind);
+                 ok = false;
+             }
+         } else {
+@@ -6257,8 +6266,10 @@
+
+         if (ok && async_wake_fire_and_wait(h, "insertText", ^{
+                 [view insertText:@"hi" replacementRange:NSMakeRange(NSNotFound, 0)];
+-            }, &ev)) {
+-            if (!(ev.kind == UI_EV_COMMIT && ev.a == 2 && ev.b == 'h')) {
++            }, &ev, NULL)) {
++            if (!(ev.kind == UI_EV_COMMIT && ev.mods == 0u && ev.a == 2 && ev.b == 'h' &&
++                  blood_ui_ime_commit(h, payload, sizeof(payload)) == 2u &&
++                  memcmp(payload, "hi", 2u) == 0)) {
+                 fprintf(stderr, "async_wakes failed: insertText kind=%u a=%d b=%d\n",
+                         ev.kind, ev.a, ev.b);
+                 ok = false;
+@@ -6492,7 +6503,7 @@
+                 MacShell *ms = borrow_shell(h);
+                 if (ms) on_icon_ready(ms);
+                 end_shell_borrow(ms);
+-            }, &ev)) {
++            }, &ev, NULL)) {
+             if (!(ev.kind == 2u && ev.a == 300 * 16 + 8 && ev.b == 200 * 16 + 4)) {
+                 fprintf(stderr, "icon_wake failed: on_icon_ready kind=%u a=%d b=%d\n",
+                         ev.kind, ev.a, ev.b);
