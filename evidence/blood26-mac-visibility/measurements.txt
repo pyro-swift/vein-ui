@@ -1,0 +1,260 @@
+Vein source 4dc297818f61a10b68d4a8d2044cbcfbbb8e59ca
+2026-12-30 UTC, macOS 26.5.2 (25F84), arm64, AppKit + Metal, 2x
+Two same-title standard windows (A and B) and a floating non-key panel (P) owned by the fixture.
+The delayed token comes from a native didMiniaturize notification and is consumed after same-key replacement.
+PASS stock and receipt-only Runner controls show unchanged WindowInfo and handle across minimize (exit 5).
+PASS stock, receipts and receipts with hierarchy each check 30 observations with the optional package.
+PARTIAL scheduling evidence. No consumer timer counts, frame receipts, physical input, rest, residency, other OS or backend claims.
+
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+Thread model: posix
+
+Shared wrapper verification. The hierarchy input manifest now pins this wrapper without changing its earlier measurements.
+scripts/run-mac-onscreen-gates.sh <Blood-0.0.26-pin> --hierarchy
+Profile stock
+stock exit=5
+Profile staged
+staged exit=5
+Profile outline
+outline exit=0
+Profile trace
+trace exit=0
+ALL_MAC_ONSCREEN_GATES_OK
+
+scripts/run-mac-onscreen-gates.sh <Blood-0.0.26-pin> --visibility
+Profile stock
+AppKit step=1 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=1 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=2 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=2 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Runner step=2 first w=210.0 h=120.0 scale=2.0 focused=false
+AppKit step=3 A scale=2.00 key=0 visible=0 mini=1 appHidden=0 unoccluded=0
+AppKit step=3 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Runner step=3 first w=210.0 h=120.0 scale=2.0 focused=false
+AppKit step=4 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=4 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=4 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=5 A scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=5 B scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=5 P scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=6 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=6 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=6 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 P scale=2.00 key=0 visible=0 mini=0 appHidden=0 unoccluded=0
+AppKit step=8 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=8 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=9 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=9 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=9 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit delayed didMiniaturize=1
+Visibility unavailable from unchanged WindowInfo and handle
+stock exit=5
+Profile receipts
+AppKit step=1 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=1 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=2 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=2 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Runner step=2 first w=210.0 h=120.0 scale=2.0 focused=false
+AppKit step=3 A scale=2.00 key=0 visible=0 mini=1 appHidden=0 unoccluded=0
+AppKit step=3 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Runner step=3 first w=210.0 h=120.0 scale=2.0 focused=false
+AppKit step=4 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=4 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=4 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=5 A scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=5 B scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=5 P scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=6 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=6 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=6 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 P scale=2.00 key=0 visible=0 mini=0 appHidden=0 unoccluded=0
+AppKit step=8 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=8 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=9 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=9 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=9 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit delayed didMiniaturize=1
+Visibility unavailable from unchanged WindowInfo and handle
+receipts exit=5
+Profile stock-observed
+Observation startup=unknown
+AppKit step=1 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=1 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=shown
+Observation B=shown
+AppKit step=2 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=2 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=shown
+Observation B=shown
+AppKit step=3 A scale=2.00 key=0 visible=0 mini=1 appHidden=0 unoccluded=0
+AppKit step=3 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=hidden
+Observation B=shown
+AppKit step=4 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=4 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=4 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=shown
+Observation B=shown
+Observation P=shown
+AppKit step=5 A scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=5 B scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=5 P scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+Observation A=hidden
+Observation B=hidden
+Observation P=hidden
+AppKit step=6 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=6 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=6 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+Observation A=shown
+Observation B=shown
+Observation P=shown
+AppKit step=7 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 P scale=2.00 key=0 visible=0 mini=0 appHidden=0 unoccluded=0
+Observation A=shown
+Observation B=shown
+Observation P=hidden
+AppKit step=8 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=8 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation removed-A=unknown
+Observation B=shown
+Observation P=shown
+AppKit step=9 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=9 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=9 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit delayed didMiniaturize=1
+Observation A=shown
+Observation delayed-minimize-A=unknown
+Observation replacement-A=shown
+Observation B=shown
+Observation P=shown
+Observation closed-A=unknown
+Observation closed-B=unknown
+Observation closed-P=unknown
+Checked 30 observations
+stock-observed exit=0
+Profile receipts-observed
+Observation startup=unknown
+AppKit step=1 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=1 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=shown
+Observation B=shown
+AppKit step=2 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=2 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=shown
+Observation B=shown
+AppKit step=3 A scale=2.00 key=0 visible=0 mini=1 appHidden=0 unoccluded=0
+AppKit step=3 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=hidden
+Observation B=shown
+AppKit step=4 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=4 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=4 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=shown
+Observation B=shown
+Observation P=shown
+AppKit step=5 A scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=5 B scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=5 P scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+Observation A=hidden
+Observation B=hidden
+Observation P=hidden
+AppKit step=6 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=6 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=6 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+Observation A=shown
+Observation B=shown
+Observation P=shown
+AppKit step=7 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=7 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=7 P scale=2.00 key=0 visible=0 mini=0 appHidden=0 unoccluded=1
+Observation A=shown
+Observation B=shown
+Observation P=hidden
+AppKit step=8 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=8 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation removed-A=unknown
+Observation B=shown
+Observation P=shown
+AppKit step=9 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=9 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=9 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit delayed didMiniaturize=1
+Observation A=shown
+Observation delayed-minimize-A=unknown
+Observation replacement-A=shown
+Observation B=shown
+Observation P=shown
+Observation closed-A=unknown
+Observation closed-B=unknown
+Observation closed-P=unknown
+Checked 30 observations
+receipts-observed exit=0
+Profile hierarchy-observed
+Observation startup=unknown
+AppKit step=1 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=1 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=shown
+Observation B=shown
+AppKit step=2 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=2 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=shown
+Observation B=shown
+AppKit step=3 A scale=2.00 key=0 visible=0 mini=1 appHidden=0 unoccluded=0
+AppKit step=3 B scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=hidden
+Observation B=shown
+AppKit step=4 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=4 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=4 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation A=shown
+Observation B=shown
+Observation P=shown
+AppKit step=5 A scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=5 B scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+AppKit step=5 P scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
+Observation A=hidden
+Observation B=hidden
+Observation P=hidden
+AppKit step=6 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=6 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=6 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+Observation A=shown
+Observation B=shown
+Observation P=shown
+AppKit step=7 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 P scale=2.00 key=0 visible=0 mini=0 appHidden=0 unoccluded=0
+Observation A=shown
+Observation B=shown
+Observation P=hidden
+AppKit step=8 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=8 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+Observation removed-A=unknown
+Observation B=shown
+Observation P=shown
+AppKit step=9 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=9 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=9 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit delayed didMiniaturize=1
+Observation A=shown
+Observation delayed-minimize-A=unknown
+Observation replacement-A=shown
+Observation B=shown
+Observation P=shown
+Observation closed-A=unknown
+Observation closed-B=unknown
+Observation closed-P=unknown
+Checked 30 observations
+hierarchy-observed exit=0
+ALL_MAC_ONSCREEN_GATES_OK
