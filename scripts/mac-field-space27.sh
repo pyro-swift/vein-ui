@@ -16,17 +16,11 @@ for profile in mac mac-outline mac-kit; do
     blood27_workspace "$out/$profile" "$profile"
     cd "$out/$profile"
     for patch in "${candidate[@]}" "$nav/field-space.patch"; do git apply "$patch"; done
-    for patch in client clock range-client expiry-clock; do git apply "$fixture/$patch.patch"; done
-    mkdir probe
-    cp "$fixture/package.blood" probe/
-    cat "$fixture/edit_tests.blood" "$fixture/receipt-tests.inc" >probe/edit_tests.blood
-    git apply "$fixture/ordered-probe.patch"
+    "$repo/scripts/stage-mac-field-probe27.sh" "$members"
     git apply "$nav/field-space-probe.patch"
-    cat "$fixture"/{ordered-tests,range-tests,range-ordered,unmark-bind-tests,expiry-tests,marked-range-tests}.inc \
-        "$nav/field-space-tests.inc" >>probe/edit_tests.blood
-    echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
+    cat "$nav/field-space-tests.inc" >>probe/edit_tests.blood
     "$blood" --db "$PWD-db" test probe/ --engine native --timeout 60 --show-output 2>&1 |
         tee "$out/$profile-space.log"
-    # 51 combined text tests, including the stale activation case, and eleven Space cases.
-    grep -Fq 'executed=62 passed=62 failed=0 skipped=0 refused=0' "$out/$profile-space.log"
+    # 51 combined text tests, including the stale activation case, and twelve Space cases.
+    grep -Fq 'executed=63 passed=63 failed=0 skipped=0 refused=0' "$out/$profile-space.log"
 done

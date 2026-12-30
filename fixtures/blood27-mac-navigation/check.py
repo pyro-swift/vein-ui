@@ -53,12 +53,17 @@ def trial(profile, child, previous):
     def stroke(code, name, *, shift=False, edit="", denied=""):
         nonlocal previous, value, next_post
         value += edit
-        focus = (f"AXTextField [Search jobs] value=[{value}]" if name == "Search jobs"
-                 else f"AXButton [{name}]")
+        focus = "AXTextField [Search jobs]" if name == "Search jobs" else f"AXButton [{name}]"
+        if name == "Search jobs" and value:
+            focus += f" value=[{value}]"
+        expected = re.escape(focus)
+        if name == "Search jobs" and not value:
+            # The original producer's [] was ambiguous. Only assert focus here.
+            expected += r" value=(?:\[\]|unavailable\(\.noValue\))"
         if denied:
-            take(ax, re.escape(f"BEFORE {focus}"))
+            take(ax, f"BEFORE {expected}")
             armed = refresh()
-        offset, = take(ax, rf"POST code={code} shift={str(shift).lower()} ms=(\d+) after={re.escape(focus)}")
+        offset, = take(ax, rf"POST code={code} shift={str(shift).lower()} ms=(\d+) after={expected}")
         require(offset >= next_post if next_post else offset == 0, "unexpected producer cadence")
         next_post = offset + (230 if code == 48 else 120)
         key, = take(events, rf"KEY ts=(\d+) code={code}")

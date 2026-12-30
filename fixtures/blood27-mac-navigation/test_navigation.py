@@ -22,6 +22,7 @@ class NavigationTest(unittest.TestCase):
         if not valid:
             self.assertIn("Incomplete or unexpected navigation trace", result.stderr)
             self.assertEqual(result.stdout, "")
+        return result.stdout
 
     def test_fully_displayed_setup_refresh_does_not_count_as_target(self):
         self.verify(INITIAL, valid=True)
@@ -31,6 +32,14 @@ class NavigationTest(unittest.TestCase):
         self.verify(log, valid=True)
         self.verify(re.sub(r"arm=\d+", "arm=1", log, count=1))
         self.verify(re.sub(r"ARM at=\d+", "KEY ts=1 code=48", log, count=1))
+
+    def test_no_value_can_confirm_focus_only_during_empty_setup(self):
+        current = (EVIDENCE / "blood27-mac-navigation/readback.txt").read_text()
+        unavailable = "value=unavailable(.noValue)"
+        self.assertNotIn("value=[]", self.verify(current, valid=True))
+        self.verify(current.replace(unavailable, "value=unavailable(.cannotComplete)", 1))
+        self.verify(current.replace("value=[W]", unavailable, 1))
+        self.verify(current.replace("value=[Worker]", unavailable, 1))
 
     def test_initial_post_establishes_the_clock_origin(self):
         self.verify(INITIAL.replace("ms=0 ", "ms=1 ", 1))

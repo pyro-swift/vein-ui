@@ -1,8 +1,8 @@
 # Mac Tab and Space during a refresh · Blood 0.0.27
 
-**Keep [#291](https://github.com/pyro-swift/vein-ui/issues/291) open and the [pinned profiles][profiles] unchanged.** Two incomplete outline runs show a Tab refusal. These runs leave Space during refresh unresolved. A key code alone cannot authorize traversal, editing or activation.
+**Keep [#291](https://github.com/pyro-swift/vein-ui/issues/291) open and the [pinned profiles][profiles] unchanged.** The [E01 controls](../evidence/blood27-mac-navigation/README.md) reproduced Tab, Shift-Tab and field Space refusals in both profiles. The [ordered Space experiment](../fixtures/blood27-mac-navigation/field-space.md) covers only headless fields. A key code alone cannot authorize traversal, editing or activation.
 
-## What reached Runner
+## Earlier text trials
 
 In [Kit’s 1 Hz exam][exam] at the [recorded pins][pins], [three navigation items and a theme button][items] precede [the page][rail] containing [Search jobs and Clear][search]. The [producer][producer] waits 230 ms after each of five Tab posts, then checks for the child’s focused `AXTextField` named Search jobs. Both [incomplete pairs][record] failed that check. Each outline child logged four `ROUTE` decisions and one `DENY kind=7` with `presented=0 identity=true pending=true focused=true`. The [decision log][decision] records window focus only.
 
