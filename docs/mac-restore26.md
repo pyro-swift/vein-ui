@@ -22,7 +22,7 @@ When shown, the bridge uses [Blood's existing post_event][post] with a custom ki
 
 ## Results
 
-The [driver](../fixtures/blood26-mac-restore/driver.m) observes a 320 × 160 pt Metal window at 2×, a 500 × 350 pt sibling, AppKit key notifications and [WindowServer metadata for the test window][server]. It uses finite one-shot transitions. No repeating test timer, manual redraw or injected command assists the return. In the initial control the target keeps refreshing under full coverage. For the next two trials the sibling stays key throughout, even when the target comes to the front.
+The [recorded driver](https://github.com/pyro-swift/vein-ui/blob/6be0cffe93feba50786fe8de22bb06e284adb057/fixtures/blood26-mac-restore/driver.m) observes a 320 × 160 pt Metal window at 2×, a 500 × 350 pt sibling, AppKit key notifications and [WindowServer metadata for the test window][server]. It uses finite one-shot transitions. No repeating test timer, manual redraw or injected command assists the return. In the initial control the target keeps refreshing under full coverage. For the next two trials the sibling stays key throughout, even when the target comes to the front.
 
 The [measurements](../evidence/blood26-mac-restore/measurements.txt#L22-L105) give one run per profile, timed until the first Runner return that observed a shown window. The two ordering times include the order call. The minimize clock starts at [didDeminiaturize][demini], after AppKit's 533 and 540 ms animations. These are individual observations, with a 500 ms failure limit.
 
@@ -40,7 +40,7 @@ The gate checks six retirements per run despite repeated registration. Three res
 
 ## Reproduction and retirement
 
-On a foreground Apple Silicon desktop with the [verified Blood pin](toolchains.md), allow the fixture to operate its own windows. The [serial gate](../scripts/mac-visibility26.sh) checks both two-second negative controls, the two opt-in runs, and the five original [sampling profiles](mac-visibility26.md).
+On a foreground Apple Silicon desktop with the [verified Blood pin](toolchains.md), allow the fixture to operate its own windows. The [serial gate](../scripts/mac-visibility26.sh) checks both two-second negative controls, the two opt-in runs, and the five original [sampling profiles](mac-visibility26.md). The [current driver](../fixtures/blood26-mac-restore/driver.m) rejects even a single Runner return during a settled hidden interval. A separate [headless test](../fixtures/blood26-mac-restore/armed.blood) on each opt-in build checks an unknown sample, then pairs a synthetic hidden sample with an arm refused for a zero handle. It requires the ordinary refresh subscription to deliver a timer message. This exercises consumer fallback without inducing an allocation failure.
 
 ```sh
 scripts/run-mac-onscreen-gates.sh "$pin" --visibility

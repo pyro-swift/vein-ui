@@ -87,6 +87,7 @@ static void restore(void) {
         now.timers - before.timers, now.draws - before.draws, now.restores - before.restores);
     CHECK(elapsed >= 1150000 && siblingChanges == (phase == Behind ? 6u : 0u));
     if (phase != Miniature) CHECK(!keyChanges);
+    CHECK(now.turns == before.turns);
     CHECK(now.timers == before.timers && now.draws == before.draws && now.restores == before.restores);
     if (phase == Shutdown) {
         closing = YES;

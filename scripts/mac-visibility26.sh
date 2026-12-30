@@ -27,7 +27,6 @@ for profile in stock-control receipts-control stock-armed receipts-armed \
     fixture="$repo/fixtures/blood26-mac-$entry"
     mkdir -p sample
     cp "$fixture/$driver" sample/
-    cp "$fixture/$check.blood" sample/check.blood
     hosts='ui.WindowHost'
     [[ $profile == stock* ]] || hosts+=', ui.MacReceiptHost'
     extras=''
@@ -42,9 +41,13 @@ for profile in stock-control receipts-control stock-armed receipts-armed \
         expected_status=5
         cp "$fixture/package.blood" sample/
     fi
+    sed "s/provide { ui.WindowHost, vein_mac_visibility.Host }/provide { $hosts }/" "$fixture/$check.blood" >sample/check.blood
     sed "s/ui.WindowHost, Driver/$hosts, Driver/g" "$fixture/main.blood" >sample/main.blood
     echo 'Workspace { members:["pkg/ui","pkg/ui/app","pkg/ui/authority","pkg/ui/doc","pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/verify","sample"'"$extras"'] }' >workspace.blood
     "$blood" --db "$out/$profile-db" build "$entry.main" -o "$out/$profile-probe"
+    if [[ $check == armed ]]; then
+        "$blood" --db "$out/$profile-db" test sample/check.blood --engine native --timeout 30 --show-output
+    fi
     status=0
     VEIN_TRACE_RESTORE=1 "$out/$profile-probe" 2>&1 | tee "$out/$profile.log" || status=${PIPESTATUS[0]}
     echo "$profile exit=$status"
