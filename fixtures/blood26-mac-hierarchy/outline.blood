@@ -1,0 +1,13 @@
+namespace hierarchy
+
+priv fn row_state(mut v: ui.View<Message>, branch: bool, expanded: bool, selected: bool) {
+    v.describe_composite(ui.CompositeSem { role: .Option, expanded, selected })
+    v.describe_outline(.Row { level: if branch { 0u8 } else { 1u8 }, branch })
+}
+priv fn list_state(mut v: ui.View<Message>, active: ui.Id) {
+    v.describe_composite(ui.CompositeSem { role: .ListBox, active })
+    v.describe_outline(.List)
+}
+priv fn sort_state(mut v: ui.View<Message>, ascending: bool) {
+    v.describe_outline(.SortButton { ascending })
+}

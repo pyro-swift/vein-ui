@@ -5,7 +5,7 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
   echo "Usage: $0 <path-to-blood-v0.0.22-pin>" >&2
   echo "       $0 <pin> --metal-activity (standalone Metal, no Blood build)" >&2
   echo "       $0 <path-to-blood-v0.0.25-pin> --cpu-invalidation|--cpu-damage" >&2
-  echo "       $0 <path-to-blood-v0.0.26-pin> --accepted-frame|--image-retirement" >&2
+  echo "       $0 <path-to-blood-v0.0.26-pin> --accepted-frame|--image-retirement|--hierarchy" >&2
   exit 2
 fi
 
@@ -40,6 +40,8 @@ elif [[ ${2:-} == --accepted-frame ]]; then
   GATES=(scripts/mac-accepted-frame.sh)
 elif [[ ${2:-} == --image-retirement ]]; then
   GATES=(scripts/mac-image-retirement.sh)
+elif [[ ${2:-} == --hierarchy ]]; then
+  GATES=(scripts/mac-hierarchy26.sh)
 elif [[ $# -gt 1 ]]; then
   echo "Unknown gate: $2" >&2
   exit 2
