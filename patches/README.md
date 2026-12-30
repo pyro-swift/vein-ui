@@ -7,6 +7,7 @@ The engine consumes Blood's UI package rather than copying it into the repositor
 | Blood 0.0.26 portable | [stage-blood26-portable.sh](../scripts/stage-blood26-portable.sh) |
 | Blood 0.0.26 optional Mac Metal | [stage-blood26-mac-host.sh](../scripts/stage-blood26-mac-host.sh), optional accepted-frame trace |
 | Blood 0.0.26 optional Mac hierarchy | [stage-blood26-mac-hierarchy.sh](../scripts/stage-blood26-mac-hierarchy.sh) after receipts, [scope and removal](../docs/mac-hierarchy26.md) |
+| Blood 0.0.26 optional Mac active descendant | [stage-blood26-mac-active.sh](../scripts/stage-blood26-mac-active.sh) after hierarchy, [scope and removal](../docs/mac-active26.md) |
 | Blood 0.0.26 optional Windows UIA provider guard | [native red/green gate](../scripts/win-uia-incarnation.ps1) |
 | Blood 0.0.26 optional Windows D3D11 | [source lock](blood-v0.0.26-win-d3d11.lock.json), [stage-win-d3d11.py](../scripts/stage-win-d3d11.py) |
 | Blood 0.0.26 optional Web triangles | [stage-blood26-web-triangles.sh](../scripts/stage-blood26-web-triangles.sh), [scope and evidence](../docs/web-triangles26.md) |

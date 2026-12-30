@@ -1,0 +1,153 @@
+namespace hierarchy
+
+priv extern service Observer {
+    @target(os="macos") priv fn ax(host: u64, step: u64) -> u64 = "vein_hierarchy_ax";
+}
+
+priv const ROW: u64 = 1u64
+priv const LIST: u64 = 2u64
+priv const WRAPPER: u64 = 3u64
+priv const SETTLED: u64 = 4u64
+priv const MOVED: u64 = 5u64
+priv const SORTED: u64 = 6u64
+priv const REMOVED: u64 = 7u64
+priv const OFFSCREEN: u64 = 9u64
+priv const REVEALED: u64 = 10u64
+priv const COLLAPSED: u64 = 11u64
+priv const PARENT: u64 = 12u64
+priv const LEAVE: u64 = 13u64
+priv const DISABLED: u64 = 14u64
+priv const OVERSCAN: u64 = 15u64
+
+@derive(Copy)
+priv enum Message { Frame(u64), Press(u64), Down }
+priv struct State {
+    step: u64 = 0u64
+    keys: u64 = 0u64
+    presses: u64 = 0u64
+}
+
+priv fn list() -> ui.Id { ui.key("group").child("rows") }
+
+priv fn active_key(step: u64) -> u64 {
+    if step == WRAPPER || step == SETTLED { return 2u64 }
+    if step == OVERSCAN || (step >= OFFSCREEN && step <= COLLAPSED) { return 4u64 }
+    if step >= PARENT { return 1u64 }
+    3u64
+}
+
+priv fn selected_key(step: u64) -> u64 {
+    if step >= WRAPPER && step <= MOVED { return 3u64 }
+    if step >= COLLAPSED && step != OVERSCAN { return 1u64 }
+    2u64
+}
+
+priv fn draw(_id: ui.app.Main, state: State, mut v: ui.View<Message>) {
+    let step = state.step
+    let active = active_key(step)
+    let collapsed = step >= COLLAPSED && step != OVERSCAN
+    let first = if step == REVEALED { 41u64 } else { 40u64 }
+    let size = if collapsed { 1u64 } else if step == REMOVED { 2u64 } else if step == OVERSCAN { 4u64 } else { 3u64 }
+    let group = v.open_col("group", ui.Box.fill())
+    v.button("sort", "Name", .Press(0u64))
+    sort_state(mut v, step < SETTLED || step >= SORTED)
+    let at = ui.ListAt {
+        first, end: first + size, anchor: first, top: 0.0, sticky: .None
+        count: if collapsed { 99997u64 } else if step == REMOVED { 99999u64 } else { 100000u64 }
+    }
+    let rows = v.open_list("rows", ui.Box.fixed(240.0, 96.0), at)
+    for i in 0u64..size {
+        let key = if step == SORTED && i > 0u64 { 4u64 - i } else { first - 39u64 + i }
+        let label = if key == 1u64 { "Parent" } else { "Same" }
+        let item = v.open_row("${key}", ui.Box.fixed(240.0, 32.0))
+        v.text("text", label, ui.StyleId.none())
+        v.decorative()
+        v.end(move item)
+        v.describe_label(label)
+        v.on_click(.Press(key))
+        row_state(mut v, key == 1u64, key == 1u64 && !collapsed, key == selected_key(step))
+        if step == DISABLED { v.describe(ui.DISABLED, "") }
+        if active == key && step <= WRAPPER { v.request_a11y_focus(step) }
+    }
+    v.end(move rows)
+    list_state(mut v, list().child("${active}"))
+    if step <= LIST {
+        v.on_input(|move _e| { .Pass })
+        v.on_key(.Down, ui.Mods {}, .Down)
+    }
+    v.end(move group)
+    v.describe_label("Items")
+    if step >= WRAPPER {
+        v.on_input(|move _e| { .Pass })
+        v.on_key(.Down, ui.Mods {}, .Down)
+    }
+}
+
+priv fn update(mut state: State, move m: Message, mut cmds: ui.Cmds<Message>) {
+    match m {
+        .Frame(step) => {
+            state.step = step
+            if step == ROW { cmds.focus(list().child("2")) }
+            if step == LIST { cmds.focus(list()) }
+            if step == WRAPPER || step == DISABLED { cmds.focus(ui.key("group")) }
+            if step == LEAVE { cmds.focus(ui.key("group").child("sort")) }
+        }
+        .Down => {
+            assert state.step == SETTLED && state.keys == 0u64
+            state.keys += 1u64
+            state.step = MOVED
+        }
+        .Press(key) => {
+            assert state.step == SORTED && key == 3u64 && state.presses == 0u64
+            state.presses += 1u64
+        }
+    }
+}
+
+priv fn replay() -> u8 needs { ui.WindowHost, Observer, std.sys.Stdio } {
+    let r = ui.app.Runner.open<ui.app.Main, Message>()
+    defer r.close()
+    r.set_idle_wait_ms(5u64)
+    let state = State {}
+    let stop = ui.WindowHost.now_ns() + 8000000000u64
+    let projected = false
+    let waiting = false
+    while ui.WindowHost.now_ns() < stop {
+        if !r.next(mut state, |_s, mut shell| {
+            shell.window(ui.app.MAIN, "Vein active row", 260.0, 180.0)
+        }, draw, update) { return 2u8 }
+        let step = state.step
+        if waiting {
+            if step == SETTLED || (step == SORTED && state.presses == 0u64) { continue }
+            waiting = false
+            if step == SORTED {
+                std.sys.Stdio.eprintln("Accepted row press key=3 count=${state.presses}")
+                assert r.send(mut state, ui.app.MAIN, .Frame(REMOVED), update)
+                continue
+            }
+        }
+        assert state.keys == (if step >= MOVED { 1u64 } else { 0u64 })
+        assert state.presses == (if step >= REMOVED { 1u64 } else { 0u64 })
+        let result = Observer.ax(r.window_handle(ui.app.MAIN), step)
+        if result == 0u64 { continue }
+        assert result == 1u64 || (result == 5u64 && (step == LIST || step == WRAPPER))
+        std.sys.Stdio.eprintln("Reducer step=${step} active=${active_key(step)} selected=${selected_key(step)} keys=${state.keys} presses=${state.presses}")
+        if step == LIST { projected = result == 1u64 }
+        if step == WRAPPER {
+            assert projected == (result == 1u64)
+            if !projected { return 5u8 }
+        }
+        if step == SETTLED || step == SORTED {
+            waiting = true
+            continue
+        }
+        if step == OVERSCAN { return 0u8 }
+        assert r.send(mut state, ui.app.MAIN, .Frame(step + 1u64), update)
+    }
+    std.sys.Stdio.eprintln("timeout step=${state.step} presses=${state.presses}")
+    3u8
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { ui.WindowHost, Observer } { replay() }
+}
