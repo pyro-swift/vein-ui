@@ -1,0 +1,25 @@
+#269 2026-12-30 UTC
+host=Apple M5 Max macOS 26.5.2 (25F84) arm64 Metal offscreen
+window=64x32pt 64x32px backing=1x ui_scale=100% y=0 clear=transparent
+engine=8a897ade830b64897a4034c2859e18e62999c1c8 + fixture and gate in inputs.sha256
+stock=Blood 0.0.26 unchanged
+staged=portable + mac-receipts + mac-image-retirement
+command=scripts/mac-image-alpha26.sh "$BLOOD_PIN"
+exit=1 stock=1/5 staged=1/5 direct acceptance red, unscaled and CPU controls green on both
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+compiler_sha256=24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+sysroot_sha256=c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+image_tree=617cd0a86d34b99845e9aeefa7a4fa47d39748be
+mac_shader_sha256=98ee3c7059510e08720e9bc8cdfa37402ea8a3be5db4834db0f3b8c4ecd61851 (identical in both profiles)
+
+2x1 RGBA8 hex and SHA-256 over eight raw bytes, in upload order
+white-A ffffffffffffff00 237c43c775527e314eac5d1e874a8b74cffe9789f112e343d8a8643730435851
+white-B ffffffff00000000 72a4fa3544e43a836ffcb268ce06ccdbc55d44d5e6b1b1c19216a53ea98301fd
+amber-A ff800080ff800000 1ada11aa9c9f6644b7eea722637732a68be605dc85b9cca6b77a033be2ad5f4e
+amber-B ff8000800000ff00 dfdb32b63ad9b0c276345a5a5e66ddfb2dbacd14258331370359d8f22504bce8
+
+command=scripts/mac-image-alpha26.sh "$BLOOD_PIN" --baseline
+exit=0 both expected-failure logs reproduced byte for byte
