@@ -51,6 +51,13 @@ test "focus transfer revokes queued edits even on returning to the same displaye
     }
 }
 
+// clock.patch withholds the ordinary notification for this one headless blur.
+priv fn Probe.blur_without_notification(mut p: Probe) needs { ui.WindowHost } {
+    assert p.runner.with_window(ui.app.MAIN, |mut w| {
+        assert !w.post_event(ui.engine.EV_BLUR, 0u32, 287, 0)
+    })
+}
+
 test "a pending edit cannot outlive blur even if the receipt arrives before the next poll" {
     provide { ui.WindowHost, ui.MacReceiptHost } {
         for poll in [false, true] {
@@ -68,6 +75,42 @@ test "a pending edit cannot outlive blur even if the receipt arrives before the 
             p.runner.invalidate(ui.app.MAIN)
             p.turn()
             p.fresh_only()
+
+            // The window leaves and regains focus between polls. The ordinary
+            // blur notification is unavailable, but the field still looks identical.
+            let returned = Probe.open()
+            defer returned.runner.close()
+            let original = returned.empty_binding()
+            returned.redraw()
+            returned.send(INSERT_R)
+            if poll { returned.poll_held() }
+            returned.blur_without_notification()
+            returned.post(ui.engine.EV_FOCUS, 0)
+            returned.resolve(DISPLAY)
+            assert returned.q.history.len() == 0u64
+            assert returned.runner.window(ui.app.MAIN) is .Some(info) && info.focused
+            assert original.is_some() && returned.empty_binding() == original
+            returned.fresh_only()
+        }
+        // A draw while away grants no editing rights. Try one character
+        // either while still away or after return before the next display.
+        for back in [false, true] {
+            let gap = Probe.open()
+            defer gap.runner.close()
+            gap.blur_without_notification()
+            gap.runner.invalidate(ui.app.MAIN)
+            gap.turn()
+            assert gap.runner.window(ui.app.MAIN) is .Some(away) && !away.focused
+            if back { gap.post(ui.engine.EV_FOCUS, 0) }
+            gap.send(INSERT_R)
+            gap.turn()
+            assert gap.q.history.len() == 0u64
+            gap.check_ime(false)
+            if !back { gap.post(ui.engine.EV_FOCUS, 0) }
+            gap.runner.invalidate(ui.app.MAIN)
+            gap.turn()
+            assert gap.runner.window(ui.app.MAIN) is .Some(info) && info.focused
+            gap.fresh_only()
         }
     }
 }

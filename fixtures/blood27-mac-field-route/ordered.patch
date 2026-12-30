@@ -9,15 +9,17 @@
      priv mac_receipts: bool = false
      priv mac_identity: Option<ui.MacReceiptIdentity> = .None
      priv mac_pending: Option<MacPending> = .None
-@@ -186,5 +188,19 @@
+@@ -186,5 +188,21 @@
          && x.presented_ns >= p.armed_ns && x.presented_ns > 0u64 && x.presented_ns <= now
  }
 
 -priv fn mac_cancel<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) {
-+// Keep in sync with MacEditHold in mac/shell_mac.m.
++// Keep in sync with MacEditHold and MacEditFocus in mac/shell_mac.m.
 +priv const MAC_HOLD_NONE: u64 = 0u64
 +priv const MAC_HOLD_FROM_EDIT: u64 = 1u64
 +priv const MAC_HOLD_FROM_HEAD: u64 = 2u64
++priv const MAC_EDIT_AWAY: u64 = 1u64
++priv const MAC_EDIT_RETURNED: u64 = 2u64
 +
 +priv fn mac_discard_mark<WinId, Msg>(lw: ui.app.WindowSlot<WinId, Msg>) needs { ui.WindowHost } {
 +    let h = lw.sh.host_handle()
@@ -46,7 +48,22 @@
      if lw.mac_pending is .Some(p) {
          let _ = lw.session.scene.confirm_present(p.submission,.Dropped)
      }
-@@ -233,6 +252,15 @@
+@@ -204,6 +225,14 @@
+     if !lw.mac_receipts {return}
+     let h=lw.sh.host_handle()
++    // A focus round trip can precede the next poll. Revoke the old submission
++    // before inspecting its receipt, even when the field still compares equal.
++    let focus = ui.MacReceiptHost.edit_focus(h)
++    if lw.mac_edit.is_some() && (focus == MAC_EDIT_RETURNED || (focus == MAC_EDIT_AWAY && lw.focused)) {
++        if focus == MAC_EDIT_AWAY { lw.focused = false }
++        mac_retire(mut lw)
++        lw.session.invalidate()
++    }
+     let id=mac_identity(h)
+     if id != lw.mac_identity {
+         mac_retire(mut lw)
+         lw.mac_identity=id
+@@ -233,6 +262,15 @@
      }
      if accepted {
          lw.mac_pending=.None
@@ -296,10 +313,11 @@
      text_rev: u64
 --- a/pkg/ui/host/abi.blood
 +++ b/pkg/ui/host/abi.blood
-@@ -685,6 +685,8 @@
+@@ -685,6 +685,9 @@
  /// Mac-only native presentation receipt service (`blood_mac_receipt_*` in `pkg/ui/mac/{shell_mac,metal_mac}.m`).
  @derive(abi.C)
  pub extern service MacReceiptHost {
++    fn edit_focus(host: u64) -> u64 = "blood_mac_receipt_edit_focus"
 +    fn current_mark(host: u64, event_ns: u64) -> u64 = "blood_mac_receipt_current_mark"
 +    fn hold_edits(host: u64, hold: u64, display_ns: u64, generation: u64) = "blood_mac_receipt_hold_edits"
      fn identity(host: u64, mut out: [ui.MacReceiptIdentity]) -> u64 = "blood_mac_receipt_identity"
@@ -307,7 +325,7 @@
      fn poll(host: u64, mut out: [ui.MacReceiptRecord]) -> u64 = "blood_mac_receipt_poll"
 --- a/pkg/ui/mac/shell_mac.m
 +++ b/pkg/ui/mac/shell_mac.m
-@@ -85,6 +85,13 @@
+@@ -85,6 +85,19 @@
      uint32_t       id;
      EventHotKeyRef ref;
  } HotkeySlot;
@@ -318,10 +336,16 @@
 +    MAC_HOLD_FROM_EDIT = 1, // keep the first pending edit and its ordered tail
 +    MAC_HOLD_FROM_HEAD = 2, // Runner already owns the interrupted prefix
 +};
++
++enum MacEditFocus {
++    MAC_EDIT_CONTINUOUS = 0,
++    MAC_EDIT_AWAY = 1,
++    MAC_EDIT_RETURNED = 2,
++};
 
  typedef struct MacShell {
      bool               headless;
-@@ -210,6 +217,10 @@
+@@ -210,6 +223,11 @@
      uint32_t           ime_preedit_sel_start;
      uint32_t           ime_preedit_sel_end;
      UiImeCommitQueue   ime_commits;
@@ -329,10 +353,11 @@
 +    uint64_t           ime_mark_ns;
 +    uint64_t           edit_display_ns;
 +    uint64_t           edit_generation;
++    enum MacEditFocus  edit_focus;
      bool               ime_handled_key;
      bool               ime_in_key;
      bool               ime_had_preedit;
-@@ -309,12 +320,52 @@
+@@ -309,12 +327,62 @@
      if (s) (void)ui_shell_core_live_leave(&s->core);
  }
 
@@ -346,6 +371,16 @@
 +    s->edit_display_ns = display_ns;
 +    s->edit_generation = generation;
 +    pthread_mutex_unlock(&s->mu);
++}
++
++uint64_t blood_mac_receipt_edit_focus(uint64_t host) {
++    BORROW_SHELL(s, host);
++    if (!s) return 0;
++    pthread_mutex_lock(&s->mu);
++    enum MacEditFocus focus = s->edit_focus;
++    if (focus == MAC_EDIT_RETURNED) s->edit_focus = MAC_EDIT_CONTINUOUS;
++    pthread_mutex_unlock(&s->mu);
++    return focus;
 +}
 +
 +// The AppKit event thread both updates and dispatches this snapshot.
@@ -395,7 +430,19 @@
      pthread_mutex_unlock(&cand->mu);
      return pending;
  }
-@@ -561,7 +612,19 @@
+@@ -485,4 +553,11 @@
+ static bool inbox_push_locked(MacShell *s, HostEvent ev) {
++    // Window focus can change twice before Runner sees either notification.
++    // Keep the interruption even when no ordinary blur event is delivered.
++    if (ev.kind == UI_EV_BLUR && (s->edit_generation || s->edit_focus != MAC_EDIT_CONTINUOUS)) {
++        s->edit_focus = MAC_EDIT_AWAY;
++    } else if (ev.kind == UI_EV_FOCUS && s->edit_focus == MAC_EDIT_AWAY) {
++        s->edit_focus = MAC_EDIT_RETURNED;
++    }
+     if (ev.kind == UI_INBOX_EV_QUIT) {
+         if (!s->quit_pending && inbox_push_core_locked(s, ev)) return true;
+         ui_inbox_latch_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, ev.mods, ev.t_ns);
+@@ -561,7 +636,19 @@
  static uint32_t inbox_pop_paired_locked(MacShell *s, uint64_t written, uint64_t ev_cap, uint32_t slot_budget, bool allow_resize, HostEvent *out) {
      if (slot_budget == 0u || s->inbox_head == s->inbox_tail) return 0u;
      uint32_t head = s->inbox_head;
@@ -433,7 +480,7 @@
          if (s->max_frames > 0) {
              bool done = s->script_step >= s->max_frames;
              if (!done) s->script_step++;
-@@ -5848,6 +5912,10 @@
+@@ -5848,6 +5936,11 @@
      s->ime_had_preedit = false;
      s->ime_key_repeat = false;
      s->alert_token = 0u;
@@ -441,6 +488,7 @@
 +    s->ime_mark_ns = 0;
 +    s->edit_display_ns = 0;
 +    s->edit_generation = 0;
++    s->edit_focus = MAC_EDIT_CONTINUOUS;
      inbox_drop_non_quit_locked(s);
      if (s->headless) s->custom_headless = true;
      if (s->headless || s->is_panel || s->ev_w_16 <= 0 || s->ev_h_16 <= 0) {
