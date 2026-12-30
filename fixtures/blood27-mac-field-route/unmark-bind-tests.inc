@@ -80,3 +80,52 @@ test "a marked draft survives a status-only receipt and accepts exactly one late
         assert p.q.history.len() == 2u64 && p.q.text == "candidate!"
     }
 }
+
+// Finish the displayed frame, then allow NSTextInputClient to run before
+// Runner drains any headers saved by the interrupted turn.
+priv fn Probe.display_before_poll(mut p: Probe) needs { ui.WindowHost, ui.MacReceiptHost } {
+    let pump = p.runner.begin_step()
+    while pump is .Draw { slot } {
+        let .Some(lw) = p.runner.take_slot(slot) else { assert false; return }
+        draw_query(ui.app.MAIN, p.q, mut lw.session.scene.draft)
+        p.runner.restore_slot(slot, move lw)
+        pump = p.runner.after_step_draw()
+    }
+    assert pump is .Done
+}
+
+test "a rejected interrupted mark cannot discard a matching new candidate before poll" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        for outcome in [DISPLAY, DROP, NEW_LAYER, NEW_DEVICE] {
+            let p = Probe.open()
+            defer p.runner.close()
+            p.schedule("")
+            p.send(MARK)
+            let pump = p.runner.poll_and_begin_route()
+            assert pump is .On { msg, .. } && msg.timer
+            p.runner.abort_turn()
+            if outcome == DISPLAY {
+                p.q.generation = 3u64
+                p.runner.invalidate(ui.app.MAIN)
+            } else {
+                p.redraw()
+                p.send(outcome)
+            }
+            p.display_before_poll()
+            assert p.route() is .Some(route) && route.binding_generation == p.q.generation
+            p.send(MARK)
+            p.turn()
+            p.turn()
+            p.check_ime(true)
+            p.send(UNMARK)
+            p.send(UNMARK)
+            p.turn()
+            p.check_ime(false)
+            assert p.q.history.len() == 1u64 && p.q.text == "candidate"
+            p.turn()
+            p.send(FRESH)
+            p.turn()
+            assert p.q.history.len() == 2u64 && p.q.text == "candidate!"
+        }
+    }
+}
