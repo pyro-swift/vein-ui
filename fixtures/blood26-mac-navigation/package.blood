@@ -1,0 +1,14 @@
+Package {
+    name: "navigation"
+    entry: "navigation.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.app", allow_ffi: true }, Dep { name: "ui.authority" }]
+    ffi: Ffi {
+        symbols: ["vein_navigation_post"]
+        macos: Link {
+            c_sources: ["observer.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "Metal", "QuartzCore"]
+        }
+    }
+}
