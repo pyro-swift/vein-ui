@@ -1,0 +1,44 @@
+query-v2 test scope=reaching
+field_probe.a focused field retains ordered repeated and composed commits through a status redraw (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:308: settled edits=3 query=rré👩‍💻
+probe/edit_tests.blood:312: after fresh edits=4 query=rré👩‍💻!
+
+field_probe.a native replacement range changes only the requested text (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:170: replace range 0..1 edits=1 query=rld
+
+field_probe.a queued native commit cannot cross a programmatic focus transfer (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:443: transferred edits=0 other=
+
+field_probe.a queued native commit must not follow an equal draft to a different binding (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:206: same field route edits=0 original= replacement=
+
+field_probe.an unchanged binding keeps a queued native commit across a status redraw (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:196: same binding edits=1 query=r
+
+field_probe.explicit empty preedit without insertion cancels pending composition (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:402: native=false scene=false edits=0 after fresh=!
+
+field_probe.undo restores the pre-replacement selection and a following ordinary insert uses it (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:869: ordinary insertion after undo query=ol!
+probe/edit_tests.blood:869: ordinary insertion after undo query=o!
+
+field_probe.unmark accepts active marked text once and idle unmark is inert (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:230: active then idle unmark edits=1 value=candidate
+
+field_probe.unmark during status redraw accepts the active candidate before fresh text (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:402: native=false scene=false edits=1 after fresh=candidate!
+
+field_probe.unmark replaces the requested span even with the caret at the end (depth 0, Direct) native
+  pass cases=1
+probe/edit_tests.blood:1227: marked range 0..1 edits=1 query=rld
+
+ok listed=0 picked=46 executed=46 passed=46 failed=0 skipped=0 refused=0

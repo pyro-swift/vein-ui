@@ -1,12 +1,14 @@
 # Mac text delivery during redraw on Blood 0.0.27
 
-**Keep [#287](https://github.com/pyro-swift/vein-ui/issues/287) open.** Both ordinary and outline E01 lost an accepted character during a 1 Hz refresh. The existing receipt check also prevented a stale edit to a different draft. Leave the [qualified profiles](blood27.md) unchanged. The [0.0.26 reproduction](mac-field-route26.md) remains available.
+**Keep [#287](https://github.com/pyro-swift/vein-ui/issues/287) open.** Both ordinary and outline E01 lost an accepted character during a 1 Hz refresh. The existing receipt check also prevented a stale edit to a different draft. The [qualified profiles](blood27.md) and Kit lock remain unchanged. The [0.0.26 reproduction](mac-field-route26.md) remains available.
 
 ## Ordered delivery experiment
 
-The [synchronized control and candidate at `6d705c2`](../evidence/blood27-mac-field-route/6d705c2/README.md) put the second `r` inside the next 1 Hz refresh on both paths. Each control ended with `Worke 0`. Each experimental build delivered the original commit after the matching display, with eight edits and focused AXValue `Worker 0`. A later offscreen test exposed a stale second edit when the first callback moved focus away and back.
+In [the synchronized replay at `59831c4`](../evidence/blood27-mac-field-route/59831c4/README.md), each experimental build delivered the second `r` once after the matching refresh displayed. Both reached eight edits and focused AXValue `Worker 0`. The [earlier control](../evidence/blood27-mac-field-route/6d705c2/README.md) ended with `Worke 0` on both paths.
 
-Only the disposable E01 search field opted in. Its [binding generation](../fixtures/blood27-mac-field-route/search-binding.patch) survives refresh and local edits and changes on Clear or an external filter. Blood keeps the complete payload in its FIFO. [Ordered routing](../fixtures/blood27-mac-field-route/ordered.md) checks the displayed editing state again before dispatch. A zero generation keeps strict receipt admission and the existing unmark cancellation behavior. The [scope and outstanding cases](../evidence/blood27-mac-field-route/6d705c2/README.md#limits) apply to this experiment. No production API, profile or Kit lock changed.
+Only Search jobs in the disposable E01 build opted in. Its [binding generation](../fixtures/blood27-mac-field-route/search-binding.patch) survives refresh and local edits and changes on Clear or an external filter. Blood keeps the complete payload in its FIFO. [Ordered routing](../fixtures/blood27-mac-field-route/ordered.md) checks the displayed editing state again before dispatch.
+
+The [headless tests and limits](../evidence/blood27-mac-field-route/59831c4/README.md#headless-regressions) cover the earlier stale edit after a focus round trip, interrupted composition and late presentation. A zero generation keeps strict receipt admission and cancellation on unmark. Explicit replacement ranges on nonempty insertions affect unbound fields too. The candidate still needs compatibility review and production qualification.
 
 ## What failed on a live Mac
 
