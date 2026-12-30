@@ -17,6 +17,16 @@ refuse() {
     fi
     cat "$tmp/refused"
 }
+corrupt_postimage() {
+    python3 - "$tmp/patches/blood-v0.0.27-profiles.json" "$1" <<'PYTHON'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+lock = json.loads(path.read_text())
+lock["profiles"][sys.argv[2]]["sha256"] = "0" * 64
+path.write_text(json.dumps(lock))
+PYTHON
+}
 git init -q pkg
 GIT_DIR="$tmp/missing" GIT_CEILING_DIRECTORIES="$tmp/ws" refuse portable
 grep -Fq 'Git checkout' "$tmp/refused"
@@ -38,14 +48,7 @@ refuse portable
 grep -Fq 'composite patch mismatch' "$tmp/refused"
 diff -qr "$stock/pkg/ui" pkg/ui
 cp "$repo/patches/blood-v0.0.26-composite.patch" "$tmp/patches/"
-python3 - "$tmp/patches/blood-v0.0.27-profiles.json" <<'PYTHON'
-import json, sys
-from pathlib import Path
-path = Path(sys.argv[1])
-lock = json.loads(path.read_text())
-lock["profiles"]["portable"]["sha256"] = "0" * 64
-path.write_text(json.dumps(lock))
-PYTHON
+corrupt_postimage portable
 refuse portable
 grep -Fq 'portable postimage mismatch' "$tmp/refused"
 diff -qr "$stock/pkg/ui" pkg/ui
@@ -55,7 +58,59 @@ refuse portable
 grep -Fq 'stock UI mismatch' "$tmp/refused"
 refuse mac-outline --from mac-active
 grep -Fq 'mac-active UI mismatch' "$tmp/refused"
+cp -R "$tmp/ws" "$tmp/portable"
 python3 "$stage" . mac-outline --from portable
+
+# Replay the original combined candidate independently of the manifest's new chains.
+source "$repo/scripts/mac-field-patches27.sh"
+for base in mac mac-outline; do
+    cp -R "$tmp/portable" "$tmp/$base"
+    python3 "$stage" "$tmp/$base" "$base" --from portable
+    cp -R "$tmp/$base" "$tmp/$base-candidate"
+    (
+        cd "$tmp/$base-candidate"
+        for patch in "${candidate[@]}"; do git apply "$patch"; done
+    )
+    for start in stock portable "$base"; do
+        ws="$tmp/$base-field-from-$start"
+        mkdir -p "$ws/pkg"
+        input="$tmp/$start"
+        if [[ $start == stock ]]; then input="$stock"; fi
+        cp -R "$input/pkg/ui" "$ws/pkg/"
+        python3 "$stage" "$ws" "$base-field" --from "$start"
+        diff -qr "$tmp/$base-candidate/pkg/ui" "$ws/pkg/ui"
+    done
+    (
+        cd "$tmp/$base-field-from-$base"
+        refuse "$base-field" --from "$base"
+        grep -Fq "$base UI mismatch" "$tmp/refused"
+        refuse "$base-field" --from "$base-field"
+        grep -Fq 'already staged' "$tmp/refused"
+        diff -qr "$tmp/$base-candidate/pkg/ui" pkg/ui
+    )
+done
+
+# The outline base cannot take the plain extension. Failures leave the whole UI intact.
+refuse mac-field --from mac-outline
+grep -Fq 'cannot stage mac-field from mac-outline' "$tmp/refused"
+printf '\n' >>pkg/ui/step.blood
+refuse mac-outline-field --from mac-outline
+grep -Fq 'mac-outline UI mismatch' "$tmp/refused"
+cp "$tmp/mac-outline/pkg/ui/step.blood" pkg/ui/
+(
+    stage="$tmp/scripts/stage-blood27.py"
+    cp "$repo/patches/blood-v0.0.27-profiles.json" "${candidate[@]}" "$tmp/patches/"
+    echo >>"$tmp/patches/${field_unmark_bind_patch##*/}"
+    refuse mac-outline-field --from mac-outline
+    grep -Fq 'mac-field-unmark-bind patch mismatch' "$tmp/refused"
+    diff -qr "$tmp/mac-outline/pkg/ui" pkg/ui
+    cp "$field_unmark_bind_patch" "$tmp/patches/"
+    corrupt_postimage mac-outline-field
+    refuse mac-outline-field --from mac-outline
+    grep -Fq 'mac-outline-field postimage mismatch' "$tmp/refused"
+    diff -qr "$tmp/mac-outline/pkg/ui" pkg/ui
+)
+echo 'PASS both Mac field profiles match the four-layer candidate from stock, portable and their own base'
 mkdir "$tmp/checkout"
 git -C "$tmp/checkout" init -q
 mv "$tmp/ws" "$tmp/checkout/nested"

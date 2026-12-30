@@ -34,7 +34,7 @@ The [setup](../scripts/prepare-blood27.sh) checks the release manifest, target a
 
 ## Stage a consumer
 
-After the controls pass, use a fresh archive for each desired profile. The [manifest](../patches/blood-v0.0.27-profiles.json) names each predecessor, ordered patches, effective patch digests and complete UI postimage. Existing 0.0.26 patch bytes are reused. A `.rebase.patch` is a small unified diff applied to a **temporary copy of the old patch** where the upstream context or implementation changed. The new stage never runs an old stage script.
+After the controls pass, use a fresh archive for each desired profile. The [manifest](../patches/blood-v0.0.27-profiles.json) names each predecessor, ordered patches, effective patch digests and complete UI postimage. Entries in `native` read `blood-v0.0.27-<name>.patch` directly. Other layers reuse existing 0.0.26 patch bytes. A `.rebase.patch` is a small unified diff applied to a **temporary copy of the old patch** where the upstream context or implementation changed. The new stage never runs an old stage script.
 
 ```sh
 ws=$(mktemp -d)
@@ -61,6 +61,7 @@ The upgrade guide changes the horizontal inset and natural size of bordered Scro
 | `hover` | Rebase controlled-hover for FieldStopHost. Stock still leaves the previous row hovered under a stationary pointer. |
 | `mac`, `mac-trace` | Rebase mac-receipts at the new atlas idle wait. Failed waits drop the armed receipt. The optional mac-accepted-frame trace records drawable presentation time. |
 | `mac-hierarchy`, `mac-active`, `mac-outline` | Keep mac-hierarchy → mac-active → mac-outline-posts for virtual rows, the keyboard owner and notifications. The two `-trace` variants add frame observation. Visibility and restore remain separate host adapters under [#277](https://github.com/pyro-swift/vein-ui/issues/277) and [#274](https://github.com/pyro-swift/vein-ui/issues/274). |
+| `mac-field`, `mac-outline-field` | Add [bound field delivery](mac-field-route27.md#opt-in-field-profiles) to `mac` or `mac-outline`. The headless gate is `scripts/mac-field-candidate27.sh "$pin" --profiles`. |
 | `mac-image`, `mac-font`, `mac-exact` | Reuse mac-image-retirement, mac-variable-font or mac-exact-view separately after receipts. These address accepted-unbind lifetime, font weight and document backing. [Image filtering](https://github.com/pyro-swift/vein-ui/issues/278) and [same-slot geometry](https://github.com/pyro-swift/vein-ui/issues/279) still fail independently. |
 | `mac-kit` | Combined offscreen stress profile with outline, retirement, variable font and controlled hover. No Kit package or product was staged. |
 | Historical diagnostics | Keep mac-cover-probe, mac-navigation-probe and line-route on 0.0.26 only. The probes were test-only, and the isolated [line trial](line-route26.md) never entered the consumer profile. Zero immutable displayed stops persist under [#250](https://github.com/pyro-swift/vein-ui/issues/250). |

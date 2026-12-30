@@ -7,7 +7,7 @@ scripts/mac-field-route27.sh /path/to/Blood-0.0.27-pin --baseline
 scripts/mac-field-route27.sh /path/to/Blood-0.0.27-pin --ordered
 ```
 
-Both commands check the historical stock log. The first also checks both staged logs byte for byte. The second applies [ordered.patch](ordered.patch) to verified disposable `mac` and `mac-outline` workspaces. The [probe changes](ordered-probe.patch) opt the existing tests into the candidate. Unmark acceptance and explicit replacement ranges have separate client candidates and are excluded here. Both commands use the native headless client. The staged profiles use a synthetic receipt clock. In ordered tests the [headless clock control](expiry-clock.patch) freezes native input and Runner on one thread, advances in nanoseconds, and records the display time separately from the poll.
+Both commands check the historical stock log. The first also checks both staged logs byte for byte. The second applies [the ordered layer](../../patches/blood-v0.0.27-mac-field-ordered.patch) to verified disposable `mac` and `mac-outline` workspaces. The [probe changes](ordered-probe.patch) opt the existing tests into the candidate. Unmark acceptance and explicit replacement ranges have separate client candidates and are excluded here. Both commands use the native headless client. The staged profiles use a synthetic receipt clock. In ordered tests the [headless clock control](expiry-clock.patch) freezes native input and Runner on one thread, advances in nanoseconds, and records the display time separately from the poll.
 
 ## Contract
 
