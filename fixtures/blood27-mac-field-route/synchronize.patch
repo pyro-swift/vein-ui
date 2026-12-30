@@ -1,0 +1,47 @@
+--- a/replay.swift
++++ b/replay.swift
+@@ -68,4 +68,28 @@
+     }
+     _ = try searchField()
++    func readLog() throws -> String { try String(contentsOf: trace, encoding: .utf8) }
++    // Follow only new output from this child. A second arm or a late read
++    // invalidates the trial instead of selecting a different refresh.
++    func observe(_ markers: [String], after offset: Int) throws -> Int {
++        let deadline = ProcessInfo.processInfo.systemUptime + 2
++        while child.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
++            let log = try readLog()
++            var suffix = log.dropFirst(offset)
++            for marker in markers {
++                guard let found = suffix.range(of: marker) else { break }
++                suffix = suffix[found.upperBound...]
++                if marker == markers.last {
++                    guard !suffix.contains("ARM at="), !suffix.contains("DISPLAY presented=")
++                        else { throw ReplayError.missedOverlap }
++                    return log.count
++                }
++            }
++            Thread.sleep(forTimeInterval: 0.001)
++        }
++        throw ReplayError.missedOverlap
++    }
++    let startOffset = try readLog().count
++    let anchor = try observe(["REFRESH len=0 rev=1 ", "ARM at=", "DISPLAY presented="], after: startOffset)
++    if let initial = attribute(try searchField(), "AXValue"), initial as? String != "" { throw ReplayError.focus }
+     Thread.sleep(forTimeInterval: Double(phase) / 1000)
+     let query = "Worker 0"
+@@ -75,13 +99,6 @@
+         _ = try searchField()
+         if offsets.count == 5 {
+-            // Phase-lock only the second r. Observe at most two 1 Hz periods.
+-            let deadline = ProcessInfo.processInfo.systemUptime + 2
+-            while true {
+-                let log = try String(contentsOf: trace, encoding: .utf8)
+-                if let tick = log.range(of: "REFRESH len=5 ", options: .backwards),
+-                   log[tick.upperBound...].contains("ARM at=") { break }
+-                guard child.isRunning, ProcessInfo.processInfo.systemUptime < deadline else { throw ReplayError.missedOverlap }
+-                Thread.sleep(forTimeInterval: 0.001)
+-            }
++            _ = try observe(["QUERY len=5 expected=true dropped=true rev=6 ",
++                             "REFRESH len=5 rev=6 ", "ARM at="], after: anchor)
+             _ = try searchField()
+         }
