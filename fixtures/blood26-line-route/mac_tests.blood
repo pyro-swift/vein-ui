@@ -198,7 +198,9 @@ test "font rebind and unsupported profiles cannot borrow a prior or foreign shap
         let .Ready(prev) = win.displayed_line(scene, old, 7, "iiii", font) else { assert false; return }
         assert other.displayed_line(scene, old, 7, "iiii", font) is .Unavailable
         assert win.displayed_line(scene, old, 7, "iiii", ui.Font.sized(18.0, ui.FACE_USER)) is .Unavailable
+        let alias = win.clone()
         assert win.font(ui.FACE_USER, "Helvetica", 0u8)
+        assert alias.displayed_line(scene, old, 7, "iiii", font) is .Unavailable
         assert win.displayed_line(scene, old, 7, "iiii", font) is .Unavailable
         let next = submit(mut win, mut scene, s)
         assert scene.confirm_present(next, .Displayed)
@@ -206,9 +208,11 @@ test "font rebind and unsupported profiles cannot borrow a prior or foreign shap
         let .Some(current) = scene.control(ui.key("line")) else { assert false; return }
         let .Ready(fresh) = win.displayed_line(scene, current, 7, s.text, font) else { assert false; return }
         assert fresh.advance < prev.advance && fresh.font_epoch != prev.font_epoch
-        assert win.font_features(ui.FACE_USER, "-liga")
+        let features = std.bytes.of_str("-liga")
+        assert ui.WindowHost.font_features(win.host_handle(), ui.FACE_USER.to_u64(), features.view_of()) == 1
         assert win.displayed_line(scene, current, 7, "iiii", font) is .Unavailable
-        let _ = dbg("FONT before=${prev.advance} after=${fresh.advance} epoch=${prev.font_epoch}->${fresh.font_epoch}")
+        assert win.font_features(ui.FACE_USER, "-liga")
+        let _ = dbg("FONT clone_ready=false raw_features_ready=false before=${prev.advance} after=${fresh.advance} epoch=${prev.font_epoch}->${fresh.font_epoch}")
         let profiles: Vec<ui.Font> = [
             ui.Font { letter_spacing: 1.0, ..font },
             ui.Font { tabular_digits: true, ..font },
@@ -270,10 +274,21 @@ test "a different scene presented on this same host retires the old line" {
         assert a.confirm_present(first, .Displayed)
         let .Some(old) = a.control(ui.key("line")) else { assert false; return }
         assert win.displayed_line(a, old, 7, "AB", s.font) is .Ready(_)
+        let alias = win.clone()
+        assert alias.displayed_line(a, old, 7, "AB", s.font) is .Ready(_)
         let next = submit(mut win, mut b, s)
         assert b.confirm_present(next, .Displayed)
         assert win.displayed_line(b, old, 7, "AB", s.font) is .Unavailable
         assert win.displayed_line(a, old, 7, "AB", s.font) is .Unavailable
+        assert alias.displayed_line(a, old, 7, "AB", s.font) is .Unavailable
+        let .Some(live) = b.control(ui.key("line")) else { assert false; return }
+        assert win.displayed_line(b, live, 7, "AB", s.font) is .Ready(_)
+        let fb = ui.engine.FrameBuffers.empty()
+        assert ui.WindowHost.present_frame(win.host_handle(), fb.quads.view_of(), fb.tris.view_of(),
+            fb.icons.view_of(), fb.runs.view_of(), fb.text.view_of(), fb.strokes.view_of(),
+            fb.images.view_of(), fb.clips.view_of(), ui.PRESENT_OFFSCREEN, 0) > 0
+        assert win.displayed_line(b, live, 7, "AB", s.font) is .Unavailable
+        let _ = dbg("SUPERSEDED clone_ready=false raw_present_ready=false")
     }
 }
 
@@ -341,5 +356,56 @@ test "one selected owner among identical runs gets a bounded window-space hit" {
         assert hit(win, scene, s, right, s.x, 12.0).is_none()
         assert hit(win, scene, s, right, 180.0, 12.0) == .Some(2)
         let _ = dbg("PAIR owners=2 ready=1 window_x=180 local_x=${s.x} byte=2")
+    }
+}
+
+test "restoring the original dimensions cannot restore the discarded frame" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        let s = Request { text: "AB" }
+        let first = submit(mut win, mut scene, s)
+        assert scene.confirm_present(first, .Displayed)
+        let .Some(old) = scene.control(ui.key("line")) else { assert false; return }
+        assert win.displayed_line(scene, old, 7, s.text, s.font) is .Ready(_)
+        win.set_logical_size(80, 48)
+        assert win.pixel_size().w == 80
+        win.set_logical_size(320, 48)
+        assert win.pixel_size().w == 320 && scene.control(ui.key("line")) == .Some(old)
+        assert win.displayed_line(scene, old, 7, s.text, s.font) is .Unavailable
+        let next = submit(mut win, mut scene, s)
+        assert scene.confirm_present(next, .Displayed)
+        compare(win, scene, s, [0, 1, 2])
+        let .Some(fresh) = scene.control(ui.key("line")) else { assert false; return }
+        assert ui.WindowHost.set_ui_scale(win.host_handle(), 1500) == 1 && win.pixel_size().w == 480
+        assert ui.WindowHost.set_ui_scale(win.host_handle(), 1000) == 1 && win.pixel_size().w == 320
+        assert win.displayed_line(scene, fresh, 7, s.text, s.font) is .Unavailable
+        let _ = dbg("RESTORED width_ready=false resubmit_ready=true scale_ready=false")
+    }
+}
+
+test "adopting a host retires its earlier line even through a saved window" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Scale1x)
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        let s = Request { text: "AB" }
+        let first = submit(mut win, mut scene, s)
+        assert scene.confirm_present(first, .Displayed)
+        let .Some(old) = scene.control(ui.key("line")) else { assert false; return }
+        let alias = win.clone()
+        assert alias.displayed_line(scene, old, 7, s.text, s.font) is .Ready(_)
+        let host = ui.Window.detach(move win)
+        let adopted = ui.Window.adopt(host, .Light, .Headless { scale: .Scale1x })
+        defer { adopted.close(); assert !adopted.is_open() }
+        assert adopted.is_open() && adopted.host_handle() == host
+        assert adopted.displayed_line(scene, old, 7, s.text, s.font) is .Unavailable
+        assert alias.displayed_line(scene, old, 7, s.text, s.font) is .Unavailable
+        let next = submit(mut adopted, mut scene, s)
+        assert scene.confirm_present(next, .Displayed)
+        compare(adopted, scene, s, [0, 1, 2])
+        let _ = dbg("ADOPT clone_ready=false resubmit_ready=true")
     }
 }
