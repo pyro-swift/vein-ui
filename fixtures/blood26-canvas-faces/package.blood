@@ -1,0 +1,9 @@
+Package {
+    name: "preview"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.app", allow_ffi: true },
+        Dep { name: "vein_ui_engine" },
+    ]
+}

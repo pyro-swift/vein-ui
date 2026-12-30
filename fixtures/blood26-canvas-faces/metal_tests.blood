@@ -1,0 +1,174 @@
+namespace preview
+
+// Same canvas positions and render target as #251, including the lower diagonal.
+priv fn draw_faces(mut v:ui.View<Msg>) {
+    v.col("faces",ui.Box.fixed(40.0,56.0)) {mut v=>
+        let size=ui.Size {w:40.0,h:28.0}
+        v.canvas_static("first",size,|mut c| joined(mut c))
+        v.canvas_static("second",size,|mut c| joined(mut c))
+    }
+}
+
+priv fn joined(mut c:ui.canvas.Ctx) {
+    c.set_clip(ui.Rect.new(4.0,0.0,32.0,28.0))
+    let color=ui.Color.from_rgb(0xff0000u32,0.16)
+    let join=ui.canvas.Pt.new(19.5,12.0)
+    assert vein_ui_engine.fill_trapezoid(mut c,ui.canvas.Pt.new(0.0,5.0),join,26.0,color)
+    assert vein_ui_engine.fill_trapezoid(mut c,join,ui.canvas.Pt.new(40.0,4.0),26.0,color)
+    assert c.tri_len()==4u64 && c.dropped()==0u64
+}
+
+priv fn turn(mut r:ui.app.Runner<ui.app.Main,Msg>,candidate:bool) needs {ui.WindowHost} {
+    let s=Model {}
+    r.invalidate(ui.app.MAIN)
+    assert r.next(mut s,|_s,mut sh|{sh.window(ui.app.MAIN,"Canvas faces",128.0,64.0)},
+        |_id,s,mut v|{if candidate {draw_faces(mut v)} else {draw(s,mut v)}},
+        |mut _s,move _m,mut _cmds|{})
+}
+
+// Scan the full horizontal strip across both diagonals and the vertical join.
+priv fn strip(pixels:[u8],width:u64,scale:f32,offset:u64,candidate:bool) {
+    let bad=0u64
+    let count=0u64
+    let lo=255u8
+    let hi=0u8
+    for y in (14.0*scale).to_u64()..(24.0*scale).to_u64() {
+        for x in 0u64..(40.0*scale).to_u64() {
+            let a=pixels[((y+offset)*width+x)*4u64+3u64]
+            if x<(4.0*scale).to_u64() || x>=(36.0*scale).to_u64() {assert a==0u8;continue}
+            count+=1u64
+            lo=std.num.min<u8>(lo,a)
+            hi=std.num.max<u8>(hi,a)
+            if a<40u8 || a>42u8 {bad+=1u64}
+        }
+    }
+    let _=dbg("candidate=${candidate} scale=${scale} offset=${offset} pixels=${count} alpha=${lo}..${hi} misses=${bad}")
+    if scale==1.25 && offset>0u64 {
+        let a=pixels[(53u64*width+19u64)*4u64+3u64]
+        let _=dbg("candidate=${candidate} alpha(19,53)=${a}")
+    }
+    if candidate {assert bad==0u64}
+    else {assert lo>=39u8 && hi<=75u8}
+}
+
+priv fn sample(backing:ui.BackingScale,zoom:u64,scale:f32) needs {ui.WindowHost} {
+    let r=ui.app.Runner.open_headless<ui.app.Main,Msg>(backing)
+    defer r.close()
+    turn(mut r,false)
+    assert r.with_window(ui.app.MAIN,|mut win| {assert win.set_ui_scale(zoom)})
+    for candidate in [false,true] {
+        turn(mut r,candidate)
+        assert r.with_window(ui.app.MAIN,|mut win| {
+            let px=win.pixel_size()
+            assert px.w==(128.0*scale).to_u32() && px.h==(64.0*scale).to_u32()
+            let pixels=Vec.filled<u8>(px.byte_len(),0u8)
+            assert win.read_pixels(mut pixels)==px.byte_len()
+            let width=px.w.to_u64()
+            strip(pixels.view_of(),width,scale,0u64,candidate)
+            strip(pixels.view_of(),width,scale,(28.0*scale).to_u64(),candidate)
+        })
+    }
+    boxes(mut r,scale)
+}
+
+// Compare the original projected, opaque, centered strokes byte for byte.
+// The two short vertical lines remain ordinary Blood strokes in both versions.
+priv fn rim(mut c:ui.canvas.Ctx,top:f32,candidate:bool) {
+    let ink=ui.Color.from_rgb(0x0000ffu32,1.0)
+    let style=ui.canvas.StrokeStyle {ink,width:1.3}
+    let bottom=top+16.0
+    let a=pt(8.0,top)
+    let b=pt(24.0,top)
+    let e=pt(24.0,bottom)
+    let d=pt(8.0,bottom)
+    c.line(pt(16.0,top-4.0),pt(16.0,top),style)
+    c.line(pt(16.0,bottom),pt(16.0,bottom+4.0),style)
+    if candidate {
+        assert vein_ui_engine.outline_rect(mut c,a,e,vein_ui_engine.SpatialInk {color:ink,width:1.3})
+    } else {
+        c.line(a,b,style)
+        c.line(b,e,style)
+        c.line(e,d,style)
+        c.line(d,a,style)
+    }
+}
+
+priv fn rectangles(mut c:ui.canvas.Ctx,candidate:bool) {
+    rim(mut c,8.0,candidate)
+    c.set_clip(ui.Rect.new(0.0,32.0,16.0,24.0))
+    rim(mut c,36.0,candidate)
+    if candidate {
+        c.clear_clip()
+        let ink=ui.Color.from_rgb(0xff0000u32,0.16)
+        assert vein_ui_engine.fill_trapezoid(mut c,pt(36.0,24.0),pt(48.0,8.0),24.0,ink)
+        assert vein_ui_engine.fill_trapezoid(mut c,pt(48.0,8.0),pt(60.0,24.0),24.0,ink)
+        assert vein_ui_engine.fill_trapezoid(mut c,pt(48.0,36.0),pt(48.0,52.0),52.0,ink)
+        assert vein_ui_engine.fill_rect(mut c,pt(68.0,8.0),pt(120.0,24.0),ink)
+        c.set_clip(ui.Rect.new(76.0,40.0,40.0,8.0))
+        assert vein_ui_engine.fill_rect(mut c,pt(68.0,36.0),pt(120.0,52.0),ink)
+        assert c.tri_len()==6u64
+    }
+    assert c.dropped()==0u64
+}
+
+priv fn capture(mut r:ui.app.Runner<ui.app.Main,Msg>,candidate:bool,scale:f32)->Vec<u8> needs {ui.WindowHost} {
+    let s=Model {}
+    r.invalidate(ui.app.MAIN)
+    assert r.next(mut s,|_s,mut sh|{sh.window(ui.app.MAIN,"Canvas faces",128.0,64.0)},
+        |_id,_s,mut v|{
+            v.canvas_static("boxes",ui.Size {w:128.0,h:64.0},|mut c| rectangles(mut c,candidate))
+        },|mut _s,move _m,mut _cmds|{})
+    let pixels=Vec.filled<u8>((128.0*scale).to_u64()*(64.0*scale).to_u64()*4u64,0u8)
+    assert r.with_window(ui.app.MAIN,|mut win| {assert win.read_pixels(mut pixels)==pixels.len()})
+    pixels
+}
+
+priv fn boxes(mut r:ui.app.Runner<ui.app.Main,Msg>,scale:f32) needs {ui.WindowHost} {
+    let reference=capture(mut r,false,scale)
+    let pixels=capture(mut r,true,scale)
+    let width=(128.0*scale).to_u64()
+    let count=0u64
+    for y in 0u64..(64.0*scale).to_u64() {
+        for x in 0u64..width {
+            let at=(y*width+x)*4u64
+            let a=pixels[at+3u64]
+            if x<(32.0*scale).to_u64() {
+                assert pixels[at]==reference[at] && pixels[at+1u64]==reference[at+1u64] &&
+                       pixels[at+2u64]==reference[at+2u64] && a==reference[at+3u64]
+                if y>=(32.0*scale).to_u64() && x>=(16.0*scale).to_u64() {assert a==0u8}
+            } else if x<(64.0*scale).to_u64() {
+                if y>=(32.0*scale).to_u64() {assert a==0u8}
+                if x>=(44.0*scale).to_u64() && x<(52.0*scale).to_u64() &&
+                   y>=(16.0*scale).to_u64() && y<(20.0*scale).to_u64() {assert a>=40u8 && a<=42u8}
+            } else {
+                let upper=x>=(68.0*scale).to_u64() && x<(120.0*scale).to_u64() &&
+                          y>=(8.0*scale).to_u64() && y<(24.0*scale).to_u64()
+                let lower=x>=(76.0*scale).to_u64() && x<(116.0*scale).to_u64() &&
+                          y>=(40.0*scale).to_u64() && y<(48.0*scale).to_u64()
+                if upper || lower {assert a>=40u8 && a<=42u8;count+=1u64}
+                else {assert a==0u8}
+            }
+        }
+    }
+    // A blank or filled reference must not pass by matching itself.
+    for y in [16.0f32,44.0f32] {
+        let row=(y*scale).to_u64()*width
+        assert pixels[(row+(8.0*scale).to_u64())*4u64]>0u8
+        assert pixels[(row+(16.0*scale).to_u64())*4u64+3u64]==0u8
+    }
+    let _=dbg("scale=${scale} solid_pixels=${count} outline_differences=0")
+}
+
+test "clipped faces and rectangle pixels at 1x and 1.25x" {
+    provide {ui.WindowHost} {
+        sample(.Scale1x,1000u64,1.0)
+        sample(.Scale1x,1250u64,1.25)
+    }
+}
+
+test "clipped faces and rectangle pixels at 2x and 2.5x" {
+    provide {ui.WindowHost} {
+        sample(.Retina2x,1000u64,2.0)
+        sample(.Retina2x,1250u64,2.5)
+    }
+}
