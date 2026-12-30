@@ -7,16 +7,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 source "$repo/scripts/prepare-blood27.sh" "$1"
 fixture="$repo/fixtures/blood27-mac-field-route"
 
-build_client() {
-    xcrun clang -std=c23 -fobjc-arc -DUI_METAL_TEST -Wall -Wextra -Werror -Ipkg/ui/mac -Ipkg/ui \
-        "$fixture/unmark-tests.m" pkg/ui/mac/{shell_mac,metal_mac,a11y_mac}.m \
-        -framework Cocoa -framework Metal -framework QuartzCore -framework CoreText \
-        -framework ImageIO -framework UniformTypeIdentifiers -framework Carbon \
-        -framework CoreVideo -framework IOSurface -o "$out/$1"
-}
-
 cd "$out/stock"
-build_client original
+"$fixture/build-client.sh" -o "$out/original"
 status=0
 "$out/original" >"$out/original.log" 2>&1 || status=$?
 cat "$out/original.log"
@@ -26,7 +18,7 @@ for profile in mac mac-outline; do
     blood27_workspace "$out/$profile" "$profile"
     cd "$out/$profile"
     git apply "$fixture/unmark-accept.patch"
-    build_client "$profile-client"
+    "$fixture/build-client.sh" -o "$out/$profile-client"
     "$out/$profile-client"
 
     # The upstream growth probe uses unmark to cancel "keep" during cleanup.

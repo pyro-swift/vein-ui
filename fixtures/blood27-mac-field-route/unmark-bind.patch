@@ -1,0 +1,80 @@
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -312,6 +312,8 @@
+     if (s) (void)ui_shell_core_live_leave(&s->core);
+ }
+
++static void ime_discard_locked(MacShell *s);
++
+ // Keep edit headers paired with their payloads in the native inbox until the
+ // exact presentation settles. Keep lifecycle and descriptor wakes pollable.
+ void blood_mac_receipt_hold_edits(uint64_t host, uint64_t hold, uint64_t display_ns, uint64_t generation) {
+@@ -320,6 +322,9 @@
+     pthread_mutex_lock(&s->mu);
+     s->hold_edits = hold;
+     s->edit_display_ns = display_ns;
++    // setMarkedText and unmarkText share this lock. Retire the snapshot under
++    // its original generation before publishing any replacement, including zero.
++    if (s->edit_generation != generation && s->ime_preedit.len) ime_discard_locked(s);
+     s->edit_generation = generation;
+     pthread_mutex_unlock(&s->mu);
+ }
+@@ -1977,9 +1982,18 @@
+     bool pushed = false;
+     s->ime_key_repeat = false;
+     size_t len = s->ime_preedit.len;
+-    const uint8_t *bytes = (const uint8_t *)ui_ime_buf_data(&s->ime_preedit);
+-    s->ime_handled_key = len == 0u || ime_enqueue_text_locked(
+-        s, bytes, len, ui_utf8_first_scalar(bytes, len), ts, true, &pushed);
++    s->ime_handled_key = true;
++    if (len && !s->edit_generation) {
++        // Blood's unbound client cancels on unmark and preserves the ordered clear.
++        ime_discard_locked(s);
++        if (!inbox_tail_is_preedit_clear_locked(s)) {
++            pushed = inbox_push_locked(s, (HostEvent){ .kind = UI_EV_PREEDIT, .t_ns = ts });
++        }
++    } else if (len) {
++        const uint8_t *bytes = (const uint8_t *)ui_ime_buf_data(&s->ime_preedit);
++        s->ime_handled_key = ime_enqueue_text_locked(
++            s, bytes, len, ui_utf8_first_scalar(bytes, len), ts, true, &pushed);
++    }
+     bool wake = pushed && !s->headless && !s->ime_in_key && !tl_live_poll.in_appkit_send;
+     pthread_mutex_unlock(&s->mu);
+     if (wake) post_wakeup_event();
+@@ -6318,6 +6332,28 @@
+             ok = false;
+         }
+
++        // First require the original, unbound cancellation wake with no payload.
++        if (ok && async_wake_fire_and_wait(h, "unmarkText", ^{
++                [view unmarkText];
++            }, &ev, NULL)) {
++            if (ev.kind != UI_EV_PREEDIT || ev.mods != 0u || blood_ui_ime_commit(h, NULL, 0) != 0u) {
++                fprintf(stderr, "async_wakes failed: expected an unbound clear\n");
++                ok = false;
++            }
++        } else {
++            ok = false;
++        }
++
++        // A bound client must also wake for the exact composed pair.
++        blood_mac_receipt_hold_edits(h, 0, 0, 1);
++        if (ok && async_wake_fire_and_wait(h, "setMarkedText", ^{
++                [view setMarkedText:@"ka" selectedRange:NSMakeRange(2, 0)
++                   replacementRange:NSMakeRange(NSNotFound, 0)];
++            }, &ev, NULL)) {
++            ok = ev.kind == UI_EV_PREEDIT && ev.mods == 2u;
++        } else {
++            ok = false;
++        }
+         HostEvent commit = { 0 };
+         uint8_t payload[2];
+         if (ok && async_wake_fire_and_wait(h, "unmarkText", ^{
+@@ -6336,6 +6372,7 @@
+             ok = false;
+         }
+
++        blood_mac_receipt_hold_edits(h, 0, 0, 0);
+         if (ok && async_wake_fire_and_wait(h, "insertText", ^{
+                 [view insertText:@"hi" replacementRange:NSMakeRange(NSNotFound, 0)];
+             }, &ev, NULL)) {
