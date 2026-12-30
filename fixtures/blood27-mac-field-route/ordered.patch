@@ -1,0 +1,654 @@
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -41,6 +41,8 @@
+     priv last_info: Option<ui.WindowInfo> = .None
+     priv hidden_by_user: bool = false
+     priv applied_origin: Option<ui.app.Point> = .None
++    priv mac_edit: Option<ui.engine.EditBasis> = .None
++    priv mac_edit_since: u64 = 0u64
+     priv mac_receipts: bool = false
+     priv mac_identity: Option<ui.MacReceiptIdentity> = .None
+     priv mac_pending: Option<MacPending> = .None
+@@ -192,6 +194,7 @@
+     lw.session.scene.eph.clear_input_state()
+     let _ = lw.session.scene.eph.cancel_preedit()
+     lw.session.scene.eph.pointer = .Away
++    lw.mac_edit = .None
+ }
+ priv fn mac_retire<WinId,Msg>(mut lw:ui.app.WindowSlot<WinId,Msg>) {
+     if lw.mac_pending is .Some(p) {
+@@ -233,6 +236,11 @@
+     }
+     if accepted {
+         lw.mac_pending=.None
++        let edit = ui.engine.edit_basis(lw.session.scene)
++        if lw.mac_edit != edit {
++            lw.mac_edit = edit
++            lw.mac_edit_since = lw.mac_presented_ns
++        }
+         // The submitted scene is held until settlement. Publish semantic diff
+         // from that exact retained frame, never an unconfirmed newer draw.
+         let _=lw.session.scene.a11y.swap_defer_sync(false)
+@@ -253,9 +261,29 @@
+ priv fn mac_can_route<WinId,Msg>(lw:ui.app.WindowSlot<WinId,Msg>,ev:ui.engine.HostEvent)->bool {
+     !lw.mac_receipts || mac_lifecycle(ev.kind) || (lw.mac_identity.is_some()
+        && lw.mac_pending.is_none() && lw.mac_presented_ns>0u64
+-       && ev.t_ns >= lw.mac_presented_ns && lw.focused)
++       && lw.focused && lw.host_vis is .Visible
++       && mac_event_current(lw, ev))
++}
++
++priv fn mac_event_current<WinId, Msg>(lw: ui.app.WindowSlot<WinId, Msg>, ev: ui.engine.HostEvent) -> bool {
++    if (ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT) && lw.mac_edit.is_some() {
++        return ev.t_ns >= lw.mac_edit_since && lw.mac_edit == ui.engine.edit_basis(lw.session.scene)
++    }
++    ev.t_ns >= lw.mac_presented_ns
+ }
+
++// Only ordered native edits can advance the expected revision or selection.
++priv fn mac_finish_edit<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: u32) {
++    if kind != ui.engine.EV_COMMIT && kind != ui.engine.EV_PREEDIT { return }
++    let .Some(edit) = lw.mac_edit else { return }
++    let next = ui.engine.edit_basis(lw.session.scene)
++    // A callback can transfer focus. Keep the original proof in that case,
++    // so the remaining batch cannot fall back to timestamp-only admission.
++    if next is .Some(after) && edit.target == after.target && edit.generation == after.generation {
++        lw.mac_edit = next
++    }
++}
++
+ priv fn present_slot<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, kind: ui.engine.FrameKind) needs { ui.WindowHost, ui.MacReceiptHost } {
+     mac_sync(mut lw)
+     if lw.mac_pending.is_some() {return}
+@@ -278,6 +306,7 @@
+                     }
+                 }
+             }
++            if lw.mac_pending.is_none() { lw.mac_edit = .None }
+         }
+         let _ = lw.sh.flush_with_anim(bytes, kind, active, active, flags)
+     }
+@@ -365,6 +394,7 @@
+         lw.hidden_by_user = false
+         lw.pending_reveal = false
+         if !(lw.host_vis is .Hidden) || kind_visible(lw.spec.kind) {
++            if lw.mac_receipts { mac_retire(mut lw) }
+             lw.sh.set_visible(false)
+             lw.host_vis = .Hidden
+         }
+@@ -509,6 +539,7 @@
+     priv ev_buf: buf<ui.engine.HostEvent>
+     priv ev_win: Vec<u64>
+     priv carried_wakes: Vec<CarriedWake>
++    priv mac_held: u64 = 0u64
+     priv ev_i: u64 = 0u64
+     priv ev_n: u64 = 0u64
+     priv live_pool: ui.LiveRelayoutPool = ui.LiveRelayoutPool.empty()
+@@ -644,6 +675,7 @@
+     r.shell_then_step = false
+     r.post_route = false
+     r.quit_fired = false
++    r.mac_held = 0u64
+     r.ev_win.clear()
+     r.ev_i = 0u64
+     r.ev_n = 0u64
+@@ -1416,7 +1448,8 @@
+ priv fn preserve_ev_tail<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>) {
+     let limit = if r.ev_n < r.ev_win.len() { r.ev_n } else { r.ev_win.len() }
+     let k = r.ev_i
+-    let write: u64 = 0u64
++    let write = r.mac_held
++    r.mac_held = 0u64
+     while k < limit {
+         let ev = r.ev_buf.get(k)
+         let seq = r.ev_win[k]
+@@ -2003,7 +2036,16 @@
+         .Done => .Done
+         .Draw => .Draw { slot }
+         .On { msg } => .On { slot: .Some(slot), msg: move msg }
++    }
++}
++
++// An interrupted turn may already own the header of a still-undecoded
++// commit. Compact it and its ordered tail into the same event buffer.
++priv fn mac_has_held<WinId, Msg>(r: ui.app.Runner<WinId, Msg>, seq: u64, count: u64) -> bool {
++    for i in 0u64..count {
++        if r.ev_win[i] == seq { return true }
+     }
++    false
+ }
+
+ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost, ui.MacReceiptHost } {
+@@ -2087,6 +2129,15 @@
+         }
+         mac_sync(mut r.live[ix])
+         if r.live[ix].mac_receipts {
++            if !mac_lifecycle(ev.kind) && (mac_has_held(r, seq, r.mac_held)
++                || ((ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT)
++                && r.live[ix].mac_pending.is_some() && r.live[ix].mac_edit.is_some()
++                && mac_event_current(r.live[ix], ev))) {
++                r.ev_buf.set(r.mac_held, ev)
++                r.ev_win[r.mac_held] = seq
++                r.mac_held += 1u64
++                continue
++            }
+             if ev.kind==ui.engine.EV_RESIZE {
+                 mac_retire(mut r.live[ix])
+                 r.live[ix].session.invalidate()
+@@ -2097,6 +2148,13 @@
+                 if ev.kind==ui.engine.EV_PREEDIT || ev.kind==ui.engine.EV_COMMIT {
+                     let _=r.live[ix].sh.event_input(ev,0.0,0.0)
+                 }
++                if ev.kind == ui.engine.EV_PREEDIT && ev.mods != 0u32 {
++                    // The native mark may never have reached Scene. Discard it
++                    // through the same inactive cursor transition as cancellation.
++                    let h = r.live[ix].sh.host_handle()
++                    let _ = ui.WindowHost.set_ime_cursor(h, [ui.ImeCursor.inactive()])
++                    let _ = ui.WindowHost.set_ime_cursor(h, [r.live[ix].sh.core.ime_cursor])
++                }
+                 // Do not leave a stale press/grip after its release was refused.
+                 if ev.kind==ui.engine.EV_UP {mac_retire(mut r.live[ix]);r.live[ix].session.invalidate()}
+                 continue
+@@ -2122,6 +2180,7 @@
+             return pump_to_turn(ix, move pump)
+         }
+         if !rd.alive() || r.live[ix].session.quit() { return finish_quit_route(mut r) }
++        mac_finish_edit(mut r.live[ix], ev.kind)
+         if ev.kind == ui.engine.EV_RESIZE && r.live[ix].has_change {
+             queue_window_change_for(mut r, ix)
+         }
+@@ -2131,10 +2190,12 @@
+
+ priv fn ensure_ev_buf<WinId, Msg>(mut r: ui.app.Runner<WinId, Msg>, win_count: u64) {
+     // Reserve 1 trailing slot per window for synthetic due-timer `EV_TICK`.
+-    let want = win_count * (PER_WINDOW_EVENT_CAP + 1u64)
++    let want = r.ev_n + win_count * (PER_WINDOW_EVENT_CAP + 1u64)
+     if want > r.ev_buf.len() {
+         let z = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+-        r.ev_buf = std.buf.filled<ui.engine.HostEvent>(want, z)
++        let grown = std.buf.filled<ui.engine.HostEvent>(want, z)
++        for i in 0u64..r.ev_n { grown.set(i, r.ev_buf.get(i)) }
++        r.ev_buf = move grown
+     }
+ }
+
+@@ -2239,19 +2300,36 @@
+             if !r.quit_flag { queue_carried_changes(mut r) }
+             return advance_route(mut r)
+         }
+-        r.ev_win.clear()
+-        r.ev_i = 0u64
+-        r.ev_n = 0u64
++        r.ev_win.truncate(r.mac_held)
++        r.ev_i = r.mac_held
++        r.ev_n = r.mac_held
+         return finish_routing(mut r)
+     }
+-    r.ev_win.clear()
++    r.ev_win.truncate(r.mac_held)
+     r.ev_i = 0u64
+-    r.ev_n = 0u64
++    let interrupted = r.mac_held
++    r.ev_n = interrupted
++    r.mac_held = 0u64
+     if use_host_clock { let _ = sample_host_clock(mut r) }
+     let wait_ms = compute_wait_ms(r)
+     r.wake_now_flag = false
+     let wn = r.live.len()
+     if wn > 0u64 {
++        // The host continues pumping lifecycle, timer and sibling events while
++        // keeping each undecoded commit and the latest preedit in its own inbox.
++        for i in 0u64..wn {
++            if r.live[i].mac_receipts {
++                let edit = r.live[i].mac_edit
++                let generation = if edit is .Some(basis) && r.live[i].focused && r.live[i].host_vis is .Visible
++                    && edit == ui.engine.edit_basis(r.live[i].session.scene) { basis.generation } else { 0u64 }
++                let carried = mac_has_held(r, r.live[i].seq, r.ev_n)
++                let hold = if r.live[i].mac_pending.is_none() || generation == 0u64 { 0u64 }
++                    else if carried { 2u64 } else { 1u64 }
++                if carried && hold == 0u64 { wait_ms = 0u64 }
++                ui.MacReceiptHost.hold_edits(r.live[i].sh.host_handle(),
++                    hold, r.live[i].mac_presented_ns, generation)
++            }
++        }
+         ensure_ev_buf(mut r, wn)
+         let text = ui.OutlineText {}
+         if wn == 1u64 {
+@@ -2320,6 +2398,17 @@
+         let post_now = sample_host_clock(mut r)
+         queue_due_timer_ticks(mut r, post_now, polled_n, false)
+     }
++    // A revocation in this poll also fences headers already owned by Runner.
++    if interrupted > 0u64 {
++        for i in interrupted..r.ev_n {
++            let kind = r.ev_buf.get(i).kind
++            let seq = r.ev_win[i]
++            if (kind == ui.engine.EV_BLUR || kind == ui.EV_HIDDEN || kind == ui.engine.EV_RESIZE || kind == ui.engine.EV_QUIT)
++                && mac_has_held(r, seq, interrupted) && find_live_seq(r, seq) is .Some(ix) {
++                mac_retire(mut r.live[ix])
++            }
++        }
++    }
+     r.phase = .Routing
+     advance_route(mut r)
+ }
+@@ -2341,6 +2430,7 @@
+     let ev_kind = r.route_ev_kind
+     r.route_ev_kind = 0u32
+     if !rd.alive() || r.live[ix].session.quit() { return finish_quit_route(mut r) }
++    if !rd.edit_revoked { mac_finish_edit(mut r.live[ix], ev_kind) }
+     if ev_kind == ui.engine.EV_RESIZE && r.live[ix].has_change {
+         queue_window_change_for(mut r, ix)
+     }
+@@ -2426,8 +2516,9 @@
+         }
+         .RouteEvent => {
+             if r.cur_slot < r.live.len() {
+-                if r.route.before_dispatch() && r.ev_i > 0u64 && r.ev_buf.get(r.ev_i - 1u64).kind == ui.engine.EV_COMMIT {
+-                    r.ev_i -= 1u64
++                if r.route.before_dispatch() && r.ev_i > 0u64 {
++                    let kind = r.ev_buf.get(r.ev_i - 1u64).kind
++                    if kind == ui.engine.EV_COMMIT || kind == ui.engine.EV_PREEDIT { r.ev_i -= 1u64 }
+                 }
+                 r.route.abort(mut r.live[r.cur_slot].session.scene)
+                 r.invalidate_others(r.cur_slot)
+--- a/pkg/ui/authority/contract.blood
++++ b/pkg/ui/authority/contract.blood
+@@ -117,6 +117,7 @@
+ /// through committed edits or ask for fresh selection; never replay draw.
+ @derive(Copy, Eq)
+ pub struct FieldRoute {
++    binding_generation: u64 = 0u64
+     target: Target
+     kind: FieldKind
+     text_rev: u64
+--- a/pkg/ui/host/abi.blood
++++ b/pkg/ui/host/abi.blood
+@@ -685,6 +685,7 @@
+ /// Mac-only native presentation receipt service (`blood_mac_receipt_*` in `pkg/ui/mac/{shell_mac,metal_mac}.m`).
+ @derive(abi.C)
+ pub extern service MacReceiptHost {
++    fn hold_edits(host: u64, hold: u64, display_ns: u64, generation: u64) = "blood_mac_receipt_hold_edits"
+     fn identity(host: u64, mut out: [ui.MacReceiptIdentity]) -> u64 = "blood_mac_receipt_identity"
+     fn arm(host: u64, window_id: u64, stamp_rev: u64) -> u64 = "blood_mac_receipt_arm"
+     fn poll(host: u64, mut out: [ui.MacReceiptRecord]) -> u64 = "blood_mac_receipt_poll"
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -210,6 +210,9 @@
+     uint32_t           ime_preedit_sel_start;
+     uint32_t           ime_preedit_sel_end;
+     UiImeCommitQueue   ime_commits;
++    uint64_t           hold_edits; // 1 from the first edit, 2 from an interrupted Runner prefix
++    uint64_t           edit_display_ns;
++    uint64_t           edit_generation;
+     bool               ime_handled_key;
+     bool               ime_in_key;
+     bool               ime_had_preedit;
+@@ -307,6 +310,36 @@
+ static void mac_live_leave(uint64_t host) {
+     BORROW_SHELL(s, host);
+     if (s) (void)ui_shell_core_live_leave(&s->core);
++}
++
++// Keep edit headers paired with their payloads in the native inbox until the
++// exact presentation settles. Keep lifecycle and descriptor wakes pollable.
++void blood_mac_receipt_hold_edits(uint64_t host, uint64_t hold, uint64_t display_ns, uint64_t generation) {
++    BORROW_SHELL(s, host);
++    if (!s) return;
++    pthread_mutex_lock(&s->mu);
++    s->hold_edits = hold;
++    s->edit_display_ns = display_ns;
++    s->edit_generation = generation;
++    pthread_mutex_unlock(&s->mu);
++}
++
++static uint32_t inbox_ready_locked(const MacShell *s) {
++    uint32_t head = s->inbox_head;
++    if (head == s->inbox_tail) return head;
++    HostEvent first = s->inbox[head];
++    if (s->hold_edits != 2 && first.kind != UI_EV_COMMIT && first.kind != UI_EV_PREEDIT) return head;
++    if (!s->hold_edits && first.t_ns >= s->edit_display_ns) return head;
++    // A revocation may already be queued when the receipt settles between
++    // polls. Process it first. No pointer, named key or activation can pass.
++    for (uint32_t at = head; at != s->inbox_tail; at = (at + 1u) % INBOX_CAP) {
++        uint32_t kind = s->inbox[at].kind;
++        if (kind == UI_EV_BLUR || kind == UI_EV_HIDDEN ||
++            kind == UI_INBOX_EV_RESIZE || kind == UI_INBOX_EV_QUIT) return at;
++        if (s->hold_edits && (kind == UI_INBOX_EV_TICK || kind == UI_EV_FOCUS ||
++                              kind == 0x4001u /* ui.app.FD_WAKE_EVENT_KIND */)) return at;
++    }
++    return s->hold_edits ? s->inbox_tail : head;
+ }
+
+ static bool match_live_inbox_pending(void *ptr, void *ctx) {
+@@ -314,7 +347,7 @@
+     MacShell *cand = (MacShell *)ptr;
+     if (cand->headless) return false;
+     pthread_mutex_lock(&cand->mu);
+-    bool pending = (cand->inbox_head != cand->inbox_tail) || cand->wake_pending || cand->fd_overflow || cand->quit_pending || cand->alert_pending ||
++    bool pending = (inbox_ready_locked(cand) != cand->inbox_tail) || cand->wake_pending || cand->fd_overflow || cand->quit_pending || cand->alert_pending ||
+                    (cand->repaint_pending && !ui_shell_core_is_closing(&cand->core) &&
+                     ui_shell_core_is_visible(&cand->core) &&
+                     cand->ev_w_16 > 0 && cand->ev_h_16 > 0);
+@@ -341,7 +374,7 @@
+     MacShell *cand = (MacShell *)ptr;
+     pthread_mutex_lock(&cand->mu);
+     bool pending = cand->headless && cand->custom_headless &&
+-                   ((cand->inbox_head != cand->inbox_tail) || cand->wake_pending || cand->fd_overflow || cand->quit_pending);
++                   ((inbox_ready_locked(cand) != cand->inbox_tail) || cand->wake_pending || cand->fd_overflow || cand->quit_pending);
+     pthread_mutex_unlock(&cand->mu);
+     return pending;
+ }
+@@ -561,7 +594,19 @@
+ static uint32_t inbox_pop_paired_locked(MacShell *s, uint64_t written, uint64_t ev_cap, uint32_t slot_budget, bool allow_resize, HostEvent *out) {
+     if (slot_budget == 0u || s->inbox_head == s->inbox_tail) return 0u;
+     uint32_t head = s->inbox_head;
+-    if (written >= ev_cap && !(allow_resize && s->inbox[head].kind == 2u)) return 0u;
++    uint32_t ready = inbox_ready_locked(s);
++    if (ready == s->inbox_tail) return 0u;
++    if (written >= ev_cap && !(allow_resize && s->inbox[ready].kind == 2u)) return 0u;
++    if (ready != head) {
++        // Extract one lifecycle event while retaining FIFO order of the held prefix.
++        HostEvent event = s->inbox[ready];
++        while (ready != head) {
++            uint32_t previous = (ready + INBOX_CAP - 1u) % INBOX_CAP;
++            s->inbox[ready] = s->inbox[previous];
++            ready = previous;
++        }
++        s->inbox[head] = event;
++    }
+     uint32_t next = (head + 1u) % INBOX_CAP;
+     uint32_t consumed = 1u;
+     if (s->inbox[head].kind == UI_EV_PREEDIT &&
+@@ -3306,7 +3351,7 @@
+         pthread_mutex_lock(&s->mu);
+     }
+     bool waited = false;
+-    if (!ui_shell_core_is_closing(&s->core) && s->inbox_head == s->inbox_tail && !s->fd_overflow && !s->quit_pending) {
++    if (!ui_shell_core_is_closing(&s->core) && inbox_ready_locked(s) == s->inbox_tail && !s->fd_overflow && !s->quit_pending) {
+         if (s->max_frames > 0) {
+             bool done = s->script_step >= s->max_frames;
+             if (!done) s->script_step++;
+@@ -5848,6 +5893,9 @@
+     s->ime_had_preedit = false;
+     s->ime_key_repeat = false;
+     s->alert_token = 0u;
++    s->hold_edits = false;
++    s->edit_display_ns = 0;
++    s->edit_generation = 0;
+     inbox_drop_non_quit_locked(s);
+     if (s->headless) s->custom_headless = true;
+     if (s->headless || s->is_panel || s->ev_w_16 <= 0 || s->ev_h_16 <= 0) {
+--- a/pkg/ui/routing/ephemera.blood
++++ b/pkg/ui/routing/ephemera.blood
+@@ -184,6 +184,8 @@
+     input_focused_rect: ui.Rect = ui.Rect.zero()
+     input_clicks: ui.engine.InputClickTracker = ui.engine.InputClickTracker {}
+     focus: ui.Id
++    /// Detect moving away and back, including equal-length replacement of marked bytes.
++    edit_epoch: u64 = 0u64
+     /// The live incarnation `focus` was last confirmed against, so a retired
+     /// and reattached key cannot inherit focus while it is offscreen.
+     focus_owner: Option<ui.authority.Owner> = .None
+@@ -340,12 +342,18 @@
+         e.held_field_tap = .None
+         if e.pointer is .Touches { .. } { e.pointer = .Away }
+     }
++}
++
++@budget(max_heap_allocs: 0)
++priv fn Ephemera.advance_edit_epoch(mut e: Ephemera) {
++    if e.edit_epoch < std.u64.MAX { e.edit_epoch += 1u64 }
+ }
+
+ @budget(max_heap_allocs: 0)
+ pub fn Ephemera.focus_to(mut e: ui.engine.Ephemera, id: ui.Id) -> bool {
+     let moved = e.focus != id || e.pointer_focus
+     if e.focus != id {
++        e.advance_edit_epoch()
+         e.focus_owner = .None
+         e.declared_selection = .None
+         e.deferred_selection = .None
+@@ -370,6 +378,7 @@
+ pub fn Ephemera.caret_to(mut e: ui.engine.Ephemera, field: ui.Id, at: u32) -> bool {
+     let next = ui.engine.Caret { field, at }
+     let moved = !(e.caret is .Some(value) && value == next) || e.selection is .Some(_)
++    if moved { e.advance_edit_epoch() }
+     e.caret = Option<ui.engine.Caret>.Some { value: next }
+     e.selection = Option<ui.engine.Selection>.None
+     moved
+@@ -382,6 +391,7 @@
+     let next_caret = ui.engine.Caret { field, at: head }
+     let moved = !(e.selection is .Some(value) && value == next)
+         || !(e.caret is .Some(value) && value == next_caret)
++    if moved { e.advance_edit_epoch() }
+     e.selection = Option<ui.engine.Selection>.Some { value: next }
+     e.caret = Option<ui.engine.Caret>.Some { value: next_caret }
+     moved
+@@ -391,6 +401,7 @@
+ @budget(max_heap_allocs: 0)
+ pub fn Ephemera.clear_preedit(mut e: ui.engine.Ephemera) -> bool {
+     let had = e.preedit is .Some(_)
++    if had { e.advance_edit_epoch() }
+     e.preedit = Option<ui.engine.Preedit>.None
+     e.preedit_document = .None
+     e.preedit_bytes.clear()
+@@ -424,6 +435,7 @@
+     if e.preedit is .Some(value) && value == next && std.bytes.eq(e.preedit_bytes.view_of(), utf8) {
+         return false
+     }
++    e.advance_edit_epoch()
+     e.preedit_bytes.clear()
+     e.preedit_bytes.push_bytes(utf8[0u64..len.to_u64()])
+     e.preedit_document = .None
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -310,7 +310,7 @@
+             }
+         }
+         r.scratch.fields.push(ui.authority.FieldRoute {
+-            target, kind: f.kind, text_rev: f.text_rev, first_stop, stop_count: f.stop_count
++            target, kind: f.kind, binding_generation: f.binding_generation, text_rev: f.text_rev, first_stop, stop_count: f.stop_count
+         })
+         if f.kind is .SingleLine {
+             let i = f.node.to_u64()
+@@ -443,7 +443,7 @@
+         }
+         if m.projected(probe) is .Some(target) && target.window == window && target.action == Action.Field.to_u32() {
+             let route = ui.authority.FieldRoute {
+-                target, kind: f.kind, text_rev: f.text_rev, first_stop: 0u32, stop_count: 0u32
++                target, kind: f.kind, binding_generation: f.binding_generation, text_rev: f.text_rev, first_stop: 0u32, stop_count: 0u32
+             }
+             return .Some((route, field_displayed_layer(shown, f)))
+         }
+--- a/pkg/ui/slab/field.blood
++++ b/pkg/ui/slab/field.blood
+@@ -517,6 +517,32 @@
+             .None => f.selection
+         }
+     }
++}
++
++/// A displayed, still admitted Scene field and the live basis of its next edit.
++@derive(Copy, Eq)
++pub struct EditBasis {
++    target: ui.authority.Target
++    generation: u64
++    epoch: u64
++    revision: u64
++    selection: ui.doc.Selection
++    declared: ui.doc.Selection
++    deferred: Option<DeclaredSelection>
++    preedit: Option<Preedit>
++}
++
++@budget(max_heap_allocs: 0)
++pub fn edit_basis<Msg>(w: ui.Scene<Msg>) -> Option<EditBasis> {
++    let f = focused_single_field(w)?
++    if w.eph.edit_epoch == std.u64.MAX || f.binding_generation == 0u64 || !(f.input_owner is .Scene) { return .None }
++    let route = w.field_route(f.id)?
++    if route.binding_generation != f.binding_generation || !(route.kind is .SingleLine) { return .None }
++    .Some(EditBasis {
++        target: route.target, generation: f.binding_generation, epoch: w.eph.edit_epoch, revision: f.text_rev
++        selection: input_selection(w, f.id, f), declared: f.selection
++        deferred: w.eph.deferred_selection, preedit: w.eph.preedit
++    })
+ }
+
+ @budget(max_heap_allocs: 0)
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -2071,6 +2071,7 @@
+ /// Input is addressed by id and the displayed incarnation, never by node.
+ @derive(Copy)
+ pub struct FieldBinding {
++    binding_generation: u64 = 0u64
+     node: u32
+     id: ui.Id
+     selection: ui.doc.Selection
+@@ -2344,6 +2345,7 @@
+ /// Pre-mutation snapshot of one `SimpleFieldEntry` saved before its first destructive edit
+ /// (`TextField.set` reconciliation or `TextField.apply_change`) in the active draw or scope.
+ pub struct SimpleFieldRollback {
++    binding_generation: u64 = 0u64
+     id: u64
+     state: ui.TextField
+     seen: u64
+@@ -2354,6 +2356,7 @@
+ /// Retained editing state for one `str`-backed `View.field*` instance, keyed by `ui.Id.bits`
+ /// and bound to its mounted authority `owner_gen` (`0` before the first `Membership.sync`).
+ pub struct SimpleFieldEntry {
++    binding_generation: u64 = 0u64
+     id: u64
+     state: ui.TextField
+     seen: u64 = 0u64
+@@ -2450,6 +2453,7 @@
+         seen: b.entries[idx].seen
+         seen_order: b.entries[idx].seen_order
+         owner_gen: b.entries[idx].owner_gen
++        binding_generation: b.entries[idx].binding_generation
+     })
+ }
+
+@@ -2492,6 +2496,7 @@
+             b.entries[hit].seen = entry.seen
+             b.entries[hit].seen_order = entry.seen_order
+             b.entries[hit].owner_gen = entry.owner_gen
++            b.entries[hit].binding_generation = entry.binding_generation
+         }
+     }
+ }
+@@ -2718,6 +2723,9 @@
+ /// font inherited from `style` or `Font.body()` when `style` is unset).
+ @derive(Copy)
+ pub struct FieldSpec {
++    /// Stable through redraws and the field's own edits. Use a fresh nonzero generation
++    /// for every new draft or recipient, even with equal bytes. Zero opts out of continuity.
++    binding_generation: u64 = 0u64
+     w: ui.Sizing = ui.Sizing.Fill
+     h: ui.Sizing = ui.Sizing.Fixed { pt: 34.0 }
+     /// Explicit font override; `.None` uses `style`'s font (or `ui.Font.body()` when unset).
+@@ -2775,6 +2783,7 @@
+ priv fn text_field_declare<Msg>(mut v: View<Msg>, key: str, label: str, f: ui.TextField, spec: ui.FieldSpec) -> Option<ui.FieldChange> {
+     let (slot, font) = resolve_field_slot_font(v.decl, spec)
+     declare_field_styled(mut v, key, label, spec.w, spec.h, font, slot, f.value, f.selection, f.rev, .SingleLine, f.read_only)
++    v.fields[v.fields.len() - 1u64].binding_generation = spec.binding_generation
+     if v.request is .Some(_) {
+         return take_field_change(mut v, f)
+     }
+@@ -2805,6 +2814,7 @@
+         if request.route.target.owner.key == v.last_id().bits {
+             v.probe_target_seen = true
+             if !f.read_only
++                && request.route.binding_generation == v.fields[v.fields.len() - 1u64].binding_generation
+                 && request.route.kind is .SingleLine && f.accepts(request.route.text_rev, request.change) {
+                 let pending = move v.request
+                 v.request = .None
+@@ -2825,6 +2835,7 @@
+     font: Font,
+     style_slot: u32,
+     value: str,
++    generation: u64,
+ ) -> Option<str> {
+     let id = scope_id(v).child(key)
+     let is_probe = v.request is .Some(_) || v.drag_request is .Some(_) || v.request_consumed || v.reply is .Some(_) || v.input_request is .Some(_) || v.is_probe
+@@ -2838,7 +2849,13 @@
+         book.mark_seen(idx)
+     }
+     let f = std.mem.replace(mut book.entries[idx].state, ui.TextField {})
+-    if !std.bytes.eq(f.value, value) {
++    if !is_probe && book.entries[idx].binding_generation != generation {
++        if existed {
++            book.record_rollback(idx, f)
++            f.set(value)
++        }
++        book.entries[idx].binding_generation = generation
++    } else if !std.bytes.eq(f.value, value) {
+         let clean = ui.field_single_line(value)
+         if !std.bytes.eq(f.value, clean) {
+             if existed { book.record_rollback(idx, f) }
+@@ -2846,6 +2863,7 @@
+         }
+     }
+     declare_field_styled(mut v, key, label, w, h, font, style_slot, f.value, f.selection, f.rev, .SingleLine, f.read_only)
++    v.fields[v.fields.len() - 1u64].binding_generation = generation
+     let emitted: Option<str> = if v.request is .Some(_) {
+         let change = take_field_change(mut v, f)
+         if change is .Some(item) {
+@@ -2876,15 +2894,16 @@
+     font: Font,
+     style_slot: u32,
+     value: str,
++    generation: u64,
+ ) -> Option<str> {
+     let book = std.mem.replace(mut v.simple_fields, ui.engine.SimpleFieldBook {})
+     defer { v.simple_fields = move book }
+-    simple_field_declare_in(mut v, mut book, key, label, w, h, font, style_slot, value)
++    simple_field_declare_in(mut v, mut book, key, label, w, h, font, style_slot, value, generation)
+ }
+
+ priv fn simple_field_declare_spec<Msg>(mut v: View<Msg>, key: str, label: str, value: str, spec: ui.FieldSpec) -> Option<str> {
+     let (slot, font) = resolve_field_slot_font(v.decl, spec)
+-    simple_field_declare(mut v, key, label, spec.w, spec.h, font, slot, value)
++    simple_field_declare(mut v, key, label, spec.w, spec.h, font, slot, value, spec.binding_generation)
+ }
+
+ /// Declares a single-line text field backed by a plain `str` with engine-held `TextField` state
+--- a/pkg/ui/window/core.blood
++++ b/pkg/ui/window/core.blood
+@@ -733,6 +733,8 @@
+     ev: HostEvent = HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+     flags: u8 = 0u8
+     measure_passes: u8 = 0u8
++    before_tick: Option<EditBasis> = .None
++    edit_revoked: bool = false
+ }
+
+ priv const RT_ALIVE: u8 = 1u8
+@@ -854,6 +856,14 @@
+             w.host_clip = .Deferred
+         }
+     }
++    // A timer may have rebuilt the binding between admission and decoding.
++    // Its FIFO bytes have already been consumed, exactly as on a refusal.
++    if d.before_tick.is_some() && d.before_tick != edit_basis(w) {
++        d.stage = .Done
++        d.edit_revoked = true
++        d.flags = route_finish_dispatch(sh, mut w)
++        return (move d, .Done)
++    }
+     let (dispatched, idrv, pump) = begin_host_dispatch(mut w, d.ev, decoded)
+     if dispatched {
+         d.input = move idrv
+@@ -899,9 +909,10 @@
+     if ev.t_ns > w.now_ns {
+         if w.now_ns == 0u64 { w.rebase_clock(ev.t_ns) }
+         if ev.kind != EV_TICK {
++            let before_tick: Option<EditBasis> = if ev.kind == EV_COMMIT || ev.kind == EV_PREEDIT { edit_basis(w) } else { .None }
+             let (idrv, pump) = InputDriver.begin_input(mut w, ui.Input.Tick { now_ns: ev.t_ns }, 0u64)
+             if !(pump is .Done) {
+-                return (RouteDriver { stage: .TickInput, input: move idrv, ev }, move pump)
++                return (RouteDriver { stage: .TickInput, input: move idrv, ev, before_tick }, move pump)
+             }
+             if w.quit { return (RouteDriver {}, .Done) }
+         }
