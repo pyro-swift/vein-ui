@@ -14,10 +14,37 @@ diff --git a/pkg/ui/gpu/paint_text.blood b/pkg/ui/gpu/paint_text.blood
      pub node: u32
      pub byte_off: u32
      pub byte_len: u32
+diff --git a/pkg/ui/host/abi.blood b/pkg/ui/host/abi.blood
+--- a/pkg/ui/host/abi.blood
++++ b/pkg/ui/host/abi.blood
+@@ -467,6 +467,8 @@
+     /// Zero asks for the most recent native submission. Returns its opaque
+     /// token while incomplete, or zero when no GPU work remains for it.
+     fn gpu_fence(host: u64, token: u64) -> u64 = "blood_ui_gpu_fence"
++    /// One only for a still-current offscreen line on the host that rendered it.
++    fn line_current(host: u64, frame: u64) -> u64 = "blood_ui_line_current"
+     fn font(host: u64, face: u64, spec: [u8], weight: u64) -> u64 = "blood_ui_font"
+     fn field_offsets(host: u64, text: [u8], size_pt: f32, face: u64, bytes: [u64], mut out: [f32]) -> u64 = "blood_ui_field_offsets"
+     fn clipboard_read(host: u64, mut out: [u8]) -> u64 = "blood_ui_clipboard_read"
+diff --git a/pkg/ui/linux/wayland_stubs.c b/pkg/ui/linux/wayland_stubs.c
+--- a/pkg/ui/linux/wayland_stubs.c
++++ b/pkg/ui/linux/wayland_stubs.c
+@@ -14,3 +14,11 @@
+     return 0;
+ }
+ #endif
++
++// This translation unit is linked on every desktop. Only Metal can validate a line.
++#ifndef __APPLE__
++uint64_t blood_ui_line_current(uint64_t host, uint64_t frame) {
++    (void)host; (void)frame;
++    return 0;
++}
++#endif
 diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
 --- a/pkg/ui/mac/metal_mac.m
 +++ b/pkg/ui/mac/metal_mac.m
-@@ -430,7 +430,20 @@
+@@ -430,7 +430,21 @@
      uint16_t next_sx, next_sy, next_sh;
  } AtlasSlot;
  
@@ -35,13 +62,32 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
  struct UiMetal {
 +    pthread_t line_owner;
 +    LineRequest *line_request;
++    _Atomic uint64_t line_frame; // Revoked by face changes, including raw host calls.
      id<MTLDevice>              device;
      id<MTLCommandQueue>        queue;
      UiMetalPipelines           pipelines;
-@@ -1550,6 +1563,36 @@
+@@ -1135,6 +1149,7 @@
+     os_unfair_lock_lock(&m->width_mu);
+     memset(m->width_cache, 0, sizeof(m->width_cache));
+     m->width_gen++;
++    ui_metal_retire_line(m);
+     os_unfair_lock_unlock(&m->width_mu);
+     atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
+ }
+@@ -1550,6 +1565,47 @@
      return (uint8_t)(key & 255u);
  }
  
++void ui_metal_retire_line(UiMetal *m) {
++    if (m) atomic_store(&m->line_frame, 0);
++}
++
++bool ui_metal_line_current(UiMetal *m, uint64_t frame) {
++    return m && m->headless && pthread_equal(m->line_owner, pthread_self()) &&
++        frame && frame == m->glyph_frame_seq && frame == atomic_load(&m->line_frame) &&
++        atomic_load(&m->offscreen_fresh) && m->offscreen_tex;
++}
++
 +uint64_t ui_metal_arm_line(UiMetal *m, uint64_t index, const uint64_t *at, uint64_t count) {
 +    if (!m || !m->headless || !pthread_equal(m->line_owner, pthread_self()) ||
 +        !at || count < 2 || count > LINE_STOPS ||
@@ -54,6 +100,7 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
 +    q->index = index;
 +    q->count = count;
 +    memcpy(q->at, at, count * sizeof(*at));
++    atomic_store(&m->line_frame, q->frame);
 +    return q->frame;
 +}
 +
@@ -62,7 +109,7 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
 +    LineRequest *q = m->line_request;
 +    if (!q || q->frame != frame) return 0;
 +    m->line_request = NULL;
-+    bool ok = q->ready && frame == m->glyph_frame_seq && atomic_load(&m->offscreen_fresh)
++    bool ok = q->ready && ui_metal_line_current(m, frame)
 +        && !m->glyph_stage_short && !m->glyph_budget_short && out && cap == q->count + LINE_HEADER;
 +    if (ok) memcpy(out, q->result, cap * sizeof(*out));
 +    free(q);
@@ -75,7 +122,7 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
  /// One shaped line for hit testing, caret placement, selection and reveal. Each
  /// offset names a UTF-8 grapheme boundary, including the end of the line.
  /// On mixed-direction lines, line ends and run boundaries use the lower-level
-@@ -1571,6 +1614,14 @@
+@@ -1571,6 +1627,14 @@
      CTLineRef line = attr ? CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attr) : NULL;
      if (!line) { CFRelease(font); return 0; }
  
@@ -90,7 +137,7 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
      // Queries with at most UI_CARET_DIRECT_MAX stops skip the caret table and call
      // CoreText directly to avoid allocating and filling a per-code-unit buffer for a
      // single caret or selection pair.
-@@ -1759,8 +1810,6 @@
+@@ -1759,8 +1823,6 @@
      free(heap_has);
      free(heap_runs);
      free(heap_vis);
@@ -99,7 +146,7 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
      return done;
  }
  
-@@ -4116,6 +4165,7 @@
+@@ -4116,6 +4178,7 @@
      InstanceBuffer *out_glyphs, uint32_t *out_glyph_count,
      ClipRect *out_clips, uint32_t *out_clip_count, uint32_t fb_cn
  ) {
@@ -107,7 +154,7 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
      uint16_t cur_size = 0u;
      uint8_t cur_face = 0u;
      CTFontRef cur_font = NULL;
-@@ -4465,7 +4515,14 @@
+@@ -4465,7 +4528,14 @@
              line_tr.rect[1] = sl_y;
              line_tr.rect[3] = sl_h;
              const TextRun *sl = &line_tr;
@@ -123,7 +170,7 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
                                                    trim_cap, self_clipped_scroll, font, cur_font_id,
                                                    cur_system_mono, cur_is_mono, cur_has_color,
                                                    cur_asc, cur_desc, cur_cap, shift_px, loose, col,
-@@ -4490,6 +4547,20 @@
+@@ -4490,6 +4560,20 @@
                          }
                      }
                      ok = emit_ct_line_glyphs(m, draw_line, sl->size_milli, sl->face, ox, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count);
@@ -144,7 +191,7 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
                      if (draw_line != line) CFRelease(draw_line);
                      CFRelease(line);
                  }
-@@ -4519,6 +4590,7 @@
+@@ -4519,6 +4603,7 @@
                  want_clip, &run_box, clip_indexed && has_clip, ref_ix, &ref_clip,
                  feather_bits, out_clips, out_clip_count);
              if (base_slot == MAX_CLIPS) {
@@ -152,15 +199,16 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
                  // Fail closed when this run needs a clip slot and the clip table is full.
                  *out_glyph_count = g_start;
                  if (__builtin_expect(m->trace.enabled, 0)) {
-@@ -6016,6 +6088,7 @@
+@@ -6016,6 +6101,8 @@
  UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32_t height_pt, float scale, bool headless) {
      UiMetal *m = calloc(1, sizeof(UiMetal));
      if (!m) return NULL;
 +    m->line_owner = pthread_self();
++    atomic_init(&m->line_frame, 0);
      if (mach_timebase_info(&m->tb) != KERN_SUCCESS || m->tb.numer == 0 || m->tb.denom == 0) {
          m->tb.numer = 1;
          m->tb.denom = 1;
-@@ -7721,6 +7794,7 @@
+@@ -7721,6 +7808,7 @@
  
  void ui_metal_destroy(UiMetal *m) {
      if (!m) return;
@@ -171,10 +219,15 @@ diff --git a/pkg/ui/mac/metal_mac.m b/pkg/ui/mac/metal_mac.m
 diff --git a/pkg/ui/mac/shell_mac.m b/pkg/ui/mac/shell_mac.m
 --- a/pkg/ui/mac/shell_mac.m
 +++ b/pkg/ui/mac/shell_mac.m
-@@ -4149,6 +4149,16 @@
+@@ -4149,6 +4149,21 @@
      return ui_metal_clear_external(s->metal, (uint32_t)slot) ? 1u : 0u;
  }
  
++uint64_t blood_ui_line_current(uint64_t host, uint64_t frame) {
++    BORROW_SHELL(s, host);
++    return s && s->headless && ui_metal_line_current(s->metal, frame);
++}
++
 +uint64_t blood_mac_arm_line(uint64_t host, uint64_t index, const uint64_t *at, uint64_t count) {
 +    BORROW_SHELL(s, host);
 +    return s && s->headless ? ui_metal_arm_line(s->metal, index, at, count) : 0;
@@ -188,13 +241,23 @@ diff --git a/pkg/ui/mac/shell_mac.m b/pkg/ui/mac/shell_mac.m
  uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len, float size,
                                  uint64_t face, const uint64_t *bytes, uint64_t count,
                                  float *out, uint64_t cap) {
+@@ -5425,6 +5440,7 @@
+     }
+     old_a11y = s->a11y;
+     s->a11y = fresh_a11y;
++    ui_metal_retire_line(s->metal);
+     // Rotate the Carbon hotkey signature so stale deliveries from the previous generation cannot
+     // match a newly registered hotkey with the same id.
+     atomic_store_explicit(&s->hotkey_sig, (uint32_t)mac_next_hotkey_signature(), memory_order_release);
 diff --git a/pkg/ui/mac/ui_abi.h b/pkg/ui/mac/ui_abi.h
 --- a/pkg/ui/mac/ui_abi.h
 +++ b/pkg/ui/mac/ui_abi.h
-@@ -105,6 +105,8 @@
+@@ -105,6 +105,10 @@
  );
  bool     ui_metal_register_face(UiMetal *m, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
  bool     ui_metal_set_face_features(UiMetal *m, uint32_t face, const uint8_t *spec, uint64_t spec_len);
++void     ui_metal_retire_line(UiMetal *m);
++bool     ui_metal_line_current(UiMetal *m, uint64_t frame);
 +uint64_t ui_metal_arm_line(UiMetal *m, uint64_t index, const uint64_t *at, uint64_t count);
 +uint64_t ui_metal_take_line(UiMetal *m, uint64_t frame, float *out, uint64_t cap);
  uint64_t ui_metal_field_offsets(UiMetal *m, const uint8_t *text, uint64_t len, float size, uint64_t face, const uint64_t *bytes, uint64_t count, float *out, uint64_t cap);
@@ -203,7 +266,7 @@ diff --git a/pkg/ui/mac/ui_abi.h b/pkg/ui/mac/ui_abi.h
 diff --git a/pkg/ui/paint_text.blood b/pkg/ui/paint_text.blood
 --- a/pkg/ui/paint_text.blood
 +++ b/pkg/ui/paint_text.blood
-@@ -106,3 +106,180 @@
+@@ -106,3 +106,182 @@
      if count > b { w.draft.decl.paint_texts.reserve(count - b) }
      if count > w.sidecars.paint_texts { w.sidecars.paint_texts = count }
  }
@@ -269,6 +332,8 @@ diff --git a/pkg/ui/paint_text.blood b/pkg/ui/paint_text.blood
 +        || line.scene_scale != w.eph.pixel_scale || line.font_epoch != w.slab.v.measure_font_epoch {
 +        return .Unavailable
 +    }
++    // A Window copy can outlive a newer submission on the same native host.
++    if ui.WindowHost.line_current(sh.host_handle(), line.frame) == 0 { return .Unavailable }
 +    // A pointer callback can already have replaced the line without stepping.
 +    if w.staged {
 +        let .Some(mark) = line_mark(w.draft.decl, id) else { return .Unavailable }

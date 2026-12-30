@@ -1,6 +1,7 @@
-#250 offscreen trial on 283c87076ea5a34254f1a7cef5d0f1a9dab8a98a plus inputs.sha256
+#250 offscreen trial on 60c92154d4ff59b2e406b54c5067d879d93e13a4 plus inputs.sha256
 2026-12-30 UTC, macOS 26.5.2 (25F84), Apple Silicon, 1x and 2x headless Metal.
 PARTIAL. Synthetic Scene input and deferred logical receipts. No physical or onscreen claims.
+No Windows, Linux or Web execution. Kit #192 remains blocked.
 archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
 24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
 c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
@@ -9,26 +10,48 @@ Darwin arm64
 Apple clang version 21.0.0 (clang-2100.1.1.101)
 Target: arm64-apple-darwin25.5.0
 
-Unpatched control. scripts/line-stops26.sh "$pin"
+Unpatched controls
+scripts/line-stops26.sh "$pin" --portable
+Matched stock and portable hostless logs.
+c927e5a8794497a567a7af8eec3988d3862689c06dc483500a27da2eb01e78b7  stock.log
+c927e5a8794497a567a7af8eec3988d3862689c06dc483500a27da2eb01e78b7  ws.log
+ok listed=0 picked=3 executed=3 passed=3 failed=0 skipped=0 refused=0
+
+scripts/line-stops26.sh "$pin"
 Stock and portable plus Mac receipt logs matched byte for byte. Excerpts follow.
+fc8233b9a4c5fae266c047621b00683fd8cd56811d1daeb930cb57b875181e6b  stock.log
+fc8233b9a4c5fae266c047621b00683fd8cd56811d1daeb930cb57b875181e6b  ws.log
 sample/mac_tests.blood:73: LINE bytes=23 advance=108.10986 native=10 frame=1 downs=1 displayed=0
 sample/mac_tests.blood:73: LINE bytes=20 advance=167.27344 native=18 frame=1 downs=1 displayed=0
 sample/mac_tests.blood:73: LINE bytes=10 advance=87.34375 native=11 frame=1 downs=1 displayed=0
 ok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0
 
-During development the positive consumer initially failed to compile on stock.
-The first implementation exposed an old pick after a dropped equal-length replacement,
-a logical resize, another scene on the same host and an input-driven draft replacement.
-It also allowed direct inspection of unconfirmed geometry and aliased a plain font with
-a tracking request. The final gates below require refusal in all of these cases.
+Before the host validation fix
+Run the current consumer on a disposable stock archive with the original trial from
+60c92154d4ff59b2e406b54c5067d879d93e13a4. Use that revision's stage, patch and
+manifests with the current sample files and test command from scripts/line-route26.sh.
+The old overlay allowed stale results after a same-size submit, adoption, a font
+rebind and a round-trip resize. First failing assertion in each test follows.
+457e1ff84c9ff1f8bdf9352e2a0e63f79fa2dd7ba0868d4126129bc73f124944  original blood-v0.0.26-line-route.patch
+abff0ee8b0f965c7c356083512ac96ce290c416a321047124aed659647319507  original sample stderr
+  fail cases=1: blood failure: assert failed in line_stops:line_stops.a different scene presented on this same host retires the old line (sample/mac_tests.blood:283)
+  fail cases=1: blood failure: assert failed in line_stops:line_stops.adopting a host retires its earlier line even through a saved window (sample/mac_tests.blood:405)
+  fail cases=1: blood failure: assert failed in line_stops:line_stops.font rebind and unsupported profiles cannot borrow a prior or foreign shape (sample/mac_tests.blood:203)
+  fail cases=1: blood failure: assert failed in line_stops:line_stops.restoring the original dimensions cannot restore the discarded frame (sample/mac_tests.blood:377)
+listed=0 picked=13 executed=13 passed=9 failed=4 skipped=0 refused=0
+
+Current trial
 The original layout-environment stage prints a warning about an added blank line at EOF.
 The trial stage refused a Git checkout and mismatched portable preimages on a stock
-archive. All eight files still matched stock after the mismatch.
+archive. All ten files still matched stock after the mismatch. The trial restored
+all ten preimages in each archive in both replays.
 
 scripts/line-route26.sh "$pin" --portable
 Stock + trial and portable + trial matched byte for byte. Hostless only.
 650d0df086e493a76c7c8e9b7f6e99686e0ef782677c00205e8c8e5b20da1408  stock.log
 650d0df086e493a76c7c8e9b7f6e99686e0ef782677c00205e8c8e5b20da1408  portable.log
+63d6669a7fa067f715ff09b3f32421c5d8a35df0c8c4268dba5f30e7e2b2512a  stock-seal.log
+63d6669a7fa067f715ff09b3f32421c5d8a35df0c8c4268dba5f30e7e2b2512a  portable-seal.log
 query-v2 test scope=reaching
 line_stops.a confirmed hostless fallback paints but never produces exact stops (depth 0, Direct) native
   pass cases=1
@@ -42,15 +65,20 @@ ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
 
 scripts/line-route26.sh "$pin"
 Stock + trial and portable plus Mac receipts + trial matched byte for byte.
-The trial restored all eight preimages in each archive in both replays.
-6041c379d7d9ad57078dcac7a3e6249d6eafa45be35d8c83a787c53ca03e4b5c  stock.log
-6041c379d7d9ad57078dcac7a3e6249d6eafa45be35d8c83a787c53ca03e4b5c  mac.log
+49443c801286c140c89a6d039e4aa79f4bcb961088fa3775a1f86304684de1fb  stock.log
+49443c801286c140c89a6d039e4aa79f4bcb961088fa3775a1f86304684de1fb  mac.log
 be2774e92419ea2d7682af2ed24b462659d3d3677c2b8628395e4c0aa5a9b59b  stock-regression.log
 be2774e92419ea2d7682af2ed24b462659d3d3677c2b8628395e4c0aa5a9b59b  mac-regression.log
+05489e0ab4f7052efb150e556d2e3e879a880a3c5b3e6f9fb42183bdb24e5921  stock-seal.log
+05489e0ab4f7052efb150e556d2e3e879a880a3c5b3e6f9fb42183bdb24e5921  mac-seal.log
 query-v2 test scope=reaching
 line_stops.a confirmed hostless fallback paints but never produces exact stops (depth 0, Direct) native
   pass cases=1
 sample/line_tests.blood:41: HOSTLESS confirmed=true ready=false
+
+line_stops.a different scene presented on this same host retires the old line (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:291: SUPERSEDED clone_ready=false raw_present_ready=false
 
 line_stops.a later press can read a live pick but never a dropped or remounted replacement (depth 0, Direct) native
   pass cases=1
@@ -58,10 +86,15 @@ sample/mac_tests.blood:37: LINE frame=3 bytes=4 stops=5 advance=39.5625 scale=1.
 sample/mac_tests.blood:37: LINE frame=5 bytes=4 stops=5 advance=39.5625 scale=1.0
 sample/mac_tests.blood:108: DROP downs=1 old=1 dropped=2 accepted=3
 
+line_stops.adopting a host retires its earlier line even through a saved window (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:37: LINE frame=2 bytes=2 stops=3 advance=19.78125 scale=1.0
+sample/mac_tests.blood:409: ADOPT clone_ready=false resubmit_ready=true
+
 line_stops.font rebind and unsupported profiles cannot borrow a prior or foreign shape (depth 0, Direct) native
   pass cases=1
 sample/mac_tests.blood:37: LINE frame=2 bytes=4 stops=5 advance=14.21875 scale=1.0
-sample/mac_tests.blood:211: FONT before=38.53125 after=14.21875 epoch=1->2
+sample/mac_tests.blood:215: FONT clone_ready=false raw_features_ready=false before=38.53125 after=14.21875 epoch=1->2
 
 line_stops.hostless mixed, empty and long requests stay unavailable across deferred publication (depth 0, Direct) native
   pass cases=1
@@ -75,22 +108,27 @@ sample/mac_tests.blood:144: VISUAL bidi_byte8=118.109375 ESC_x=47.78125 tie_byte
 
 line_stops.one selected owner among identical runs gets a bounded window-space hit (depth 0, Direct) native
   pass cases=1
-sample/mac_tests.blood:343: PAIR owners=2 ready=1 window_x=180 local_x=20.0 byte=2
+sample/mac_tests.blood:358: PAIR owners=2 ready=1 window_x=180 local_x=20.0 byte=2
 
 line_stops.one unambiguous visible owner admits 4096 bytes and rejects empty, long and multiline marks (depth 0, Direct) native
   pass cases=1
 sample/mac_tests.blood:37: LINE frame=1 bytes=4096 stops=4097 advance=40512.0 scale=1.0
-sample/mac_tests.blood:256: BOUNDS admitted=4096 stops=4097 refusals=5
+sample/mac_tests.blood:260: BOUNDS admitted=4096 stops=4097 refusals=5
 
 line_stops.resize and scroll bind the exact clip, scale and shift to the accepted run (depth 0, Direct) native
   pass cases=1
 sample/mac_tests.blood:179: SCROLL scale=2.0 clip=80.0 shift=-12.0 x=20.0 byte=3
 
+line_stops.restoring the original dimensions cannot restore the discarded frame (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:37: LINE frame=2 bytes=2 stops=3 advance=19.78125 scale=1.0
+sample/mac_tests.blood:385: RESTORED width_ready=false resubmit_ready=true scale_ready=false
+
 line_stops.the same offscreen painted line exposes logical stops only on exact confirmation (depth 0, Direct) native
   pass cases=1
 sample/mac_tests.blood:37: LINE frame=1 bytes=23 stops=10 advance=108.10986 scale=1.0
 
-ok listed=0 picked=11 executed=11 passed=11 failed=0 skipped=0 refused=0
+ok listed=0 picked=13 executed=13 passed=13 failed=0 skipped=0 refused=0
 
 Pinned GPU paint text, cached measurement, field offsets and route projection suites
 ok listed=0 picked=61 executed=61 passed=61 failed=0 skipped=0 refused=0
@@ -103,3 +141,12 @@ refused line_stops.unsubmitted and unconfirmed line snapshots are sealed: [check
   |
 6 |     assert scene.routing.submitted.line.is_none()
 listed=0 picked=1 executed=0 passed=0 failed=0 skipped=0 refused=1
+
+Memory accounting on arm64
+Clang -std=c23 sizeof check using the LineRequest declaration in the trial and
+UiCtRun in pinned pkg/ui/mac/metal_mac.m:1421-1428 with CoreFoundation/CFBase.h.
+LineRequest=49224 UiCtRun=48 size_t=8 float=4
+Only LineRequest has a 50 KiB static ceiling. The 4,096 ASCII case also requests
+4,096 floats (16,384 bytes) and 512 bitset bytes in line_offsets. Mixed lines with
+more than 32 runs request two additional arrays of 48 and 8 bytes per run.
+This is source-level allocation accounting. Peak native memory was not measured.
