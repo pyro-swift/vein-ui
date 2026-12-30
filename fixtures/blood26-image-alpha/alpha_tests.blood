@@ -1,0 +1,119 @@
+namespace sample
+
+enum Msg { Idle }
+struct Images { original:ui.ImageId, lanczos:ui.ImageId, bilinear:ui.ImageId }
+struct Pair { a:Images, b:Images }
+
+priv fn draw(s:Pair, mut v:ui.View<Msg>) {
+    v.row("row",ui.Box {w:.Fill,h:.Fill}) {mut row=>
+        let one=ui.Size {w:1.0,h:1.0}
+        let two=ui.Size {w:2.0,h:1.0}
+        row.image("a",one,s.a.original)
+        row.image("b",one,s.b.original)
+        row.image("full-a",two,s.a.original)
+        row.image("full-b",two,s.b.original)
+        row.image("resize-a",one,s.a.lanczos)
+        row.image("resize-b",one,s.b.lanczos)
+        row.image("resample-a",one,s.a.bilinear)
+        row.image("resample-b",one,s.b.bilinear)
+        row.spacer("offset",.Fixed {pt:0.125},.Fixed {pt:1.0})
+        row.image("shift-a",one,s.a.original)
+        row.image("shift-b",one,s.b.original)
+        row.image("shift-resize",one,s.a.lanczos)
+        row.image("shift-resample",one,s.a.bilinear)
+    }
+}
+
+priv fn upload(mut win:ui.Window, source:image.Image, trace:bool) -> Images needs {ui.WindowHost} fails {image.Error} {
+    let l=image.resize(source,1,1)?
+    let b=image.resample(source,1,1,.Bilinear)?
+    if trace {
+        let p=source.pixels.view_of()
+        let _=dbg("rgba=${p[0]},${p[1]},${p[2]},${p[3]},${p[4]},${p[5]},${p[6]},${p[7]}")
+        let _=dbg("resize=${l.pixels[0]},${l.pixels[1]},${l.pixels[2]},${l.pixels[3]} resample=${b.pixels[0]},${b.pixels[1]},${b.pixels[2]},${b.pixels[3]}")
+    }
+    let ids=Images {
+        original:win.upload_image(source.pixels,2,1),
+        lanczos:win.upload_image(l.pixels,1,1),
+        bilinear:win.upload_image(b.pixels,1,1),
+    }
+    for id in [ids.original,ids.lanczos,ids.bilinear] {assert !id.is_none() && !id.is_external()}
+    ids
+}
+
+priv fn frame(amber:bool,trace:bool=false) -> Vec<u8> needs {ui.WindowHost} fails {image.Error} {
+    let win=ui.Window.open(64.0,32.0,"Image alpha",.Light,.Headless {scale:.Scale1x})
+    assert win.is_open() && win.window_display().is_none() && win.ui_scale()==1.0
+    defer win.close()
+    let scene=ui.Scene.open<Msg>(32u64,64.0,32.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let a=image.Image {w:2,h:1,pixels:if amber {[255,128,0,128,255,128,0,0]} else {[255,255,255,255,255,255,255,0]}}
+    let b=image.Image {w:2,h:1,pixels:if amber {[255,128,0,128,0,0,255,0]} else {[255,255,255,255,0,0,0,0]}}
+    let pair=Pair {a:upload(mut win,a,trace)?,b:upload(mut win,b,trace)?}
+    assert win.upload_image([0u8],2,1).is_none()
+    let kind=scene.step_host_with(pair,mut win,draw)
+    let .Some(rect)=scene.rect_of(ui.key("row").child("shift-a")) else {assert false;return []}
+    assert rect.x==10.125 && rect.y==0.0 && rect.w==1.0 && rect.h==1.0
+    assert win.present_offscreen(mut scene,kind,false)>0u64
+    let px=win.pixel_size()
+    assert px.w==64u32 && px.h==32u32
+    let pixels=Vec.filled<u8>(px.byte_len(),0u8)
+    assert win.read_pixels(mut pixels)==px.byte_len()
+    move pixels
+}
+
+priv fn near(p:[u8], x:u64, expected:[u8;4]) -> bool {
+    for c in 0u64..4u64 {
+        let delta=p[x*4u64+c].to_i32()-expected[c].to_i32()
+        if delta < -1 || delta > 1 {return false}
+    }
+    true
+}
+
+priv fn equal_pair(p:[u8], x:u64, expected:[u8;4]) -> bool {
+    for c in 0u64..4u64 {if p[x*4u64+c]!=p[(x+1u64)*4u64+c] {return false}}
+    near(p,x,expected)
+}
+
+test "unscaled images and Blood CPU filters preserve the two controls" {
+    provide {ui.WindowHost} {
+        for amber in [false,true] {
+            let p=frame(amber,true)?
+            for x in 0u64..14u64 {
+                let i=x*4u64
+                let _=dbg("amber=${amber} x=${x} bgra=${p[i]},${p[i+1u64]},${p[i+2u64]},${p[i+3u64]}")
+            }
+            let visible:[u8;4]=if amber {[0,93,188,128]} else {[255,255,255,255]}
+            for x in [2u64,4u64] {
+                for c in 0u64..4u64 {
+                    assert p[x*4u64+c]==visible[c]
+                    assert p[(x+1u64)*4u64+c]==0u8
+                }
+            }
+            // A one-pixel source has the same coverage after translation.
+            for x in [6u64,8u64] {
+                let shifted=if x==6u64 {12u64} else {13u64}
+                for c in 0u64..4u64 {assert p[x*4u64+c]==p[shifted*4u64+c]}
+                if amber {assert equal_pair(p,x,[0,66,137,64])}
+                else {assert equal_pair(p,x,[188,188,188,128])}
+            }
+        }
+    }
+}
+
+test "transparent RGB cannot affect white scaled to one pixel" {
+    provide {ui.WindowHost} {assert equal_pair(frame(false)?,0,[188,188,188,128])}
+}
+
+test "transparent RGB cannot affect translucent amber scaled to one pixel" {
+    provide {ui.WindowHost} {assert equal_pair(frame(true)?,0,[0,66,137,64])}
+}
+
+test "fractional placement keeps three quarters of white" {
+    provide {ui.WindowHost} {assert equal_pair(frame(false)?,10,[225,225,225,191])}
+}
+
+test "fractional placement keeps three quarters of translucent amber" {
+    provide {ui.WindowHost} {assert equal_pair(frame(true)?,10,[0,81,165,96])}
+}
