@@ -53,5 +53,8 @@ for profile in active direct; do
     if [[ $profile == active ]]; then sample="$fixture/active"; fi
     "$repo/scripts/stage-mac-hierarchy26-sample.sh" "$sample" outline
     "$blood" --db "$out/posts-$profile-db" build hierarchy.main -o "$out/posts-$profile-probe"
+    if [[ $profile == active ]]; then
+        "$blood" --db "$out/posts-$profile-db" test pkg/ui/a11y_tests.blood | tee "$out/a11y-tests.log"
+    fi
     "$out/posts-$profile-probe" 2>&1 | tee "$out/posts-$profile.log"
 done

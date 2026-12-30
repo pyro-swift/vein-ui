@@ -25,6 +25,10 @@ states = [
     ("AEFG", "group",  "F",  "",   0),
     ("AEFG", "group",  "E",  "",   0),
     ("AEFG", "header", "E",  "",   0),
+    ("AEF",  "header", "E",  "A",  0),
+    ("AEF",  "header", "E",  "A",  0),
+    ("HIJ",  "header", "",   "",   0),
+    ("HIJ",  "header", "I",  "",   0),
 ]
 
 
@@ -32,8 +36,11 @@ def expected(step, profile):
     rows, focus, flags, opened, sort = states[step]
     if profile == "stock" and 1 <= step <= 15:
         focus = "group"
-    outline = profile != "stock" and sort
+    outline = profile != "stock" and (sort or step >= 17)
     fixed = profile == "posts"
+    if step >= 19 and not fixed:
+        rows += "E"
+        flags += "E"
     visible = (rows[:3] if fixed else rows) if outline else ""
     state = dict(list="AXOutline" if outline else "AXList", count="99998" if step == 9 else "100000",
                  rows=rows, visible=visible, focus=focus, flags=flags, disclosed=opened if outline else "",
@@ -43,10 +50,10 @@ def expected(step, profile):
     if step in ((1, 16) if profile == "stock" else (1, 3, 7, 8, 9, 10, 11, 16)):
         role = {"group": "AXGroup", "header": "AXButton"}.get(focus, "AXRow")
         posts.append(("AXFocusedUIElementChanged", focus, role, ""))
-    if step in (5, 7, 8, 9, 10, 11):
-        posts.append(("AXLayoutChanged", "view", "AXUnknown", "list" if fixed else ""))
+    if step in (5, 7, 8, 9, 10, 11, 17, 19):
+        posts.append(("AXLayoutChanged", "view", "AXUnknown", "list" if fixed and step != 17 else ""))
     if fixed:
-        if step in (2, 7, 8, 9, 10):
+        if step in (2, 7, 8, 9, 10, 19, 20):
             posts.append(("AXSelectedRowsChanged", "list", "AXOutline", ""))
         if step in (9, 10):
             posts.append(("AXRowCountChanged", "list", "AXOutline", ""))
@@ -71,6 +78,7 @@ def check(path, profile, traced):
             continue
         data = dict(item.split("=", 1) for item in parts)
         if kind == "VEIN_FRAME":
+            assert not events and not read, ("receipt changed before Route", step, line)
             assert profile != "stock" and data["backend"] == "metal" and data["source"] == "presentedTime"
             current = tuple(data[key] for key in ("window", "device", "layer", "backing"))
             if lifetime is None:
@@ -81,7 +89,7 @@ def check(path, profile, traced):
             continue
         assert int(data.pop("step")) == step, line
         if kind == "Retired":
-            assert data == dict(id="C", enabled="0", press="0"), line
+            assert data == dict(id="E" if step >= 19 else "C", enabled="0", press="0"), line
             retired.append(step)
             continue
         state, posts = expected(step, profile)
@@ -105,7 +113,7 @@ def check(path, profile, traced):
         else:
             read = True
         assert data == state, (line, state)
-    assert step == len(states) and retired == [7, 8]
+    assert step == len(states) and retired == ([7, 8, 19, 20] if profile == "posts" else [7, 8])
     if traced:
         print(path.name, "targets", sorted(targets), "posts", sum(counts.values()), dict(counts))
     else:
