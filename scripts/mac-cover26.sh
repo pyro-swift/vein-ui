@@ -60,13 +60,17 @@ for profile in ws probe; do
         --engine native --timeout 30 --show-output
 done
 
+# A later clean run cannot erase the archived receipt-time failure.
+python3 "$fixture/test_check.py" CoverCheck.test_original_arrival_rejects_the_trial_and_does_not_prove_timely_recovery
 for profile in "${profiles[@]}"; do
     for mode in idle periodic; do
         echo "Profile $profile $mode"
         VEIN_TRACE_ACCEPTED_FRAME=1 COVER_MODE="$mode" "$out/$profile-probe" 2>&1 | tee "$out/$profile-$mode.log"
-        if [[ $profile == receipt-meter || $profile == trial ]]; then
-            python3 "$repo/fixtures/blood26-mac-receipts/check_accepted_frames.py" "$out/$profile-$mode.log"
+        if [[ $profile == trial ]]; then
+            python3 "$fixture/check.py" --research "$out/$profile-$mode.log"
+        else
+            python3 "$fixture/check.py" "$out/$profile-$mode.log"
         fi
     done
-    python3 "$fixture/check.py" "$out/$profile-idle.log" "$out/$profile-periodic.log"
 done
+echo "PARTIAL RESEARCH ONLY. Cover probe REJECTED for production. Archived first receipt was stale."

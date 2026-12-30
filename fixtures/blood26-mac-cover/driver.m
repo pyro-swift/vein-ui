@@ -220,13 +220,15 @@ void cover_accept(uint64_t time) {
     CHECK(accepted < time && NSThread.isMainThread);
     accepted = time;
     now.accepts++;
-    if (now.accepts == prev.accepts + 1)
-        fprintf(stderr, "accept %s value=%llu current=%llu previous_ax=%lld us=%llu\n",
-            phase, submitted, now.samples, axValue(owned()), (clockNS()-start)/1000);
+    uint64_t received = clockNS();
+    fprintf(stderr, "accept %s value=%llu current=%llu previous_ax=%lld us=%llu ns=%llu\n",
+        phase, submitted, now.samples, axValue(owned()), (received-start)/1000, received);
 }
 
 void blood_mac_cover_published(void) {
-    CHECK(axValue(owned()) == (long long)submitted);
+    long long value = axValue(owned());
+    CHECK(value == (long long)submitted);
+    fprintf(stderr, "publish %s ax=%lld ns=%llu\n", phase, value, clockNS());
 }
 
 void cover_finish(uint64_t owner) {
