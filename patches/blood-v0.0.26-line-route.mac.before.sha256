@@ -1,4 +1,6 @@
 480b6711ae280a281c3f7af856ebea845bea4eb25ccf8ef8d659f39349f8b1fb  pkg/ui/gpu/paint_text.blood
+10fa5163673b8165b4207485376984c7d6d22af5280f1be61e9fb130a86216fe  pkg/ui/host/abi.blood
+23570d7dcde03a0b40771ea8678d373d46ca61429809ca61bdfe56103b7cce7b  pkg/ui/linux/wayland_stubs.c
 57ce5d32b5961558d4540907cb90d4d3cae62196bb25e9b17e8095d03598f8a3  pkg/ui/mac/metal_mac.m
 0c2bf0fcc6f1e03e3f4baf6c1c2c5db726d035d0ceb77eaa198348d2ab68d561  pkg/ui/mac/shell_mac.m
 fcad8081afe8a781194b36745975ecfde053fa56339be2535d07c4ffc6c55199  pkg/ui/mac/ui_abi.h
