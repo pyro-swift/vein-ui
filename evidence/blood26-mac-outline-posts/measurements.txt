@@ -8,7 +8,9 @@ Apple clang version 21.0.0 (clang-2100.1.1.101)
 Target: arm64-apple-darwin25.5.0
 Thread model: posix
 InstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
-macOS SDK 26.5, VoiceOver off, no client delivery, speech or physical input measured.
+macOS SDK 26.5. PARTIAL for assistive technology. VoiceOver off, no client delivery, speech or physical input measured.
+Vein source e399c4ad7836b479b94cd2c0a144e27195b7eba3
+Review baseline 0f43471d0240ae75c11ce594446e2124f6920ec3
 
 First attempt incorrectly expected warmup focus to be one of the fixture controls.
 Read step=0 Assertion failed: ([rows indexOfObjectIdenticalTo:object] != NSNotFound), function identify, file observer.m, line 28.
@@ -40,12 +42,43 @@ Uninstrumented adapter hashes in the same order
 4bd4d129969b220f61b33b71a60fa16c051a3ae54625550e79cf529bebd0f22a
 83ef2de5bb40835d785b493e1c7b1052f1fd4d412e625d7a97c8fe37e6ae4a90
 
+pkg/ui/a11y.blood hashes in order stock, active, posts
+7c3b9f3a8718cf0e9f64f0f52f73df14777ed5be635b08a5dcf0536e82bc0c77
+559a5c0a78448b9e35925ee684b0b48b6626907dde92df23f6ba0c0f94cc2370
+81af500ec06d091ff140c8fd50a3c4da69bb9d857276de5b67b879c6b44a38b7
+
+The owned window accepted EV_A11Y_ACTION/A11Y_ACT_VOICE for E at step 18.
+With the review baseline patch the extended fixture retained E after a
+same-count shift. Step 19 missed the selection change. Step 20 posted I and E.
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=21 serial=20 presented_ns=1970904903188709 backing=2
+Read step=18 list=AXOutline count=100000 rows=AEF visible=AEF focus=header flags=E selected=E disclosed=A sort=0
+Route step=18 rev=21 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=22 serial=21 presented_ns=1970904936521917 backing=2
+Post step=19 name=AXLayoutChanged to=view role=AXUnknown hints=list list=AXOutline count=100000 rows=HIJE visible=HIJE focus=header flags=E selected=E disclosed= sort=0
+Read step=19 list=AXOutline count=100000 rows=HIJE visible=HIJE focus=header flags=E selected=E disclosed= sort=0
+Route step=19 rev=22 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=23 serial=22 presented_ns=1970904969855209 backing=2
+Post step=20 name=AXSelectedRowsChanged to=list role=AXOutline hints= list=AXOutline count=100000 rows=HIJE visible=HIJE focus=header flags=IE selected=IE disclosed= sort=0
+Read step=20 list=AXOutline count=100000 rows=HIJE visible=HIJE focus=header flags=IE selected=IE disclosed= sort=0
+Route step=20 rev=23 keys=1 presses=1
+
+The corrected stage retires E and posts an empty selection, then I alone.
+See posts.log steps 18–20. Both stale presses failed.
+The replay also rejected a later acceptance inserted between a step 2
+post and read, and between an uninstrumented read and its route. The
+baseline checker accepted both modified traces.
+python3 -B fixtures/blood26-mac-hierarchy/posts/test_check.py
+OK
+
 stock-plain.log query and action control passed, posting recorder omitted
-stock.log targets ['group', 'header', 'view'] posts 8 {'AXFocusedUIElementChanged': 2, 'AXLayoutChanged': 6}
+stock.log targets ['group', 'header', 'view'] posts 10 {'AXFocusedUIElementChanged': 2, 'AXLayoutChanged': 8}
 active-plain.log query and action control passed, posting recorder omitted
-active.log targets ['B', 'C', 'D', 'F', 'group', 'header', 'view'] posts 14 {'AXFocusedUIElementChanged': 8, 'AXLayoutChanged': 6}
+active.log targets ['B', 'C', 'D', 'F', 'group', 'header', 'view'] posts 16 {'AXFocusedUIElementChanged': 8, 'AXLayoutChanged': 8}
 posts-plain.log query and action control passed, posting recorder omitted
-posts.log targets ['A', 'B', 'C', 'D', 'F', 'group', 'header', 'list', 'view'] posts 25 {'AXFocusedUIElementChanged': 8, 'AXSelectedRowsChanged': 5, 'AXLayoutChanged': 8, 'AXRowCountChanged': 2, 'AXRowCollapsed': 1, 'AXRowExpanded': 1}
+posts.log targets ['A', 'B', 'C', 'D', 'F', 'group', 'header', 'list', 'view'] posts 29 {'AXFocusedUIElementChanged': 8, 'AXSelectedRowsChanged': 7, 'AXLayoutChanged': 10, 'AXRowCountChanged': 2, 'AXRowCollapsed': 1, 'AXRowExpanded': 1}
+
+Untraced optional outline-posts stage, upstream pkg/ui/a11y_tests.blood
+ok listed=0 picked=32 executed=32 passed=32 failed=0 skipped=0 refused=0
 
 Untraced optional outline-posts stage, existing active control
 AX VoiceOver=0 scale=2.00
@@ -96,26 +129,29 @@ AX step=7 scale=2.00 role=AXList row=AXRow subrole=AXTableRow count=99998 visibl
 Reducer step=7 presses=3
 ALL_MAC_ONSCREEN_GATES_OK
 
-Existing --active and --hierarchy controls (built ahead of the shared foreground slot, executed serially through run-mac-onscreen-gates.sh with the corresponding gate checks)
-ok listed=0 picked=32 executed=32 passed=32 failed=0 skipped=0 refused=0
-Active profile stock
+scripts/run-mac-onscreen-gates.sh <pin> --active
+Profile stock
 stock exit=5
-Active profile staged
+Profile staged
 staged exit=5
-Active profile outline
+Profile outline
 outline exit=5
-Active profile trace
+Profile trace
 trace exit=0
-Active profile active
+Profile active
+ok listed=0 picked=32 executed=32 passed=32 failed=0 skipped=0 refused=0
 active exit=0
-Active profile direct
+Profile direct
 direct exit=0
-Hierarchy profile stock
+ALL_MAC_ONSCREEN_GATES_OK
+
+scripts/run-mac-onscreen-gates.sh <pin> --hierarchy
+Profile stock
 stock exit=5
-Hierarchy profile staged
+Profile staged
 staged exit=5
-Hierarchy profile outline
+Profile outline
 outline exit=0
-Hierarchy profile trace
+Profile trace
 trace exit=0
 ALL_MAC_ONSCREEN_GATES_OK
