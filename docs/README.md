@@ -20,7 +20,7 @@ The engine is a portable retained UI contract over Blood. [Vein UI Kit](https://
 
 - [Identity and ownership](identity-contract.md), [native tracer](native-tracer-contract.md), [nested declarations](nested-declarations.md), [composite semantics](composite-semantics.md)
 - [Constraint flow](constraint-flow.md), [responsive grid](responsive-grid.md), [anchored overlays](anchored-overlays.md), [keyed collections](keyed-collections.md), [environment](environment.md)
-- [Geometry and input](geometry-input-contract.md), [focus and modal](focus-modal.md), [text and IME](text-ime.md), [pacing and motion](pacing-motion.md)
+- [Geometry and input](geometry-input-contract.md), [keyboard queue ownership](key-queue26.md), [focus and modal](focus-modal.md), [text and IME](text-ime.md), [pacing and motion](pacing-motion.md)
 - [Resource lifetime](resource-lifetime.md), [resource gauges](resource-gauges.md), [framework exam and budgets](framework-exam-budgets.md)
 
 ## Rendering and assets
