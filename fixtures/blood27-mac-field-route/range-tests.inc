@@ -14,23 +14,30 @@ priv fn Probe.modified_key(mut p: Probe, mods: ui.Mods, code: i32) needs { ui.Wi
 
 test "undo restores the pre-replacement selection and a following ordinary insert uses it" {
     provide { ui.WindowHost, ui.MacReceiptHost } {
-        let p = Probe.open()
-        defer p.runner.close()
-        p.range_value("old")
-        p.modified_key(ui.Mods { shift: true }, ui.engine.HOST_KEY_LEFT)
-        p.turn()
-        p.send(REPLACE)
-        p.turn()
-        assert p.q.history.len() == 1u64 && p.q.text == "rld"
-        p.turn()
-        p.modified_key(ui.Mods { cmd: true }, 122) // Cmd-Z
-        assert p.q.history.len() == 2u64 && p.q.text == "old"
-        p.turn()
-        p.send(FRESH)
-        p.turn()
-        let _ = dbg("ordinary insertion after undo query=${p.q.text}")
-        assert p.q.history.len() == 3u64 && p.q.text == "ol!"
-        p.check_ime(false)
+        for extend in [false, true] {
+            let p = Probe.open()
+            defer p.runner.close()
+            p.range_value("old")
+            p.modified_key(ui.Mods { shift: true }, ui.engine.HOST_KEY_LEFT)
+            p.turn()
+            p.send(REPLACE)
+            p.turn()
+            assert p.q.history.len() == 1u64 && p.q.text == "rld"
+            p.turn()
+            p.modified_key(ui.Mods { cmd: true }, 122) // Cmd-Z
+            assert p.q.history.len() == 2u64 && p.q.text == "old"
+            p.turn()
+            if extend {
+                // The restored caret is left of the anchor. Shift-Left extends through "l".
+                p.modified_key(ui.Mods { shift: true }, ui.engine.HOST_KEY_LEFT)
+                p.turn()
+            }
+            p.send(FRESH)
+            p.turn()
+            let _ = dbg("ordinary insertion after undo query=${p.q.text}")
+            assert p.q.history.len() == 3u64 && p.q.text == (if extend { "o!" } else { "ol!" })
+            p.check_ime(false)
+        }
     }
 }
 
@@ -45,25 +52,68 @@ priv fn Probe.range_input(mut p: Probe, code: u32, start: i32, length: i32) need
     })
 }
 
+@derive(Copy)
+priv enum RangeHandler { None, Keys, Text }
+
+priv fn Probe.range_turn(mut p: Probe, handler: RangeHandler) needs { ui.WindowHost, ui.MacReceiptHost } {
+    if handler is .None { p.turn(); return }
+    p.runner.wake_now()
+    assert p.runner.next(mut p.q,
+        |_s, mut sh| { sh.window(ui.app.MAIN, "Edit", 320.0, 200.0) },
+        |_id, q, mut v| {
+            v.col("root", ui.Box.fill()) { mut v =>
+                v.field("search", "Search", q.text, ui.FieldSpec {}) { move text => Edit { value: move text } }
+                if handler is .Text {
+                    v.on_input(|move e| {
+                        if e.kind is .Text { text } && text == "r" { .Send(Edit { value: "seen", other: true }) }
+                        else { .Pass }
+                    })
+                } else {
+                    v.on_input_masked(ui.InputMask.of(.Key), |move _e| .Pass)
+                }
+                let status = if v.hovered().is_none() { "Idle" } else { "Hover" }
+                v.text("status", status, ui.StyleId.none())
+            }
+        }, edit_query)
+}
+
 test "two queued replacements address exact UTF-16 offsets after a surrogate and a combining sequence" {
+    // A consumer can still match every field of the public commit.
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: ui.engine.COMMIT_COMPOSED, a: 6, b: 0x6f22, t_ns: 1u64 }
+    let decode: fn(ui.engine.HostEvent, move str) -> Option<ui.Input> = ui.engine.HostEvent.ime_input
+    let .Some(ui.Input.Commit { text, composed }) = decode(ev, "漢字") else { assert false; return }
+    assert composed && text == "漢字"
     provide { ui.WindowHost, ui.MacReceiptHost } {
-        let p = Probe.open()
-        defer p.runner.close()
-        p.range_value("😀é👩‍💻尾")
-        p.range_input(RANGE_CJK, 4, 5)
-        p.range_input(RANGE_COMMA, 2, 2)
-        p.send(FRESH)
-        assert p.runner.with_window(ui.app.MAIN, |mut w| {
-            let empty: [u8; 0] = []
-            let small: [u8; 1] = [42u8]
-            assert ui.WindowHost.ime_commit(w.host_handle(), mut empty) == 6u64
-            assert ui.WindowHost.ime_commit(w.host_handle(), mut small) == 6u64 && small[0] == 42u8
-        })
-        p.turn()
-        assert p.q.history.len() == 3u64
-        assert p.q.history[0] == "😀é漢字尾" && p.q.history[1] == "😀，漢字尾"
-        assert p.q.text == "😀，!漢字尾"
-        p.check_ime(false)
+        for handler in [RangeHandler.None, RangeHandler.Keys, RangeHandler.Text] {
+            let p = Probe.open()
+            defer p.runner.close()
+            p.q.text = "😀é👩‍💻尾"
+            p.runner.invalidate(ui.app.MAIN)
+            p.range_turn(handler)
+            // A hover-dependent status change requests a refresh before the first edit.
+            if handler is .Text {
+                assert p.runner.with_window(ui.app.MAIN, |mut w| {
+                    assert w.post_event(ui.engine.EV_MOVE, 0u32, 8 * 16, 8 * 16)
+                })
+            }
+            p.range_input(RANGE_CJK, 4, 5)
+            p.range_input(RANGE_COMMA, 2, 2)
+            p.send(FRESH)
+            if handler is .Text { p.send(INSERT_R) }
+            assert p.runner.with_window(ui.app.MAIN, |mut w| {
+                let empty: [u8; 0] = []
+                let small: [u8; 1] = [42u8]
+                assert ui.WindowHost.ime_commit(w.host_handle(), mut empty) == 6u64
+                assert ui.WindowHost.ime_commit(w.host_handle(), mut small) == 6u64 && small[0] == 42u8
+            })
+            p.range_turn(handler)
+            if handler is .Text {
+                assert p.q.history.len() == 4u64 && p.q.other == "seen"
+            } else { assert p.q.history.len() == 3u64 }
+            assert p.q.history[0] == "😀é漢字尾" && p.q.history[1] == "😀，漢字尾"
+            assert p.q.text == "😀，!漢字尾"
+            p.check_ime(false)
+        }
     }
 }
 
