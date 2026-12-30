@@ -8,8 +8,8 @@
 +
  // Keep edit headers paired with their payloads in the native inbox until the
  // exact presentation settles. Keep lifecycle and descriptor wakes pollable.
- void blood_mac_receipt_hold_edits(uint64_t host, uint64_t hold, uint64_t display_ns, uint64_t generation) {
-@@ -320,6 +322,9 @@
+ uint64_t blood_mac_receipt_hold_edits(uint64_t host, uint64_t hold, uint64_t display_ns, uint64_t generation) {
+@@ -320,8 +322,11 @@
      pthread_mutex_lock(&s->mu);
      s->hold_edits = (enum MacEditHold)hold;
      s->edit_display_ns = display_ns;
@@ -17,7 +17,9 @@
 +    // its original generation before publishing any replacement, including zero.
 +    if (s->edit_generation != generation && s->ime_preedit.len) ime_discard_locked(s);
      s->edit_generation = generation;
+     uint32_t queued = s->ime_commits.count;
      pthread_mutex_unlock(&s->mu);
+     return queued;
  }
 @@ -1803,7 +1808,8 @@
 
@@ -150,7 +152,7 @@
 +        }
 +
 +        // A bound client must also wake for the exact composed pair.
-+        blood_mac_receipt_hold_edits(h, 0, 0, 1);
++        blood_mac_receipt_hold_edits(h, MAC_HOLD_NONE, 0, 1);
 +        if (ok && async_wake_fire_and_wait(h, "setMarkedText", ^{
 +                [view setMarkedText:@"ka" selectedRange:NSMakeRange(2, 0)
 +                   replacementRange:NSMakeRange(NSNotFound, 0)];
@@ -166,7 +168,7 @@
              ok = false;
          }
 
-+        blood_mac_receipt_hold_edits(h, 0, 0, 0);
++        blood_mac_receipt_hold_edits(h, MAC_HOLD_NONE, 0, 0);
          if (ok && async_wake_fire_and_wait(h, "insertText", ^{
                  [view insertText:@"hi" replacementRange:NSMakeRange(NSNotFound, 0)];
              }, &ev, NULL)) {

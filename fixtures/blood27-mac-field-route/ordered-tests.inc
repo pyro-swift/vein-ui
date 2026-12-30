@@ -359,3 +359,48 @@ test "window hiding and resize retire waiting text even if the next display matc
         }
     }
 }
+
+// Resume the same timer and route through Runner's normal on/draw callbacks.
+priv fn Probe.resume_timer(mut p: Probe, move pump: ui.app.TurnPump<Edit>) needs { ui.WindowHost, ui.MacReceiptHost } {
+    assert pump is .On { msg, .. } && msg.timer
+    let next = move pump
+    loop {
+        match move next {
+            .On { slot, msg } => {
+                let sink = p.runner.begin_on_any(slot)
+                edit_query(mut p.q, move msg, mut sink)
+                next = p.runner.end_on_any(slot, move sink)
+            }
+            .Draw { slot } => {
+                let .Some(lw) = p.runner.take_slot(slot) else { assert false; return }
+                draw_query(ui.app.MAIN, p.q, mut lw.session.scene.draft)
+                p.runner.restore_slot(slot, move lw)
+                next = p.runner.after_draw()
+            }
+            .Done => return
+            _ => { assert false; return }
+        }
+    }
+}
+
+test "a window blur during a timer revokes the suspended commit before dispatch" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        for returned in [false, true] {
+            let p = Probe.open()
+            defer p.runner.close()
+            p.schedule("")
+            p.send(INSERT_R)
+            let pump = p.runner.poll_and_begin_route()
+            p.blur_without_notification()
+            if returned { p.post(ui.engine.EV_FOCUS, 0) }
+            p.resume_timer(move pump)
+            assert p.q.history.len() == 0u64
+            p.check_ime(false)
+            if !returned { p.post(ui.engine.EV_FOCUS, 0) }
+            p.turn()
+            p.runner.invalidate(ui.app.MAIN)
+            p.turn()
+            p.fresh_only()
+        }
+    }
+}

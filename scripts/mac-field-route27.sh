@@ -25,7 +25,7 @@ for profile in stock mac mac-outline; do
             git apply "$fixture/ordered.patch"
             # Separate NSTextInputClient semantics have their own candidates.
             test_args+=(--skip-tag unmark --skip-tag replacement)
-            count=24
+            count=30
         fi
     fi
     git apply "$fixture/client.patch"
@@ -38,7 +38,8 @@ for profile in stock mac mac-outline; do
         cat "$fixture/edit_tests.blood" "$fixture/receipt-tests.inc" >probe/edit_tests.blood
         if [[ ${2:-} == --ordered ]]; then
             git apply "$fixture/ordered-probe.patch"
-            cat "$fixture/ordered-tests.inc" >>probe/edit_tests.blood
+            git apply "$fixture/expiry-clock.patch"
+            cat "$fixture"/{ordered-tests,expiry-tests}.inc >>probe/edit_tests.blood
         fi
     fi
     echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
