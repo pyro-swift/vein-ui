@@ -4,7 +4,8 @@ Evidence records are immutable snapshots, not generated source or current status
 
 ## Opt-in Blood 0.0.27
 
-[Qualification and exact Engine handoff](blood27/README.md)
+- [Qualification and exact Engine handoff](blood27/README.md)
+- [Mac text delivery and E01 redraw failures](blood27-mac-field-route/README.md)
 
 ## Current Blood 0.0.26 reference points
 

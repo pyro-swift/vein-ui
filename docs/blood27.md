@@ -2,6 +2,8 @@
 
 [Vein #283](https://github.com/pyro-swift/vein-ui/issues/283) adds a separate staging path for [official v0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27). The default portable pin stays at [0.0.26](toolchains.md). The [results and exact Kit handoff](../evidence/blood27/README.md) distinguish exercised profiles from unverified physical targets. Keep downstream locks unchanged until their own gates pass.
 
+**Mac live search remains blocked.** Both ordinary and outline E01 lost accepted text during a 1 Hz update. See the [0.0.27 overlap and stale-binding controls](mac-field-route27.md).
+
 ## Reproduce locally
 
 Use Git, Python 3.9+, Bash, shasum, Clang and the matching release on Apple Silicon or Linux x86-64. Linux needs both `clang` and `clang-23` on PATH for upstream C ABI tests, even with a different `BLOOD_CC`. Run outside other native timing gates. Fetch once, then run the scripts offline.

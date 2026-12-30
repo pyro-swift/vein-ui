@@ -1,0 +1,28 @@
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -3275,6 +3275,25 @@
+ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
+     BORROW_SHELL(s, host);
+     if (!s) return 0;
++    // Fixture only. Exercise the native text client without a window or keyboard.
++    if (kind == 287u && s->headless) {
++        @autoreleasepool {
++            UiMetalView *view = [[UiMetalView alloc] initWithFrame:NSZeroRect];
++            view.shellHandle = host;
++            NSRange current = NSMakeRange(NSNotFound, 0);
++            switch (a) {
++                case 3: [view insertText:@"r" replacementRange:current]; break;
++                case 7: [view setMarkedText:@"candidate" selectedRange:NSMakeRange(9, 0) replacementRange:current]; break;
++                case 8: [view unmarkText]; break;
++                case 9: [view insertText:@"e\u0301👩‍💻" replacementRange:current]; break;
++                case 10: [view insertText:@"!" replacementRange:current]; break;
++                case 11: [view insertText:@"r" replacementRange:NSMakeRange(0, 1)]; break;
++                case 15: [view setMarkedText:@"" selectedRange:NSMakeRange(0, 0) replacementRange:current]; break;
++                default: return 0;
++            }
++            return s->ime_handled_key;
++        }
++    }
+     HostEvent ev = { .kind = (uint32_t)kind, .mods = (uint32_t)mods, .a = (int32_t)a, .b = (int32_t)b, .t_ns = shell_now_ns(s) };
+     pthread_mutex_lock(&s->mu);
+     s->custom_headless = true;
