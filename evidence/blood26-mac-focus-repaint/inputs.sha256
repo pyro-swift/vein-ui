@@ -1,0 +1,6 @@
+24e4fb5234fd69e7da33e8f806c12f6aa09210aee60f886b88b5d73bd39f1a4f  scripts/mac-focus-repaint26.sh
+3dc0a83a26c0eafca79596f6c2806faa5cb69904334e3edf3a6e85571d486ed9  scripts/run-mac-onscreen-gates.sh
+38c52cd5958b445ca5deebc70fb22eabd09a242e65d6a700b3b52243de6e5e0d  fixtures/blood26-mac-hierarchy/repaint/main.blood
+bd462df73484b81a9c836ceb191445ce1f76afafe6ad880609e8cd7bf3fe865d  fixtures/blood26-mac-hierarchy/repaint/observer.m
+e8460740b68090283c4ffd0f7ec9fc38d7137bac9757373c5ce0ed07da4b4282  evidence/blood26-mac-active/inputs.sha256
+20580668758642ea15e1d749571ceca2d1a986e84296ee3c98c0f8a4cefce6ac  evidence/blood26-mac-focus-repaint/measurements.txt
