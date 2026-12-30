@@ -25,6 +25,7 @@ The engine is a portable retained UI contract over Blood. [Vein UI Kit](https://
 
 ## Rendering and assets
 
+- [Immutable line stops](line-stops26.md) and the [offscreen route trial](line-route26.md)
 - [Projected faces in an ordinary Blood canvas](canvas-faces26.md)
 - [Ordinary view paint and image lifetime](ordinary-view-paint26.md)
 - [Transparent texels in ordinary Metal images](image-alpha26.md)

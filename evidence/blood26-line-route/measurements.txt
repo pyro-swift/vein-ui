@@ -1,0 +1,105 @@
+#250 offscreen trial on 283c87076ea5a34254f1a7cef5d0f1a9dab8a98a plus inputs.sha256
+2026-12-30 UTC, macOS 26.5.2 (25F84), Apple Silicon, 1x and 2x headless Metal.
+PARTIAL. Synthetic Scene input and deferred logical receipts. No physical or onscreen claims.
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+
+Unpatched control. scripts/line-stops26.sh "$pin"
+Stock and portable plus Mac receipt logs matched byte for byte. Excerpts follow.
+sample/mac_tests.blood:73: LINE bytes=23 advance=108.10986 native=10 frame=1 downs=1 displayed=0
+sample/mac_tests.blood:73: LINE bytes=20 advance=167.27344 native=18 frame=1 downs=1 displayed=0
+sample/mac_tests.blood:73: LINE bytes=10 advance=87.34375 native=11 frame=1 downs=1 displayed=0
+ok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0
+
+During development the positive consumer initially failed to compile on stock.
+The first implementation exposed an old pick after a dropped equal-length replacement,
+a logical resize, another scene on the same host and an input-driven draft replacement.
+It also allowed direct inspection of unconfirmed geometry and aliased a plain font with
+a tracking request. The final gates below require refusal in all of these cases.
+The original layout-environment stage prints a warning about an added blank line at EOF.
+The trial stage refused a Git checkout and mismatched portable preimages on a stock
+archive. All eight files still matched stock after the mismatch.
+
+scripts/line-route26.sh "$pin" --portable
+Stock + trial and portable + trial matched byte for byte. Hostless only.
+650d0df086e493a76c7c8e9b7f6e99686e0ef782677c00205e8c8e5b20da1408  stock.log
+650d0df086e493a76c7c8e9b7f6e99686e0ef782677c00205e8c8e5b20da1408  portable.log
+query-v2 test scope=reaching
+line_stops.a confirmed hostless fallback paints but never produces exact stops (depth 0, Direct) native
+  pass cases=1
+sample/line_tests.blood:41: HOSTLESS confirmed=true ready=false
+
+line_stops.hostless mixed, empty and long requests stay unavailable across deferred publication (depth 0, Direct) native
+  pass cases=1
+sample/line_tests.blood:65: HOSTLESS deferred=5 hits=0
+
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+
+scripts/line-route26.sh "$pin"
+Stock + trial and portable plus Mac receipts + trial matched byte for byte.
+The trial restored all eight preimages in each archive in both replays.
+6041c379d7d9ad57078dcac7a3e6249d6eafa45be35d8c83a787c53ca03e4b5c  stock.log
+6041c379d7d9ad57078dcac7a3e6249d6eafa45be35d8c83a787c53ca03e4b5c  mac.log
+be2774e92419ea2d7682af2ed24b462659d3d3677c2b8628395e4c0aa5a9b59b  stock-regression.log
+be2774e92419ea2d7682af2ed24b462659d3d3677c2b8628395e4c0aa5a9b59b  mac-regression.log
+query-v2 test scope=reaching
+line_stops.a confirmed hostless fallback paints but never produces exact stops (depth 0, Direct) native
+  pass cases=1
+sample/line_tests.blood:41: HOSTLESS confirmed=true ready=false
+
+line_stops.a later press can read a live pick but never a dropped or remounted replacement (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:37: LINE frame=3 bytes=4 stops=5 advance=39.5625 scale=1.0
+sample/mac_tests.blood:37: LINE frame=5 bytes=4 stops=5 advance=39.5625 scale=1.0
+sample/mac_tests.blood:108: DROP downs=1 old=1 dropped=2 accepted=3
+
+line_stops.font rebind and unsupported profiles cannot borrow a prior or foreign shape (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:37: LINE frame=2 bytes=4 stops=5 advance=14.21875 scale=1.0
+sample/mac_tests.blood:211: FONT before=38.53125 after=14.21875 epoch=1->2
+
+line_stops.hostless mixed, empty and long requests stay unavailable across deferred publication (depth 0, Direct) native
+  pass cases=1
+sample/line_tests.blood:65: HOSTLESS deferred=5 hits=0
+
+line_stops.mixed-direction and coincident stops keep logical order with no inferred highlight (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:37: LINE frame=1 bytes=20 stops=18 advance=167.27344 scale=1.0
+sample/mac_tests.blood:37: LINE frame=2 bytes=10 stops=11 advance=87.34375 scale=1.0
+sample/mac_tests.blood:144: VISUAL bidi_byte8=118.109375 ESC_x=47.78125 tie_byte=6 highlight=false
+
+line_stops.one selected owner among identical runs gets a bounded window-space hit (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:343: PAIR owners=2 ready=1 window_x=180 local_x=20.0 byte=2
+
+line_stops.one unambiguous visible owner admits 4096 bytes and rejects empty, long and multiline marks (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:37: LINE frame=1 bytes=4096 stops=4097 advance=40512.0 scale=1.0
+sample/mac_tests.blood:256: BOUNDS admitted=4096 stops=4097 refusals=5
+
+line_stops.resize and scroll bind the exact clip, scale and shift to the accepted run (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:179: SCROLL scale=2.0 clip=80.0 shift=-12.0 x=20.0 byte=3
+
+line_stops.the same offscreen painted line exposes logical stops only on exact confirmation (depth 0, Direct) native
+  pass cases=1
+sample/mac_tests.blood:37: LINE frame=1 bytes=23 stops=10 advance=108.10986 scale=1.0
+
+ok listed=0 picked=11 executed=11 passed=11 failed=0 skipped=0 refused=0
+
+Pinned GPU paint text, cached measurement, field offsets and route projection suites
+ok listed=0 picked=61 executed=61 passed=61 failed=0 skipped=0 refused=0
+
+Compiler refusal required on all four trial profiles. Native stock + trial log follows.
+query-v2 test scope=reaching
+line_stops.unsubmitted and unconfirmed line snapshots are sealed (depth 0, Direct) unprepared
+refused line_stops.unsubmitted and unconfirmed line snapshots are sealed: [check] rejected sealed_field_read: `line` is private: read it through a public function of its package (line_stops.unsubmitted and unconfirmed line snapshots are sealed) at sample/unconfirmed_tests.blood:6:12 (expr 11)
+ --> sample/unconfirmed_tests.blood:6:12
+  |
+6 |     assert scene.routing.submitted.line.is_none()
+listed=0 picked=1 executed=0 passed=0 failed=0 skipped=0 refused=1

@@ -1,0 +1,67 @@
+namespace line_stops
+
+priv struct Request {
+    text: str
+    revision: u64 = 7
+    font: ui.Font = ui.Font.sized(16.0, ui.FACE_MONO)
+    shift: f32 = 0.0
+    mounted: bool = true
+    duplicate: bool = false
+    pressed: u64 = 0
+    x: f32 = 0.0
+}
+
+priv fn draw(s: Request, mut v: ui.View<f32>) {
+    if !s.mounted { return }
+    let group = v.open_stack("line", ui.Box { w: .Fill, h: .Fill })
+    let mark = ui.PaintText {
+        at: ui.Rect.new(0.0, 0.0, 0.0, 28.0)
+        color: ui.Color.from_rgb(0x111111u32, 1.0)
+        shift_x: s.shift
+        font: s.font
+    }
+    assert v.paint_line(s.text, s.revision, mark)
+    if s.duplicate { assert v.paint_line(s.text, s.revision, mark) }
+    v.end(move group)
+    v.on_input(|move event| match event.kind {
+        .Down { .. } => .Send(event.x)
+        _ => .Pass
+    })
+}
+
+test "a confirmed hostless fallback paints but never produces exact stops" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        let s = Request { text: "A" }
+        let _ = scene.step_outline_with(s, mut win, ui.OutlineText {}, draw)
+        let .Some(pick) = scene.control(ui.key("line")) else { assert false; return }
+        assert win.displayed_line(scene, pick, s.revision, s.text, s.font) is .Unavailable
+        let _ = dbg("HOSTLESS confirmed=true ready=false")
+    }
+}
+
+test "hostless mixed, empty and long requests stay unavailable across deferred publication" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        let scene = ui.Scene.open_in<f32>(22, 16, 320.0, 48.0)
+        defer scene.close()
+        scene.auto_confirm = false
+        let long = ""
+        for _ in 0..4097 { long.push("i") }
+        let cases = ["A é 中 👩‍💻 Z", "Latin אבג 123 end", " A\tB ", "", long]
+        for text in cases {
+            let s = Request { text: text.clone() }
+            scene.invalidate()
+            let _ = scene.step_outline_with(s, mut win, ui.OutlineText {}, draw)
+            let .Some(stamp) = scene.prepared_stamp() else { assert false; return }
+            let receipt = ui.authority.Submission { stamp, device_gen: 1, fence: stamp.rev }
+            assert scene.submit_present(receipt)
+            assert scene.confirm_present(receipt, .Displayed)
+            let .Some(pick) = scene.control(ui.key("line")) else { assert false; return }
+            assert win.displayed_line(scene, pick, 7, text, s.font, .Some((2.0, 2.0))) is .Unavailable
+        }
+        let _ = dbg("HOSTLESS deferred=${cases.len()} hits=0")
+    }
+}
