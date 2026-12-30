@@ -1,0 +1,14 @@
+Package {
+    name: "restore"
+    entry: "restore.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "ui.tokens" }, Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.app", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["restore_hidden", "restore_turn", "restore_draw", "restore_finish"]
+        macos: Link {
+            c_sources: ["driver.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "Metal", "QuartzCore"]
+        }
+    }
+}
