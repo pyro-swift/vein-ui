@@ -1,5 +1,5 @@
 f80043a4ca0e86117c34a796e494c225f4b843549bb7a50d532da3fc65c0a173  fixtures/blood26-key-queue/package.blood
-f6738363697d6e6bc6228ba3f964aef874fd0341169b440066a4784bc0c339d9  fixtures/blood26-key-queue/queue_tests.blood
+d7b77561a91b39bae88639f39b4276516f0a912e99cbc7323c42951f194e929e  fixtures/blood26-key-queue/queue_tests.blood
 9ec5d0610ebc2dbb932520a2f8d0083020037b5dc99946b4de1a7bdad6340113  scripts/prepare-blood26-portable.sh
 b610d277e3aaa7e1cc19f19bce52243523bc9ec643c722588db5827e8b7a4757  scripts/stage-blood26-portable.sh
 d2212cf3aca9da0c6ecbafd7e894c6885eef51f9d436a0ae60d42a23e48837a7  scripts/stage-blood26-mac-host.sh
@@ -14,4 +14,5 @@ ddf8474999d4451a989283962782d8b598c591f254b5949ae83e8c3f37005eb0  patches/blood-
 d8c3206e98109a65683c332e2fbfd204a3c94a75c0b028b5cf036cd29c02d773  patches/blood-v0.0.26-mac-receipts.before.sha256
 b87357cb9eb476d1abf6accaffdeb922807203f970f47bf5b633df5e51b44dc7  patches/blood-v0.0.26-mac-receipts.after.sha256
 865a7203dfda5e942d6887ea9be23d2761d0b7e7e552ba96e6227235b12201cf  patches/blood-v0.0.26-portable.after.sha256
-0d3de2e644a4d440d517453c6177d6d5c37beca982471520f2b3ea854027d8b6  evidence/blood26-key-queue/measurements.txt
+e92a2be292f5716bd8a2763759917f8f91f9e8e03f0fba9f3d271276248ec57f  evidence/blood26-key-queue/measurements.txt
+0d3de2e644a4d440d517453c6177d6d5c37beca982471520f2b3ea854027d8b6  evidence/blood26-key-queue/measurements-039187d.txt
