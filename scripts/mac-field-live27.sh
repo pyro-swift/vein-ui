@@ -23,6 +23,7 @@ build_trace() (
     mkdir -p "$TMPDIR"
     cd "$out/ws"
     git apply "$proof/trace.patch"
+    git apply "$fixture/prefix.patch"
     "$out/toolchain/blood" --db "$out/db" build --dev kit_window_root.main -o "$out/kit-consumer"
 )
 

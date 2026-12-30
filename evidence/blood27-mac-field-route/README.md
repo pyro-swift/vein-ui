@@ -24,12 +24,14 @@ The [client fixture](../../fixtures/blood27-mac-field-route/client.patch) uses a
 | Replace UTF-16 range 0..1 in `old` with `r` | `oldr` | `oldr` |
 | Queue `r`, redraw status, same callback destination | Pass | Lost |
 | Same redraw with equal-value rebinding | Wrong recipient | Rejected |
-| Hold status presentation while two `r` commits, mark and composed commit arrive | — | Zero edits on settlement. Fresh `!` succeeds |
+| Hold status presentation while two `r` commits, mark and composed commit arrive | — | Zero edits on each held turn. Zero of three required edits on settlement before fresh `!`, which succeeds |
 | Explicit empty preedit without insertion during a held presentation | — | Native clear, Scene still marked on settlement. Fresh `!` clears it |
 | Unmark an active candidate during a held presentation | — | Scene still marked, no acceptance. Only fresh `!` reaches the model |
 | Replacement, read-only editor, retirement, focus transfer, blur | — | Rejected |
-| Failed arm, dropped receipt, device or layer change | — | Rejected, fresh edit succeeds |
-| Test cases | 3/6 passed | 8/14 passed on each, identical logs |
+| Failed arm | — | Rejected, fresh edit succeeds |
+| Drop, device or layer change before polling the queued commit | — | Zero edits, then one fresh `!` |
+| Same invalidations after a Runner turn with the receipt still held | — | Zero edits while held and on invalidation, then one fresh `!` |
+| Test cases | 3/6 passed | 9/15 passed on each, identical logs |
 
 The cancellation control uses an explicit empty marked update followed by no insertion. Unmark is an [independent acceptance case](../../docs/mac-field-route27.md#unmark-discard-and-resumed-composition). The intermediate commit check observes the callback value and final preedit state, without recording every system callback.
 
@@ -44,12 +46,17 @@ export VEIN_FIELD27_KIT=/absolute/path/to/vein-ui-kit
 scripts/run-mac-onscreen-gates.sh "$pin" --field-route27
 ```
 
-The [producer change](../../fixtures/blood27-mac-field-route/overlap.patch) applies only to a copy of the [historical Swift producer](../blood26-mac-field-route/replay.swift). It checks the child PID, window and search focus, then posts individual Unicode down/up pairs to that PID. It uses the 120 ms sequence and synchronizes the second `r` to the first observed arm after `REFRESH len=5`, with a two-period observation bound. The [trace checker](../../fixtures/blood27-mac-field-route/check-overlap.py) requires the accepted insert strictly between arm and presentation, ordered admission timestamps and FIFO markers, edit lengths, query revisions and the independent focused AXValue. The one-byte trace distinguishes the two `r` positions by order. Other byte identities rely on producer order and the final model and AX checks.
+The [producer change](../../fixtures/blood27-mac-field-route/overlap.patch) applies only to a copy of the [historical Swift producer](../blood26-mac-field-route/replay.swift). It checks the child PID, window and search focus, then posts individual Unicode down/up pairs to that PID. It uses the 120 ms sequence and synchronizes the second `r` to the first observed arm after `REFRESH len=5`, with a two-period observation bound.
 
-The gate returned 1 on the [two captured traces](overlap.txt). A setup failure or an absent overlap is inconclusive. The following check validates that exact failure in the captured pair without posting any events.
+The [original pair](overlap-original.txt) recorded edit lengths. A new [development-only probe](../../fixtures/blood27-mac-field-route/prefix.patch) in the [Kit ab8b63d](https://github.com/pyro-swift/vein-ui-kit/tree/ab8b63dcddf5053381e3024231fd632a61173aa0) replay checks each callback against the known prefixes of `Worker 0` and `Worke 0`. It logs two booleans without exposing arbitrary input. Both release binaries matched the previous pair. The one-byte insert and FIFO records distinguish `r` from other bytes and rely on producer order for the remaining characters.
+
+The [trace checker](../../fixtures/blood27-mac-field-route/check-overlap.py) requires insertion strictly between arm and presentation with no intervening submission. The sixth callback must follow display. Keys may arrive ahead of delivery. Each timestamped admission must have its own FIFO read for a commit and its own edit and query revision for a text change. The refused `r` in baseline mode must drain without editing. The checker also verifies the independent focused AXValue.
+
+The gate returned 1 on the [two new traces](overlap.txt). A setup failure or an absent overlap is inconclusive. Both checks below run offline. The [CLI tests](../../fixtures/blood27-mac-field-route/test_overlap.py) include synthetic successful delivery and deliberately misordered traces. The offscreen script runs them as well.
 
 ```sh
 python3 fixtures/blood27-mac-field-route/check-overlap.py evidence/blood27-mac-field-route/overlap.txt --baseline
+python3 fixtures/blood27-mac-field-route/test_overlap.py
 ```
 
 The [separate sweep](paired.txt) used the unchanged historical producer against uninstrumented release directories, outline first. An initial attempt stopped during ordinary focus setup. A fresh 12-child sweep completed with two mismatches per profile. Three values were redacted by the producer. These reads establish neither overlap nor the first failing stage. The development sweep also stopped at outline window setup after six ordinary children. The subsequent synchronized pairs used fresh children. Keep these observations separate. No failure rate, physical typing, speech or display scanout is inferred.

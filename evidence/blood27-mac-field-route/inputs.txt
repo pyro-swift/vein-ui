@@ -2,7 +2,7 @@ Initial working Kit at c9a708a plus the development 0.0.27 stage. Release sweep 
 7c56cbfec5b4584b9a8ffaafb2ae4713c3a7ab8005b43900e3b8ad3600565a32  packages/vein/verify.sh
 347a244d36fb5489ad330c4c2826e01c152fe1c19058a09826d31297a7c9ce9e  packages/vein/stage.py
 
-Serial replay with Kit 4a66c2f. Corresponds to overlap.txt.
+Serial replay with Kit 4a66c2f. Corresponds to overlap-original.txt.
 4a66c2f04766d3fc32ae5bf8d61ae774bd9456ae
 32f7d2f183191856b91409d1c0b5df195888bb2e9ba84d004e369ca4715507da  packages/vein/verify.sh
 6f42f14bd6636e5d0d22cb24883662a78d8e4250608f57ead91d748279a5d8df  packages/vein/stage.py
@@ -34,3 +34,13 @@ f6f1fbcea4a91d1745b14815170f23a06fc642e64eb722696094b74ab926edae  mac-outline-de
 6beea76a5915a4447a34d84b07786b342f396e115020ad8d718c4b6cf0f710bf  evidence/blood26-mac-field-route/replay.swift
 0f141f26c2b66d603a344a2c3c18b4eccaaeb77d4c91ae375b10b3aa3086f16f  fixtures/blood27-mac-field-route/overlap.patch
 00e3abf6fca4e445ab90b3eabc8ead8e37219cfc800b5366a6dc997a6bda23b9  overlap.swift
+
+Prefix replay with Kit ab8b63dcddf5053381e3024231fd632a61173aa0. Corresponds to overlap.txt.
+Kit verify.sh, stage.py, engine lock and both release binaries matched the 4a66c2f replay.
+0a564b46970b8b0b0ebc0824788591d094b4629dffede5b40952b7f21651e66d  fixtures/blood27-mac-field-route/prefix.patch
+9ee1d92cab6026017205490e68e633d3206f6034f2fb2cdb941fcd17f0ba29e8  mac-dev/ws/consumer/window-task-monitor/exam.blood
+9ee1d92cab6026017205490e68e633d3206f6034f2fb2cdb941fcd17f0ba29e8  mac-outline-dev/ws/consumer/window-task-monitor/exam.blood
+7dae467fa760d618efdfc4ce928a6bcbdf2b7f16ac315249f3820d553f6b76dd  mac-dev/kit-consumer
+3d6060210c07e83a8da2339c53b1a0db0b096e001b9b55313ed0e7ec6ab71489  mac-outline-dev/kit-consumer
+20f6fd155cc202044fa667eafac7e5fe5f7513d149d3bc0bea6d8be1410098d5  overlap.txt
+65e5ec7d331032c324b4f279ccf7b88a4637f49ec2f2d479c5717da622c6e5ac  overlap-original.txt
