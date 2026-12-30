@@ -1,0 +1,69 @@
+Vein integration base 97e4c5e763fe83c33964a8e58a84a21c47707729
+2026-12-30 UTC, macOS 26.5.2 (25F84), arm64 Metal, 2x, owned foreground NSWindow
+scripts/run-mac-onscreen-gates.sh <Blood-0.0.26-pin> --hierarchy
+PASS ordinary and traced native AppKit element queries and reducer actions.
+PASS stock and receipt-only profiles expose the exact flat result (exit 5).
+PASS portable-only stage refused before patch application.
+PARTIAL assistive technology. VoiceOver disabled. No external clients, physical input or other OS claims.
+
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+Thread model: posix
+InstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
+
+Profile stock
+AX VoiceOver=0
+AX step=1 scale=2.00 role=AXList row=AXRow subrole=AXTableRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=0 level=0 sort=0 selectedRows=0
+stock exit=5
+Profile staged
+AX VoiceOver=0
+AX step=1 scale=2.00 role=AXList row=AXRow subrole=AXTableRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=0 level=0 sort=0 selectedRows=0
+staged exit=5
+Profile outline
+AX VoiceOver=0
+AX step=1 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=1 selectedRows=1
+AX step=2 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=41 selected=42 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+Reducer step=2 presses=1
+AX step=3 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=99999 visible=2 focus=41 selected=41 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+AX step=4 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+AX step=5 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=1 selectedRows=1
+Reducer step=5 presses=2
+AX step=6 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=99998 visible=1 focus=40 selected=40 expanded=0 disclosed=0 level=0 sort=2 selectedRows=1
+AX step=7 scale=2.00 role=AXList row=AXRow subrole=AXTableRow count=99998 visible=1 focus=40 selected=40 expanded=0 disclosed=0 level=0 sort=0 selectedRows=0
+Reducer step=7 presses=3
+outline exit=0
+Profile trace
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1956890464678209 backing=2
+AX VoiceOver=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=4 serial=3 presented_ns=1956890489678125 backing=2
+AX step=1 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=1 selectedRows=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=5 serial=4 presented_ns=1956890523011459 backing=2
+AX step=2 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=41 selected=42 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+Reducer step=2 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=6 serial=5 presented_ns=1956890556344667 backing=2
+AX step=3 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=99999 visible=2 focus=41 selected=41 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=7 serial=6 presented_ns=1956890581344626 backing=2
+AX step=4 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=8 serial=7 presented_ns=1956890614677834 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=9 serial=8 presented_ns=1956890639677792 backing=2
+AX step=5 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=1 selectedRows=1
+Reducer step=5 presses=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=10 serial=9 presented_ns=1956890673011084 backing=2
+AX step=6 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=99998 visible=1 focus=40 selected=40 expanded=0 disclosed=0 level=0 sort=2 selectedRows=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=11 serial=10 presented_ns=1956890706344334 backing=2
+AX step=7 scale=2.00 role=AXList row=AXRow subrole=AXTableRow count=99998 visible=1 focus=40 selected=40 expanded=0 disclosed=0 level=0 sort=0 selectedRows=0
+Reducer step=7 presses=3
+trace exit=0
+ALL_MAC_ONSCREEN_GATES_OK
+
+Diagnostic before adding the sort-only transition at step 5 (separate run, earlier fixture).
+Immediate press during mount-focus paint produced no second reducer call.
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=7 serial=6 presented_ns=1956650931659584 backing=2
+AX step=4 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=8 serial=7 presented_ns=1956650956659626 backing=2
+timeout step=4 presses=1 waiting=true

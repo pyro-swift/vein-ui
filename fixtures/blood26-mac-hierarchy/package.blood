@@ -1,0 +1,14 @@
+Package {
+    name: "hierarchy"
+    entry: "hierarchy.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.app", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["vein_hierarchy_ax"]
+        macos: Link {
+            c_sources: ["observer.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "Metal", "QuartzCore"]
+        }
+    }
+}

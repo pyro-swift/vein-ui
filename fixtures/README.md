@@ -9,6 +9,7 @@ Fixtures are small independent consumers of the engine. They demonstrate the und
 | Environment, semantics and resources | [environment/](environment/), [composite-semantics/](composite-semantics/), [resource-gauges/](resource-gauges/) |
 | Projected canvas faces | [Independent consumer](blood26-canvas-faces/), [Metal and capacity gate](../scripts/mac-canvas-faces26.sh) |
 | Native window receipts and text on Blood 0.0.26 | [blood26-mac-receipts/](blood26-mac-receipts/README.md), [blood26-ordinary-text/](blood26-ordinary-text/README.md) |
+| Virtual row accessibility on Blood 0.0.26 | [Independent consumer](blood26-mac-hierarchy/), [AppKit comparison](../docs/mac-hierarchy26.md) |
 | Native keyboard delivery on Blood 0.0.26 | [Independent fixture](blood26-key-queue/queue_tests.blood), [queue ownership and measurements](../docs/key-queue26.md) |
 | Native input and rendering reference | [tracer/](tracer/), [framework-exam/](framework-exam/), [render-replay/](render-replay/) (historical gates) |
 | Current Web triangle host | [web-triangle26/](web-triangle26/) (0.0.26; isolated optional gate) |

@@ -1,0 +1,8 @@
+namespace hierarchy
+
+priv fn row_state(mut v: ui.View<Message>, _branch: bool, expanded: bool, selected: bool) {
+    let flags = ui.SELECTABLE | (if expanded { ui.EXPANDED } else { 0u8 }) | (if selected { ui.SELECTED } else { 0u8 })
+    v.describe(flags, "")
+}
+priv fn list_state(mut _v: ui.View<Message>, _active: ui.Id) {}
+priv fn sort_state(mut _v: ui.View<Message>, _ascending: bool) {}
