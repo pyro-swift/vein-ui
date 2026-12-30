@@ -1,0 +1,76 @@
+2026-12-30 UTC, macOS 26.5.2 (25F84), Apple M5 Max, AppKit, Metal, 2x
+Vein baseline 872369053fbe0123303467a3cc9e12512de92109 plus the files in inputs.sha256
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+Thread model: posix
+
+Reproduce with scripts/run-mac-onscreen-gates.sh "$pin" --cover
+One standard Runner plus a key sibling. One fresh process per profile and mode.
+No synthetic input, global window discovery, physical action, screen capture or speech.
+Other processes could be compiling. No simultaneous foreground gate planned.
+PARTIAL research only. No Kit adoption or other platform or pin qualification.
+
+Initial failures and controls
+The initial compiler rejected the meter symbol cover_retry under pkg/ui's FFI policy.
+The fixture uses the permitted blood_mac_cover_retry name in the diagnostic archive.
+In the first control batch the idle receipt interval had 65 draws in 1108774 us.
+The quiet trial assertion applied to that control failed with "repeated work covered".
+The metered periodic control had 65 returns and 67 draws for two samples in 1106018 us.
+The first wrapper had a zsh read-only status variable error after the gate completed.
+The final batch used a fresh archive, fixed warmup timing, one idle partial checkpoint,
+absolute interval starts, positive drawable timestamps and a post-publication AX check.
+
+Recorded serial gate
+stock and ws are pristine Blood and the standard receipt stage. In these clean runs,
+submits, zero, positive, retries, timeout and accepts are uninstrumented placeholders.
+stock-meter instruments pristine Blood. receipt-meter instruments the receipt stage.
+trial instruments the isolated probe. All use the same visibility consumer policy.
+The two numbers after archive/source/ui_tree above hash the compiler and sysroot.
+The gate checks diagnostics.sha256 relative to the temporary parent of the archives.
+
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+Profile stock idle
+Profile stock periodic
+stock-idle.log OK
+stock-periodic.log OK
+Profile ws idle
+Profile ws periodic
+ws-idle.log OK
+ws-periodic.log OK
+Profile stock-meter idle
+Profile stock-meter periodic
+stock-meter-idle.log OK
+stock-meter-periodic.log OK
+Profile receipt-meter idle
+Profile receipt-meter periodic
+receipt-meter-idle.log OK
+receipt-meter-periodic.log OK
+Profile trial idle
+Profile trial periodic
+trial-idle.log OK
+trial-periodic.log OK
+ALL_MAC_ONSCREEN_GATES_OK
+
+Intervals are deltas since the preceding checkpoint, including the operation initiating
+each transition. value and ax are the current sample and accessibility text at the end.
+Times are CLOCK_UPTIME_RAW. drawable lines report Metal host time converted to ns.
+Zero-time handlers can straddle interval boundaries. A retry is an invalidation after a
+settled refusal or expiry. timeout counts the latter. VEIN_FRAME comes only from the
+accepted-frame overlay. Its observer reads previous_ax before the new AX sync.
+Logged first submit and accept actions are per interval. Text is checked on every sync.
+
+After the serial run, tightened trace checks and SHA-256 guards were replayed on these
+same ten logs and a fresh stage. All six staged source and consumer copies matched the
+measured builds, excluding the two windowless test files copied after consumer build.
+The original receipt validator passed for receipt-meter and trial in both modes.
+Changing one trial record at a time in offline scratch copies rejected extra draws,
+stale sample, early AX publication, lost wake, late acceptance and stale ownership.
+The shared serial dispatcher gained --cover. Prior fixture and measurement bytes are
+unchanged. Seven previous input lists update only dispatcher and dependent list hashes.
+The launcher and lists as used before this experiment remain at the Vein baseline.

@@ -11,6 +11,7 @@ Run gates from the repository root. Most scripts are tied to a specific Blood re
 | [stage-blood26-mac-host.sh](stage-blood26-mac-host.sh), [mac-accepted-frame.sh](mac-accepted-frame.sh) | Optional Metal receipt stage and native tracer |
 | [stage-blood26-mac-image-retirement.sh](stage-blood26-mac-image-retirement.sh), [mac-image-retirement.sh](mac-image-retirement.sh) | Optional ordinary Mac accepted image retirement stage and native gate |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --visibility` | [Ordinary window visibility](../docs/mac-visibility26.md) and [one-shot restore wake](../docs/mac-restore26.md) by lifetime on Blood 0.0.26 |
+| [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --cover` | [Covered windows](../docs/mac-cover26.md) on stock, receipts and a test-only probe for Blood 0.0.26 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --hierarchy` | [Ordinary Runner virtual rows](../docs/mac-hierarchy26.md) and native AX actions on Blood 0.0.26 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --active` | [Active row and keyboard owner](../docs/mac-active26.md) on Blood 0.0.26 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --outline-posts` | [Mac outline posts](../docs/mac-outline-posts26.md) and paired AppKit queries on Blood 0.0.26 |

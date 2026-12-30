@@ -1,0 +1,108 @@
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -41,6 +41,7 @@
+     priv last_info: Option<ui.WindowInfo> = .None
+     priv hidden_by_user: bool = false
+     priv applied_origin: Option<ui.app.Point> = .None
++    priv mac_covered: bool = false
+     priv mac_receipts: bool = false
+     priv mac_identity: Option<ui.MacReceiptIdentity> = .None
+     priv mac_pending: Option<MacPending> = .None
+@@ -1082,11 +1083,23 @@
+     while r.cur_slot < r.live.len() {
+         let ix = r.cur_slot
+         mac_sync(mut r.live[ix])
++        r.live[ix].mac_covered = false
+         if r.live[ix].mac_pending.is_some() {r.cur_slot += 1u64;continue}
+         if !r.live[ix].session.has_work() && !r.live[ix].opened_this_turn && !r.live[ix].sh.has_pending_submit() {
+             if slot_needs_disarm(r.live[ix]) {
+                 present_slot(mut r.live[ix], ui.engine.FrameKind.Idle)
+             }
++            r.cur_slot += 1u64
++            continue
++        }
++        // Leave the work dirty. Nothing here consumes the pending draft or a receipt.
++        if r.live[ix].mac_receipts && r.live[ix].mac_identity.is_some() && !r.live[ix].focused
++            && !r.live[ix].pending_reveal && !r.live[ix].sh.has_pending_submit()
++            && !slot_needs_disarm(r.live[ix])
++            && ui.MacReceiptHost.defer_covered(r.live[ix].sh.host_handle()) == 1u64 {
++            r.live[ix].mac_covered = true
++            // A focus change may arrive with input before the next step.
++            r.live[ix].mac_presented_ns = 0u64
+             r.cur_slot += 1u64
+             continue
+         }
+@@ -1343,12 +1356,13 @@
+             i+=1u64
+             continue
+         }
+-        if r.live[i].session.has_work() || r.live[i].sh.has_pending_submit() {
++        if !r.live[i].mac_covered && (r.live[i].session.has_work() || r.live[i].sh.has_pending_submit()) {
+             return 0u64
+         }
+         // Active animations/scrolls/drift wait for the next host display-link EV_TICK; do not
+         // busy-spin with wait_ms = 0 when the session itself has no pending work.
+-        if (r.live[i].session.scene.wants_frame_now() || slot_needs_disarm(r.live[i])) && ui.app.ACTIVE_WAIT_MS < best {
++        if !r.live[i].mac_covered && (r.live[i].session.scene.wants_frame_now() || slot_needs_disarm(r.live[i]))
++            && ui.app.ACTIVE_WAIT_MS < best {
+             best = ui.app.ACTIVE_WAIT_MS
+         }
+         if r.live[i].session.scene.next_deadline_ns() is .Some(deadline_ns) {
+--- a/pkg/ui/host/abi.blood
++++ b/pkg/ui/host/abi.blood
+@@ -577,6 +577,7 @@
+ /// Mac-only native presentation receipt service (`blood_mac_receipt_*` in `pkg/ui/mac/{shell_mac,metal_mac}.m`).
+ @derive(abi.C)
+ pub extern service MacReceiptHost {
++    fn defer_covered(host: u64) -> u64 = "blood_mac_defer_covered"
+     fn identity(host: u64, mut out: [ui.MacReceiptIdentity]) -> u64 = "blood_mac_receipt_identity"
+     fn arm(host: u64, window_id: u64, stamp_rev: u64) -> u64 = "blood_mac_receipt_arm"
+     fn poll(host: u64, mut out: [ui.MacReceiptRecord]) -> u64 = "blood_mac_receipt_poll"
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -152,6 +152,7 @@
+     bool               metal_trace;
+     // CADisplayLink instance on macOS 14.0+ (typed as id for pre-14 deployment-target safety).
+     id                 display_link;
++    uint64_t           wake_on_exposure;
+     bool               link_running;
+     bool               in_live_resize;
+     bool               in_set_frame_size;
+@@ -2232,6 +2233,14 @@
+ @end
+ 
+ @implementation UiWinDelegate
++- (void)windowDidChangeOcclusionState:(NSNotification *)note {
++    uint64_t host = self.shellHandle;
++    BORROW_SHELL(s, host);
++    if (!s || !host || s->wake_on_exposure != host || s->window != note.object ||
++        !(s->window.occlusionState & NSWindowOcclusionStateVisible)) return;
++    s->wake_on_exposure = 0;
++    post_wakeup_event();
++}
+ - (void)windowWillEnterFullScreen:(NSNotification *)n {
+     NSWindow *target = n ? (NSWindow *)n.object : nil;
+     if (!target) return;
+@@ -5339,6 +5348,22 @@
+     ) ? slot : 0u;
+ }
+ 
++// Probe only. One main-thread request per live, ordinary, non-key window.
++uint64_t blood_mac_defer_covered(uint64_t host);
++uint64_t blood_mac_defer_covered(uint64_t host) {
++    if (!host || !NSThread.isMainThread) return 0;
++    BORROW_SHELL(s, host);
++    if (!s) return 0;
++    s->wake_on_exposure = 0;
++    NSWindow *w = s->window;
++    if (!w || s->headless || s->is_panel || s->is_overlay || s->link_running ||
++        ui_shell_core_is_closing(&s->core) || w.delegate != s->delegate ||
++        s->delegate.shellHandle != host || w.keyWindow || !w.visible || w.miniaturized ||
++        NSApp.hidden || (w.occlusionState & NSWindowOcclusionStateVisible)) return 0;
++    s->wake_on_exposure = host;
++    return 1;
++}
++
+ uint64_t blood_mac_receipt_identity(uint64_t host, UiMacReceiptIdentity *out, uint64_t out_len) {
+     if (!out || out_len == 0uLL) return 0uLL;
+     BORROW_SHELL(s, host);

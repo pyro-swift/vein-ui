@@ -1,0 +1,78 @@
+submit warmup value=0 us=134690
+Exposure wake
+occlusion warmup exposed=1 us=189099
+drawable value=0 presented_ns=1973093011869917
+accept warmup value=0 current=0 previous_ax=-1 us=254931
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=2 serial=1 presented_ns=1973093011869917 backing=2
+sample warmup value=1 ns=1973093429148125
+drawable value=1 presented_ns=1973093453535959
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1973093453535959 backing=2
+sample warmup value=2 ns=1973093928623458
+drawable value=2 presented_ns=1973093953535292
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=4 serial=3 presented_ns=1973093953535292 backing=2
+interval warmup us=1385496 start_ns=1973092768704291 key=1 sibling=0 visible=1 exposed=1 paused=0 width=320 value=2 ax=2 turns=14 samples=2 draws=4 submits=4 zero=1 positive=3 retries=0 timeout=0 accepts=3
+Host=4294967297 scale=2.0
+sample exposed value=3 ns=1973094429140333
+submit exposed value=3 us=275182
+drawable value=3 presented_ns=1973094453534667
+accept exposed value=3 current=3 previous_ax=2 us=308244
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=5 serial=4 presented_ns=1973094453534667 backing=2
+sample exposed value=4 ns=1973094928641666
+drawable value=4 presented_ns=1973094945200709
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=6 serial=5 presented_ns=1973094945200709 backing=2
+interval exposed us=1154196 start_ns=1973094154228833 key=1 sibling=0 visible=1 exposed=1 paused=0 width=320 value=4 ax=4 turns=6 samples=2 draws=2 submits=2 zero=0 positive=2 retries=0 timeout=0 accepts=2
+submit cover value=4 us=5472
+occlusion cover exposed=0 us=16130
+drawable value=4 presented_ns=1973095336866876
+accept cover value=4 current=4 previous_ax=4 us=45186
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=7 serial=6 presented_ns=1973095336866876 backing=2
+sample cover value=5 ns=1973095429123666
+interval cover us=369194 start_ns=1973095308457083 key=0 sibling=1 visible=1 exposed=0 paused=0 width=320 value=5 ax=4 turns=6 samples=1 draws=2 submits=1 zero=0 positive=1 retries=0 timeout=0 accepts=1
+sample covered value=6 ns=1973095928297083
+sample covered value=7 ns=1973096428639458
+interval covered us=1153628 start_ns=1973095677695041 key=0 sibling=1 visible=1 exposed=0 paused=0 width=320 value=7 ax=4 turns=2 samples=2 draws=2 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample resize value=8 ns=1973096928685916
+interval resize us=365728 start_ns=1973096831356166 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=8 ax=4 turns=2 samples=1 draws=1 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample resized value=9 ns=1973097429135875
+sample resized value=10 ns=1973097928640875
+interval resized us=1151654 start_ns=1973097197117875 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=10 ax=4 turns=2 samples=2 draws=2 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+Exposure wake
+occlusion partial exposed=1 us=10741
+submit partial value=10 us=11353
+sample partial value=11 ns=1973098429119541
+drawable value=11 presented_ns=1973098470196917
+accept partial value=11 current=11 previous_ax=4 us=125670
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=10 serial=9 presented_ns=1973098470196917 backing=2
+sample partial value=12 ns=1973098929126625
+drawable value=12 presented_ns=1973098953529792
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=11 serial=10 presented_ns=1973098953529792 backing=2
+interval partial us=1078109 start_ns=1973098348800958 key=0 sibling=1 visible=1 exposed=1 paused=0 width=350 value=12 ax=12 turns=11 samples=2 draws=4 submits=4 zero=2 positive=2 retries=2 timeout=0 accepts=2
+sample order-out value=13 ns=1973099428167250
+submit order-out value=13 us=1397
+occlusion order-out exposed=0 us=13803
+interval order-out us=785477 start_ns=1973099426940083 key=0 sibling=1 visible=0 exposed=0 paused=1 width=350 value=13 ax=12 turns=2 samples=1 draws=1 submits=1 zero=1 positive=0 retries=0 timeout=0 accepts=0
+interval hidden us=1153651 start_ns=1973100212446666 key=0 sibling=1 visible=0 exposed=0 paused=1 width=350 value=13 ax=12 turns=0 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample restore value=14 ns=1973101867214375
+interval restore us=745517 start_ns=1973101366129916 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=14 ax=12 turns=2 samples=1 draws=1 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+sample restored value=15 ns=1973102369339333
+sample restored value=16 ns=1973102868065041
+interval restored us=1153751 start_ns=1973102111676583 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=16 ax=12 turns=2 samples=2 draws=2 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+Exposure wake
+occlusion uncover exposed=1 us=9930
+submit uncover value=16 us=10360
+drawable value=16 presented_ns=1973103336858667
+accept uncover value=16 current=16 previous_ax=12 us=80338
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=15 serial=13 presented_ns=1973103336858667 backing=2
+sample uncover value=17 ns=1973103369357291
+drawable value=17 presented_ns=1973103386858625
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=16 serial=14 presented_ns=1973103386858625 backing=2
+sample uncover value=18 ns=1973103869295208
+drawable value=18 presented_ns=1973103886858084
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=17 serial=15 presented_ns=1973103886858084 backing=2
+interval uncover us=1100639 start_ns=1973103265456833 key=0 sibling=1 visible=1 exposed=1 paused=0 width=350 value=18 ax=18 turns=11 samples=2 draws=4 submits=5 zero=2 positive=3 retries=2 timeout=0 accepts=3
+sample closing value=19 ns=1973104367394083
+submit closing value=19 us=1536
+occlusion closing exposed=0 us=18625
+interval closing us=366639 start_ns=1973104366130000 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=19 ax=18 turns=3 samples=1 draws=1 submits=1 zero=1 positive=0 retries=1 timeout=0 accepts=0
+Closed covered key_changes=0
+Reused slot old=4294967297 new=8589934593 stale=refused

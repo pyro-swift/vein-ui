@@ -1,0 +1,56 @@
+namespace cover
+
+priv extern service Driver {
+    priv fn periodic() -> u8 = "cover_periodic"
+    priv fn draw(value: u64) = "cover_draw"
+    priv fn turn(host: u64, value: u64, paused: u8) = "cover_turn"
+    priv fn finish(host: u64) = "cover_finish"
+}
+
+@derive(Copy)
+priv enum Message { Sample }
+
+priv struct State {
+    periodic: bool
+    paused: bool = false
+    value: u64 = 0u64
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { ui.WindowHost, Driver, vein_mac_visibility.Host } {
+        let r = ui.app.Runner.open<ui.app.Main, Message>()
+        defer r.close()
+        let s = State { periodic: Driver.periodic() == 1u8 }
+        let host = 0u64
+        r.wake_now()
+        while r.next(mut s, |state, mut shell| {
+            shell.window(ui.app.MAIN, "Vein cover", 320.0, 160.0)
+            if state.periodic && !state.paused {
+                shell.every("sample", std.time.millis(500i64), .Sample)
+            }
+        }, |_, state, mut v| {
+            Driver.draw(state.value)
+            v.text("value", "Sample ${state.value}", ui.StyleId.none())
+        }, |mut state, move _msg, mut _cmds| { state.value += 1u64 }) {
+            let live = r.window_handle(ui.app.MAIN)
+            assert live != 0u64 && (host == 0u64 || live == host)
+            host = live
+            if s.periodic {
+                let shown = vein_mac_visibility.sample(host)
+                let armed = vein_mac_visibility.arm_restore(host)
+                s.paused = shown == .Some(false) && armed
+            }
+            Driver.turn(host, s.value, if s.paused { 1u8 } else { 0u8 })
+        }
+        r.close()
+        Driver.finish(host)
+        let replacement = ui.Window.open(320.0, 160.0, "Vein cover", ui.tokens.Theme.Dark, .Standard {})
+        defer replacement.close()
+        let fresh = replacement.host_handle()
+        assert fresh != 0u64 && fresh != host && (fresh & 0xffffffffu64) == (host & 0xffffffffu64)
+        assert vein_mac_visibility.sample(host) is .None && !vein_mac_visibility.arm_restore(host)
+        assert vein_mac_visibility.sample(fresh) == .Some(true)
+        std.sys.Stdio.eprintln("Reused slot old=${host} new=${fresh} stale=refused")
+        0u8
+    }
+}

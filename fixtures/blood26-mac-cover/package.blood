@@ -1,0 +1,19 @@
+Package {
+    name: "cover"
+    entry: "cover.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "ui.tokens" },
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.app", allow_ffi: true },
+        Dep { name: "vein_mac_visibility", allow_ffi: true },
+    ]
+    ffi: Ffi {
+        symbols: ["cover_periodic", "cover_draw", "cover_turn", "cover_finish"]
+        macos: Link {
+            c_sources: ["driver.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "Metal", "QuartzCore"]
+        }
+    }
+}

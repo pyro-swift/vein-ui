@@ -1,0 +1,88 @@
+# Covered Metal windows on Blood 0.0.26
+
+[Vein #282](https://github.com/pyro-swift/vein-ui/issues/282) asks whether useful sampling can continue without retrying an unpresentable scene. **Yes, within the measured test.** Deferring the covered step in the Mac receipt stage reduced 67 draw callbacks to two for two samples. The first confirmed frame on exposure carried the latest sample. The experiment stays out of the normal stage because the slower reveal still needs evaluation.
+
+## Cause on the pinned host
+
+An ordered window can be [visible][visible] with no part [exposed][occluded]. Blood [tracks key, blur and close][delegate] and [declared visibility][kind]. Neither identifies full coverage. There is no window occlusion event in this pin's delegate. The [Mac receipt additions][mini] handle miniaturization. Neither the [identity nor arm check][arm] excludes an ordered, covered window. An ordinary [Runner timer dispatch][draw] asks for a draft on each sample even without any new user input.
+
+The repeated draws originate in the **Vein receipt stage**. [Blur][blur] retires input state and invalidates. If that frame drops, [Metal reports a zero presented time][time]. The stage's [drawable handler][handler] reports a drop, [the Runner retires and invalidates again][retry], then [the pending wait][wait] caps sleep at 16 ms. Every retry can create another drop. A late completion from the initial transition can still have a positive presentation time. This is why the first 350 ms are measured separately. The controls distinguish [the 500 ms timeout][retry] from a settled rejection. The idle control rules out a dependence on the application's refresh subscription.
+
+## Isolated experiment
+
+Use Apple's [per-window transition][change] on the existing delegate. A notification carries no region, presentation, focus or application visibility authority. [Rune's Mac callback][rune] likewise checks live state on delivery. Its [rest deadlines][rest] address memory under sustained activity and at rest. This test leaves trimming to [#141](https://github.com/pyro-swift/vein-ui/issues/141).
+
+The [probe](../patches/blood-v0.0.26-mac-cover-probe.patch) applies only inside the [experiment](../scripts/mac-cover26.sh) on a disposable archive. It checks the main thread, live handle, delegate, ordinary window, key state and current coverage before deferring dirty work. A pending receipt must settle first. Pending reveal, an already encoded submit, active display link and disarm keep their normal paths. The probe retains the draft, clears the input admission timestamp and suppresses the immediate step and active wait cap for that dirty slot. It leaves [other deadlines][timers] and the [hidden restore request](mac-restore26.md) alone. A sample still builds its normal draft. There is no second model, polling subscription, replayed event or new timer.
+
+A single generation-bound request records the need for exposure. AppKit delivers a transition on the owning window. The delegate verifies its current owner and window, clears the request and uses [Blood's coalesced wake sentinel][sentinel]. [The AppKit poll][poll] consumes that sentinel without forwarding it as input. An unrelated return can also observe exposure. Every step samples again and the [usual exact receipt check][retry] still owns admission and accessibility publication. A deferred dirty frame cannot itself authorize the first input in a subsequent focus batch.
+
+## What changed
+
+[The five paired runs](../evidence/blood26-mac-cover/) used one 320 × 160 pt standard Metal window, a 540 × 340 pt opaque AppKit sibling and a 2× backing scale. Only the [Runner][next] window declares a [text node and periodic work](../fixtures/blood26-mac-cover/main.blood). The [driver](../fixtures/blood26-mac-cover/driver.m) uses finite one-shot transitions. Its accessibility query reads the text value from this window's Metal view. The sibling takes key status at coverage and keeps it until close. The resize is to 350 × 180 pt under cover.
+
+The first sustained covered interval on [unmodified Blood](../evidence/blood26-mac-cover/stock-periodic.log) delivered two samples and two draws. On [receipts](../evidence/blood26-mac-cover/ws-periodic.log), two samples produced **67 draws and 65 Runner returns**. With no subscription, [stock](../evidence/blood26-mac-cover/stock-idle.log) stayed quiet and [receipts](../evidence/blood26-mac-cover/ws-idle.log) drew 65 times. The clean controls have no diagnostic hooks, so their zero-valued Metal counters mean unavailable.
+
+A separate [meter](../fixtures/blood26-mac-cover/meter.py) counts submissions at the last onscreen branch [before commit][commit], attaches an independent [presented handler][presented], and counts actual receipt retries and timeouts. On staged profiles it also records [accepted frames](accepted-frame-observation-research.md) and checks published accessibility text immediately after the sync. These are interval deltas. A completion can cross a boundary. Stock has no exact receipt acceptance or retry counters.
+
+| Profile and interval | ms | Samples | Draws | Submits | Zero time | Retries | Accepted | Returns |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| [Stock](../evidence/blood26-mac-cover/stock-meter-periodic.log), covered | 1155 | 2 | 2 | 2 | 2 | – | – | 2 |
+| [Receipts](../evidence/blood26-mac-cover/receipt-meter-periodic.log), covering | 363 | 1 | 15 | 15 | 14 | 13 | 1 | 18 |
+| Receipts, covered | 1102 | 2 | 67 | 65 | 65 | 65 | 0 | 65 |
+| Receipts, after resize | 1110 | 2 | 67 | 65 | 65 | 65 | 0 | 65 |
+| Receipts, after covered restore | 1101 | 2 | 67 | 65 | 65 | 65 | 0 | 65 |
+| [Probe](../evidence/blood26-mac-cover/trial-periodic.log), covering | 369 | 1 | 2 | 1 | 0 | 0 | 1 | 6 |
+| Probe, covered | 1154 | 2 | 2 | 0 | 0 | 0 | 0 | 2 |
+| Probe, after resize | 1152 | 2 | 2 | 0 | 0 | 0 | 0 | 2 |
+| Probe, after covered restore | 1154 | 2 | 2 | 0 | 0 | 0 | 0 | 2 |
+| [Receipts, idle covered](../evidence/blood26-mac-cover/receipt-meter-idle.log) | 1107 | 0 | 64 | 64 | 64 | 64 | 0 | 64 |
+| [Probe, idle covered](../evidence/blood26-mac-cover/trial-idle.log) | 1155 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+There were no receipt timeouts. Ordering out had zero settled work in all five sampling runs. The probe's 17 within-subscription gaps were 498.1–502.1 ms, excluding the hidden pause. One draft per update remained. No Kit sampling change is indicated.
+
+**Exposure cost.** Elapsed time starts immediately before moving the sibling. The first column of each pair uses the first positive drawable time minus the interval's uptime start. The second uses the host's exact acceptance callback. Times are single observations in milliseconds.
+
+| Profile | Partial, idle | Partial, sampling | Full after covered restore |
+|---|---:|---:|---:|
+| Stock | [No new submit](../evidence/blood26-mac-cover/stock-meter-idle.log) | 113.3 / – | 126.3 / – |
+| Receipts | 75.1 / 87.9 | 72.3 / 89.7 | 57.7 / 70.3 |
+| Probe | 80.1 / 92.7 | 121.4 / 125.7 | 71.4 / 80.3 |
+
+On the probe, partial exposure first submitted sample 10. Two drops preceded acceptance of sample 11, which arrived during recovery. The accessibility value was still 4 immediately before publication. At full exposure the corresponding transition was 12 to 16. Each reveal fired one exposure wake, including the idle reveal without a timer. A separate warmup wake occurred before the initial key window settled. The observer requested no input. Closing under cover and reopening the same slot with a fresh generation rejected the old handle.
+
+## Reproduction, limits and rollback
+
+Run serially on an interactive Apple Silicon desktop using the [verified pin](toolchains.md). See [machine, commands and failures](../evidence/blood26-mac-cover/measurements.txt) and the [trace assertions](../fixtures/blood26-mac-cover/check.py). The two [windowless controls](../fixtures/blood26-mac-receipts/receipt_tests.blood) verify pending, stale, foreign, zero-time and unfocused refusal on both the receipt and probe sources. No actual pointer or key input was generated.
+
+```sh
+scripts/run-mac-onscreen-gates.sh "$pin" --cover
+shasum -a 256 -c evidence/blood26-mac-cover/inputs.sha256
+python3 fixtures/blood26-mac-cover/check.py evidence/blood26-mac-cover/*.log
+scripts/check-invariants.sh
+```
+
+**Keep the probe experimental.** The sampled partial reveal was slower than the control and exceeded 100 ms. This is an exposure measurement, with no input-to-frame percentile or scanout claim. The 200 ms replay limit checks timely recovery. The separate idle reveal excludes assistance from periodic sampling. It grants no release qualification. Repeated timing trials, physical input under overlapping focus and exposure, startup behind a cover, active animation, other window types, multiple Runner slots, Spaces and different displays remain unverified. AppKit queries establish neither screen reader delivery nor speech. No energy, memory, GPU residency or other host claim follows.
+
+Discard the disposable archive to roll back. The [normal receipt stage](../scripts/stage-blood26-mac-host.sh) has no dependency on this experiment. Retire the probe when the chosen upstream pin or receipt stage reproduces progress, current exposure, safety and quiet intervals without it. Recheck the source, waits, callbacks and generation rules before considering any other pin.
+
+[commit]: https://github.com/anomalyco/blood/blob/5e39bf1df33b6f948a10ad29dc8060682bf0233d/pkg/ui/mac/metal_mac.m#L7424-L7466
+[presented]: https://developer.apple.com/documentation/metal/mtldrawable/addpresentedhandler(_:)
+[visible]: https://developer.apple.com/documentation/appkit/nswindow/isvisible
+[occluded]: https://developer.apple.com/documentation/appkit/nswindow/occlusionstate-swift.property
+[change]: https://developer.apple.com/documentation/appkit/nswindow/didchangeocclusionstatenotification
+[time]: https://developer.apple.com/documentation/metal/mtldrawable/presentedtime
+[delegate]: https://github.com/anomalyco/blood/blob/5e39bf1df33b6f948a10ad29dc8060682bf0233d/pkg/ui/mac/shell_mac.m#L2229-L2376
+[kind]: https://github.com/anomalyco/blood/blob/5e39bf1df33b6f948a10ad29dc8060682bf0233d/pkg/ui/app/spec.blood#L75-L103
+[draw]: https://github.com/anomalyco/blood/blob/5e39bf1df33b6f948a10ad29dc8060682bf0233d/pkg/ui/app/runner.blood#L2352-L2376
+[timers]: https://github.com/anomalyco/blood/blob/5e39bf1df33b6f948a10ad29dc8060682bf0233d/pkg/ui/app/runner.blood#L1202-L1246
+[sentinel]: https://github.com/anomalyco/blood/blob/5e39bf1df33b6f948a10ad29dc8060682bf0233d/pkg/ui/mac/shell_mac.m#L704-L719
+[poll]: https://github.com/anomalyco/blood/blob/5e39bf1df33b6f948a10ad29dc8060682bf0233d/pkg/ui/mac/shell_mac.m#L3343-L3353
+[mini]: ../patches/blood-v0.0.26-mac-receipts.patch#L1074-L1095
+[arm]: ../patches/blood-v0.0.26-mac-receipts.patch#L1122-L1147
+[blur]: ../patches/blood-v0.0.26-mac-receipts.patch#L284-L311
+[handler]: ../patches/blood-v0.0.26-mac-receipts.patch#L1025-L1047
+[retry]: ../patches/blood-v0.0.26-mac-receipts.patch#L92-L136
+[wait]: ../patches/blood-v0.0.26-mac-receipts.patch#L216-L226
+[rune]: https://github.com/anomalyco/rune/blob/ef8aafd3d218935f9fcfbe1bb697804f3c95f39a/crates/rune-window/src/macos/occlusion.rs#L23-L74
+[rest]: https://github.com/anomalyco/rune/blob/ef8aafd3d218935f9fcfbe1bb697804f3c95f39a/crates/rune-host/src/window/state/rest.rs#L43-L115
+[next]: https://github.com/anomalyco/blood/blob/5e39bf1df33b6f948a10ad29dc8060682bf0233d/pkg/ui/app/runner.blood#L2574-L2644
