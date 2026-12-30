@@ -9,6 +9,7 @@ Fixtures are small independent consumers of the engine. They demonstrate the und
 | Environment, semantics and resources | [environment/](environment/), [composite-semantics/](composite-semantics/), [resource-gauges/](resource-gauges/) |
 | Projected canvas faces | [Independent consumer](blood26-canvas-faces/), [Metal and capacity gate](../scripts/mac-canvas-faces26.sh) |
 | Text during a Mac redraw on Blood 0.0.27 | [Runner and native text client](blood27-mac-field-route/), [E01 counterexample](../docs/mac-field-route27.md) |
+| Mac named keys during a 1 Hz refresh on Blood 0.0.27 | [E01 control observer](blood27-mac-navigation/), [capture and replay](../evidence/blood27-mac-navigation/README.md) |
 | Native window receipts and text on Blood 0.0.26 | [blood26-mac-receipts/](blood26-mac-receipts/README.md), [blood26-ordinary-text/](blood26-ordinary-text/README.md) |
 | Immutable text and input on Blood 0.0.26 | [Independent consumer](blood26-line-stops/), [displayed stop limits](../docs/line-stops26.md) |
 | Confirmed immutable line geometry trial | [Independent consumer](blood26-line-route/), [headless Metal scope](../docs/line-route26.md) |
