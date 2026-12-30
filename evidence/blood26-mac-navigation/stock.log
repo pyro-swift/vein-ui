@@ -1,0 +1,98 @@
+Session inbox=false
+Trial name=paint inbox=false
+Post window=1 rev=3 latest=3 gen=4 n=1 start=1969432850907833 end=1969432850967458
+Poll rev=3 latest=3 gen=4 first=1 changed=0 second=0
+Result rev=4 gen=4 first=1 changed=0 second=0
+Trial name=paint-burst inbox=false
+Post window=1 rev=6 latest=6 gen=6 n=3 start=1969432867485541 end=1969432867551000
+Poll rev=6 latest=6 gen=6 first=3 changed=0 second=0
+Result rev=7 gen=6 first=3 changed=0 second=0
+Trial name=rebuild inbox=false
+Post window=1 rev=10 latest=10 gen=8 n=1 start=1969432899452708 end=1969432899483583
+Poll rev=10 latest=10 gen=8 first=1 changed=0 second=0
+Result rev=11 gen=8 first=1 changed=0 second=0
+Trial name=burst inbox=false
+Post window=1 rev=14 latest=14 gen=10 n=3 start=1969432934495833 end=1969432934564791
+Poll rev=14 latest=14 gen=10 first=3 changed=0 second=0
+Result rev=15 gen=10 first=3 changed=0 second=0
+Trial name=settled inbox=false
+Post window=1 rev=17 latest=17 gen=12 n=3 start=1969432957014458 end=1969432957046958
+Poll rev=17 latest=17 gen=12 first=3 changed=0 second=0
+Result rev=18 gen=12 first=3 changed=0 second=0
+Trial name=rebind inbox=false
+Post window=1 rev=21 latest=21 gen=14 n=1 start=1969432992766000 end=1969432992806625
+Poll rev=21 latest=21 gen=14 first=0 changed=1 second=0
+Result rev=22 gen=14 first=0 changed=1 second=0
+Fresh rev=22 gen=14 start=1969433002341166 first=0 changed=1 second=0
+Trial name=move inbox=false
+Post window=1 rev=26 latest=26 gen=16 n=1 start=1969433034370250 end=1969433034408291
+Poll rev=26 latest=26 gen=16 first=1 changed=0 second=0
+Result rev=27 gen=16 first=1 changed=0 second=0
+Trial name=transfer inbox=false
+Post window=1 rev=29 latest=29 gen=18 n=1 start=1969433059108166 end=1969433059140583
+Poll rev=30 latest=30 gen=2 first=0 changed=0 second=1
+Result rev=31 gen=2 first=0 changed=0 second=1
+Fresh rev=31 gen=2 start=1969433075825625 first=0 changed=0 second=1
+Trial name=retire inbox=false
+Post window=1 rev=34 latest=34 gen=20 n=1 start=1969433101048250 end=1969433101116583
+Poll rev=35 latest=35 gen=2 first=0 changed=0 second=0
+Result rev=35 gen=2 first=0 changed=0 second=0
+Fresh rev=36 gen=22 start=1969433118201708 first=1 changed=0 second=0
+Trial name=blur inbox=false
+Post window=1 rev=39 latest=39 gen=24 n=1 start=1969433142977041 end=1969433143023458
+Poll rev=39 latest=39 gen=24 first=1 changed=0 second=0
+Result rev=40 gen=24 first=1 changed=0 second=0
+Trial name=resize inbox=false
+Post window=1 rev=42 latest=42 gen=26 n=1 start=1969433175842708 end=1969433175887375
+Poll rev=42 latest=42 gen=26 first=1 changed=0 second=0
+Result rev=43 gen=26 first=1 changed=0 second=0
+Closed queued=1 delivered=0 stale=0
+Session inbox=true
+Trial name=paint inbox=true
+Post window=1 rev=3 latest=3 gen=4 n=1 start=1969433239946916 end=1969433239953625
+Poll rev=3 latest=3 gen=4 first=1 changed=0 second=0
+Result rev=4 gen=4 first=1 changed=0 second=0
+Trial name=paint-burst inbox=true
+Post window=1 rev=6 latest=6 gen=6 n=3 start=1969433259034000 end=1969433259043916
+Poll rev=6 latest=6 gen=6 first=3 changed=0 second=0
+Result rev=7 gen=6 first=3 changed=0 second=0
+Trial name=rebuild inbox=true
+Post window=1 rev=10 latest=10 gen=8 n=1 start=1969433292495291 end=1969433292504041
+Poll rev=10 latest=10 gen=8 first=1 changed=0 second=0
+Result rev=11 gen=8 first=1 changed=0 second=0
+Trial name=burst inbox=true
+Post window=1 rev=14 latest=14 gen=10 n=3 start=1969433325470833 end=1969433325479583
+Poll rev=14 latest=14 gen=10 first=3 changed=0 second=0
+Result rev=15 gen=10 first=3 changed=0 second=0
+Trial name=settled inbox=true
+Post window=1 rev=17 latest=17 gen=12 n=3 start=1969433350395291 end=1969433350403750
+Poll rev=17 latest=17 gen=12 first=3 changed=0 second=0
+Result rev=18 gen=12 first=3 changed=0 second=0
+Trial name=rebind inbox=true
+Post window=1 rev=21 latest=21 gen=14 n=1 start=1969433383666916 end=1969433383674625
+Poll rev=21 latest=21 gen=14 first=0 changed=1 second=0
+Result rev=22 gen=14 first=0 changed=1 second=0
+Fresh rev=22 gen=14 start=1969433392472000 first=0 changed=1 second=0
+Trial name=move inbox=true
+Post window=1 rev=26 latest=26 gen=16 n=1 start=1969433434218083 end=1969433434227916
+Poll rev=26 latest=26 gen=16 first=1 changed=0 second=0
+Result rev=27 gen=16 first=1 changed=0 second=0
+Trial name=transfer inbox=true
+Post window=1 rev=29 latest=29 gen=18 n=1 start=1969433469838791 end=1969433469859625
+Poll rev=30 latest=30 gen=2 first=0 changed=0 second=1
+Result rev=31 gen=2 first=0 changed=0 second=1
+Fresh rev=31 gen=2 start=1969433475744500 first=0 changed=0 second=1
+Trial name=retire inbox=true
+Post window=1 rev=34 latest=34 gen=20 n=1 start=1969433500838916 end=1969433500847041
+Poll rev=35 latest=35 gen=2 first=0 changed=0 second=0
+Result rev=35 gen=2 first=0 changed=0 second=0
+Fresh rev=36 gen=22 start=1969433517296833 first=1 changed=0 second=0
+Trial name=blur inbox=true
+Post window=1 rev=39 latest=39 gen=24 n=1 start=1969433542493416 end=1969433542502625
+Poll rev=39 latest=39 gen=24 first=1 changed=0 second=0
+Result rev=40 gen=24 first=1 changed=0 second=0
+Trial name=resize inbox=true
+Post window=1 rev=42 latest=42 gen=26 n=1 start=1969433567449000 end=1969433567464208
+Poll rev=42 latest=42 gen=26 first=1 changed=0 second=0
+Result rev=43 gen=26 first=1 changed=0 second=0
+Closed queued=1 delivered=0 stale=0

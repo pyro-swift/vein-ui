@@ -1,0 +1,211 @@
+namespace navigation
+
+priv extern service Observer {
+    @target(os="macos") priv fn post(host: u64, count: u64) -> u64 = "vein_navigation_post";
+}
+
+@derive(Copy, Eq)
+priv enum Stage { Start, Mount, Rebuild, Rebind, Moved, Other, Remove }
+
+@derive(Copy)
+priv enum Message { Show(Stage), First, Changed, Second, Unexpected }
+
+priv struct State {
+    stage: Stage = .Start
+    first: u64 = 0u64
+    changed: u64 = 0u64
+    second: u64 = 0u64
+}
+
+priv fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Message>) {
+    let box = v.open_col("root", ui.Box.fill())
+    if s.stage == .Moved { v.rect("gap", ui.Box.fixed(12.0, 24.0)) }
+    if s.stage != .Start && s.stage != .Remove {
+        v.button("a", "First", .Unexpected)
+        v.on_key(.Down, ui.Mods {}, if s.stage == .Rebind { Message.Changed } else { Message.First })
+    }
+    v.button("b", "Second", .Unexpected)
+    v.on_key(.Down, ui.Mods {}, .Second)
+    v.text("status", if s.stage == .Rebuild { "After" } else { "Ready" }, ui.StyleId.none())
+    v.end(move box)
+}
+
+priv fn update(mut s: State, move m: Message, mut cmds: ui.Cmds<Message>) {
+    match m {
+        .Show(stage) => {
+            s.stage = stage
+            if stage == .Mount { cmds.focus(ui.key("root").child("a")) }
+            if stage == .Other || stage == .Start { cmds.focus(ui.key("root").child("b")) }
+        }
+        .First => s.first += 1u64
+        .Changed => s.changed += 1u64
+        .Second => s.second += 1u64
+        .Unexpected => assert false
+    }
+}
+
+@derive(Copy)
+priv struct Frame {
+    window: u64 = 0u64
+    rev: u64 = 0u64
+    latest: u64 = 0u64
+    generation: u64 = 0u64
+    y: f32 = 0.0
+    pending: bool = false
+    deferred: bool = false
+}
+
+priv fn turn(mut r: ui.app.Runner<ui.app.Main, Message>, mut s: State) -> Frame needs { ui.WindowHost, Observer } {
+    assert r.next(mut s, |_s, mut shell| {
+        shell.window(ui.app.MAIN, "Vein navigation", 260.0, 180.0)
+    }, draw, update)
+    let .Some(slot) = r.take_slot(0u64) else { assert false; return Frame {} }
+    defer r.restore_slot(0u64, move slot)
+    let scene = slot.session.scene
+    let b = s.stage == .Other || s.stage == .Start || s.stage == .Remove
+    let id = ui.key("root").child(if b { "b" } else { "a" })
+    let .Some(pick) = scene.control(id) else { return Frame {} }
+    if s.stage != .Remove && scene.focused() != id { return Frame {} }
+    let .Some(rect) = scene.rect_of(id) else { return Frame {} }
+    assert pick.stamp.window == slot.session.window && scene.prepared_stamp().is_none()
+    Frame {
+        window: pick.stamp.window, rev: pick.stamp.rev, latest: scene.routing.revision,
+        generation: pick.target.owner.gen, y: rect.y, pending: slot.session.has_work(), deferred: !scene.auto_confirm
+    }
+}
+
+priv fn wait_for(mut r: ui.app.Runner<ui.app.Main, Message>, mut s: State, after: u64, first: bool = false) -> Frame needs { ui.WindowHost, Observer } {
+    let limit = ui.WindowHost.now_ns() + 3000000000u64
+    while ui.WindowHost.now_ns() < limit {
+        let f = turn(mut r, mut s)
+        if f.rev <= after || (!first && (f.latest != f.rev || f.pending)) { continue }
+        return f
+    }
+    assert false
+    Frame {}
+}
+
+priv fn post(mut r: ui.app.Runner<ui.app.Main, Message>, inbox: bool, n: u64) needs { ui.WindowHost, Observer } {
+    if inbox {
+        assert Observer.post(r.window_handle(ui.app.MAIN), 0u64) == 1u64
+        assert r.with_window(ui.app.MAIN, |mut w| {
+            for i in 0u64..n {
+                let mods = if i == 2u64 { ui.engine.MOD_REPEAT } else { 0u32 }
+                assert w.post_event(ui.engine.EV_KEY, mods, ui.engine.HOST_KEY_DOWN, 125)
+            }
+        })
+    } else {
+        assert Observer.post(r.window_handle(ui.app.MAIN), n) == n
+    }
+}
+
+priv fn measure(mut r: ui.app.Runner<ui.app.Main, Message>, mut s: State, inbox: bool,
+    name: str, n: u64) needs { ui.WindowHost, Observer, std.sys.Stdio } {
+    let a = s.first
+    let b = s.second
+    let c = s.changed
+    std.sys.Stdio.eprintln("Trial name=${name} inbox=${inbox}")
+    assert r.send(mut s, ui.app.MAIN, .Show(.Start), update)
+    let initial = wait_for(mut r, mut s, 0u64)
+    assert r.send(mut s, ui.app.MAIN, .Show(.Mount), update)
+    let paint = name == "paint" || name == "paint-burst"
+    let base = wait_for(mut r, mut s, initial.rev, paint)
+    assert base.window == initial.window && base.generation != initial.generation
+    let frame = base
+    let overlap = name == "rebuild" || name == "burst" || name == "rebind" || name == "move"
+    if overlap {
+        let kind = if name == "move" { Stage.Moved } else if name == "rebind" { Stage.Rebind } else { Stage.Rebuild }
+        assert r.send(mut s, ui.app.MAIN, .Show(kind), update)
+        frame = turn(mut r, mut s)
+        assert frame.generation == base.generation && frame.window == base.window
+        assert (frame.y != base.y) == (name == "move")
+        if frame.deferred { assert frame.rev == base.rev && frame.latest > frame.rev }
+    }
+    if paint && frame.deferred { assert frame.latest > frame.rev }
+    if name == "blur" {
+        assert r.with_window(ui.app.MAIN, |mut w| { assert w.post_event(ui.engine.EV_BLUR, 0u32, 0, 0) })
+    }
+    let start = ui.WindowHost.now_ns()
+    post(mut r, inbox, n)
+    let end = ui.WindowHost.now_ns()
+    std.sys.Stdio.eprintln("Post window=${frame.window} rev=${frame.rev} latest=${frame.latest} gen=${frame.generation} n=${n} start=${start} end=${end}")
+    if name == "transfer" { assert r.send(mut s, ui.app.MAIN, .Show(.Other), update) }
+    if name == "retire" { assert r.send(mut s, ui.app.MAIN, .Show(.Remove), update) }
+    if name == "resize" {
+        assert r.with_window(ui.app.MAIN, |mut w| { w.set_logical_size(270u32, 180u32) })
+    }
+    let poll = turn(mut r, mut s)
+    std.sys.Stdio.eprintln("Poll rev=${poll.rev} latest=${poll.latest} gen=${poll.generation} first=${s.first-a} changed=${s.changed-c} second=${s.second-b}")
+    if frame.deferred && (overlap || paint) {
+        assert poll.rev == frame.rev && poll.latest == frame.latest && poll.generation == frame.generation
+    }
+    if name == "blur" {
+        let .Some(info) = r.window(ui.app.MAIN) else { assert false; return }
+        assert !info.focused
+        assert r.with_window(ui.app.MAIN, |mut w| { assert w.post_event(ui.engine.EV_FOCUS, 0u32, 0, 0) })
+        let _ = turn(mut r, mut s)
+    }
+    let settled = wait_for(mut r, mut s, 0u64)
+    assert settled.window == frame.window
+    if name == "transfer" || name == "retire" {
+        assert settled.generation == initial.generation
+    } else {
+        assert settled.generation == frame.generation
+    }
+    if frame.deferred && (overlap || paint) { assert settled.rev >= frame.latest }
+    std.sys.Stdio.eprintln("Result rev=${settled.rev} gen=${settled.generation} first=${s.first-a} changed=${s.changed-c} second=${s.second-b}")
+    if name == "transfer" || name == "retire" || name == "rebind" {
+        let from_a = s.first
+        let from_b = s.second
+        let from_c = s.changed
+        let fresh = settled
+        if name == "retire" {
+            assert r.send(mut s, ui.app.MAIN, .Show(.Mount), update)
+            fresh = wait_for(mut r, mut s, settled.rev)
+            assert fresh.generation != frame.generation
+        }
+        let time = ui.WindowHost.now_ns()
+        post(mut r, inbox, 1u64)
+        let next = turn(mut r, mut s)
+        let _ = wait_for(mut r, mut s, 0u64)
+        assert fresh.generation == next.generation && fresh.rev == next.rev
+        std.sys.Stdio.eprintln("Fresh rev=${fresh.rev} gen=${fresh.generation} start=${time} first=${s.first-from_a} changed=${s.changed-from_c} second=${s.second-from_b}")
+    }
+}
+
+priv fn replay(inbox: bool, closed: u64) -> u64 needs { ui.WindowHost, Observer, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Session inbox=${inbox}")
+    let r = ui.app.Runner.open<ui.app.Main, Message>()
+    r.set_idle_wait_ms(2u64)
+    let s = State {}
+    let limit = ui.WindowHost.now_ns() + 3000000000u64
+    while Observer.post(r.window_handle(ui.app.MAIN), 0u64) == 0u64 {
+        let _ = turn(mut r, mut s)
+        assert ui.WindowHost.now_ns() < limit
+    }
+    let handle = r.window_handle(ui.app.MAIN)
+    assert handle != 0u64 && closed != handle
+    assert s.first == 0u64 && s.second == 0u64 && s.changed == 0u64
+    if closed != 0u64 {
+        assert ui.WindowHost.post_event(closed, ui.engine.EV_KEY.to_u64(), 0u64, ui.engine.HOST_KEY_DOWN.to_i64(), 125) == 0u64
+    }
+    for name in ["paint", "paint-burst", "rebuild", "burst", "settled", "rebind", "move", "transfer", "retire", "blur", "resize"] {
+        let burst = name == "paint-burst" || name == "burst" || name == "settled"
+        measure(mut r, mut s, inbox, name, if burst { 3u64 } else { 1u64 })
+    }
+    let count = s.first + s.second + s.changed
+    post(mut r, inbox, 1u64)
+    r.close()
+    assert ui.WindowHost.post_event(handle, ui.engine.EV_KEY.to_u64(), 0u64, ui.engine.HOST_KEY_DOWN.to_i64(), 125) == 0u64
+    assert count == s.first + s.second + s.changed
+    std.sys.Stdio.eprintln("Closed queued=1 delivered=0 stale=0")
+    handle
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { ui.WindowHost, Observer } {
+        let old = replay(false, 0u64)
+        let _ = replay(true, old)
+    }
+    0u8
+}

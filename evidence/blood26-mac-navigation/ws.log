@@ -1,0 +1,194 @@
+Session inbox=false
+Trial name=paint inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1969421947332459 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=4 serial=3 presented_ns=1969421972332417 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=5 serial=4 presented_ns=1969421997332417 backing=2
+Post window=1 rev=5 latest=6 gen=4 n=1 start=1969422002285208 end=1969422002406666
+Poll rev=5 latest=6 gen=4 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=6 serial=5 presented_ns=1969422022332376 backing=2
+Result rev=6 gen=4 first=0 changed=0 second=0
+Trial name=paint-burst inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=7 serial=6 presented_ns=1969422047332334 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=8 serial=7 presented_ns=1969422072332334 backing=2
+Post window=1 rev=8 latest=9 gen=6 n=3 start=1969422077369041 end=1969422077415666
+Poll rev=8 latest=9 gen=6 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=9 serial=8 presented_ns=1969422088998917 backing=2
+Result rev=9 gen=6 first=0 changed=0 second=0
+Trial name=rebuild inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=10 serial=9 presented_ns=1969422113998876 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=11 serial=10 presented_ns=1969422138998834 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=12 serial=11 presented_ns=1969422163998792 backing=2
+Post window=1 rev=12 latest=13 gen=8 n=1 start=1969422170100625 end=1969422170153083
+Poll rev=12 latest=13 gen=8 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=13 serial=12 presented_ns=1969422188998792 backing=2
+Result rev=13 gen=8 first=0 changed=0 second=0
+Trial name=burst inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=14 serial=13 presented_ns=1969422213998750 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=15 serial=14 presented_ns=1969422238998709 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=16 serial=15 presented_ns=1969422263998709 backing=2
+Post window=1 rev=16 latest=17 gen=10 n=3 start=1969422269806458 end=1969422269865375
+Poll rev=16 latest=17 gen=10 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=17 serial=16 presented_ns=1969422288998584 backing=2
+Result rev=17 gen=10 first=0 changed=0 second=0
+Trial name=settled inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=18 serial=17 presented_ns=1969422313998626 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=19 serial=18 presented_ns=1969422338998584 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=20 serial=19 presented_ns=1969422363998501 backing=2
+Post window=1 rev=20 latest=20 gen=12 n=3 start=1969422368871416 end=1969422368975791
+Poll rev=20 latest=20 gen=12 first=3 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=21 serial=20 presented_ns=1969422388998501 backing=2
+Result rev=21 gen=12 first=3 changed=0 second=0
+Trial name=rebind inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=22 serial=21 presented_ns=1969422413998417 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=23 serial=22 presented_ns=1969422438998375 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=24 serial=23 presented_ns=1969422463998334 backing=2
+Post window=1 rev=24 latest=25 gen=14 n=1 start=1969422469529875 end=1969422469654291
+Poll rev=24 latest=25 gen=14 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=25 serial=24 presented_ns=1969422488998292 backing=2
+Result rev=25 gen=14 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=26 serial=25 presented_ns=1969422513998292 backing=2
+Fresh rev=25 gen=14 start=1969422492679041 first=0 changed=1 second=0
+Trial name=move inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=27 serial=26 presented_ns=1969422538998209 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=28 serial=27 presented_ns=1969422563998209 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=29 serial=28 presented_ns=1969422588998209 backing=2
+Post window=1 rev=29 latest=30 gen=16 n=1 start=1969422596833708 end=1969422596883416
+Poll rev=29 latest=30 gen=16 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=30 serial=29 presented_ns=1969422613998126 backing=2
+Result rev=30 gen=16 first=0 changed=0 second=0
+Trial name=transfer inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=31 serial=30 presented_ns=1969422647331459 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=32 serial=31 presented_ns=1969422672331376 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=33 serial=32 presented_ns=1969422697331292 backing=2
+Post window=1 rev=33 latest=33 gen=18 n=1 start=1969422701566666 end=1969422701699583
+Poll rev=33 latest=34 gen=2 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=34 serial=33 presented_ns=1969422722331292 backing=2
+Result rev=34 gen=2 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=35 serial=34 presented_ns=1969422747331209 backing=2
+Fresh rev=34 gen=2 start=1969422727579541 first=0 changed=0 second=1
+Trial name=retire inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=36 serial=35 presented_ns=1969422772331209 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=37 serial=36 presented_ns=1969422797331167 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=38 serial=37 presented_ns=1969422822331126 backing=2
+Post window=1 rev=38 latest=38 gen=20 n=1 start=1969422825457708 end=1969422825507541
+Poll rev=38 latest=39 gen=2 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=39 serial=38 presented_ns=1969422847331084 backing=2
+Result rev=39 gen=2 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=40 serial=39 presented_ns=1969422872331042 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=41 serial=40 presented_ns=1969422897331084 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=42 serial=41 presented_ns=1969422922331001 backing=2
+Fresh rev=41 gen=22 start=1969422900183291 first=1 changed=0 second=0
+Trial name=blur inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=43 serial=42 presented_ns=1969422947330917 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=44 serial=43 presented_ns=1969422972330917 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=45 serial=44 presented_ns=1969422997330875 backing=2
+Post window=1 rev=45 latest=45 gen=24 n=1 start=1969423000473791 end=1969423000587250
+Poll rev=45 latest=45 gen=24 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=46 serial=45 presented_ns=1969423022330834 backing=2
+Result rev=46 gen=24 first=0 changed=0 second=0
+Trial name=resize inbox=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=47 serial=46 presented_ns=1969423047330792 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=48 serial=47 presented_ns=1969423072330751 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=49 serial=48 presented_ns=1969423097330709 backing=2
+Post window=1 rev=49 latest=49 gen=26 n=1 start=1969423103046083 end=1969423103220166
+Poll rev=49 latest=50 gen=26 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=50 serial=49 presented_ns=1969423130664001 backing=2
+Result rev=50 gen=26 first=0 changed=0 second=0
+Closed queued=1 delivered=0 stale=0
+Session inbox=true
+Trial name=paint inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=2 serial=1 presented_ns=1969423205663917 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=3 serial=2 presented_ns=1969423238997126 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=4 serial=3 presented_ns=1969423263997126 backing=2
+Post window=1 rev=4 latest=5 gen=4 n=1 start=1969423268251041 end=1969423268263916
+Poll rev=4 latest=5 gen=4 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=5 serial=4 presented_ns=1969423288997084 backing=2
+Result rev=5 gen=4 first=0 changed=0 second=0
+Trial name=paint-burst inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=6 serial=5 presented_ns=1969423313997084 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=7 serial=6 presented_ns=1969423338997042 backing=2
+Post window=1 rev=7 latest=8 gen=6 n=3 start=1969423343100125 end=1969423343112291
+Poll rev=7 latest=8 gen=6 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=8 serial=7 presented_ns=1969423363997001 backing=2
+Result rev=8 gen=6 first=0 changed=0 second=0
+Trial name=rebuild inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=9 serial=8 presented_ns=1969423388996959 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=10 serial=9 presented_ns=1969423413996917 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=11 serial=10 presented_ns=1969423447330167 backing=2
+Post window=1 rev=11 latest=12 gen=8 n=1 start=1969423455730208 end=1969423455740708
+Poll rev=11 latest=12 gen=8 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=12 serial=11 presented_ns=1969423472330126 backing=2
+Result rev=12 gen=8 first=0 changed=0 second=0
+Trial name=burst inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=13 serial=12 presented_ns=1969423497330126 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=14 serial=13 presented_ns=1969423522330084 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=15 serial=14 presented_ns=1969423547330042 backing=2
+Post window=1 rev=15 latest=16 gen=10 n=3 start=1969423552855625 end=1969423552873541
+Poll rev=15 latest=16 gen=10 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=16 serial=15 presented_ns=1969423572330042 backing=2
+Result rev=16 gen=10 first=0 changed=0 second=0
+Trial name=settled inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=17 serial=16 presented_ns=1969423597329959 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=18 serial=17 presented_ns=1969423622329917 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=19 serial=18 presented_ns=1969423647329834 backing=2
+Post window=1 rev=19 latest=19 gen=12 n=3 start=1969423650523541 end=1969423650555583
+Poll rev=19 latest=19 gen=12 first=3 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=20 serial=19 presented_ns=1969423672329792 backing=2
+Result rev=20 gen=12 first=3 changed=0 second=0
+Trial name=rebind inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=21 serial=20 presented_ns=1969423697329792 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=22 serial=21 presented_ns=1969423722329751 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=23 serial=22 presented_ns=1969423747329709 backing=2
+Post window=1 rev=23 latest=24 gen=14 n=1 start=1969423753229791 end=1969423753248375
+Poll rev=23 latest=24 gen=14 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=24 serial=23 presented_ns=1969423772329709 backing=2
+Result rev=24 gen=14 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=25 serial=24 presented_ns=1969423797329625 backing=2
+Fresh rev=24 gen=14 start=1969423776508375 first=0 changed=1 second=0
+Trial name=move inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=26 serial=25 presented_ns=1969423822329584 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=27 serial=26 presented_ns=1969423847329584 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=28 serial=27 presented_ns=1969423872329501 backing=2
+Post window=1 rev=28 latest=29 gen=16 n=1 start=1969423879343375 end=1969423879359666
+Poll rev=28 latest=29 gen=16 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=29 serial=28 presented_ns=1969423897329501 backing=2
+Result rev=29 gen=16 first=0 changed=0 second=0
+Trial name=transfer inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=30 serial=29 presented_ns=1969423922329417 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=31 serial=30 presented_ns=1969423947329417 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=32 serial=31 presented_ns=1969423972329375 backing=2
+Post window=1 rev=32 latest=32 gen=18 n=1 start=1969423976569458 end=1969423976586875
+Poll rev=32 latest=33 gen=2 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=33 serial=32 presented_ns=1969423997329334 backing=2
+Result rev=33 gen=2 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=34 serial=33 presented_ns=1969424022329292 backing=2
+Fresh rev=33 gen=2 start=1969424002386250 first=0 changed=0 second=1
+Trial name=retire inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=35 serial=34 presented_ns=1969424047329209 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=36 serial=35 presented_ns=1969424072329251 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=37 serial=36 presented_ns=1969424097329209 backing=2
+Post window=1 rev=37 latest=37 gen=20 n=1 start=1969424101010833 end=1969424101034250
+Poll rev=37 latest=38 gen=2 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=38 serial=37 presented_ns=1969424122329167 backing=2
+Result rev=38 gen=2 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=39 serial=38 presented_ns=1969424147329125 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=40 serial=39 presented_ns=1969424172329084 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=41 serial=40 presented_ns=1969424197329042 backing=2
+Fresh rev=40 gen=22 start=1969424176545791 first=1 changed=0 second=0
+Trial name=blur inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=42 serial=41 presented_ns=1969424222329042 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=43 serial=42 presented_ns=1969424247328917 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=44 serial=43 presented_ns=1969424272328917 backing=2
+Post window=1 rev=44 latest=44 gen=24 n=1 start=1969424275957916 end=1969424275967625
+Poll rev=44 latest=44 gen=24 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=45 serial=44 presented_ns=1969424297328834 backing=2
+Result rev=45 gen=24 first=0 changed=0 second=0
+Trial name=resize inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=46 serial=45 presented_ns=1969424322328834 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=47 serial=46 presented_ns=1969424347328876 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=48 serial=47 presented_ns=1969424380664501 backing=2
+Post window=1 rev=48 latest=48 gen=26 n=1 start=1969424384932583 end=1969424384969916
+Poll rev=48 latest=49 gen=26 first=0 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=4 rev=49 serial=48 presented_ns=1969424413995376 backing=2
+Result rev=49 gen=26 first=0 changed=0 second=0
+Closed queued=1 delivered=0 stale=0

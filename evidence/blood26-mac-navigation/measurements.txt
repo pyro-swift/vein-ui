@@ -1,0 +1,65 @@
+2026-12-30 UTC
+ProductName:		macOS
+ProductVersion:		26.5.2
+BuildVersion:		25F84
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+
+Independent Scene on the three builds
+Profile probe
+sample/identity_tests.blood:51: pending callback=1 current=2 generation=1
+sample/identity_tests.blood:60: fresh callback=2 current=2 generation=1
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+Profile ws
+sample/identity_tests.blood:51: pending callback=1 current=2 generation=1
+sample/identity_tests.blood:60: fresh callback=2 current=2 generation=1
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+Profile stock
+sample/identity_tests.blood:51: pending callback=1 current=2 generation=1
+sample/identity_tests.blood:60: fresh callback=2 current=2 generation=1
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+
+Navigation trace checker and two windowless receipt controls per stage (ws then probe)
+stock 22 trials, 6 fresh controls, 2 closed
+ws 22 trials, 6 fresh controls, 2 closed
+probe 22 trials, 6 fresh controls, 2 closed
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+
+scripts/mac-key-queue26.sh
+Profile stock
+sample/queue_tests.blood:269: batch actions=2 first=1969388869605666 last=1969388869606250
+sample/queue_tests.blood:122: queue retired admissions=1 polls=0 focus_moves=0 actions=0 repeats=0 releases=0
+sample/queue_tests.blood:122: queue replacement admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
+ok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0
+Profile ws
+sample/queue_tests.blood:269: batch actions=2 first=1969394671530916 last=1969394671531291
+sample/queue_tests.blood:122: queue retired admissions=1 polls=0 focus_moves=0 actions=0 repeats=0 releases=0
+sample/queue_tests.blood:122: queue replacement admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
+ok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0
+Profile stock, fixed post time
+sample/queue_tests.blood:269: batch actions=2 first=10000000 last=10000000
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+Profile ws, fixed post time
+sample/queue_tests.blood:269: batch actions=2 first=10000000 last=10000000
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+
+Initial failing expectation (assert s.received == s.value)
+  fail cases=1: sample/identity_tests.blood:51: pending callback=1 current=2 generation=1
+blood failure: assert failed in navigation:navigation.a stable owner and rectangle do not establish a stable Down action (sample/identity_tests.blood:52)
+1 != 2
+
+Rejected preliminary resize case on the second window (unchanged 260pt width, ws)
+Trial name=resize inbox=true
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=46 serial=45 presented_ns=1969383801545959 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=47 serial=46 presented_ns=1969383826546000 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=48 serial=47 presented_ns=1969383851545917 backing=2
+Post window=1 rev=48 latest=48 gen=26 n=1 start=1969383856601791 end=1969383856614875
+Poll rev=48 latest=48 gen=26 first=1 changed=0 second=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=2 layer=3 rev=49 serial=48 presented_ns=1969383876545959 backing=2
+Result rev=49 gen=26 first=1 changed=0 second=0
+AssertionError: ('ws', 'resize', 'Poll rev=48 latest=48 gen=26 first=1 changed=0 second=0')
