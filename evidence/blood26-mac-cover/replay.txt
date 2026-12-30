@@ -1,0 +1,30 @@
+2026-12-30 UTC, macOS 26.5.2 (25F84), Darwin arm64, Apple clang 21.0.0
+Vein 875a9364b79d988bc956d5430b65c844096050d6 plus the corrected files in replay.sha256
+Original inputs.sha256 verified all 44 entries on a git archive of that revision.
+Blood 0.0.26 source 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+Stock pkg/ui tree b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+The pinned archive, compiler and sysroot matched the hashes in measurements.txt.
+The gate archives pristine source from that commit separately from staged copies.
+
+Serial replay failure on 875a936, receipt-meter-periodic.log, 2x Metal
+SHA-256 fcbf72d0f195e6327c49a90b9352aa8b9d51774cf3983ea12a93a7565153a887
+drawable value=16 presented_ns=1974089755705750
+accept uncover value=16 current=16 previous_ax=12 us=74504
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=285 serial=283 presented_ns=1974089755705751 backing=2
+receipt-meter-periodic.log: unconfirmed first drawable uncover
+
+The raw double was not logged. A windowless call to cover_result with the binary64
+value 0x1.e1f49c175ee9cp+20 seconds reproduced the discrepancy. Its scaled value
+is 1974089755705750.5 ns. The old driver printed 1974089755705750 and the corrected
+driver printed 1974089755705751. The unchanged checker still rejects the failed log.
+
+Windowless verification of the correction
+bash -c "$(head -n 62 scripts/mac-cover26.sh)" scripts/mac-cover26.sh "$pin"
+All nine generated diagnostic hashes matched. The strict Clang check passed.
+Built stock, ws, stock-meter, receipt-meter and trial with the new driver.
+Both native identity and input tests passed on each of ws and probe.
+python3 fixtures/blood26-mac-cover/test_check.py passed nine tests, including
+a late report of a stale sample and a same-value presentation one ns too early.
+python3 fixtures/blood26-mac-cover/check.py evidence/blood26-mac-cover/*.log
+passed all ten original traces. Both receipt profiles in both modes also passed
+check_accepted_frames.py. This replay supplies no new foreground timing claims.

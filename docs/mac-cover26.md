@@ -52,19 +52,36 @@ On the probe, partial exposure first submitted sample 10. Two drops preceded acc
 
 The checker uses each reveal's uptime interval to find the earliest positive Metal presentation across the whole log. The handler can report it after the receipt or even after another checkpoint. Its value must equal the latest sample at presentation. On receipt profiles the first accepted value and `VEIN_FRAME` timestamp must identify that same drawable. The probe also needs one wake between the preceding checkpoint and the first acceptance of each reveal. The optional warmup wake cannot satisfy either reveal.
 
+### Exact presentation times
+
+A serial replay at `875a936` failed on uncover. The independent meter printed `1974089755705750` ns for sample 16 while its accepted frame reported `1974089755705751` ns. The [driver](../fixtures/blood26-mac-cover/driver.m) used `%.0f`, which rounds a half nanosecond to even on this host. The [receipt stage](../patches/blood-v0.0.26-mac-receipts.patch#L1028-L1034) uses `llround`, which rounds positive ties upward. The meter now uses the same bounded integer conversion on its own Metal callback. The checker still rejects an earlier presentation by even one nanosecond. The [windowless replay](../evidence/blood26-mac-cover/replay.txt) exercises the callback with a reproducible half tie. The tables above retain the original measurements.
+
 ## Reproduction, limits and rollback
 
 Run serially on an interactive Apple Silicon desktop using the [verified pin](toolchains.md). See [machine, commands and failures](../evidence/blood26-mac-cover/measurements.txt) and the [trace assertions](../fixtures/blood26-mac-cover/check.py). The two [windowless controls](../fixtures/blood26-mac-receipts/receipt_tests.blood) verify pending, stale, foreign, zero-time and unfocused refusal on both the receipt and probe sources. No actual pointer or key input was generated.
 
 ```sh
 scripts/run-mac-onscreen-gates.sh "$pin" --cover
-shasum -a 256 -c evidence/blood26-mac-cover/inputs.sha256
+shasum -a 256 -c evidence/blood26-mac-cover/replay.sha256
 python3 fixtures/blood26-mac-cover/check.py evidence/blood26-mac-cover/*.log
 python3 fixtures/blood26-mac-cover/test_check.py
 scripts/check-invariants.sh
 ```
 
-The [cover manifest](../evidence/blood26-mac-cover/inputs.sha256) pins the serial launcher with `--cover`. Seven earlier manifests still pin the launcher at `8723690`. To verify those snapshots offline, compare the recorded manifests and check their inputs in a temporary copy of that revision.
+The [replay manifest](../evidence/blood26-mac-cover/replay.sha256) pins the corrected driver and tests. Verify the [original cover inputs](../evidence/blood26-mac-cover/inputs.sha256) against the snapshot that still contains the measured driver.
+
+```sh
+(
+  set -eo pipefail
+  snapshot=$(mktemp -d)
+  git archive 875a9364b79d988bc956d5430b65c844096050d6 | tar -xf - -C "$snapshot"
+  manifest=evidence/blood26-mac-cover/inputs.sha256
+  cmp "$manifest" "$snapshot/$manifest"
+  (cd "$snapshot" && shasum -a 256 -c "$manifest")
+)
+```
+
+Seven earlier manifests still pin the launcher at `8723690`. To verify those snapshots offline, compare the recorded manifests and check their inputs in a temporary copy of that revision.
 
 ```sh
 (

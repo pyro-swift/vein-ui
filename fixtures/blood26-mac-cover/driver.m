@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CAMetalLayer.h>
+#include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -202,10 +203,13 @@ uint64_t cover_submit(void) {
     return submitted;
 }
 void cover_result(double time, uint64_t value) {
-    if (time == 0) atomic_fetch_add(&zeros, 1);
-    else if (time > 0) {
+    // Match the receipt stage's llround at half nanoseconds. %.0f can round to even.
+    double ns = time * 1e9;
+    uint64_t presented = isfinite(ns) && ns > 0 && ns < 0x1p63 ? (uint64_t)llround(ns) : 0;
+    if (!presented) atomic_fetch_add(&zeros, 1);
+    else {
         atomic_fetch_add(&positives, 1);
-        fprintf(stderr, "drawable value=%llu presented_ns=%.0f\n", value, time * 1e9);
+        fprintf(stderr, "drawable value=%llu presented_ns=%llu\n", value, presented);
     }
 }
 void blood_mac_cover_retry(uint8_t settled) {
