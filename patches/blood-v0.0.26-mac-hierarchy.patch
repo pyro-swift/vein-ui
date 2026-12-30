@@ -8,7 +8,7 @@
  
  /// What `View.describe` said about node `node`: its flags, and a value of `value_len` bytes
  /// of `Decl.bytes` from `value_at`.
-@@ -3534,6 +3535,29 @@
+@@ -3534,6 +3535,37 @@
      push_describe_mark(mut v, node, flags, at, len.to_u32())
  }
  
@@ -21,14 +21,22 @@
 +    SortButton { ascending: bool }
 +}
 +
++// Wire values shared with mac/a11y_mac.m. Zero leaves ordinary semantics intact.
++priv const OUTLINE_LIST: u32 = 1u32
++priv const OUTLINE_LEAF: u32 = 2u32
++priv const OUTLINE_BRANCH: u32 = 3u32
++priv const SORT_ASCENDING: u32 = 4u32
++priv const SORT_DESCENDING: u32 = 5u32
++
 +pub fn View.describe_outline<Msg>(mut v: ui.View<Msg>, part: ui.OutlinePart) {
 +    let .Some(node) = last_scoped_node(v) else { return }
 +    // Mac-only stage. High byte selects the part, low byte is the row level.
-+    let code = match part {
-+        .List => 1u32 << 8u32
-+        .Row { level, branch } => ((if branch { 3u32 } else { 2u32 }) << 8u32) | level.to_u32()
-+        .SortButton { ascending } => (if ascending { 4u32 } else { 5u32 }) << 8u32
++    let (kind, depth) = match part {
++        .List => (OUTLINE_LIST, 0u32)
++        .Row { level, branch } => (if branch { OUTLINE_BRANCH } else { OUTLINE_LEAF }, level.to_u32())
++        .SortButton { ascending } => (if ascending { SORT_ASCENDING } else { SORT_DESCENDING }, 0u32)
 +    }
++    let code = (kind << 8u32) | depth
 +    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark {
 +        node, extra: ui.engine.MARK_OUTLINE, aux0: code, flags: 0u8, value_at: 0u32, value_len: 0u32
 +    })
@@ -90,13 +98,27 @@
  }
 --- a/pkg/ui/mac/a11y_mac.m
 +++ b/pkg/ui/mac/a11y_mac.m
-@@ -64,7 +64,13 @@
+@@ -64,7 +64,27 @@
      return s;
  }
  
 +// View.describe_outline stores the part in the high byte of the reserved
 +// word. Zero preserves the ordinary host projection.
-+enum { OutlineList = 1, OutlineLeaf, OutlineBranch, SortAscending, SortDescending };
++enum {
++    OutlineList = 1,
++    OutlineLeaf = 2,
++    OutlineBranch = 3,
++    SortAscending = 4,
++    SortDescending = 5
++};
++
++static bool is_outline_row(uint8_t part) {
++    return part == OutlineLeaf || part == OutlineBranch;
++}
++
++static bool is_sort_button(uint8_t part) {
++    return part == SortAscending || part == SortDescending;
++}
 +
  @interface UiA11yElement : NSAccessibilityElement
 +@property (nonatomic, assign) uint8_t outlinePart;
@@ -104,7 +126,7 @@
  @property (nonatomic, weak)   UiA11yStore *store;
  @property (nonatomic, assign) uint64_t     nodeId;
  @property (nonatomic, assign) uint64_t     parentId;
-@@ -122,10 +128,13 @@
+@@ -122,10 +142,13 @@
  }
  
  - (NSAccessibilityRole)accessibilityRole {
@@ -113,12 +135,12 @@
  }
  
  - (NSAccessibilitySubrole)accessibilitySubrole {
-+    if (self.outlinePart == OutlineLeaf || self.outlinePart == OutlineBranch) return NSAccessibilityOutlineRowSubrole;
-+    if (self.outlinePart == SortAscending || self.outlinePart == SortDescending) return NSAccessibilitySortButtonSubrole;
++    if (is_outline_row(self.outlinePart)) return NSAccessibilityOutlineRowSubrole;
++    if (is_sort_button(self.outlinePart)) return NSAccessibilitySortButtonSubrole;
      if (self.roleRaw == UI_A11Y_ROLE_LIST_ITEM) return NSAccessibilityTableRowSubrole;
      if (self.roleRaw == UI_A11Y_ROLE_DIALOG) return NSAccessibilityDialogSubrole;
      return nil;
-@@ -235,6 +244,44 @@
+@@ -235,6 +258,44 @@
  
  - (NSInteger)accessibilityIndex {
      return self.posInSet > 0u ? (NSInteger)(self.posInSet - 1u) : 0;
@@ -144,7 +166,7 @@
 +    if (self.outlinePart != OutlineList) return [super accessibilityRows];
 +    NSMutableArray *rows = [NSMutableArray array];
 +    for (UiA11yElement *row in self.childList) {
-+        if (row.outlinePart == OutlineLeaf || row.outlinePart == OutlineBranch) [rows addObject:row];
++        if (is_outline_row(row.outlinePart)) [rows addObject:row];
 +    }
 +    return rows;
 +}
@@ -163,14 +185,14 @@
  }
  
  - (NSInteger)accessibilityRowCount {
-@@ -673,6 +720,12 @@
+@@ -673,6 +734,12 @@
              }
              el.parentId = n->parent;
              el.roleRaw = n->role;
 +            uint8_t part = (uint8_t)(n->reserved >> 8);
 +            bool matches = (n->role == UI_A11Y_ROLE_LIST && part == OutlineList)
-+                || (n->role == UI_A11Y_ROLE_LIST_ITEM && (part == OutlineLeaf || part == OutlineBranch))
-+                || (n->role == UI_A11Y_ROLE_BUTTON && (part == SortAscending || part == SortDescending));
++                || (n->role == UI_A11Y_ROLE_LIST_ITEM && is_outline_row(part))
++                || (n->role == UI_A11Y_ROLE_BUTTON && is_sort_button(part));
 +            el.outlinePart = matches ? part : 0;
 +            el.outlineLevel = matches && n->role == UI_A11Y_ROLE_LIST_ITEM ? (uint8_t)n->reserved : 0;
              el.flagsRaw = n->flags;
