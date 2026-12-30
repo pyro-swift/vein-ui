@@ -27,14 +27,14 @@ for profile in mac mac-outline mac-kit; do
     mkdir "$out/$profile-probe"
     cp -R pkg "$out/$profile-probe/"
     cd "$out/$profile-probe"
-    for patch in client clock range-client; do git apply "$fixture/$patch.patch"; done
+    for patch in client clock range-client expiry-clock; do git apply "$fixture/$patch.patch"; done
     mkdir probe
     cp "$fixture/package.blood" probe/
     cat "$fixture/edit_tests.blood" "$fixture/receipt-tests.inc" >probe/edit_tests.blood
     git apply "$fixture/ordered-probe.patch"
-    cat "$fixture"/{ordered-tests,range-tests,range-ordered,unmark-bind-tests}.inc >>probe/edit_tests.blood
+    cat "$fixture"/{ordered-tests,range-tests,range-ordered,unmark-bind-tests,expiry-tests}.inc >>probe/edit_tests.blood
     echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
-    check_tests runner 37 probe/
+    check_tests runner 38 probe/
 
     cd "$out/$profile"
     for test in pkg/ui/field/*_tests.blood pkg/ui/mac_shell_tests.blood; do
