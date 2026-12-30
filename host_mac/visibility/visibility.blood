@@ -2,6 +2,7 @@ namespace vein_mac_visibility
 
 pub extern service Host {
     @target(os="macos") priv fn visibility(host: u64) -> u8 = "vein_mac_window_visibility";
+    @target(os="macos") priv fn arm(host: u64) -> u8 = "vein_mac_arm_restore";
 }
 
 /// Pass the full Runner.window_handle for this lifetime on the UI thread.
@@ -9,4 +10,12 @@ pub extern service Host {
 pub fn sample(host: u64) -> Option<bool> needs { vein_mac_visibility.Host } {
     let state = vein_mac_visibility.Host.visibility(host)
     if state == 1u8 { .Some(true) } else if state == 0u8 { .Some(false) } else { .None }
+}
+
+/// Call on each Runner return on the UI thread while refresh is desired.
+/// A hidden standard window arms one restore wake. Shown cancels a pending
+/// wake. Pause only if arm_restore(host) returns true and sample(host) is
+/// Some(false). Otherwise keep the ordinary refresh subscription.
+pub fn arm_restore(host: u64) -> bool needs { vein_mac_visibility.Host } {
+    vein_mac_visibility.Host.arm(host) == 1u8
 }

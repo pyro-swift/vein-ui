@@ -1,0 +1,151 @@
+2026-12-30 UTC
+ProductName:		macOS
+ProductVersion:		26.5.2
+BuildVersion:		25F84
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+Thread model: posix
+Standard Runner, AppKit sibling, hardware CAMetalLayer at 2x, 100 ms visible refresh.
+Run on 283c870 plus the restore changes. Gate inputs identical after integrating 60c9215.
+AppKit and WindowServer metadata only. No pixel, accepted-frame, scanout, energy or residency claim.
+
+scripts/run-mac-onscreen-gates.sh <Blood-0.0.26-pin> --visibility
+Control exit 5 requires no return for two seconds. Opt-in exit 0 checks exactly three restores.
+waits counts beforeWaiting boundaries during the settled interval. checks covers the entire request.
+VEIN_RESTORE reports post_event acceptance and observer validity after retirement.
+
+Profile stock-control
+front covered key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=1 key_changes=1 scale=2.0 turns=23 timers=14 draws=15 restores=0
+front paused key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=24 timers=15 draws=16 restores=0
+front settled key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=24 timers=15 draws=16 restores=0
+front interval_us=1258570 sibling_changes=0 waits=2 turns=0 timers=0 draws=0 restores=0
+front shown key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=24 timers=15 draws=16 restores=0
+front timeout key=0 sibling_key=1 visible=1 mini=0 exposed=1 onscreen=1 key_changes=0 scale=2.0 turns=24 timers=15 draws=16 restores=0
+No Runner turn within 2s after non-key restore
+stock-control exit=5
+Profile receipts-control
+front covered key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=1 key_changes=1 scale=2.0 turns=66 timers=13 draws=52 restores=0
+front paused key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=67 timers=14 draws=53 restores=0
+front settled key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=67 timers=14 draws=53 restores=0
+front interval_us=1259446 sibling_changes=0 waits=2 turns=0 timers=0 draws=0 restores=0
+front shown key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=67 timers=14 draws=53 restores=0
+front timeout key=0 sibling_key=1 visible=1 mini=0 exposed=1 onscreen=1 key_changes=0 scale=2.0 turns=67 timers=14 draws=53 restores=0
+No Runner turn within 2s after non-key restore
+receipts-control exit=5
+Profile stock-armed
+front covered key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=1 key_changes=1 scale=2.0 turns=24 timers=14 draws=15 restores=0
+front paused key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=25 timers=15 draws=16 restores=0
+front settled key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=25 timers=15 draws=16 restores=0
+front interval_us=1259190 sibling_changes=0 waits=2 turns=0 timers=0 draws=0 restores=0
+front shown key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=25 timers=15 draws=16 restores=0
+VEIN_RESTORE host=4294967297 checks=8 posted=1 valid=0
+front first_return_us=999
+front resumed key=0 sibling_key=1 visible=1 mini=0 exposed=1 onscreen=1 key_changes=0 scale=2.0 turns=31 timers=20 draws=21 restores=1
+behind paused key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=32 timers=21 draws=22 restores=1
+behind settled key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=32 timers=21 draws=22 restores=1
+behind interval_us=1259683 sibling_changes=6 waits=30 turns=0 timers=0 draws=0 restores=0
+behind shown key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=32 timers=21 draws=22 restores=1
+VEIN_RESTORE host=4294967297 checks=37 posted=1 valid=0
+behind first_return_us=1118
+behind resumed key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=1 key_changes=0 scale=2.0 turns=38 timers=26 draws=27 restores=2
+minimize paused key=0 sibling_key=1 visible=0 mini=1 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=39 timers=27 draws=28 restores=2
+minimize settled key=0 sibling_key=1 visible=0 mini=1 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=39 timers=27 draws=28 restores=2
+minimize interval_us=1260356 sibling_changes=0 waits=4 turns=0 timers=0 draws=0 restores=0
+minimize requested key=0 sibling_key=1 visible=0 mini=1 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=39 timers=27 draws=28 restores=2
+deminiaturize animation_us=533039
+VEIN_RESTORE host=4294967297 checks=9 posted=0 valid=0
+minimize first_return_us=10183
+minimize resumed key=1 sibling_key=0 visible=1 mini=0 exposed=1 onscreen=1 key_changes=1 scale=2.0 turns=47 timers=32 draws=33 restores=3
+shutdown paused key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=49 timers=32 draws=33 restores=3
+shutdown settled key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=49 timers=32 draws=33 restores=3
+shutdown interval_us=1258320 sibling_changes=0 waits=2 turns=0 timers=0 draws=0 restores=0
+VEIN_RESTORE host=4294967297 checks=26 posted=0 valid=0
+Closed hidden restores=3
+VEIN_RESTORE host=8589934593 checks=0 posted=0 valid=0
+VEIN_RESTORE host=8589934593 checks=0 posted=0 valid=0
+Reused slot old=4294967297 new=8589934593 stale=refused visible=refused zero_wait=shown closed=refused
+stock-armed exit=0
+Profile receipts-armed
+front covered key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=1 key_changes=1 scale=2.0 turns=69 timers=13 draws=56 restores=0
+front paused key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=70 timers=14 draws=57 restores=0
+front settled key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=70 timers=14 draws=57 restores=0
+front interval_us=1265503 sibling_changes=0 waits=2 turns=0 timers=0 draws=0 restores=0
+front shown key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=70 timers=14 draws=57 restores=0
+VEIN_RESTORE host=4294967297 checks=9 posted=1 valid=0
+front first_return_us=861
+front resumed key=0 sibling_key=1 visible=1 mini=0 exposed=1 onscreen=1 key_changes=0 scale=2.0 turns=87 timers=19 draws=65 restores=1
+behind paused key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=88 timers=20 draws=66 restores=1
+behind settled key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=88 timers=20 draws=66 restores=1
+behind interval_us=1257172 sibling_changes=6 waits=30 turns=0 timers=0 draws=0 restores=0
+behind shown key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=88 timers=20 draws=66 restores=1
+VEIN_RESTORE host=4294967297 checks=37 posted=1 valid=0
+behind first_return_us=1251
+behind resumed key=0 sibling_key=1 visible=1 mini=0 exposed=0 onscreen=1 key_changes=0 scale=2.0 turns=121 timers=25 draws=104 restores=2
+minimize paused key=0 sibling_key=1 visible=0 mini=1 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=124 timers=26 draws=106 restores=2
+minimize settled key=0 sibling_key=1 visible=0 mini=1 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=124 timers=26 draws=106 restores=2
+minimize interval_us=1259584 sibling_changes=0 waits=4 turns=0 timers=0 draws=0 restores=0
+minimize requested key=0 sibling_key=1 visible=0 mini=1 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=124 timers=26 draws=106 restores=2
+deminiaturize animation_us=540198
+VEIN_RESTORE host=4294967297 checks=9 posted=0 valid=0
+minimize first_return_us=10917
+minimize resumed key=1 sibling_key=0 visible=1 mini=0 exposed=1 onscreen=1 key_changes=1 scale=2.0 turns=143 timers=31 draws=112 restores=3
+shutdown paused key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=145 timers=31 draws=113 restores=3
+shutdown settled key=0 sibling_key=1 visible=0 mini=0 exposed=0 onscreen=0 key_changes=0 scale=2.0 turns=145 timers=31 draws=113 restores=3
+shutdown interval_us=1259821 sibling_changes=0 waits=2 turns=0 timers=0 draws=0 restores=0
+VEIN_RESTORE host=4294967297 checks=25 posted=0 valid=0
+Closed hidden restores=3
+VEIN_RESTORE host=8589934593 checks=0 posted=0 valid=0
+VEIN_RESTORE host=8589934593 checks=0 posted=0 valid=0
+Reused slot old=4294967297 new=8589934593 stale=refused visible=refused zero_wait=shown closed=refused
+receipts-armed exit=0
+
+Original visibility profiles on the same inputs
+Profile stock
+stock exit=5
+Profile receipts
+receipts exit=5
+Profile stock-observed
+Checked 30 observations
+stock-observed exit=0
+Profile receipts-observed
+Checked 30 observations
+receipts-observed exit=0
+Profile hierarchy-observed
+Checked 30 observations
+hierarchy-observed exit=0
+ALL_MAC_ONSCREEN_GATES_OK
+
+Earlier trial excerpts, excluded from the results above
+KVO on the visible property returned for both ordering trials. No Apple KVO guarantee identified.
+Timing the whole minimize animation exceeded 500 ms. The final test measures from didDeminiaturize.
+front first_return_us=942
+behind first_return_us=723
+minimize first_return_us=547069
+FAIL minimize line 119: us < 500000 && now.timers == before.timers && restores == before.restores + 1
+
+Occlusion, deminiaturize and unhide notifications without KVO. The covered restore never changed occlusion.
+front first_return_us=16211
+behind shown key=0 sibling_key=1 visible=1 mini=0 exposed=0 scale=2.0 turns=32 timers=21 draws=22 restores=1
+behind timeout key=0 sibling_key=1 visible=1 mini=0 exposed=0 scale=2.0 turns=32 timers=21 draws=22 restores=1
+FAIL behind line 88: phase == Front && now.turns == before.turns
+
+Before cancellation on shown. The first return preceded a redundant post on both profiles.
+Profile stock-armed
+minimize first_return_us=12448
+VEIN_RESTORE host=4294967297 checks=10 posted=1 valid=0
+Profile receipts-armed
+minimize first_return_us=12553
+VEIN_RESTORE host=4294967297 checks=10 posted=1 valid=0
+
+After the run, the only fixture or runtime input change clarified the arm_restore API comment.
+SHA-256 of host_mac/visibility/visibility.blood before and after
+f8862088e087c6f8a2ad37e96ffd71523f3f662053dec9d26f89a1388cd4e32a
+051d5555bffc272adef5b5b4ec600e347eb7f63b8730623e53ada31db56376c2
+Rebuilt both profiles and compared each executable byte for byte with its onscreen counterpart.
+stock-armed     b4a49fd5469143928ed4d1d143d5b7a88504e5590766886c537b5a832ec6e381
+receipts-armed  fe5bbf8a2c88e179ea2a6e8d11fd91b6f86c77c6a9facfb50ab78770b4e9a64c

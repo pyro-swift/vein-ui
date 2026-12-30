@@ -1,0 +1,5 @@
+namespace restore
+
+// The driver supplies ground truth on ordinary turns. No wake source is added.
+priv fn pause(_host: u64, hidden: bool) -> bool { hidden }
+priv fn check_retirement(_host: u64) {}

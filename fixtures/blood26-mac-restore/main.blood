@@ -1,0 +1,47 @@
+namespace restore
+
+priv extern service Driver {
+    priv fn hidden(host: u64) -> u8 = "restore_hidden";
+    priv fn turn(host: u64, timers: u64, restores: u64, paused: u8) = "restore_turn";
+    priv fn draw() = "restore_draw";
+    priv fn finish(host: u64) -> u64 = "restore_finish";
+}
+
+@derive(Copy)
+priv enum Message { Refresh }
+
+priv struct State {
+    paused: bool = false
+    timers: u64 = 0u64
+    restores: u64 = 0u64
+}
+
+priv fn declare(state: State, mut shell: ui.app.Shell<ui.app.Main, Message>) {
+    shell.window(ui.app.MAIN, "Vein restore", 320.0, 160.0)
+    if !state.paused { shell.every("refresh", std.time.millis(100i64), .Refresh) }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { ui.WindowHost, Driver } {
+        let r = ui.app.Runner.open<ui.app.Main, Message>()
+        defer r.close()
+        let s = State {}
+        let host = 0u64
+        r.wake_now()
+        while r.next(mut s, declare, |_, state, mut v| {
+            Driver.draw()
+            v.text("value", "Refresh ${state.timers}", ui.StyleId.none())
+        }, |mut state, move _msg, mut _cmds| { state.timers += 1u64 }) {
+            let live = r.window_handle(ui.app.MAIN)
+            assert live != 0u64 && (host == 0u64 || live == host)
+            host = live
+            let hidden = Driver.hidden(host) == 1u8
+            if s.paused && !hidden { s.restores += 1u64 }
+            s.paused = pause(host, hidden)
+            Driver.turn(host, s.timers, s.restores, if s.paused { 1u8 } else { 0u8 })
+        }
+        r.close()
+        check_retirement(Driver.finish(host))
+        0u8
+    }
+}
