@@ -692,7 +692,7 @@
  }
 
  priv const RT_ALIVE: u8 = 1u8
-@@ -853,6 +855,14 @@
+@@ -853,4 +855,12 @@
              // Defer host clipboard I/O until focus-sync and any focused `View.on_input` probe pass.
              w.host_clip = .Deferred
          }
@@ -705,8 +705,6 @@
 +        d.flags = route_finish_dispatch(sh, mut w)
 +        return (move d, .Done)
      }
-     let (dispatched, idrv, pump) = begin_host_dispatch(mut w, d.ev, decoded)
-     if dispatched {
 @@ -899,9 +909,10 @@
      if ev.t_ns > w.now_ns {
          if w.now_ns == 0u64 { w.rebase_clock(ev.t_ns) }
