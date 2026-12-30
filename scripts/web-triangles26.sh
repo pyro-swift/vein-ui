@@ -2,7 +2,9 @@
 # Reproduce the optional .26 render-host patch using one unchanged Blood fixture.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 ]] || { echo "usage: $0 <Blood-v0.0.26-directory>" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && $2 == --view-paint ) ]] || { echo "usage: $0 <Blood-v0.0.26-directory> [--view-paint]" >&2; exit 2; }
+fixture=web-triangle26
+if [[ ${2:-} == --view-paint ]]; then fixture=blood26-view-paint; fi
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Browser proof currently qualifies arm64 Mac only' >&2; exit 2; }
 # The common stage creates its archive below TMPDIR. Reject an enclosing
 # checkout first, even if Git's inherited discovery environment is misleading.
@@ -22,7 +24,7 @@ echo "clang_sha256=$(shasum -a 256 "$clang" | cut -d ' ' -f1) linker_sha256=$(sh
 git -C "$pin/source" archive "$source" std tools/ui-preview | tar -xf - -C "$out/ws"
 mkdir "$out/ws/pkg/preview"
 cp "$out/ws/tools/ui-preview/"{frame,package}.blood "$out/ws/pkg/preview/"
-cp "$repo/fixtures/web-triangle26/view.blood" "$out/ws/pkg/preview/view.blood"
+cp "$repo/fixtures/$fixture/view.blood" "$out/ws/pkg/preview/view.blood"
 cat >"$out/ws/workspace.blood" <<'EOF'
 Workspace { members: ["std", "pkg/verify", "pkg/abi", "pkg/color", "pkg/gpu", "pkg/motion", "pkg/ui", "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/web", "pkg/preview"] }
 EOF
@@ -32,7 +34,7 @@ EOF
     "$blood" --db "$out/db" load .
     "$blood" --db "$out/db" build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o "$out/ir"
 )
-cp "$repo/fixtures/web-triangle26/native_probe.blood" "$out/ws/pkg/preview/"
+cp "$repo/fixtures/$fixture/native_probe.blood" "$out/ws/pkg/preview/"
 (
     cd "$out/ws"
     export BLOOD_STD_STORE=0
@@ -70,19 +72,34 @@ done
 js="$out/ws/pkg/ui/web/js"
 cp "$js/"{abi,trap,host,window,render,editor}.js "$out/stock/"
 cp "$out/ws/pkg/ui/linux/shaders.wgsl.inc" "$out/stock/ui.wgsl"
-sed -e '/data-example/d' -e 's/data-height="134"/data-height="240"/' "$out/ws/tools/ui-preview/index.html" >"$out/stock/index.html"
-cp "$out/stock/"* "$out/patched/"
 "$repo/scripts/stage-blood26-web-triangles.sh" "$out/ws"
 "$repo/scripts/stage-blood26-web-measured-text.sh" "$out/ws"
 "$repo/scripts/test-stage-blood26-web-triangle-aa.sh" "$out/ws"
 "$repo/scripts/stage-blood26-web-triangle-aa.sh" "$out/ws"
 "$repo/scripts/test-stage-blood26-web-backing-scale.sh" "$out/ws"
 "$repo/scripts/stage-blood26-web-backing-scale.sh" "$out/ws"
+(
+    cd "$repo"
+    shasum -a 256 fixtures/"$fixture"/{view.blood,native_probe.blood,*.cjs} scripts/web-triangles26.sh \
+        scripts/stage-blood26-web-triangles.sh scripts/test-stage-blood26-web-triangles.sh \
+        scripts/stage-blood26-web-measured-text.sh \
+        scripts/stage-blood26-web-triangle-aa.sh scripts/test-stage-blood26-web-triangle-aa.sh \
+        patches/blood-v0.0.26-web-triangles.* patches/blood-v0.0.26-web-measured-text.* patches/blood-v0.0.26-web-triangle-aa.* \
+        scripts/stage-blood26-web-backing-scale.sh scripts/test-stage-blood26-web-backing-scale.sh patches/blood-v0.0.26-web-backing-scale.*
+) >"$out/source.sha256"
+if [[ $fixture == blood26-view-paint ]]; then
+    "$repo/scripts/stage-blood26-web-composition.sh" "$out/ws"
+    (cd "$repo" && shasum -a 256 scripts/stage-blood26-web-composition.sh patches/blood-v0.0.26-web-composition.*) >>"$out/source.sha256"
+    sed -e '/data-example/d' -e 's/data-height="134"/data-height="64"/' "$out/ws/tools/ui-preview/index.html" >"$out/stock/index.html"
+    echo '<style>#surface{position:fixed;left:0;top:0;width:128px;margin:0;border-radius:0;outline:0;background:black}</style>' >>"$out/stock/index.html"
+else
+    sed -e '/data-example/d' -e 's/data-height="134"/data-height="240"/' "$out/ws/tools/ui-preview/index.html" >"$out/stock/index.html"
+fi
+cp "$out/stock/"* "$out/patched/"
 (cd "$out/ws" && node pkg/ui/web/js/abi_check.js && node pkg/ui/web/js/window_render_test.js) | tee "$out/host-tests.txt"
 cp "$js/"{abi,host,render,window}.js "$out/patched/"
 cp "$out/ws/pkg/ui/linux/shaders.wgsl.inc" "$out/patched/ui.wgsl"
 (cd "$out/stock" && shasum -a 256 *) >"$out/stock.sha256"
 (cd "$out/patched" && shasum -a 256 *) >"$out/patched.sha256"
 echo "Engine commit: $(git -C "$repo" rev-parse HEAD)" >>"$out/pin.txt"
-(cd "$repo" && shasum -a 256 fixtures/web-triangle26/{view.blood,native_probe.blood,smoke.cjs,zoom.cjs} scripts/web-triangles26.sh scripts/stage-blood26-web-triangles.sh scripts/test-stage-blood26-web-triangles.sh scripts/stage-blood26-web-measured-text.sh scripts/stage-blood26-web-triangle-aa.sh scripts/test-stage-blood26-web-triangle-aa.sh patches/blood-v0.0.26-web-triangles.* patches/blood-v0.0.26-web-measured-text.* patches/blood-v0.0.26-web-triangle-aa.* scripts/stage-blood26-web-backing-scale.sh scripts/test-stage-blood26-web-backing-scale.sh patches/blood-v0.0.26-web-backing-scale.*) >"$out/source.sha256"
 printf 'Stock: %s\nPatched: %s\n' "$out/stock" "$out/patched"

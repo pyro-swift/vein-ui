@@ -1,0 +1,39 @@
+namespace preview
+
+enum Msg { Idle }
+struct Model { icon:ui.ImageId=ui.ImageId.none() }
+
+priv fn area(mut c:ui.canvas.Ctx, flags:u32) {
+    c.set_clip(ui.Rect.new(4.0,0.0,32.0,28.0))
+    let color=ui.Color.from_rgb(0xff0000u32,0.16)
+    let join=ui.canvas.Pt.new(19.5,12.0)
+    let bottom=ui.canvas.Pt.new(19.5,26.0)
+    let left=ui.canvas.Pt.new(0.0,26.0)
+    let right=ui.canvas.Pt.new(40.0,4.0)
+    c.tri_solid(ui.canvas.Pt.new(0.0,5.0),join,left,color,flags)
+    c.tri_solid(join,bottom,left,color,flags)
+    c.tri_solid(join,right,bottom,color,flags)
+    c.tri_solid(right,ui.canvas.Pt.new(40.0,26.0),bottom,color,flags)
+    assert c.tri_len()==4u64 && c.dropped()==0u64
+}
+
+
+// Same declared geometry on both hosts. Only the ordinary window owns an image slot.
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    v.row("fixture",ui.Box {w:.Fill,h:.Fill}) {mut v=>
+        v.col("faces",ui.Box.fixed(40.0,56.0)) {mut v=>
+            let size=ui.Size {w:40.0,h:28.0}
+            v.canvas_static("soft",size,|mut c| area(mut c,0u32))
+            let sharp=ui.engine.TRI_SHARP_AB|ui.engine.TRI_SHARP_BC|ui.engine.TRI_SHARP_CA
+            v.canvas_static("sharp",size,|mut c| area(mut c,sharp))
+        }
+        let blue=ui.Color.from_rgb(0x0000ffu32,1.0)
+        let rim=v.style(ui.Style {border:.Some(blue),border_w:2.0})
+        let fill=v.style(ui.Style {bg:.Some(blue)})
+        v.rect("hollow",ui.Box {style:rim,..ui.Box.fixed(16.0,20.0)})
+        v.rect("solid",ui.Box {style:fill,..ui.Box.fixed(16.0,20.0)})
+        if !s.icon.is_none() {v.image("icon",ui.Size {w:18.0,h:18.0},s.icon)}
+    }
+}
+
+pub fn on(mut _s:Model,move _m:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> { cmds }
