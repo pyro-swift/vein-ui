@@ -1,0 +1,75 @@
+Vein base with #251 fixture
+a764b696045e11f37311116249868fc5689325c1
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+
+Offscreen Metal (stock, then ws = portable + Mac receipts + image retirement)
+Profile stock
+sample/paint_tests.blood:44: scale=1.0 offset=0 alpha=39..41 seams=26
+sample/paint_tests.blood:44: scale=1.0 offset=28 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=18 liveBytes=1296 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=1.25 offset=0 alpha=39..41 seams=30
+sample/paint_tests.blood:39: first sharp miss x=19 y=53 alpha=75
+sample/paint_tests.blood:44: scale=1.25 offset=35 alpha=41..75 seams=1
+sample/paint_tests.blood:81: side=23 liveBytes=2116 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=2.0 offset=0 alpha=39..41 seams=18
+sample/paint_tests.blood:44: scale=2.0 offset=56 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=36 liveBytes=5184 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=2.5 offset=0 alpha=39..41 seams=28
+sample/paint_tests.blood:44: scale=2.5 offset=70 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=90 liveBytes=32400 tail=128 tip=255 clear=0
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+Profile ws
+sample/paint_tests.blood:44: scale=1.0 offset=0 alpha=39..41 seams=26
+sample/paint_tests.blood:44: scale=1.0 offset=28 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=18 liveBytes=1296 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=1.25 offset=0 alpha=39..41 seams=30
+sample/paint_tests.blood:39: first sharp miss x=19 y=53 alpha=75
+sample/paint_tests.blood:44: scale=1.25 offset=35 alpha=41..75 seams=1
+sample/paint_tests.blood:81: side=23 liveBytes=2116 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=2.0 offset=0 alpha=39..41 seams=18
+sample/paint_tests.blood:44: scale=2.0 offset=56 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=36 liveBytes=5184 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=2.5 offset=0 alpha=39..41 seams=28
+sample/paint_tests.blood:44: scale=2.5 offset=70 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=90 liveBytes=32400 tail=128 tip=255 clear=0
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+
+Owned Metal image retirement gate at base revision
+query-v2 test scope=reaching
+ui.app.ordinary Mac image retirement requires accepted unbind before same slot reuse (depth 0, Direct) native
+  pass cases=1
+pkg/ui/app/image_retirement_tests.blood:62: image pixels red=480 green=0 half=192
+pkg/ui/app/image_retirement_tests.blood:62: image pixels red=0 green=0 half=0
+pkg/ui/app/image_retirement_tests.blood:62: image pixels red=0 green=480 half=192
+pkg/ui/app/image_retirement_tests.blood:125: accepted serials displayed=1 clear=3 resized=4 restored=6 decoy=7
+pkg/ui/app/image_retirement_tests.blood:62: image pixels red=0 green=480 half=192
+
+ok listed=0 picked=5 executed=5 passed=5 failed=0 skipped=0 refused=0
+ALL_MAC_ONSCREEN_GATES_OK
+
+Web (stock and staged JS/WGSL with one Wasm build)
+e5e28ba26d9553eddf25b28a095299e55f8efbdbf7622da73c2616cc3ba5b311  stock/surface.wasm
+e5e28ba26d9553eddf25b28a095299e55f8efbdbf7622da73c2616cc3ba5b311  patched/surface.wasm
+Chrome 159.0.8154.113
+stock WebGPU 1 {"width":128,"height":64,"area":[{"lo":0,"hi":0,"seams":320,"leaks":0},{"lo":0,"hi":0,"seams":320,"leaks":0}],"blue":[255,0,255,255]}
+stock WebGPU 1.25 {"width":160,"height":80,"area":[{"lo":0,"hi":0,"seams":520,"leaks":0},{"lo":0,"hi":0,"seams":520,"leaks":0}],"blue":[255,0,255,255]}
+stock WebGPU 2 {"width":256,"height":128,"area":[{"lo":0,"hi":0,"seams":1280,"leaks":0},{"lo":0,"hi":0,"seams":1280,"leaks":0}],"blue":[255,0,255,255]}
+stock WebGPU 2.5 {"width":320,"height":160,"area":[{"lo":0,"hi":0,"seams":2000,"leaks":0},{"lo":0,"hi":0,"seams":2000,"leaks":0}],"blue":[255,0,255,255]}
+stock Canvas 2D 1 {"width":128,"height":64,"area":[{"lo":0,"hi":0,"seams":320,"leaks":0},{"lo":0,"hi":0,"seams":320,"leaks":0}],"blue":[255,0,255,255]}
+stock Canvas 2D 1.25 {"width":160,"height":80,"area":[{"lo":0,"hi":0,"seams":520,"leaks":0},{"lo":0,"hi":0,"seams":520,"leaks":0}],"blue":[255,0,255,255]}
+stock Canvas 2D 2 {"width":256,"height":128,"area":[{"lo":0,"hi":0,"seams":1280,"leaks":0},{"lo":0,"hi":0,"seams":1280,"leaks":0}],"blue":[255,0,255,255]}
+stock Canvas 2D 2.5 {"width":320,"height":160,"area":[{"lo":0,"hi":0,"seams":2000,"leaks":0},{"lo":0,"hi":0,"seams":2000,"leaks":0}],"blue":[255,0,255,255]}
+patched WebGPU 1 {"width":128,"height":64,"area":[{"lo":38,"hi":41,"seams":22,"leaks":0},{"lo":41,"hi":41,"seams":0,"leaks":0}],"blue":[255,0,255,255]}
+patched WebGPU 1.25 {"width":160,"height":80,"area":[{"lo":38,"hi":41,"seams":31,"leaks":0},{"lo":41,"hi":41,"seams":0,"leaks":0}],"blue":[255,0,255,255]}
+patched WebGPU 2 {"width":256,"height":128,"area":[{"lo":38,"hi":41,"seams":20,"leaks":0},{"lo":41,"hi":41,"seams":0,"leaks":0}],"blue":[255,0,255,255]}
+patched WebGPU 2.5 {"width":320,"height":160,"area":[{"lo":38,"hi":41,"seams":28,"leaks":0},{"lo":41,"hi":41,"seams":0,"leaks":0}],"blue":[255,0,255,255]}
+patched Canvas 2D 1 {"width":128,"height":64,"area":[{"lo":41,"hi":41,"seams":0,"leaks":0},{"lo":41,"hi":41,"seams":0,"leaks":0}],"blue":[255,0,255,255]}
+patched Canvas 2D 1.25 {"width":160,"height":80,"area":[{"lo":41,"hi":41,"seams":0,"leaks":0},{"lo":41,"hi":41,"seams":0,"leaks":0}],"blue":[255,0,255,255]}
+patched Canvas 2D 2 {"width":256,"height":128,"area":[{"lo":41,"hi":41,"seams":0,"leaks":0},{"lo":41,"hi":41,"seams":0,"leaks":0}],"blue":[255,0,255,255]}
+patched Canvas 2D 2.5 {"width":320,"height":160,"area":[{"lo":41,"hi":41,"seams":0,"leaks":0},{"lo":41,"hi":41,"seams":0,"leaks":0}],"blue":[255,0,255,255]}
