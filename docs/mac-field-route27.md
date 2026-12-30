@@ -2,6 +2,12 @@
 
 **Keep [#287](https://github.com/pyro-swift/vein-ui/issues/287) open.** Both ordinary and outline E01 lost an accepted character during a 1 Hz refresh. The existing receipt check also prevented a stale edit to a different draft. Leave the [qualified profiles](blood27.md) unchanged. The [0.0.26 reproduction](mac-field-route26.md) remains available.
 
+## Ordered delivery experiment
+
+The [synchronized control and candidate at `6d705c2`](../evidence/blood27-mac-field-route/6d705c2/README.md) put the second `r` inside the next 1 Hz refresh on both paths. Each control ended with `Worke 0`. Each experimental build delivered the original commit after the matching display, with eight edits and focused AXValue `Worker 0`. A later offscreen test exposed a stale second edit when the first callback moved focus away and back.
+
+Only the disposable E01 search field opted in. Its [binding generation](../fixtures/blood27-mac-field-route/search-binding.patch) survives refresh and local edits and changes on Clear or an external filter. Blood keeps the complete payload in its FIFO. [Ordered routing](../fixtures/blood27-mac-field-route/ordered.md) checks the displayed editing state again before dispatch. A zero generation keeps strict receipt admission and the existing unmark cancellation behavior. The [scope and outstanding cases](../evidence/blood27-mac-field-route/6d705c2/README.md#limits) apply to this experiment. No production API, profile or Kit lock changed.
+
 ## What failed on a live Mac
 
 In the [serial replay](../evidence/blood27-mac-field-route/README.md), the producer checked the child's focused Search jobs AXTextField before every character of `Worker 0`. It sent the second `r` after observing a refresh and a new submission. Both traces recorded seven one-byte inserts, seven matching Runner decisions, seven FIFO reads and six routed named keys including five setup Tabs and Space.
