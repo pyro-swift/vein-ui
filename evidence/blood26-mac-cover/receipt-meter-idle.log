@@ -1,0 +1,27 @@
+submit warmup value=0 us=97137
+drawable value=0 presented_ns=1973066495246834
+occlusion warmup exposed=1 us=172005
+accept warmup value=0 current=0 previous_ax=-1 us=180133
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=2 serial=1 presented_ns=1973066495246834 backing=2
+interval warmup us=1341403 start_ns=1973066329570250 key=1 sibling=0 visible=1 exposed=1 paused=0 width=320 value=0 ax=0 turns=7 samples=0 draws=2 submits=2 zero=1 positive=1 retries=0 timeout=0 accepts=1
+Host=4294967297 scale=2.0
+interval exposed us=1153526 start_ns=1973067671014250 key=1 sibling=0 visible=1 exposed=1 paused=0 width=320 value=0 ax=0 turns=0 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+submit cover value=0 us=8504
+occlusion cover exposed=0 us=24968
+interval cover us=353486 start_ns=1973068824615416 key=0 sibling=1 visible=1 exposed=0 paused=0 width=320 value=0 ax=0 turns=21 samples=0 draws=20 submits=20 zero=20 positive=0 retries=19 timeout=0 accepts=0
+submit covered value=0 us=68
+interval covered us=1107383 start_ns=1973069178137166 key=0 sibling=1 visible=1 exposed=0 paused=0 width=320 value=0 ax=0 turns=64 samples=0 draws=64 submits=64 zero=64 positive=0 retries=64 timeout=0 accepts=0
+submit resize value=0 us=4388
+interval resize us=357920 start_ns=1973070285595416 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=0 ax=0 turns=21 samples=0 draws=21 submits=21 zero=21 positive=0 retries=20 timeout=0 accepts=0
+submit resized value=0 us=1812
+interval resized us=1101536 start_ns=1973070643555541 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=0 ax=0 turns=64 samples=0 draws=64 submits=64 zero=64 positive=0 retries=64 timeout=0 accepts=0
+submit partial value=0 us=537
+occlusion partial exposed=1 us=14279
+drawable value=0 presented_ns=1973071820237917
+accept partial value=0 current=0 previous_ax=0 us=87875
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=174 serial=173 presented_ns=1973071820237917 backing=2
+interval partial us=1100825 start_ns=1973071745112500 key=0 sibling=1 visible=1 exposed=1 paused=0 width=350 value=0 ax=0 turns=7 samples=0 draws=3 submits=3 zero=2 positive=1 retries=3 timeout=0 accepts=1
+occlusion closing exposed=0 us=16926
+interval closing us=366493 start_ns=1973072845967208 key=0 sibling=1 visible=1 exposed=0 paused=0 width=350 value=0 ax=0 turns=1 samples=0 draws=0 submits=0 zero=0 positive=0 retries=0 timeout=0 accepts=0
+Closed covered key_changes=0
+Reused slot old=4294967297 new=8589934593 stale=refused

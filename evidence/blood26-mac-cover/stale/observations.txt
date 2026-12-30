@@ -1,0 +1,53 @@
+Vein #282. Reject the covered-window probe for production.
+
+2026-12-30 06:14:01 UTC (serial transcript completion)
+Vein e6f2b80055e6633c3a73bcb67c438f8e3abdafae, macOS 26.5.2 (25F84), Darwin arm64
+Apple clang 21.0.0, owned AppKit window and sibling, Metal 2x
+Blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Source 5e39bf1df33b6f948a10ad29dc8060682bf0233d, stock pkg/ui b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+Archive d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+Compiler 24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+Sysroot c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+
+scripts/run-mac-onscreen-gates.sh "$pin" --cover
+The two windowless tests passed on ws and probe. The eight stock and receipt
+runs passed. Trial idle was current. Trial periodic stopped the gate with
+"trial-periodic.log: stale first drawable partial". The full raw profile
+matches lines 455 through 550 of the serial transcript byte for byte.
+Transcript SHA-256 4a79e97f34d9730135b2803d2690ca16ce4d005179476482d14d84e92fde8599
+Raw profile SHA-256 ed7bbdfbb6298e7442b1a14c48d5c708b486dd6248c7ad465bcbed358b27a2a4
+
+In the settled covered interval the probe took two samples, drew twice,
+returned twice and made zero submits or retries. After the resize the same
+counts held. The partial reveal began at uptime 1975187600123166 ns.
+Sample 11 arrived 1,582,376 ns before the first positive presentation of 10.
+Serial 9 confirmed 10 while current was 11. The view reported AX 10 and
+then AX 11 after the next exact receipt, serial 10. The two post-sync AX
+observations were 22,250,250 ns apart. See trial-periodic.log lines 44-61.
+Catch-up cannot undo a stale first presentation. No physical input, display
+scanout or screen reader delivery was observed.
+
+Offline checks on e6f2b80 plus the files in stale.sha256
+Verified each immutable manifest against a git archive of its source.
+8723690  active 39, focus-repaint 8, hierarchy 29, navigation 36,
+         outline-posts 52, restore 12, visibility 34
+875a936  cover inputs 44
+234c2e2  cover replay 46
+e6f2b80  cover arrival 49
+
+python3 fixtures/blood26-mac-cover/check.py evidence/blood26-mac-cover/*.log
+All ten original measurements passed. Both archived negative cases live in
+subdirectories. The serial run's other nine profiles also replayed offline.
+python3 fixtures/blood26-mac-cover/test_check.py
+python3 fixtures/blood26-mac-cover/test_negatives.py
+16 existing tests and four negative replay tests passed. Both checker modes
+exit 1 on both captures. Arrival fails strict with "stale partial at receipt"
+and research adds ", missing timed catch-up". Stale fails both with "stale
+first drawable partial". Synthetic mutations occur only on scratch copies.
+
+bash -c "$(sed '/^# A later clean run/,$d' scripts/mac-cover26.sh)" scripts/mac-cover26.sh "$pin"
+The windowless build checked all nine diagnostic hashes, strict Clang and
+all five binaries. Both identity and input tests passed on ws and probe.
+Replaying the launcher loop with the recorded process output selected eight
+controls with VEIN_COVER_CONTROLS_ONLY=1. The default replay reached trial
+periodic and exited 1. No new foreground measurement is claimed here.

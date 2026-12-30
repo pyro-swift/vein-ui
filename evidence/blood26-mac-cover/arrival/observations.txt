@@ -1,0 +1,45 @@
+#282. PARTIAL research only. Production trial REJECTED.
+
+2026-12-30 06:02:32 UTC (serial transcript completion)
+Vein 234c2e2f810d48b09f439ac8ef7f494025b94cec, macOS 26.5.2 (25F84), Darwin arm64
+Apple clang 21.0.0, owned AppKit window and sibling, Metal 2x
+Blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Source 5e39bf1df33b6f948a10ad29dc8060682bf0233d, stock pkg/ui b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+Archive d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+Compiler 24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+Sysroot c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+
+scripts/run-mac-onscreen-gates.sh "$pin" --cover
+The two windowless identity and input tests passed on ws and probe. Both modes of
+stock, ws, stock-meter and receipt-meter passed, as did trial-idle. The last run
+failed with "trial-periodic.log: stale partial". The original serial transcript
+SHA-256 was 4a35d7d2080a4c41d2676e2a4cf19dc647f4b17e3fd2192341555c6ee55267ee.
+The full trial-periodic.log here matches the raw profile output byte for byte.
+SHA-256 2d5d656e5538e1bc7b7071339a9532db36ec146c261d4cfbdcd27059283a159e
+
+Partial exposure began at uptime 1974498962883416 ns. The earliest positive drawable
+showed 10 at 1974499042701376 ns. Sample 11 arrived at 1974499048561208 ns.
+The exact receipt for 10 (serial 9) arrived at +85748 us, with current=11 and
+previous_ax=4. The next positive drawable showed 11 at 1974499067701292 ns.
+Serial 10 confirms this exact presentation. Its receipt and AX publication were
+not timestamped. Timely recovery before +200 ms remains unverified. At the phase
+checkpoint sample and AX both read 12. The later full reveal confirmed sample 16
+at +95323 us. Each reveal recorded one exposure wake. No physical input, scanout
+or screen reader delivery was observed.
+
+Offline checks on 234c2e2 plus the files in arrival.sha256, 2026-12-30 UTC
+Both frozen manifests verified on their original revisions (44 and 46 entries).
+The original checker reproduced "stale partial". The current checker still rejects
+"stale partial at receipt". The trial research replay also rejects "missing timed
+catch-up". No later pass substitutes for this evidence. Synthetic recovery times
+in the CLI tests are examples only. The runtime, subscription and patches did not change.
+
+bash -c "$(head -n 62 scripts/mac-cover26.sh)" scripts/mac-cover26.sh "$pin"
+Built all five profiles without launching windows. Strict Clang and all nine
+generated diagnostic hashes passed. Both identity and input tests passed on ws
+and on probe. No new foreground run was made for this offline revision.
+python3 fixtures/blood26-mac-cover/check.py evidence/blood26-mac-cover/*.log
+All ten original measurements passed. The nine other integration profiles also
+passed offline. The archived negative lives separately in arrival/trial-periodic.log.
+python3 fixtures/blood26-mac-cover/test_check.py
+16 tests passed, including the original half-nanosecond control.

@@ -1,0 +1,9 @@
+ecb6d4ae79cf466879ba2b8d95c31f8a3414ca2aaa70aeb7cb8794fa1f076d99  stock-meter/pkg/ui/mac/metal_mac.m
+0c3ac6d2251e5309c63d6c6fd206d37aa190e1d81a76e17ebf4a920aa6a90794  receipt-meter/pkg/ui/mac/metal_mac.m
+fb5b106d3bf11f87f27278378346babf23a27004605f3c9299aa6c7cdc2c2023  receipt-meter/pkg/ui/mac/shell_mac.m
+f87ae36f9be680fae32d5e64c9a6c9089eec00b4694f98140fc67a4835801763  receipt-meter/pkg/ui/host/abi.blood
+300d044c434938b333c2f8eb878f0efe6d2a76ad4f7fe44de2a232c98e0347a9  receipt-meter/pkg/ui/app/runner.blood
+0c3ac6d2251e5309c63d6c6fd206d37aa190e1d81a76e17ebf4a920aa6a90794  trial/pkg/ui/mac/metal_mac.m
+1c1956253a4f71ab26c5c6641cdc69e58cb6cbf6b0d7b32a8bf8b2b765a20f6c  trial/pkg/ui/mac/shell_mac.m
+8601354e75c05b4d939111b2e8be3ac43dc3335dfce364dcc28a6728ccfdc90b  trial/pkg/ui/host/abi.blood
+f897c98d057a3a7cec29fe9038cfb7412cdba2d686b0aa5e36d064a52131ced4  trial/pkg/ui/app/runner.blood
