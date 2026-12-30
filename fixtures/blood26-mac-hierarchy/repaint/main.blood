@@ -10,10 +10,25 @@ priv const SORTED: u64 = 3u64
 priv const AWAY: u64 = 4u64
 
 @derive(Copy)
-priv enum Message { Frame(u64), Down, Unexpected }
+priv enum Phase { Query, Paint, Sorting, Sorted, Leave, Header }
+
+priv fn label(phase: Phase) -> str {
+    match phase {
+        .Query => "query"
+        .Paint => "paint"
+        .Sorting => "sorting"
+        .Sorted => "sorted"
+        .Leave => "leave"
+        .Header => "header"
+    }
+}
+
+@derive(Copy)
+priv enum Message { Frame(u64), Down, HeaderDown, Unexpected }
 priv struct State {
     step: u64 = 0u64
     keys: u64 = 0u64
+    header_keys: u64 = 0u64
 }
 
 priv fn list() -> ui.Id { ui.key("group").child("rows") }
@@ -22,6 +37,7 @@ priv fn draw(_id: ui.app.Main, state: State, mut v: ui.View<Message>) {
     let wrapper = state.step >= WRAPPER
     let group = v.open_col("group", ui.Box.fill())
     v.button("sort", "Name", .Unexpected)
+    v.on_key(.Down, ui.Mods {}, .HeaderDown)
     sort_state(mut v, state.step < SORTED)
     let rows = v.open_list("rows", ui.Box.fixed(240.0, 96.0), ui.ListAt {
         first: 40u64, end: 43u64, count: 100000u64, anchor: 40u64, top: 0.0, sticky: .None
@@ -60,6 +76,10 @@ priv fn update(mut state: State, move m: Message, mut cmds: ui.Cmds<Message>) {
         .Down => {
             assert state.step == WRAPPER || state.step == SORTED
             state.keys += 1u64
+        }
+        .HeaderDown => {
+            assert state.step == AWAY
+            state.header_keys += 1u64
         }
         .Unexpected => assert false
     }
@@ -110,38 +130,53 @@ priv fn wait_for(mut r: ui.app.Runner<ui.app.Main, Message>, mut state: State, a
     Snapshot {}
 }
 
-priv fn measure(mut r: ui.app.Runner<ui.app.Main, Message>, mut state: State,
-    trial: u64, inbox: bool, phase: str) needs { ui.WindowHost, Observer, std.sys.Stdio } {
-    let before = state.keys
-    std.sys.Stdio.eprintln("Trial n=${trial} inbox=${inbox} phase=${phase}")
+priv fn prepare(mut r: ui.app.Runner<ui.app.Main, Message>, mut state: State,
+    phase: Phase) -> Snapshot needs { ui.WindowHost, Observer, std.sys.Stdio } {
+    if phase is .Header {
+        // The preceding leave trial has already moved focus to this button.
+        assert state.step == AWAY
+        let header = wait_for(mut r, mut state, 0u64)
+        assert header.latest == header.rev && !header.work
+        return header
+    }
     assert r.send(mut state, ui.app.MAIN, .Frame(LIST), update)
     let list_frame = wait_for(mut r, mut state, 0u64)
     assert r.send(mut state, ui.app.MAIN, .Frame(WRAPPER), update)
     let first = wait_for(mut r, mut state, list_frame.rev)
     assert first.window == list_frame.window && first.gen != list_frame.gen
-    let frame = first
-    if phase != "query" {
-        // Stock resolves focus within the draw. Give it a same-owner redraw.
-        if !first.deferred { r.invalidate(ui.app.MAIN) }
-        frame = wait_for(mut r, mut state, first.rev)
-        assert first.gen == frame.gen && frame.latest == frame.rev && !frame.work
-        if phase != "paint" {
-            assert r.send(mut state, ui.app.MAIN, .Frame(SORTED), update)
-            if phase == "sorting" && first.deferred {
-                let sorting = turn(mut r, mut state)
-                assert sorting.rev == frame.rev && sorting.latest > frame.rev
-                assert sorting.gen == frame.gen
-                std.sys.Stdio.eprintln("Sorting rev=${sorting.rev} latest=${sorting.latest}")
-            } else {
-                frame = wait_for(mut r, mut state, frame.rev)
-                assert frame.latest == frame.rev && !frame.work
-            }
-        }
-    }
-    assert frame.window == first.window && frame.gen == first.gen && state.keys == before
+    if phase is .Query { return first }
 
-    let early = (phase == "query" || phase == "sorting") && first.deferred
-    let visible = if phase == "sorting" && first.deferred { WRAPPER } else { state.step }
+    // Stock resolves focus within the draw. Give it a same-owner redraw.
+    if !first.deferred { r.invalidate(ui.app.MAIN) }
+    let paint = wait_for(mut r, mut state, first.rev)
+    assert paint.window == first.window && paint.gen == first.gen
+    assert paint.latest == paint.rev && !paint.work
+    if phase is .Paint { return paint }
+
+    assert r.send(mut state, ui.app.MAIN, .Frame(SORTED), update)
+    if phase is .Sorting && first.deferred {
+        let sorting = turn(mut r, mut state)
+        assert sorting.rev == paint.rev && sorting.latest > paint.rev
+        assert sorting.window == paint.window && sorting.gen == paint.gen
+        std.sys.Stdio.eprintln("Sorting rev=${sorting.rev} latest=${sorting.latest}")
+        return paint
+    }
+    let sorted = wait_for(mut r, mut state, paint.rev)
+    assert sorted.window == first.window && sorted.gen == first.gen
+    assert sorted.latest == sorted.rev && !sorted.work
+    sorted
+}
+
+priv fn measure(mut r: ui.app.Runner<ui.app.Main, Message>, mut state: State,
+    trial: u64, inbox: bool, phase: Phase) needs { ui.WindowHost, Observer, std.sys.Stdio } {
+    let before = state.keys
+    let header_before = state.header_keys
+    let name = label(phase)
+    std.sys.Stdio.eprintln("Trial n=${trial} inbox=${inbox} phase=${name}")
+    let frame = prepare(mut r, mut state, phase)
+    assert state.keys == before && state.header_keys == header_before
+    let early = (phase is .Query || phase is .Sorting) && frame.deferred
+    let visible = if phase is .Sorting && frame.deferred { WRAPPER } else { state.step }
     let start = ui.WindowHost.now_ns()
     if inbox {
         assert Observer.ax(r.window_handle(ui.app.MAIN), visible, 0u64) == 1u64
@@ -153,28 +188,33 @@ priv fn measure(mut r: ui.app.Runner<ui.app.Main, Message>, mut state: State,
     }
     let end = ui.WindowHost.now_ns()
     std.sys.Stdio.eprintln("Post rev=${frame.rev} start=${start} end=${end}")
-    if phase == "leave" { assert r.send(mut state, ui.app.MAIN, .Frame(AWAY), update) }
+    if phase is .Leave { assert r.send(mut state, ui.app.MAIN, .Frame(AWAY), update) }
 
     let next = turn(mut r, mut state)
-    std.sys.Stdio.eprintln("Poll rev=${next.rev} latest=${next.latest} gen=${next.gen} keys=${state.keys - before}")
-    let expected = if early || phase == "leave" { 0u64 } else { 1u64 }
+    std.sys.Stdio.eprintln("Poll rev=${next.rev} latest=${next.latest} gen=${next.gen} keys=${state.keys - before} header=${state.header_keys - header_before}")
+    let expected = if early || phase is .Leave || phase is .Header { 0u64 } else { 1u64 }
+    // Stock resolves the queued Down on the new owner. Both receipt profiles must refuse it.
+    let header_expected = if phase is .Header || (phase is .Leave && !frame.deferred) { 1u64 } else { 0u64 }
+    assert state.header_keys - header_before == header_expected
     assert state.keys - before == expected
     if early {
         // A trial without the intended overlap is inconclusive. Never repost.
         assert next.rev == frame.rev && next.latest > next.rev && next.gen == frame.gen
         let painted = wait_for(mut r, mut state, frame.rev)
         assert painted.rev == next.latest && painted.gen == frame.gen
-    } else if phase == "leave" {
+    } else if phase is .Leave {
+        assert next.window == frame.window && next.gen != frame.gen
         if next.rev <= frame.rev { let _ = wait_for(mut r, mut state, frame.rev) }
         assert Observer.ax(r.window_handle(ui.app.MAIN), AWAY, 0u64) == 1u64
     } else {
-        assert next.rev == frame.rev && next.gen == first.gen
+        assert next.rev == frame.rev && next.gen == frame.gen
     }
     // Check a further ordinary poll for delayed or duplicate delivery.
     let _ = turn(mut r, mut state)
     let count = state.keys - before
-    std.sys.Stdio.eprintln("Result keys=${count}")
-    assert count == expected
+    let header_count = state.header_keys - header_before
+    std.sys.Stdio.eprintln("Result keys=${count} header=${header_count}")
+    assert count == expected && header_count == header_expected
 }
 
 priv fn replay() -> u8 needs { ui.WindowHost, Observer, std.sys.Stdio } {
@@ -189,7 +229,7 @@ priv fn replay() -> u8 needs { ui.WindowHost, Observer, std.sys.Stdio } {
     }
     for trial in 1u64..4u64 {
         for inbox in [false, true] {
-            for phase in ["query", "paint", "sorting", "sorted", "leave"] {
+            for phase in [Phase.Query, Phase.Paint, Phase.Sorting, Phase.Sorted, Phase.Leave, Phase.Header] {
                 measure(mut r, mut state, trial, inbox, phase)
             }
         }
