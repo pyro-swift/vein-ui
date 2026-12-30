@@ -1,0 +1,29 @@
+--- a/blood-v0.0.26-web-measured-text.patch
++++ b/blood-v0.0.26-web-measured-text.patch
+@@ -67,3 +67,3 @@
+ +    }
+-+    provide { ui.engine.ProbeHostText(text) } { w.step_finish_ops(mut shell, ui.OutlineText {}, ctx) }
+++    provide { ui.engine.ProbeHostText(text), FieldStopHost.Pure } { w.step_finish_ops(mut shell, ui.OutlineText {}, ctx) }
+ +}
+@@ -292 +292,21 @@
+  /// controls, portal placements, and frame summary.
++--- a/pkg/ui/web/js/window_trap_test.js
+++++ b/pkg/ui/web/js/window_trap_test.js
++@@ -30,13 +30,16 @@
++ }
++ 
++ async function withMock(exports, fn) {
+++  const origCompile = WebAssembly.compile
++   const origInst = WebAssembly.instantiate
++   const origImp = WebAssembly.Module.imports
++-  WebAssembly.instantiate = async () => ({ module: {}, instance: { exports } })
+++  WebAssembly.compile = async () => ({})
+++  WebAssembly.instantiate = async () => ({ exports })
++   WebAssembly.Module.imports = () => []
++   try {
++     return await fn()
++   } finally {
+++    WebAssembly.compile = origCompile
++     WebAssembly.instantiate = origInst
++     WebAssembly.Module.imports = origImp
++   }

@@ -1,0 +1,180 @@
+Selected Mac stdout on 0.0.27, ordinary Blood UI over Metal
+
+scripts/qualify-blood27.sh <pin> --mac
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+ok listed=0 picked=48 executed=48 passed=48 failed=0 skipped=0 refused=0
+Offscreen profile stock
+queue/queue_tests.blood:269: batch actions=2 first=1977954348613166 last=1977954348613583
+queue/queue_tests.blood:122: queue focus admissions=2 polls=3 focus_moves=1 actions=0 repeats=0 releases=0
+queue/queue_tests.blood:122: queue retired admissions=1 polls=0 focus_moves=0 actions=0 repeats=0 releases=0
+queue/queue_tests.blood:122: queue replacement admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
+queue/queue_tests.blood:122: queue direct admissions=0 polls=1 focus_moves=0 actions=2 repeats=0 releases=0
+queue/queue_tests.blood:122: queue pending admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
+queue/queue_tests.blood:122: queue presses admissions=5 polls=6 focus_moves=0 actions=3 repeats=1 releases=2
+ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0
+Offscreen profile mac-kit
+queue/queue_tests.blood:269: batch actions=2 first=1977965672346666 last=1977965672347166
+queue/queue_tests.blood:122: queue focus admissions=2 polls=3 focus_moves=1 actions=0 repeats=0 releases=0
+queue/queue_tests.blood:122: queue retired admissions=1 polls=0 focus_moves=0 actions=0 repeats=0 releases=0
+queue/queue_tests.blood:122: queue replacement admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
+queue/queue_tests.blood:122: queue direct admissions=0 polls=1 focus_moves=0 actions=2 repeats=0 releases=0
+queue/queue_tests.blood:122: queue pending admissions=1 polls=3 focus_moves=0 actions=1 repeats=0 releases=0
+queue/queue_tests.blood:122: queue presses admissions=5 polls=6 focus_moves=0 actions=3 repeats=1 releases=2
+pkg/ui/app/field_route_tests.blood:107: pending=false edits=8 query=Worker 0
+pkg/ui/app/field_route_tests.blood:107: pending=true edits=7 query=Worke 0
+pkg/ui/app/field_route_tests.blood:129: same target, replacement draft, edits=1 query=newr
+ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
+
+Stock controlled wheel diagnostic before the mac-kit profile
+  fail cases=1: blood failure: assert failed in ui:ui.controlled_wheel_repick_tests.controlled wheel repicks stable visible row without another input or extra paint (pkg/ui/routing/controlled_wheel_repick_tests.blood:38)
+listed=0 picked=4 executed=4 passed=3 failed=1 skipped=0 refused=0
+
+Line diagnostics on stock and mac profiles, public fixture blood26-line-stops
+stock
+sample/mac_tests.blood:148: READONLY shaped=11 displayed=0 changes=0
+sample/mac_tests.blood:73: LINE bytes=23 advance=108.10986 native=10 frame=1 downs=1 displayed=0
+sample/mac_tests.blood:73: LINE bytes=20 advance=167.27344 native=18 frame=1 downs=1 displayed=0
+sample/mac_tests.blood:73: LINE bytes=10 advance=87.34375 native=11 frame=1 downs=1 displayed=0
+sample/line_tests.blood:86: BYTES raw=10 normalized=9 mixed=23
+sample/mac_tests.blood:117: FONT old=38.53125 reused=38.53125 fresh=14.21875
+ok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0
+mac
+sample/mac_tests.blood:148: READONLY shaped=11 displayed=0 changes=0
+sample/mac_tests.blood:73: LINE bytes=23 advance=108.10986 native=10 frame=1 downs=1 displayed=0
+sample/mac_tests.blood:73: LINE bytes=20 advance=167.27344 native=18 frame=1 downs=1 displayed=0
+sample/mac_tests.blood:73: LINE bytes=10 advance=87.34375 native=11 frame=1 downs=1 displayed=0
+sample/line_tests.blood:86: BYTES raw=10 normalized=9 mixed=23
+sample/mac_tests.blood:117: FONT old=38.53125 reused=38.53125 fresh=14.21875
+ok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0
+
+Headless registered files on mac-font, native half of font-roles26.sh
+NATIVE regular=79.611305 medium=80.78829 tnum=68.58104/68.58104 fallback=76.82311 stock=76.82311 scale=1.0 px=360x420
+NATIVE regular=98.42648 medium=99.9511 tnum=84.86112/84.86112 fallback=94.247475 stock=94.247475 scale=1.25 px=720x840
+CORETEXT family=Inter face=Inter-Regular weight=400 size=18
+CORETEXT family=Inter face=Inter-Regular_Medium weight=500 size=18
+NATIVE INK scale=1.00 label=jÅ advance=16.48730 covered=136 lost=1 changed=1 max_alpha_loss=1
+CORETEXT fallback=Inter glyphs=6
+CORETEXT fallback=PingFang SC glyphs=2
+CORETEXT fallback=Inter glyphs=1
+CORETEXT fallback=Apple Color Emoji glyphs=1
+NATIVE INK scale=1.00 label=Latin 中文 👩‍💻 advance=108.36130 covered=798 lost=0 changed=0 max_alpha_loss=0
+NATIVE INK scale=1.25 label=jÅ advance=16.48730 covered=211 lost=0 changed=0 max_alpha_loss=0
+NATIVE INK scale=1.25 label=Latin 中文 👩‍💻 advance=108.36130 covered=1149 lost=0 changed=0 max_alpha_loss=0
+NATIVE INK scale=2.00 label=jÅ advance=16.48730 covered=464 lost=0 changed=0 max_alpha_loss=0
+NATIVE INK scale=2.00 label=Latin 中文 👩‍💻 advance=108.36130 covered=2759 lost=0 changed=0 max_alpha_loss=0
+
+mac-exact with blood26-native-scale, hidden geometry and offscreen test
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+SCALE_GEOMETRY zoom=1000 backing=2.000000 logical=241.000000x183.000000 target=482x366 readback=482x366 hidden=1
+SCALE_GEOMETRY zoom=1250 backing=2.000000 logical=192.800000x146.400000 target=482x366 readback=482x366 hidden=1
+SCALE_GEOMETRY zoom=1750 backing=2.000000 logical=137.714286x104.571429 target=482x366 readback=482x366 hidden=1
+SCALE_GEOMETRY zoom=2000 backing=2.000000 logical=120.500000x91.500000 target=482x366 readback=482x366 hidden=1
+SCALE_GEOMETRY zoom=1000 backing=2.000000 logical=241.000000x183.000000 target=482x366 readback=482x366 hidden=1
+
+Ordinary view paint on stock and mac-kit, fixture blood26-view-paint
+Profile stock
+sample/paint_tests.blood:44: scale=1.0 offset=0 alpha=39..41 seams=26
+sample/paint_tests.blood:44: scale=1.0 offset=28 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=18 liveBytes=1296 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=1.25 offset=0 alpha=39..41 seams=30
+sample/paint_tests.blood:39: first sharp miss x=19 y=53 alpha=75
+sample/paint_tests.blood:44: scale=1.25 offset=35 alpha=41..75 seams=1
+sample/paint_tests.blood:81: side=23 liveBytes=2116 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=2.0 offset=0 alpha=39..41 seams=18
+sample/paint_tests.blood:44: scale=2.0 offset=56 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=36 liveBytes=5184 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=2.5 offset=0 alpha=39..41 seams=28
+sample/paint_tests.blood:44: scale=2.5 offset=70 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=90 liveBytes=32400 tail=128 tip=255 clear=0
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+Profile ws
+sample/paint_tests.blood:44: scale=1.0 offset=0 alpha=39..41 seams=26
+sample/paint_tests.blood:44: scale=1.0 offset=28 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=18 liveBytes=1296 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=1.25 offset=0 alpha=39..41 seams=30
+sample/paint_tests.blood:39: first sharp miss x=19 y=53 alpha=75
+sample/paint_tests.blood:44: scale=1.25 offset=35 alpha=41..75 seams=1
+sample/paint_tests.blood:81: side=23 liveBytes=2116 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=2.0 offset=0 alpha=39..41 seams=18
+sample/paint_tests.blood:44: scale=2.0 offset=56 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=36 liveBytes=5184 tail=128 tip=255 clear=0
+sample/paint_tests.blood:44: scale=2.5 offset=0 alpha=39..41 seams=28
+sample/paint_tests.blood:44: scale=2.5 offset=70 alpha=41..41 seams=0
+sample/paint_tests.blood:81: side=90 liveBytes=32400 tail=128 tip=255 clear=0
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+
+scripts/run-mac-onscreen-gates.sh <pin> --blood27
+=== [SERIAL MAC ONSCREEN GATE] scripts/mac-accepted-frame.sh ===
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=2 serial=1 presented_ns=1977901957498167 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=3 serial=2 presented_ns=1977902015831417 backing=2
+=== [SERIAL MAC ONSCREEN GATE] scripts/mac-image-retirement.sh ===
+pkg/ui/app/image_retirement_tests.blood:62: image pixels red=480 green=0 half=192
+pkg/ui/app/image_retirement_tests.blood:62: image pixels red=0 green=0 half=0
+pkg/ui/app/image_retirement_tests.blood:62: image pixels red=0 green=480 half=192
+pkg/ui/app/image_retirement_tests.blood:125: accepted serials displayed=1 clear=3 resized=4 restored=6 decoy=7
+pkg/ui/app/image_retirement_tests.blood:62: image pixels red=0 green=480 half=192
+ok listed=0 picked=5 executed=5 passed=5 failed=0 skipped=0 refused=0
+=== [SERIAL MAC ONSCREEN GATE] scripts/mac-outline-posts26.sh ===
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1977983715580292 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1977985419740584 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1977986757235667 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1977988032231001 backing=2
+stock-plain.log query and action control passed, posting recorder omitted
+stock.log targets ['group', 'header', 'view'] posts 10 {'AXFocusedUIElementChanged': 2, 'AXLayoutChanged': 8}
+active-plain.log query and action control passed, posting recorder omitted
+active.log targets ['B', 'C', 'D', 'F', 'group', 'header', 'view'] posts 16 {'AXFocusedUIElementChanged': 8, 'AXLayoutChanged': 8}
+posts-plain.log query and action control passed, posting recorder omitted
+posts.log targets ['A', 'B', 'C', 'D', 'F', 'group', 'header', 'list', 'view'] posts 29 {'AXFocusedUIElementChanged': 8, 'AXSelectedRowsChanged': 7, 'AXLayoutChanged': 10, 'AXRowCountChanged': 2, 'AXRowCollapsed': 1, 'AXRowExpanded': 1}
+ok listed=0 picked=32 executed=32 passed=32 failed=0 skipped=0 refused=0
+AX VoiceOver=0 scale=2.00
+Reducer step=5 active=3 selected=3 keys=1 presses=0
+Accepted row press key=3 count=1
+AX reinserted index=42 enabled=1 retiredEnabled=0 retiredPress=0
+Reducer step=15 active=4 selected=2 keys=1 presses=1
+AX VoiceOver=0
+Reducer step=5 presses=2
+=== [SERIAL MAC ONSCREEN GATE] scripts/mac-visibility26.sh ===
+No Runner turn within 2s after non-key restore
+stock-control exit=5
+No Runner turn within 2s after non-key restore
+receipts-control exit=5
+VEIN_RESTORE host=4294967297 checks=8 posted=1 valid=0
+VEIN_RESTORE host=4294967297 checks=35 posted=1 valid=0
+VEIN_RESTORE host=4294967297 checks=8 posted=0 valid=0
+VEIN_RESTORE host=4294967297 checks=26 posted=0 valid=0
+VEIN_RESTORE host=8589934593 checks=0 posted=0 valid=0
+VEIN_RESTORE host=8589934593 checks=0 posted=0 valid=0
+Reused slot old=4294967297 new=8589934593 stale=refused visible=refused zero_wait=shown closed=refused
+stock-armed exit=0
+VEIN_RESTORE host=4294967297 checks=9 posted=1 valid=0
+VEIN_RESTORE host=4294967297 checks=37 posted=1 valid=0
+VEIN_RESTORE host=4294967297 checks=9 posted=0 valid=0
+VEIN_RESTORE host=4294967297 checks=27 posted=0 valid=0
+VEIN_RESTORE host=8589934593 checks=0 posted=0 valid=0
+VEIN_RESTORE host=8589934593 checks=0 posted=0 valid=0
+Reused slot old=4294967297 new=8589934593 stale=refused visible=refused zero_wait=shown closed=refused
+receipts-armed exit=0
+Visibility unavailable from unchanged WindowInfo and handle
+stock exit=5
+Visibility unavailable from unchanged WindowInfo and handle
+receipts exit=5
+Checked 30 observations
+stock-observed exit=0
+Checked 30 observations
+receipts-observed exit=0
+Checked 30 observations
+hierarchy-observed exit=0
+ALL_MAC_ONSCREEN_GATES_OK
+
+Rollback controls on the previous 0.0.26 pin
+PASS exact D3D11 source/postimage; double-stage, stale canonical, wrong renderer and Git worktree refused; rollback and input integrity passed
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=2 serial=1 presented_ns=1978307906576917 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=2 rev=3 serial=2 presented_ns=1978307948243501 backing=2
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
+ALL_MAC_ONSCREEN_GATES_OK
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Profile stock
+listed=0 picked=5 executed=5 passed=1 failed=4 skipped=0 refused=0
+Profile staged
+listed=0 picked=5 executed=5 passed=1 failed=4 skipped=0 refused=0

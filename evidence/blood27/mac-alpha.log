@@ -1,0 +1,57 @@
+query-v2 test scope=reaching
+sample.fractional placement keeps three quarters of translucent amber (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in sample:sample.fractional placement keeps three quarters of translucent amber (sample/alpha_tests.blood:118)
+
+  rerun: blood test 'sample.fractional placement keeps three quarters of translucent amber' --engine native
+sample.fractional placement keeps three quarters of white (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in sample:sample.fractional placement keeps three quarters of white (sample/alpha_tests.blood:114)
+
+  rerun: blood test 'sample.fractional placement keeps three quarters of white' --engine native
+sample.transparent RGB cannot affect translucent amber scaled to one pixel (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in sample:sample.transparent RGB cannot affect translucent amber scaled to one pixel (sample/alpha_tests.blood:110)
+
+  rerun: blood test 'sample.transparent RGB cannot affect translucent amber scaled to one pixel' --engine native
+sample.transparent RGB cannot affect white scaled to one pixel (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in sample:sample.transparent RGB cannot affect white scaled to one pixel (sample/alpha_tests.blood:106)
+
+  rerun: blood test 'sample.transparent RGB cannot affect white scaled to one pixel' --engine native
+sample.unscaled images and Blood CPU filters preserve the two controls (depth 0, Direct) native
+  pass cases=1
+sample/alpha_tests.blood:32: rgba=255,255,255,255,255,255,255,0
+sample/alpha_tests.blood:33: resize=254,254,254,128 resample=255,255,255,128
+sample/alpha_tests.blood:32: rgba=255,255,255,255,0,0,0,0
+sample/alpha_tests.blood:33: resize=254,254,254,128 resample=255,255,255,128
+sample/alpha_tests.blood:85: amber=false x=0 bgra=188,188,188,128
+sample/alpha_tests.blood:85: amber=false x=1 bgra=137,137,137,128
+sample/alpha_tests.blood:85: amber=false x=2 bgra=255,255,255,255
+sample/alpha_tests.blood:85: amber=false x=3 bgra=0,0,0,0
+sample/alpha_tests.blood:85: amber=false x=4 bgra=255,255,255,255
+sample/alpha_tests.blood:85: amber=false x=5 bgra=0,0,0,0
+sample/alpha_tests.blood:85: amber=false x=6 bgra=187,187,187,128
+sample/alpha_tests.blood:85: amber=false x=7 bgra=187,187,187,128
+sample/alpha_tests.blood:85: amber=false x=8 bgra=188,188,188,128
+sample/alpha_tests.blood:85: amber=false x=9 bgra=188,188,188,128
+sample/alpha_tests.blood:85: amber=false x=10 bgra=225,225,225,191
+sample/alpha_tests.blood:85: amber=false x=11 bgra=198,198,198,191
+sample/alpha_tests.blood:85: amber=false x=12 bgra=187,187,187,128
+sample/alpha_tests.blood:85: amber=false x=13 bgra=188,188,188,128
+sample/alpha_tests.blood:32: rgba=255,128,0,128,255,128,0,0
+sample/alpha_tests.blood:33: resize=255,128,0,64 resample=255,127,0,64
+sample/alpha_tests.blood:32: rgba=255,128,0,128,0,0,255,0
+sample/alpha_tests.blood:33: resize=255,128,0,64 resample=255,127,0,64
+sample/alpha_tests.blood:85: amber=true x=0 bgra=0,66,137,64
+sample/alpha_tests.blood:85: amber=true x=1 bgra=99,46,99,64
+sample/alpha_tests.blood:85: amber=true x=2 bgra=0,93,188,128
+sample/alpha_tests.blood:85: amber=true x=3 bgra=0,0,0,0
+sample/alpha_tests.blood:85: amber=true x=4 bgra=0,93,188,128
+sample/alpha_tests.blood:85: amber=true x=5 bgra=0,0,0,0
+sample/alpha_tests.blood:85: amber=true x=6 bgra=0,66,137,64
+sample/alpha_tests.blood:85: amber=true x=7 bgra=0,66,137,64
+sample/alpha_tests.blood:85: amber=true x=8 bgra=0,65,137,64
+sample/alpha_tests.blood:85: amber=true x=9 bgra=0,65,137,64
+sample/alpha_tests.blood:85: amber=true x=10 bgra=0,81,165,96
+sample/alpha_tests.blood:85: amber=true x=11 bgra=87,70,145,96
+sample/alpha_tests.blood:85: amber=true x=12 bgra=0,66,137,64
+sample/alpha_tests.blood:85: amber=true x=13 bgra=0,65,137,64
+
+listed=0 picked=5 executed=5 passed=1 failed=4 skipped=0 refused=0

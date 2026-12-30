@@ -1,0 +1,56 @@
+--- a/blood-v0.0.26-layout-environment.patch
++++ b/blood-v0.0.26-layout-environment.patch
+@@ -304,4 +304,5 @@
+ +++ b/pkg/ui/routing/routes.blood
+-@@ -164,6 +164,8 @@
++@@ -164,7 +164,9 @@
+      priv focused_field_layer: Option<DisplayedKey> = .None
++     priv prepared_stops: u64 = 0
+      focused_input: Option<FocusedInputRoute> = .None
+@@ -717,5 +718,9 @@
+      let end = decl.end[i].to_u64()
+-@@ -637,7 +904,28 @@
++@@ -637,11 +904,36 @@
+          ui.engine.Kind.Grid { at, cols } => fit_tracks(decl, i, at.to_u64(), cols.to_u64(), mut laid) + px
+-         ui.engine.Kind.Col { align: _ } | ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } | ui.engine.Kind.Stack => widest(decl, i, laid) + px
++         ui.engine.Kind.Col { align: _ } | ui.engine.Kind.Stack => widest(decl, i, laid) + px
++         ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } => {
++             let bw = border_w_of(decl, i)
++             widest(decl, i, laid) + px + bw + bw
++         }
+      }
+@@ -728,3 +733,7 @@
+ +                .Text => min_text_width(decl, i, t, mut laid, laid.line[i]) + px
+-+                .Row(_) | .Col(_) | .Stack | .List(_) | .Scroll => min_children_width(decl, laid, i) + px
+++                .Row(_) | .Col(_) | .Stack => min_children_width(decl, laid, i) + px
+++                .List(_) | .Scroll => {
+++                    let bw = border_w_of(decl, i)
+++                    min_children_width(decl, laid, i) + px + bw + bw
+++                }
+ +                _ => content
+@@ -1050,3 +1059,3 @@
+              let fixed: f32 = 0.0
+-@@ -868,14 +1431,17 @@
++@@ -868,23 +1431,27 @@
+                      }
+@@ -1061,3 +1070,13 @@
+          }
+-         ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } | ui.engine.Kind.Stack => {
++         ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } => {
++             let bw = border_w_of(decl, i)
++             let (sx0, view_w) = inset_span(r.x, r.w, bw)
++             let s_inner_w = ui.nonneg_f32(view_w - px)
++             let room = if unnarrowed && (px > 0.0 || bw > 0.0) {
++                 more(s_inner_w, widest(decl, i, laid))
++             } else { s_inner_w }
++             stretch_w(decl, widths, i, sx0 + ui.nonneg_f32(pad.left), room, ui.Align.Start, mut laid)
+++            mirror_inline_children(decl, i, sx0 + ui.nonneg_f32(pad.left), room, mut laid)
++         }
++         ui.engine.Kind.Stack => {
+              let room = if unnarrowed && px > 0.0 { more(inner_w, widest(decl, i, laid)) } else { inner_w }
+@@ -1146,4 +1165,4 @@
+ @@ -997,7 +1591,7 @@
++             }
+          }
+-         ui.engine.Kind.Col { align: _ } | ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } => content_h(decl, i, laid.nat)
+      }

@@ -1,0 +1,226 @@
+diff --git a/pkg/ui/native/d3d11_win.c b/pkg/ui/native/d3d11_win.c
+index 1eb89b1..ae335fc 100644
+--- a/pkg/ui/native/d3d11_win.c
++++ b/pkg/ui/native/d3d11_win.c
+@@ -2,7 +2,7 @@
+ #ifndef COBJMACROS
+ #define COBJMACROS
+ #endif
+-#include "ui_win.h"
++#include "../win/ui_win.h"
+ #include "../ui_clips.h"
+ #include <windows.h>
+ #include <d3d11_4.h>
+@@ -169,6 +169,10 @@ void ui_gpu_destroy(UiGpu *g) {
+     free(g);
+ }
+ 
++void ui_gpu_set_theme(UiGpu *g, bool light) {
++    if (g) g->surf.theme_light = light;
++}
++
+ bool ui_gpu_resize(UiGpu *g, uint32_t w, uint32_t h, float scale) {
+     if (!g) return false;
+     g->width_pt = w ? w : 1;
+@@ -185,3 +189,16 @@ bool ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t
+ }
+ 
+ #include "ui_inspect.inc"
++
++// .25 compatibility diagnostic: grayscale DirectWrite only; shader reload
++// is not advertised and no callback can claim shader readiness.
++void ui_gpu_refresh_cleartype(void) { /* Grayscale atlas; no ClearType companion. */ }
++void ui_gpu_set_shader_ready_cb(UiGpu *g, void (*cb)(void *), void *ctx) {
++    (void)g;(void)cb;(void)ctx;
++}
++bool ui_gpu_reload_shaders_async(UiGpu *g,const uint8_t *hlsl_src,uint64_t len) {
++    (void)g;(void)hlsl_src;(void)len;return false;
++}
++uint64_t ui_gpu_shader_reload_status(UiGpu *g,uint8_t *msg_out,uint64_t msg_cap) {
++    (void)g;(void)msg_out;(void)msg_cap;return 0uLL;
++}
+diff --git a/pkg/ui/native/device.h b/pkg/ui/native/device.h
+index 75dbc17..87b7ca1 100644
+--- a/pkg/ui/native/device.h
++++ b/pkg/ui/native/device.h
+@@ -178,11 +178,17 @@ static UiWinShared *shared_create_new(bool prefer_warp, uint64_t generation) {
+             DXGI_ADAPTER_DESC1 desc;
+             if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+                 !(desc.VendorId == 0x1414 && desc.DeviceId == 0x008c))
+-                create_device(s, (IDXGIAdapter *)adapter);
++                if (create_device(s, (IDXGIAdapter *)adapter)) {
++                    fprintf(stderr, "OWN_D3D11_ADAPTER vendor=%04x device=%04x warp=%d\n", (unsigned)desc.VendorId, (unsigned)desc.DeviceId, (int)s->is_warp);
++                    fflush(stderr);
++                }
+             COM_RELEASE(adapter);
+         }
+     }
+-    if (!s->device && !create_device(s, NULL)) goto fail;
++    if (!s->device) {
++        if (!create_device(s, NULL)) goto fail;
++        fprintf(stderr, "OWN_D3D11_ADAPTER software_warp=1\n");fflush(stderr);
++    }
+     if (s->is_warp && !use_device_factory(s)) goto fail;
+     // DXGI may access the immediate context in addition to our own calls.
+     // Protect single calls in the runtime and explicitly group only the draw batch.
+diff --git a/pkg/ui/native/draw.h b/pkg/ui/native/draw.h
+index 61c2bda..5232586 100644
+--- a/pkg/ui/native/draw.h
++++ b/pkg/ui/native/draw.h
+@@ -191,9 +191,15 @@ static void begin_pass(UiGpu *g, bool offscreen) {
+     ID3D11DeviceContext *ctx = g->shared->ctx;
+     ID3D11RenderTargetView *rtv = offscreen ? g->target_rtv : g->swap_rtv;
+     float clear[4] = {0};
+-    if (offscreen || g->surf.kind != UI_WIN_SURFACE_DCOMP) {
+-        clear[0] = clear[1] = ui_win_srgb_to_lin(22);
+-        clear[2] = ui_win_srgb_to_lin(24);
++    // Match Blood 0.0.26: DComp retains transparent backing; opaque
++    // windows and headless targets clear in the selected theme.
++    if (g->surf.kind != UI_WIN_SURFACE_DCOMP) {
++        if (g->surf.theme_light) {
++            clear[0] = clear[1] = clear[2] = ui_win_srgb_to_lin(236u);
++        } else {
++            clear[0] = clear[1] = ui_win_srgb_to_lin(22u);
++            clear[2] = ui_win_srgb_to_lin(24u);
++        }
+         clear[3] = 1;
+     }
+     D3D11_VIEWPORT viewport = {0, 0, (float)g->px_w, (float)g->px_h, 0, 1};
+@@ -231,7 +237,8 @@ uint64_t ui_gpu_render(
+     if (!check_device_ok(g) || !configure_targets(g)) return 0;
+     bool offscreen = g->headless || (flags & UI_PRESENT_OFFSCREEN);
+     if (offscreen && !ensure_offscreen(g)) return 0;
+-    if (offscreen) g->have_offscreen = false;
++    g->have_offscreen = false;
++    g->latest_presented = false;
+     if (!offscreen) wait_frame_latency(g, 100);
+ #ifdef UI11_CUSTOM_HOST
+     if (!ui11_host_reserve(g, quad_count, tri_count, image_count, clip_count, run_count)) return 0;
+diff --git a/pkg/ui/native/targets.h b/pkg/ui/native/targets.h
+index 820c256..98c9c51 100644
+--- a/pkg/ui/native/targets.h
++++ b/pkg/ui/native/targets.h
+@@ -199,19 +199,13 @@ static uint64_t read_texture(UiGpu *g, ID3D11Texture2D *tex, uint8_t *dst, uint6
+     return total;
+ }
+ 
+-// Window.read_pixels explicitly refers to the latest offscreen frame.
+-uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t dst_cap) {
++// .25 latest rendered frame. For live windows, acquire the existing
++// flip-sequential previous frame for export, never retain across resize.
++uint64_t ui_gpu_read_pixels(UiGpu *g,uint8_t *dst,uint64_t dst_cap) {
+     if (!g || !g->px_w || !g->px_h) return 0;
+     if (!dst || !dst_cap) return ((uint64_t)g->px_w << 32) | g->px_h;
+-    return g->have_offscreen ? read_texture(g, g->target_tex, dst, dst_cap) : 0;
+-}
+-
+-// Window.screenshot may also request the last frame shown on a live surface.
+-// D3D11 rotates the two flip-sequential buffers on Present. Slot 0 is the
+-// new render target and slot 1 holds the just-submitted frame. Acquire it
+-// only for export, never keep a reference across a resize.
+-static uint64_t read_latest_frame(UiGpu *g, uint8_t *dst, uint64_t cap) {
+-    if (!g->latest_presented) return ui_gpu_read_pixels(g, dst, cap);
++    if (!g->latest_presented) return g->have_offscreen ? read_texture(g,g->target_tex,dst,dst_cap) : 0;
++    uint64_t cap=dst_cap;
+     ID3D11Texture2D *front = NULL;
+     if (!g->swapchain || FAILED(IDXGISwapChain3_GetBuffer(g->swapchain, 1, &IID_ID3D11Texture2D,
+                                                          (void **)&front))) return 0;
+diff --git a/pkg/ui/native/ui_inspect.inc b/pkg/ui/native/ui_inspect.inc
+index 7bbfdb0..af866e5 100644
+--- a/pkg/ui/native/ui_inspect.inc
++++ b/pkg/ui/native/ui_inspect.inc
+@@ -214,21 +214,45 @@ static bool write_png_rgba(const char *path, const uint8_t *rgba, uint32_t w, ui
+     return ok;
+ }
+ 
++static inline uint8_t lin_to_srgb_u8(float c) {
++    if (!(c > 0.0f)) return 0u;
++    if (c >= 1.0f) return 255u;
++    float s = c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1.0f / 2.4f) - 0.055f;
++    if (!(s > 0.0f)) return 0u;
++    if (s >= 1.0f) return 255u;
++    return (uint8_t)roundf(s * 255.0f);
++}
++
+ bool ui_gpu_save_png(UiGpu *g, const char *path) {
+-    if (!g || !path || (!g->have_offscreen && !g->latest_presented)) return false;
++    if (!g || !path || !path[0]) return false;
+     uint64_t dims = ui_gpu_read_pixels(g, NULL, 0uLL);
+     uint32_t w = (uint32_t)(dims >> 32), h = (uint32_t)(dims & 0xFFFFFFFFuLL);
+-    if (w == 0u || h == 0u) return false;
+-    size_t total = (size_t)w * (size_t)h * 4u;
++    if (w == 0u || h == 0u || (size_t)w > SIZE_MAX / 4u) return false;
++    size_t bpr = (size_t)w * 4u;
++    if ((size_t)h > SIZE_MAX / bpr) return false;
++    size_t total = bpr * (size_t)h;
+     uint8_t *px = malloc(total);
+     if (!px) return false;
+-    bool ok = read_latest_frame(g, px, total) == total;
++    bool ok = ui_gpu_read_pixels(g, px, total) == total;
+     if (ok) {
+-        // BGRA -> RGBA in place.
++        // D3D11 writes linear-premultiplied texels into B8G8R8A8_UNORM_SRGB (srgb(C_lin * a), a).
++        // Unpremultiply in linear space and encode straight-alpha RGBA8 gamma-sRGB for PNG.
+         for (size_t i = 0u; i < total; i += 4u) {
+-            uint8_t b = px[i + 0u];
+-            px[i + 0u] = px[i + 2u];
+-            px[i + 2u] = b;
++            uint8_t bl = px[i + 0u];
++            uint8_t gr = px[i + 1u];
++            uint8_t r  = px[i + 2u];
++            uint8_t al = px[i + 3u];
++            if (al == 0u) {
++                px[i + 0u] = 0u; px[i + 1u] = 0u; px[i + 2u] = 0u; px[i + 3u] = 0u;
++            } else if (al == 255u) {
++                px[i + 0u] = r; px[i + 1u] = gr; px[i + 2u] = bl; px[i + 3u] = 255u;
++            } else {
++                float af = (float)al / 255.0f;
++                px[i + 0u] = lin_to_srgb_u8(ui_win_srgb_to_lin(r)  / af);
++                px[i + 1u] = lin_to_srgb_u8(ui_win_srgb_to_lin(gr) / af);
++                px[i + 2u] = lin_to_srgb_u8(ui_win_srgb_to_lin(bl) / af);
++                px[i + 3u] = al;
++            }
+         }
+         ok = write_png_rgba(path, px, w, h);
+     }
+diff --git a/pkg/ui/package.blood b/pkg/ui/package.blood
+index 7f33bc1..0948d87 100644
+--- a/pkg/ui/package.blood
++++ b/pkg/ui/package.blood
+@@ -49,10 +49,10 @@ Package {
+         }
+         // Zero-external-DLL Windows native desktop shell: owned D3D12 + DirectWrite + Win32/DComp + UIA.
+         windows: Link {
+-            c_sources: ["linux/wayland_stubs.c", "win/d3d12_win.c", "win/text_win.c", "win/shell_win.c", "win/uia_win.c"]
+-            include_dirs: ["win", "mac"]
+-            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
+-            libs: ["d3d12", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32"]
++            c_sources: ["linux/wayland_stubs.c", "native/d3d11_win.c", "win/text_win.c", "win/shell_win.c", "win/uia_win.c"]
++            include_dirs: ["win", "mac", "native"]
++            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS", "-DBLOOD_UI_D3D11_EXPERIMENT"]
++            libs: ["d3d11", "dxgi", "dwrite", "dcomp", "dwmapi", "imm32", "ole32", "oleaut32", "dxguid", "user32", "gdi32"]
+         }
+     } }
+ }
+diff --git a/pkg/ui/win/ui_win.h b/pkg/ui/win/ui_win.h
+index 679517a..eb6984f 100644
+--- a/pkg/ui/win/ui_win.h
++++ b/pkg/ui/win/ui_win.h
+@@ -281,11 +281,16 @@ uint64_t ui_gpu_debug_error_count(const UiGpu *g);
+ // when DWMWA_SYSTEMBACKDROP_TYPE accepts DWMSBT_TRANSIENTWINDOW; UI_CAP_QUAD_FROST
+ // stays unset until D3D12 implements per-quad QUAD_FROST blur.)
+ // -----------------------------------------------------------------------------
++#ifdef BLOOD_UI_D3D11_EXPERIMENT
++#define UI_WIN_SHADER_RELOAD_CAP 0u
++#else
++#define UI_WIN_SHADER_RELOAD_CAP UI_CAP_SHADER_RELOAD
++#endif
+ #define UI_CAP_WIN_BASE (       \
+     UI_CAP_TRIS               | \
+     UI_CAP_HOTKEYS            | \
+     UI_CAP_EXTERNAL_TEX       | \
+-    UI_CAP_SHADER_RELOAD      | \
++    UI_WIN_SHADER_RELOAD_CAP  | \
+     UI_CAP_UI_SCALE           | \
+     UI_CAP_PANEL_ORIGIN       | \
+     UI_CAP_LAYER_OVERLAY      | \

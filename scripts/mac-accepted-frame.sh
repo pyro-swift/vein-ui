@@ -2,9 +2,14 @@
 # Qualify an opt-in receipt on a synthetic window; no access to other apps.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 && $(uname -sm) == 'Darwin arm64' ]] || exit 2
-source "$repo/scripts/prepare-blood26-portable.sh" "$1"
-"$repo/scripts/stage-blood26-mac-host.sh" "$out/ws" --accepted-frame-trace
+[[ $(uname -sm) == 'Darwin arm64' && ( $# == 1 || ( $# == 2 && $2 == --blood27 ) ) ]] || exit 2
+if [[ ${2:-} == --blood27 ]]; then
+    source "$repo/scripts/prepare-blood27.sh" "$1"
+    blood27_workspace "$out/ws" mac-trace
+else
+    source "$repo/scripts/prepare-blood26-portable.sh" "$1"
+    "$repo/scripts/stage-blood26-mac-host.sh" "$out/ws" --accepted-frame-trace
+fi
 cd "$out/ws"
 echo 'Workspace { members:["pkg/ui","pkg/ui/app","pkg/ui/authority","pkg/ui/doc","pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/verify"] }' >workspace.blood
 tests="$repo/fixtures/blood26-mac-receipts"

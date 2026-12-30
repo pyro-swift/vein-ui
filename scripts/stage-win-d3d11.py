@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit, diagnostic-only D3D11 overlay on explicit .22 or pristine .25/.26 Windows staging inputs."""
+"""Explicit, diagnostic-only D3D11 overlay on explicit .22 or pristine .25/.26/.27 Windows staging inputs."""
 import argparse
 import hashlib
 import io
@@ -13,7 +13,7 @@ PATCHES = Path(__file__).resolve().parents[1] / "patches"
 
 
 def stem_for(version):
-    if version not in ("0.0.22", "0.0.25", "0.0.26"):
+    if version not in ("0.0.22", "0.0.25", "0.0.26", "0.0.27"):
         raise ValueError("unsupported D3D11 staging version")
     return PATCHES / f"blood-v{version}-win-d3d11"
 
@@ -70,6 +70,8 @@ def renderer_bytes(repo, stem=STEM):
 
 
 def outside_git(path):
+    if any((directory / ".git").exists() for directory in (path, *path.parents)):
+        raise ValueError("staging directory cannot be inside a Git worktree")
     result = subprocess.run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"],
                             capture_output=True, text=True)
     if result.returncode == 0 and result.stdout.strip() == "true":
@@ -86,6 +88,8 @@ def stage(workspace, renderer_repo, stem=STEM):
     after = manifest(".after.sha256", stem)
     check(root, before)
     files = renderer_bytes(renderer_repo, stem)
+    if stem == stem_for("0.0.27") and after.keys() != before.keys() | files.keys():
+        raise ValueError("D3D11 stage file set changed")
     # The .25 link and capability changes touch two existing files; the .22
     # overlay only changes the package manifest. Preserve both on refusal.
     originals = {name: (root / name).read_bytes() for name in before if before[name] != after[name]}
@@ -106,6 +110,8 @@ def stage(workspace, renderer_repo, stem=STEM):
         raise
     if stem == stem_for("0.0.25"):
         print("Staged experimental D3D11 for pristine Blood .25; no Vein receipt adapter.")
+    elif stem == stem_for("0.0.27"):
+        print("Staged explicit D3D11 for pristine Blood 0.0.27. No Vein receipt adapter.")
     elif stem == stem_for("0.0.26"):
         print("Staged explicit D3D11 for pristine Blood 0.0.26; no Vein receipt adapter.")
     else:
@@ -139,8 +145,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
     parser.add_argument("renderer_repo", nargs="?", type=Path, help="local Git repository containing the exact pinned public renderer commit")
-    parser.add_argument("--blood-version", choices=("0.0.22", "0.0.25", "0.0.26"), default="0.0.22",
-                        help=".22 exact Vein native stage (default), or .25/.26 pristine Blood renderer")
+    parser.add_argument("--blood-version", choices=("0.0.22", "0.0.25", "0.0.26", "0.0.27"), default="0.0.22",
+                        help=".22 exact Vein native stage (default), or .25/.26/.27 pristine Blood renderer")
     parser.add_argument("--runner-receipts-only", action="store_true",
                         help="apply the opt-in .22 Runner overlay after exact composed D3D11 staging")
     args = parser.parse_args()
