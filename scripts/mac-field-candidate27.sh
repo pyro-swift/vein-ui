@@ -2,12 +2,17 @@
 # Combined offscreen field trial. Keep test hooks out of the native and upstream controls.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $(uname -sm) == 'Darwin arm64' && $# == 1 ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin>" >&2; exit 2; }
+[[ $(uname -sm) == 'Darwin arm64' && ( $# == 1 || ( $# == 2 && $2 == --profiles ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--profiles]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 fixture="$repo/fixtures/blood27-mac-field-route"
-source "$repo/scripts/mac-field-patches27.sh"
-shasum -a 256 "${candidate[@]}" | tee "$out/candidate.sha256"
+if [[ ${2:-} == --profiles ]]; then
+    profiles=(mac-field mac-outline-field)
+else
+    profiles=(mac mac-outline mac-kit)
+    source "$repo/scripts/mac-field-patches27.sh"
+    shasum -a 256 "${candidate[@]}" | tee "$out/candidate.sha256"
+fi
 
 check_tests() {
     local log="$out/$profile-$1.log" total=$2
@@ -16,10 +21,12 @@ check_tests() {
     grep -Fq "executed=$total passed=$total failed=0 skipped=0 refused=0" "$log"
 }
 
-for profile in mac mac-outline mac-kit; do
+for profile in "${profiles[@]}"; do
     blood27_workspace "$out/$profile" "$profile"
     cd "$out/$profile"
-    for patch in "${candidate[@]}"; do git apply "$patch"; done
+    if [[ ${2:-} != --profiles ]]; then
+        for patch in "${candidate[@]}"; do git apply "$patch"; done
+    fi
     "$fixture/build-client.sh" -DTEST_BOUND_IME -o "$out/$profile-client"
     "$out/$profile-client"
 
@@ -37,10 +44,13 @@ for profile in mac mac-outline mac-kit; do
     check_tests runner 51 probe/
 
     cd "$out/$profile"
-    for test in pkg/ui/field/*_tests.blood pkg/ui/mac_shell_tests.blood; do
+    for test in pkg/ui/field/*_tests.blood pkg/ui/{mac_shell,window_host}_tests.blood; do
         cmp "$out/stock/$test" "$test"
     done
     check_tests fields 86 pkg/ui/field/*_tests.blood
     check_tests shell 2 pkg/ui/mac_shell_tests.blood \
         -k "UiMetalView handles growable IME" -k "blood_ui_adopt validates live handles"
+    check_tests host 4 pkg/ui/{mac_shell,window_host}_tests.blood \
+        -k "saturated 256-slot inbox" -k "asserts IME repeat resets" \
+        -k "IME commit FIFO queue" -k "HOST_KEY_INSERT decodes"
 done

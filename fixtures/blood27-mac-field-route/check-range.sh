@@ -10,7 +10,7 @@ for profile in mac mac-outline; do
     echo "Native replacements on $profile"
     blood27_workspace "$out/$profile" "$profile"
     cd "$out/$profile"
-    if [[ ${2:-} != --baseline ]]; then git apply "$fixture/range.patch"; fi
+    if [[ ${2:-} != --baseline ]]; then git apply "$repo/patches/blood-v0.0.27-mac-field-range.patch"; fi
     git apply "$fixture/client.patch"
     git apply "$fixture/range-client.patch"
     mkdir probe

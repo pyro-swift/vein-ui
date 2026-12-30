@@ -1,6 +1,25 @@
 # Mac text delivery during redraw on Blood 0.0.27
 
-**Keep [#287](https://github.com/pyro-swift/vein-ui/issues/287) open.** Both ordinary and outline E01 lost an accepted character during a 1 Hz refresh. The existing receipt check also prevented a stale edit to a different draft. The [qualified profiles](blood27.md) and Kit lock remain unchanged. The [0.0.26 reproduction](mac-field-route26.md) remains available.
+**Keep [#287](https://github.com/pyro-swift/vein-ui/issues/287) open.** Both ordinary and outline E01 lost an accepted character during a 1 Hz refresh. The existing receipt check also prevented a stale edit to a different draft. The original [staging profiles](blood27.md) and Kit lock remain unchanged. The [0.0.26 reproduction](mac-field-route26.md) remains available.
+
+## Opt-in field profiles
+
+Start with the [verified 0.0.27 archive](blood27.md#stage-a-consumer). Select one profile per fresh workspace. An existing `portable` workspace also works with `--from portable`. The [manifest](../patches/blood-v0.0.27-profiles.json) pins the following complete `pkg/ui` digests.
+
+| From stock | From the immediate base | UI SHA-256 |
+|---|---|---|
+| `python3 scripts/stage-blood27.py "$ws" mac-field` | Add `--from mac` | `861813413a49aa564da689eedb7476e0f3398f5cd8bf16ac4ec3e0488d8f20ea` |
+| `python3 scripts/stage-blood27.py "$ws" mac-outline-field` | Add `--from mac-outline` | `06dc81ff1f01668206df01fd4fa5d02196a46221e3a342bbd39452a93ded54b1` |
+
+Both extend Blood's editor with [unmark acceptance](../patches/blood-v0.0.27-mac-field-unmark-accept.patch), [replacement ranges](../patches/blood-v0.0.27-mac-field-range.patch), [ordered delivery](../patches/blood-v0.0.27-mac-field-ordered.patch) and [binding-aware unmark](../patches/blood-v0.0.27-mac-field-unmark-bind.patch), in that order.
+
+For a single `View.field`, keep `FieldSpec.binding_generation` nonzero and stable through local edits and unrelated refreshes. Rotate it on any external replacement, reset or change of recipient, even at equal text. Zero retains strict receipt checks and cancels on unmark. Explicit ranges on nonempty insertions apply to unbound fields too. Rebuild consumers because the field records and `MacReceiptHost` have changed.
+
+Run `scripts/qualify-blood27.sh "$pin"` to compare each of the three starts byte for byte with the [four-patch replay](../scripts/mac-field-patches27.sh) and check rejection without partial publication. Both trees also matched the candidates built before moving the layers from [`b9d2236`](https://github.com/pyro-swift/vein-ui/tree/b9d223629a7db04eea4cd5fb67ed10941e539fc1/fixtures/blood27-mac-field-route).
+
+On arm64 Mac, `scripts/mac-field-candidate27.sh "$pin" --profiles` passed the native client's unmark, discard and async wake checks on each staged profile, 86 unchanged field tests, two shell tests and four additional host cases. Each profile passed 51 Runner cases on a separate copy with synthetic receipt timing. Neither stage includes a synthetic clock, test client commands, trace hooks, the Search jobs binding or the [Space experiment](../fixtures/blood27-mac-navigation/field-space.md).
+
+Live E01 overlap on the consumer pair, physical IME, speech and [performance budgets](framework-exam-budgets.md) remain unverified here. Named keys still require the current display. To roll back, discard the workspace and rebuild from fresh `mac` or `mac-outline` with the matching original consumer. Keep the historical replays on their recorded revisions.
 
 ## Ordered delivery experiment
 

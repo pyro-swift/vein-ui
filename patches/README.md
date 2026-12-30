@@ -2,7 +2,7 @@
 
 The engine consumes Blood's UI package rather than copying it into the repository. These patch files and their SHA-256 manifests are applied to a disposable source archive, never an installed toolchain. Keep patch preimages, postimages and version identifiers together.
 
-[Blood 0.0.27 profiles](blood-v0.0.27-profiles.json) pair checked 0.0.26 patch inputs with version-specific context changes. Use the [0.0.27 staging guide](../docs/blood27.md) and a fresh archive.
+[Blood 0.0.27 profiles](blood-v0.0.27-profiles.json) use checked 0.0.26 patch inputs with version-specific context changes and four [opt-in Mac field layers](../docs/mac-field-route27.md#opt-in-field-profiles) for 0.0.27. Use the [0.0.27 staging guide](../docs/blood27.md) and a fresh archive.
 
 | Profile | Entry point |
 |---|---|

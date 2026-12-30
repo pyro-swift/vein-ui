@@ -25,7 +25,8 @@ def stage(root, profile, start, lock, manifest_sha):
     with stage_ui(root, start, profile, lock, manifest_sha) as work:
         for name in reversed(chain):
             for patch in profiles[name]["patches"]:
-                filename = f"blood-v0.0.26-{patch}.patch"
+                version = "0.0.27" if patch in lock["native"] else "0.0.26"
+                filename = f"blood-v{version}-{patch}.patch"
                 data = (PATCHES / filename).read_bytes()
                 if patch in lock["rebases"]:
                     (work / filename).write_bytes(data)
