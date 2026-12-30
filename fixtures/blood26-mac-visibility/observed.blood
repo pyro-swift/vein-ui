@@ -1,0 +1,46 @@
+namespace visibility
+
+priv struct Probe { checks: u64 = 0u64 }
+
+priv fn check(mut probe: Probe, name: str, host: u64, expected: Option<bool>)
+    needs { vein_mac_visibility.Host, std.sys.Stdio } {
+    let state = vein_mac_visibility.sample(host)
+    let value = if state is .Some(true) { "shown" } else if state is .Some(false) { "hidden" } else { "unknown" }
+    std.sys.Stdio.eprintln("Observation ${name}=${value}")
+    assert state == expected
+    probe.checks += 1u64
+}
+
+priv fn verify(mut probe: Probe, step: u64, r: ui.app.Runner<Key, Message>, initial: Handles)
+    needs { vein_mac_visibility.Host, std.sys.Stdio } {
+    if step == STARTUP {
+        check(mut probe, "startup", r.window_handle(.First), .None)
+        return
+    }
+    if step == CLOSED {
+        check(mut probe, "closed-A", initial.first, .None)
+        check(mut probe, "closed-B", initial.second, .None)
+        check(mut probe, "closed-P", initial.panel, .None)
+        return
+    }
+    if step == REMOVED {
+        check(mut probe, "removed-A", initial.first, .None)
+    } else {
+        let a = r.window_handle(.First)
+        check(mut probe, "A", a, .Some(step != MINIMIZED && step != APP_HIDDEN))
+        if step == REPLACED {
+            check(mut probe, "delayed-minimize-A", initial.first, .None)
+            check(mut probe, "replacement-A", a, .Some(true))
+        }
+    }
+    check(mut probe, "B", initial.second, .Some(step != APP_HIDDEN))
+    if step >= WITH_PANEL {
+        check(mut probe, "P", initial.panel, .Some(step != APP_HIDDEN && step != PANEL_HIDDEN))
+    }
+}
+
+priv fn result(probe: Probe) -> u8 needs { std.sys.Stdio } {
+    assert probe.checks == 30u64
+    std.sys.Stdio.eprintln("Checked ${probe.checks} observations")
+    0u8
+}

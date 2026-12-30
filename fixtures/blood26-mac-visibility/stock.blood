@@ -1,0 +1,28 @@
+namespace visibility
+
+// A genuine change to the public WindowInfo or the lifetime fails this
+// negative control and requires reviewing the observer before reuse.
+priv struct Probe {
+    covered: Option<ui.WindowInfo> = .None
+    minimized: Option<ui.WindowInfo> = .None
+}
+
+priv fn verify(mut probe: Probe, step: u64, r: ui.app.Runner<Key, Message>, _initial: Handles)
+    needs { ui.WindowHost, std.sys.Stdio } {
+    if step == COVERED || step == MINIMIZED {
+        if r.window(.First) is .Some(info) {
+            std.sys.Stdio.eprintln("Runner step=${step} first w=${info.w} h=${info.h} scale=${info.scale} focused=${info.focused}")
+            assert !info.focused
+            if step == COVERED { probe.covered = .Some(info) }
+            else { probe.minimized = .Some(info) }
+        }
+    }
+}
+
+priv fn result(probe: Probe) -> u8 needs { std.sys.Stdio } {
+    if probe.covered is .Some(_) && probe.covered == probe.minimized {
+        std.sys.Stdio.eprintln("Visibility unavailable from unchanged WindowInfo and handle")
+        return 5u8
+    }
+    4u8
+}
