@@ -1,5 +1,7 @@
 # E01 and native text admission on Blood 0.0.27
 
+For the separate opt-in trial, see [the synchronized control, ordered candidate and offline replays at `6d705c2`](6d705c2/README.md). The results below describe the original profiles.
+
 **FAIL, release gate open.** See [the decision and upstream contract](../../docs/mac-field-route27.md). On 2026-12-30 UTC, macOS 26.5.2 (25F84) arm64, Apple clang 21.0.0, the [official Blood release and profiles](../../docs/blood27.md) were unchanged. Kit locked Vein to `496ff9dba82ea412791a683422dfee25512816dc`. [Inputs](inputs.txt) record the staging scripts, lock, sources, profiles, producer and binaries. Both release and development binaries matched their respective earlier builds when rebuilt with [Kit 4a66c2f](https://github.com/pyro-swift/vein-ui-kit/tree/4a66c2f04766d3fc32ae5bf8d61ae774bd9456ae). The development build adds logging in a disposable copy.
 
 ## Offscreen
