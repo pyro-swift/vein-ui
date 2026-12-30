@@ -1,0 +1,100 @@
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -340,6 +340,7 @@
+ export function semantics(access, accessOverlay, send, commit, getPointerMode = null) {
+   const containers = accessOverlay ? [access, accessOverlay] : [access]
+   const nodes = new Map()
++  const compositeNavigation = new WeakSet()
+   const pendingMoves = new Map()
+   const pendingBlurDrops = new Map()
+   const parked = new Set()
+@@ -567,7 +568,20 @@
+       }
+       return
+     }
+-    const code = keyCode(e.key)
++    // Keep the existing overlay-button arrow behavior; base composites use
++    // the current accepted UI role and exact focus owner, never an arbitrary button.
++    const overlayArrow = accessOverlay?.contains(e.target) && e.target?.tagName === 'BUTTON'
++      ? (e.key === 'ArrowUp' ? 63232 : e.key === 'ArrowDown' ? 63233 : 0)
++      : 0
++    const focusedComposite = !e.shiftKey && e.keyCode !== 229 && !modalOpen && access.contains(e.target)
++      && document.activeElement === e.target && nodes.get(lastFocus) === e.target
++      && compositeNavigation.has(e.target) && !e.target.disabled
++    const compositeKey = focusedComposite
++      ? (e.key === 'ArrowUp' ? 63232 : e.key === 'ArrowDown' ? 63233
++          : e.key === 'ArrowLeft' ? 63234 : e.key === 'ArrowRight' ? 63235
++          : e.key === 'Home' ? 63273 : e.key === 'End' ? 63275 : 0)
++      : 0
++    const code = keyCode(e.key) || overlayArrow || compositeKey
+     if (code || isNavKey(e.key)) setClass('pointer-focus', false)
+     if (!code) {
+       // Emit zero-key sentinel when switching from pointer to keyboard so Blood clears
+@@ -641,6 +655,8 @@
+           const placeholder = readOnly ? '' : (c.name ?? '')
+           if (b.placeholder !== placeholder) b.placeholder = placeholder
+         }
++        if (c.role === ROLE.group || c.role === ROLE.grid || c.role === ROLE.list) compositeNavigation.add(b)
++        else compositeNavigation.delete(b)
+         if (b.ariaLabel !== c.name) b.ariaLabel = c.name
+         if (input) b.syncEditor(c, frame)
+         const isPlainButton = !input && c.role !== ROLE.switch
+--- a/pkg/ui/web/js/window_render_test.js
++++ b/pkg/ui/web/js/window_render_test.js
+@@ -4360,6 +4360,56 @@
+ 
+     ovArea.remove()
+     innerSel.remove()
++
++    // A base composite's exact accepted focus owns only existing navigation
++    // wire codes. Neither DOM button identity nor previous focus confers authority.
++    const composite = { id: 3n, role: ROLE.group, flags: 0, name: '', rect: [0, 80, 120, 28] }
++    const ordinary = { id: 4n, role: ROLE.button, flags: 0, name: 'Action', rect: [0, 120, 120, 28] }
++    const option = { id: 5n, role: ROLE.button, flags: CTRL_OVERLAY, name: 'Option', rect: [0, 160, 120, 28] }
++    const frame = (focus, owner = composite) => ({ ring: true, focus, focusRev: 0n, selection: [0, 0], controls: [...controls, owner, ordinary, option] })
++    const get = id => [...access.children, ...accessOverlay.children].find(b => b.dataset.id === id.toString(16).padStart(16, '0'))
++    sync(frame(3n), false)
++    const owner = get(3n), action = get(4n)
++    owner.focus(); sent.length = 0; ptrMode = false
++    const nav = (target, key, extra = {}, host = access) => {
++      const ev = mkKey(target, { key, ...extra })
++      host.onkeydown(ev)
++      return ev.prevented
++    }
++    for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']) assert.equal(nav(owner, key), true)
++    assert.deepEqual(sent, [63232, 63233, 63234, 63235, 63273, 63275].map(code => [EV.key, 0, code]))
++    sent.length = 0
++    for (const key of ['Tab', 'PageUp', 'PageDown']) assert.equal(nav(owner, key), false)
++    for (const mod of ['shiftKey', 'ctrlKey', 'metaKey', 'altKey', 'isComposing', 'defaultPrevented']) assert.equal(nav(owner, 'End', { [mod]: true }), false)
++    assert.equal(nav(owner, 'Home', { keyCode: 229 }), false)
++    assert.equal(nav(owner, 'Home', { repeat: true }), true)
++    assert.equal(sent.length, 0)
++    // Browser focus moved before a new accepted frame; old owner no longer admits keys.
++    action.focus(); sent.length = 0
++    assert.equal(nav(owner, 'End'), false)
++    assert.equal(nav(action, 'ArrowDown'), false)
++    assert.equal(sent.length, 0)
++    sync(frame(4n), false); owner.focus(); sent.length = 0
++    assert.equal(nav(owner, 'Home'), false) // browser focus alone is not accepted focus
++    sync(frame(3n, { ...composite, role: ROLE.button }), false); owner.focus(); sent.length = 0
++    assert.equal(nav(owner, 'End'), false) // same node, new accepted role
++    sync(frame(3n, { ...composite, flags: A11Y_FLAG.disabled }), false); sent.length = 0
++    assert.equal(nav(owner, 'ArrowDown'), false)
++    assert.equal(sent.length, 0)
++    sync({ ...frame(3n), modal: true }, false); owner.focus(); sent.length = 0
++    assert.equal(nav(owner, 'Home'), false) // modal base is inert even with stale DOM focus
++    assert.equal(sent.length, 0)
++    sync({ ...frame(1n), controls }, false); sent.length = 0
++    assert.equal(nav(owner, 'End'), false) // removed control is not an admitted owner
++    assert.equal(sent.length, 0)
++    sync(frame(1n), false); inp.focus(); sent.length = 0
++    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) assert.equal(nav(inp, key), false)
++    assert.equal(sent.length, 0)
++    sync(frame(5n), false); const overlay = get(5n); overlay.focus(); sent.length = 0
++    assert.equal(nav(overlay, 'ArrowUp', {}, accessOverlay), true)
++    assert.equal(nav(overlay, 'ArrowDown', {}, accessOverlay), true)
++    assert.equal(nav(overlay, 'Home', {}, accessOverlay), false)
++    assert.deepEqual(sent, [[EV.key, 0, 63232], [EV.key, 0, 63233]])
+     sync.destroy()
+   } finally {
+     if (origDoc === undefined) delete globalThis.document
