@@ -72,30 +72,34 @@ done
 js="$out/ws/pkg/ui/web/js"
 cp "$js/"{abi,trap,host,window,render,editor}.js "$out/stock/"
 cp "$out/ws/pkg/ui/linux/shaders.wgsl.inc" "$out/stock/ui.wgsl"
-if [[ $fixture == blood26-view-paint ]]; then
-    sed -e '/data-example/d' -e 's/data-height="134"/data-height="64"/' "$out/ws/tools/ui-preview/index.html" >"$out/stock/index.html"
-    echo '<style>#surface{position:fixed;left:0;top:0;width:128px;margin:0;border-radius:0;outline:0;background:black}</style>' >>"$out/stock/index.html"
-else
-    sed -e '/data-example/d' -e 's/data-height="134"/data-height="240"/' "$out/ws/tools/ui-preview/index.html" >"$out/stock/index.html"
-fi
-cp "$out/stock/"* "$out/patched/"
 "$repo/scripts/stage-blood26-web-triangles.sh" "$out/ws"
 "$repo/scripts/stage-blood26-web-measured-text.sh" "$out/ws"
 "$repo/scripts/test-stage-blood26-web-triangle-aa.sh" "$out/ws"
 "$repo/scripts/stage-blood26-web-triangle-aa.sh" "$out/ws"
 "$repo/scripts/test-stage-blood26-web-backing-scale.sh" "$out/ws"
 "$repo/scripts/stage-blood26-web-backing-scale.sh" "$out/ws"
+(
+    cd "$repo"
+    shasum -a 256 fixtures/"$fixture"/{view.blood,native_probe.blood,*.cjs} scripts/web-triangles26.sh \
+        scripts/stage-blood26-web-triangles.sh scripts/test-stage-blood26-web-triangles.sh \
+        scripts/stage-blood26-web-measured-text.sh \
+        scripts/stage-blood26-web-triangle-aa.sh scripts/test-stage-blood26-web-triangle-aa.sh \
+        patches/blood-v0.0.26-web-triangles.* patches/blood-v0.0.26-web-measured-text.* patches/blood-v0.0.26-web-triangle-aa.* \
+        scripts/stage-blood26-web-backing-scale.sh scripts/test-stage-blood26-web-backing-scale.sh patches/blood-v0.0.26-web-backing-scale.*
+) >"$out/source.sha256"
 if [[ $fixture == blood26-view-paint ]]; then
     "$repo/scripts/stage-blood26-web-composition.sh" "$out/ws"
+    (cd "$repo" && shasum -a 256 scripts/stage-blood26-web-composition.sh patches/blood-v0.0.26-web-composition.*) >>"$out/source.sha256"
+    sed -e '/data-example/d' -e 's/data-height="134"/data-height="64"/' "$out/ws/tools/ui-preview/index.html" >"$out/stock/index.html"
+    echo '<style>#surface{position:fixed;left:0;top:0;width:128px;margin:0;border-radius:0;outline:0;background:black}</style>' >>"$out/stock/index.html"
+else
+    sed -e '/data-example/d' -e 's/data-height="134"/data-height="240"/' "$out/ws/tools/ui-preview/index.html" >"$out/stock/index.html"
 fi
+cp "$out/stock/"* "$out/patched/"
 (cd "$out/ws" && node pkg/ui/web/js/abi_check.js && node pkg/ui/web/js/window_render_test.js) | tee "$out/host-tests.txt"
 cp "$js/"{abi,host,render,window}.js "$out/patched/"
 cp "$out/ws/pkg/ui/linux/shaders.wgsl.inc" "$out/patched/ui.wgsl"
 (cd "$out/stock" && shasum -a 256 *) >"$out/stock.sha256"
 (cd "$out/patched" && shasum -a 256 *) >"$out/patched.sha256"
 echo "Engine commit: $(git -C "$repo" rev-parse HEAD)" >>"$out/pin.txt"
-(cd "$repo" && shasum -a 256 fixtures/"$fixture"/{view.blood,native_probe.blood,*.cjs} scripts/web-triangles26.sh scripts/stage-blood26-web-triangles.sh scripts/test-stage-blood26-web-triangles.sh scripts/stage-blood26-web-measured-text.sh scripts/stage-blood26-web-triangle-aa.sh scripts/test-stage-blood26-web-triangle-aa.sh patches/blood-v0.0.26-web-triangles.* patches/blood-v0.0.26-web-measured-text.* patches/blood-v0.0.26-web-triangle-aa.* scripts/stage-blood26-web-backing-scale.sh scripts/test-stage-blood26-web-backing-scale.sh patches/blood-v0.0.26-web-backing-scale.*) >"$out/source.sha256"
-if [[ $fixture == blood26-view-paint ]]; then
-    (cd "$repo" && shasum -a 256 scripts/stage-blood26-web-composition.sh patches/blood-v0.0.26-web-composition.*) >>"$out/source.sha256"
-fi
 printf 'Stock: %s\nPatched: %s\n' "$out/stock" "$out/patched"
