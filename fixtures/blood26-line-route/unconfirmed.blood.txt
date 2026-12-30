@@ -1,0 +1,7 @@
+namespace line_stops
+
+test "unsubmitted and unconfirmed line snapshots are sealed" {
+    let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+    defer scene.close()
+    assert scene.routing.submitted.line.is_none()
+}

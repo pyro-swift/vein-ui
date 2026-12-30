@@ -1,0 +1,345 @@
+namespace line_stops
+
+priv fn open_window(scale: ui.BackingScale) -> ui.Window needs { ui.WindowHost } {
+    let win = ui.Window.open(320.0, 48.0, "Line route", .Light, .Headless { scale })
+    assert win.is_open() && win.window_display().is_none()
+    win
+}
+
+priv fn submit(mut win: ui.Window, mut scene: ui.Scene<f32>, s: Request) -> ui.authority.Submission needs { ui.WindowHost, ui.MacLineHost } {
+    scene.auto_confirm = false
+    scene.invalidate()
+    let kind = scene.step_host_with_deferred(s, mut win, draw)
+    assert !(kind is .Idle)
+    let stamp = scene.prepared_stamp() ?? ui.authority.Stamp { window: 0, rev: 0 }
+    let receipt = ui.authority.Submission { stamp, device_gen: 1, fence: stamp.rev }
+    assert win.submit_line_offscreen(mut scene, kind, receipt, ui.key("line"))
+    receipt
+}
+
+// The oracle bypasses both the portable prefix fallback and the trial's frame capture.
+priv fn compare(win: ui.Window, scene: ui.Scene<f32>, s: Request, at: Vec<u64>) needs { ui.WindowHost } {
+    let .Some(pick) = scene.pick(.Control, 20.0, 12.0) else { assert false; return }
+    let .Ready(line) = win.displayed_line(scene, pick, s.revision, s.text, s.font) else { assert false; return }
+    let native = Vec.filled<f32>(at.len(), 0.0)
+    let text = std.bytes.of_str(s.text)
+    assert ui.WindowHost.field_offsets(win.host_handle(), text.view_of(), 16.0, s.font.face.to_u64(),
+        at.view_of(), mut native.view_of_mut()) == at.len()
+    assert line.stops.len() == at.len()
+    for i in 0..at.len() {
+        assert line.stops[i].byte == at[i] && ui.doc.boundary(s.text, at[i], .Before) == at[i]
+        assert line.stops[i].x == native[i]
+    }
+    assert line.pick == pick && line.revision == s.revision && line.text == s.text
+    assert line.advance == win.measure_text(s.text, 16.0, s.font.face, "")
+    assert line.size_pt == 16.0 && line.face == s.font.face && line.features == 0
+    assert !line.range_highlight
+    let _ = dbg("LINE frame=${pick.stamp.rev} bytes=${line.text.len()} stops=${line.stops.len()} advance=${line.advance} scale=${line.scale}")
+}
+
+test "the same offscreen painted line exposes logical stops only on exact confirmation" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        let s = Request { text: "A é 中 👩‍💻 Z" }
+        let receipt = submit(mut win, mut scene, s)
+        assert scene.control(ui.key("line")).is_none()
+        assert !scene.confirm_present(ui.authority.Submission { fence: 999, ..receipt }, .Displayed)
+        assert scene.control(ui.key("line")).is_none()
+        assert scene.confirm_present(receipt, .Displayed)
+        compare(win, scene, s, [0, 1, 2, 5, 6, 9, 10, 21, 22, 23])
+        let bgra = Vec.filled<u8>(320 * 48 * 4, 0u8)
+        assert win.read_pixels(mut bgra.view_of_mut()) == bgra.len()
+        let ink = false
+        for i in 0..320 * 48 { if bgra[i * 4] != bgra[0] { ink = true; break } }
+        assert ink
+    }
+}
+
+priv fn update(mut s: Request, move x: f32, move c: ui.Cmds<f32>) -> ui.Cmds<f32> {
+    s.pressed += 1
+    s.x = x
+    c
+}
+
+test "a later press can read a live pick but never a dropped or remounted replacement" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        let s = Request { text: "MMMM" }
+        let first = submit(mut win, mut scene, s)
+        assert scene.confirm_present(first, .Displayed)
+        let id = ui.key("line")
+        let .Some(old) = scene.pick(.Control, 20.0, 12.0) else { assert false; return }
+        scene.input_with(mut s, .Down { x: 20.0, y: 12.0 }, draw, update)
+        assert s.pressed == 1 && s.x == 20.0
+        assert win.displayed_line(scene, old, 7, "MMMM", s.font) is .Ready(_)
+        assert win.displayed_line(scene, old, 8, "MMMM", s.font) is .Unavailable
+        assert win.displayed_line(scene, old, 7, "WWWW", s.font) is .Unavailable
+        scene.input_with(mut s, .Up { x: 20.0, y: 12.0 }, draw, update)
+        s.text = "WWWW"
+        s.revision += 1
+        let dropped = submit(mut win, mut scene, s)
+        assert scene.control(id) == .Some(old)
+        assert win.displayed_line(scene, old, 8, s.text, s.font) is .Unavailable
+        assert scene.confirm_present(dropped, .Dropped)
+        assert scene.control(id) == .Some(old)
+        assert win.displayed_line(scene, old, 7, "MMMM", s.font) is .Unavailable
+        let retry = submit(mut win, mut scene, s)
+        assert scene.confirm_present(retry, .Displayed)
+        assert win.displayed_line(scene, old, 8, s.text, s.font) is .Unavailable
+        compare(win, scene, s, [0, 1, 2, 3, 4])
+        let .Some(live) = scene.control(id) else { assert false; return }
+        s.mounted = false
+        let removed = submit(mut win, mut scene, s)
+        assert scene.confirm_present(removed, .Displayed)
+        assert scene.control(id).is_none()
+        s.mounted = true
+        let back = submit(mut win, mut scene, s)
+        assert scene.confirm_present(back, .Displayed)
+        let .Some(remount) = scene.control(id) else { assert false; return }
+        assert remount.target.owner != live.target.owner
+        assert win.displayed_line(scene, live, 8, s.text, s.font) is .Unavailable
+        compare(win, scene, s, [0, 1, 2, 3, 4])
+        let _ = dbg("DROP downs=${s.pressed} old=${old.stamp.rev} dropped=${dropped.stamp.rev} accepted=${retry.stamp.rev}")
+    }
+}
+
+priv fn hit(win: ui.Window, scene: ui.Scene<f32>, s: Request, pick: ui.authority.Pick,
+    x: f32, y: f32) -> Option<u64> needs { ui.WindowHost } {
+    let .Ready(line) = win.displayed_line(scene, pick, s.revision, s.text, s.font, .Some((x, y))) else { return .None }
+    line.hit
+}
+
+test "mixed-direction and coincident stops keep logical order with no inferred highlight" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        let s = Request { text: "Latin אבג 123 end" }
+        let first = submit(mut win, mut scene, s)
+        assert scene.confirm_present(first, .Displayed)
+        compare(win, scene, s, [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20])
+        let .Some(pick) = scene.control(ui.key("line")) else { assert false; return }
+        let .Ready(bidi) = win.displayed_line(scene, pick, 7, s.text, s.font) else { assert false; return }
+        assert bidi.stops[7].x > bidi.stops[8].x && bidi.stops[6].x < bidi.stops[11].x
+        assert bidi.stops[11].x < bidi.stops[7].x
+        assert hit(win, scene, s, pick, bidi.stops[7].x, 12.0) == .Some(8)
+        s.text = " A\tB "
+        s.text.push_char(std.text.Char(0x1bu32))
+        s.text.push(" Z  ")
+        let next = submit(mut win, mut scene, s)
+        assert scene.confirm_present(next, .Displayed)
+        compare(win, scene, s, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+        let .Some(current) = scene.control(ui.key("line")) else { assert false; return }
+        let .Ready(raw) = win.displayed_line(scene, current, 7, s.text, s.font) else { assert false; return }
+        let tied = raw.stops[5].x
+        assert tied == raw.stops[6].x && hit(win, scene, s, current, tied, 12.0) == .Some(6)
+        assert hit(win, scene, s, current, -1.0, 12.0).is_none() && hit(win, scene, s, current, tied, 30.0).is_none()
+        let _ = dbg("VISUAL bidi_byte8=${bidi.stops[7].x} ESC_x=$tied tie_byte=6 highlight=false")
+    }
+}
+
+test "resize and scroll bind the exact clip, scale and shift to the accepted run" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Retina2x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        let s = Request { text: "0123456789AB" }
+        scene.set_pixel_scale(2.0)
+        let first = submit(mut win, mut scene, s)
+        assert scene.confirm_present(first, .Displayed)
+        let .Some(old) = scene.control(ui.key("line")) else { assert false; return }
+        assert hit(win, scene, s, old, 20.0, 12.0) == .Some(2)
+        scene.set_pixel_scale(1.0)
+        assert win.displayed_line(scene, old, s.revision, s.text, s.font) is .Unavailable
+        scene.set_pixel_scale(2.0)
+        scene.input_with(mut s, .Resize { width: 80.0, height: 48.0 }, draw, update)
+        assert win.displayed_line(scene, old, s.revision, s.text, s.font) is .Unavailable
+        win.set_logical_size(80, 48)
+        s.shift = -12.0
+        let next = submit(mut win, mut scene, s)
+        assert scene.confirm_present(next, .Displayed)
+        let .Some(pick) = scene.control(ui.key("line")) else { assert false; return }
+        assert old.target == pick.target && old.stamp != pick.stamp
+        let .Ready(line) = win.displayed_line(scene, pick, s.revision, s.text, s.font) else { assert false; return }
+        assert line.scale == 2.0 && line.shift_x == -12.0 && line.origin_x == 0.0
+        assert line.clip.x == 0.0 && line.clip.w == 80.0 && win.pixel_size().w == 160
+        scene.input_with(mut s, .Down { x: 20.0, y: 12.0 }, draw, update)
+        assert s.pressed == 1 && s.x == 20.0
+        assert hit(win, scene, s, pick, s.x, 12.0) == .Some(3)
+        assert hit(win, scene, s, old, s.x, 12.0).is_none()
+        assert hit(win, scene, s, pick, 80.0, 12.0).is_none()
+        let _ = dbg("SCROLL scale=${line.scale} clip=${line.clip.w} shift=${line.shift_x} x=${s.x} byte=3")
+    }
+}
+
+test "font rebind and unsupported profiles cannot borrow a prior or foreign shape" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let other = open_window(.Scale1x)
+        defer { other.close(); assert !other.is_open() }
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        let font = ui.Font.sized(16.0, ui.FACE_USER)
+        let s = Request { text: "iiii", font }
+        assert win.font(ui.FACE_USER, "Menlo", 0u8)
+        assert other.font(ui.FACE_USER, "Menlo", 0u8)
+        let first = submit(mut win, mut scene, s)
+        assert scene.confirm_present(first, .Displayed)
+        let .Some(old) = scene.control(ui.key("line")) else { assert false; return }
+        let .Ready(prev) = win.displayed_line(scene, old, 7, "iiii", font) else { assert false; return }
+        assert other.displayed_line(scene, old, 7, "iiii", font) is .Unavailable
+        assert win.displayed_line(scene, old, 7, "iiii", ui.Font.sized(18.0, ui.FACE_USER)) is .Unavailable
+        assert win.font(ui.FACE_USER, "Helvetica", 0u8)
+        assert win.displayed_line(scene, old, 7, "iiii", font) is .Unavailable
+        let next = submit(mut win, mut scene, s)
+        assert scene.confirm_present(next, .Displayed)
+        compare(win, scene, s, [0, 1, 2, 3, 4])
+        let .Some(current) = scene.control(ui.key("line")) else { assert false; return }
+        let .Ready(fresh) = win.displayed_line(scene, current, 7, s.text, font) else { assert false; return }
+        assert fresh.advance < prev.advance && fresh.font_epoch != prev.font_epoch
+        assert win.font_features(ui.FACE_USER, "-liga")
+        assert win.displayed_line(scene, current, 7, "iiii", font) is .Unavailable
+        let _ = dbg("FONT before=${prev.advance} after=${fresh.advance} epoch=${prev.font_epoch}->${fresh.font_epoch}")
+        let profiles: Vec<ui.Font> = [
+            ui.Font { letter_spacing: 1.0, ..font },
+            ui.Font { tabular_digits: true, ..font },
+            ui.Font.sized(16.1, ui.FACE_MONO),
+            ui.Font.sized(16.0, ui.FACE_USER + 1u8)
+        ]
+        for profile in profiles {
+            s.font = profile
+            let unsupported = submit(mut win, mut scene, s)
+            assert scene.confirm_present(unsupported, .Displayed)
+            let .Some(pick) = scene.control(ui.key("line")) else { assert false; return }
+            assert win.displayed_line(scene, pick, 7, s.text, s.font) is .Unavailable
+            assert win.displayed_line(scene, pick, 7, s.text, font) is .Unavailable
+        }
+    }
+}
+
+test "one unambiguous visible owner admits 4096 bytes and rejects empty, long and multiline marks" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        let s = Request { text: "" }
+        let id = ui.key("line")
+        for _ in 0..4096 { s.text.push("i") }
+        let exact = submit(mut win, mut scene, s)
+        assert scene.confirm_present(exact, .Displayed)
+        let .Some(pick) = scene.control(id) else { assert false; return }
+        let .Ready(large) = win.displayed_line(scene, pick, 7, s.text, s.font) else { assert false; return }
+        assert large.stops.len() == 4097 && large.stops[4096].x == large.advance
+        let indices: Vec<u64> = []
+        for i in 0..4097 { indices.push(i) }
+        compare(win, scene, s, indices)
+        s.text.push("i")
+        let cases = [s.text.clone(), "", "A\nB", "A\rB", "A"]
+        for value in cases {
+            s.text = value.clone()
+            s.duplicate = value == "A"
+            let next = submit(mut win, mut scene, s)
+            assert scene.confirm_present(next, .Displayed)
+            let .Some(current) = scene.control(id) else { assert false; return }
+            assert win.displayed_line(scene, current, 7, s.text, s.font) is .Unavailable
+        }
+        let _ = dbg("BOUNDS admitted=4096 stops=${large.stops.len()} refusals=${cases.len()}")
+    }
+}
+
+test "a different scene presented on this same host retires the old line" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let a = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer a.close()
+        let b = ui.Scene.open_in<f32>(12, 16, 320.0, 48.0)
+        defer b.close()
+        let s = Request { text: "AB" }
+        let first = submit(mut win, mut a, s)
+        assert a.confirm_present(first, .Displayed)
+        let .Some(old) = a.control(ui.key("line")) else { assert false; return }
+        assert win.displayed_line(a, old, 7, "AB", s.font) is .Ready(_)
+        let next = submit(mut win, mut b, s)
+        assert b.confirm_present(next, .Displayed)
+        assert win.displayed_line(b, old, 7, "AB", s.font) is .Unavailable
+        assert win.displayed_line(a, old, 7, "AB", s.font) is .Unavailable
+    }
+}
+
+priv fn replace(mut s: Request, move x: f32, move c: ui.Cmds<f32>) -> ui.Cmds<f32> {
+    s.text = "BB"
+    s.revision += 1
+    c
+}
+
+test "a pointer callback invalidates old geometry before the next host frame" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        let s = Request { text: "AA" }
+        let first = submit(mut win, mut scene, s)
+        assert scene.confirm_present(first, .Displayed)
+        let .Some(old) = scene.control(ui.key("line")) else { assert false; return }
+        scene.input_with(mut s, .Down { x: 12.0, y: 12.0 }, draw, replace)
+        assert s.text == "BB" && s.revision == 8
+        assert win.displayed_line(scene, old, s.revision, s.text, s.font) is .Unavailable
+        assert win.displayed_line(scene, old, 7, "AA", s.font) is .Unavailable
+    }
+}
+
+priv fn pair(s: Request, mut v: ui.View<f32>) {
+    let root = v.open_row("pair", ui.Box { w: .Fill, h: .Fill })
+    for name in ["left", "right"] {
+        let child = v.open_stack(name, ui.Box { w: .Fixed(160.0), h: .Fill })
+        assert v.paint_line(s.text, s.revision, ui.PaintText {
+            at: ui.Rect.new(0.0, 0.0, 0.0, 28.0)
+            color: ui.Color.from_rgb(0x111111u32, 1.0)
+            font: s.font
+        })
+        v.end(move child)
+        v.on_input(|move event| match event.kind {
+            .Down { .. } => .Send(event.x)
+            _ => .Pass
+        })
+    }
+    v.end(move root)
+}
+
+test "one selected owner among identical runs gets a bounded window-space hit" {
+    provide { ui.WindowHost, ui.MacLineHost } {
+        let win = open_window(.Scale1x)
+        defer { win.close(); assert !win.is_open() }
+        let scene = ui.Scene.open_in<f32>(11, 16, 320.0, 48.0)
+        defer scene.close()
+        scene.auto_confirm = false
+        let s = Request { text: "same" }
+        let kind = scene.step_host_with_deferred(s, mut win, pair)
+        let .Some(stamp) = scene.prepared_stamp() else { assert false; return }
+        let receipt = ui.authority.Submission { stamp, device_gen: 1, fence: 1 }
+        let id = ui.key("pair").child("right")
+        assert win.submit_line_offscreen(mut scene, kind, receipt, id)
+        assert scene.confirm_present(receipt, .Displayed)
+        let .Some(left) = scene.pick(.Control, 20.0, 12.0) else { assert false; return }
+        let .Some(right) = scene.pick(.Control, 180.0, 12.0) else { assert false; return }
+        assert scene.control(id) == .Some(right)
+        assert win.displayed_line(scene, left, 7, "same", s.font) is .Unavailable
+        scene.input_with(mut s, .Down { x: 180.0, y: 12.0 }, pair, update)
+        assert s.pressed == 1 && s.x == 20.0
+        assert hit(win, scene, s, right, s.x, 12.0).is_none()
+        assert hit(win, scene, s, right, 180.0, 12.0) == .Some(2)
+        let _ = dbg("PAIR owners=2 ready=1 window_x=180 local_x=${s.x} byte=2")
+    }
+}
