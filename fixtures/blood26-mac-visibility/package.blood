@@ -1,0 +1,14 @@
+Package {
+    name: "visibility"
+    entry: "visibility.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.app", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["vein_visibility_ready", "vein_visibility_delayed_minimize", "vein_visibility_advance"]
+        macos: Link {
+            c_sources: ["observer.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "Metal", "QuartzCore"]
+        }
+    }
+}

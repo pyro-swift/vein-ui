@@ -1,0 +1,12 @@
+namespace vein_mac_visibility
+
+pub extern service Host {
+    @target(os="macos") priv fn visibility(host: u64) -> u8 = "vein_mac_window_visibility";
+}
+
+/// Pass the full Runner.window_handle for this lifetime on the UI thread.
+/// Some(true) includes covered and unfocused windows. None carries no evidence.
+pub fn sample(host: u64) -> Option<bool> needs { vein_mac_visibility.Host } {
+    let state = vein_mac_visibility.Host.visibility(host)
+    if state == 1u8 { .Some(true) } else if state == 0u8 { .Some(false) } else { .None }
+}

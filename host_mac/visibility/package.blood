@@ -1,0 +1,13 @@
+Package {
+    name: "vein_mac_visibility"
+    version: "0.1.0"
+    deps: [Dep { name: "ui", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["vein_mac_window_visibility"]
+        macos: Link {
+            c_sources: ["visibility.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit"]
+        }
+    }
+}

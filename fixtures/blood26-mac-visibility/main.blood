@@ -1,0 +1,89 @@
+namespace visibility
+
+priv extern service Driver {
+    @target(os="macos") priv fn ready(step: u64, first: u64, second: u64, panel: u64) -> u64 = "vein_visibility_ready";
+    @target(os="macos") priv fn advance(step: u64, first: u64, second: u64) = "vein_visibility_advance";
+    @target(os="macos") priv fn delayed_minimize() -> u64 = "vein_visibility_delayed_minimize";
+}
+
+priv const STARTUP: u64 = 0u64
+priv const SHOWN: u64 = 1u64
+priv const COVERED: u64 = 2u64
+priv const MINIMIZED: u64 = 3u64
+priv const WITH_PANEL: u64 = 4u64
+priv const APP_HIDDEN: u64 = 5u64
+priv const APP_RESTORED: u64 = 6u64
+priv const PANEL_HIDDEN: u64 = 7u64
+priv const REMOVED: u64 = 8u64
+priv const REPLACED: u64 = 9u64
+priv const CLOSED: u64 = 10u64
+
+@derive(Copy, Eq)
+priv enum Key { First, Second, Panel }
+@derive(Copy)
+priv enum Message { Unused }
+
+@derive(Copy)
+priv struct Handles {
+    first: u64 = 0u64
+    second: u64 = 0u64
+    panel: u64 = 0u64
+}
+
+priv fn declare(step: u64, mut shell: ui.app.Shell<Key, Message>) {
+    if step != REMOVED { shell.window(.First, "Vein visibility", 210.0, 120.0) }
+    shell.window(.Second, "Vein visibility", 360.0, 250.0)
+    if step >= WITH_PANEL {
+        shell.window_with(.Panel, "Vein visibility", ui.app.WindowSpec {
+            kind: .FloatingPanel { size: ui.Size.new(150.0, 80.0), focus: .NoKey, visible: step != PANEL_HIDDEN }
+        })
+    }
+}
+
+priv fn replay() -> u8 needs { ui.WindowHost, Driver, std.sys.Stdio } {
+    let r = ui.app.Runner.open<Key, Message>()
+    defer r.close()
+    r.set_idle_wait_ms(10u64)
+    let stop = ui.WindowHost.now_ns() + 15000000000u64
+    let step = SHOWN
+    let initial = Handles {}
+    let probe = Probe {}
+    assert r.window_handle(.First) == 0u64 && r.window(.First) is .None
+    verify(mut probe, STARTUP, r, initial)
+    while ui.WindowHost.now_ns() < stop {
+        if !r.next(mut step, declare, |_key, _state, mut v| {
+            v.text("label", "Vein visibility", ui.StyleId.none())
+        }, |mut _state, move _msg, mut _cmds| {}) { return 2u8 }
+        let a = r.window_handle(.First)
+        let b = r.window_handle(.Second)
+        let p = r.window_handle(.Panel)
+        assert b != 0u64 && a != b
+        assert (a == 0u64) == (step == REMOVED)
+        assert (p != 0u64) == (step >= WITH_PANEL)
+        if step == SHOWN { initial = Handles { first: a, second: b } }
+        if step == WITH_PANEL { initial.panel = p }
+        assert b == initial.second && p == initial.panel
+        if step < REMOVED { assert a == initial.first }
+        if Driver.ready(step, a, b, p) == 0u64 { continue }
+        if step == REMOVED { assert !r.is_open(.First) }
+        if step == REPLACED {
+            assert a != initial.first
+            let delayed = Driver.delayed_minimize()
+            assert delayed == initial.first
+            verify(mut probe, step, r, Handles { first: delayed, ..initial })
+            r.close()
+            assert r.open_count() == 0u64
+            verify(mut probe, CLOSED, r, Handles { first: a, second: b, panel: p })
+            return result(probe)
+        }
+        verify(mut probe, step, r, initial)
+        Driver.advance(step, a, b)
+        step += 1u64
+    }
+    std.sys.Stdio.eprintln("timeout step=${step}")
+    3u8
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { ui.WindowHost, Driver } { replay() }
+}
