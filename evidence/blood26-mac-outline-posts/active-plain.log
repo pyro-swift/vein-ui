@@ -1,0 +1,54 @@
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1970362433265459 backing=2
+Window VoiceOver=0 scale=2.00
+Read step=0 list=AXOutline count=100000 rows=ABC visible=ABC focus=warmup flags=B selected=B disclosed=A sort=1
+Route step=0 rev=3 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=4 serial=3 presented_ns=1970362458265375 backing=2
+Read step=1 list=AXOutline count=100000 rows=ABC visible=ABC focus=B flags=B selected=B disclosed=A sort=1
+Route step=1 rev=4 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=5 serial=4 presented_ns=1970362491598626 backing=2
+Read step=2 list=AXOutline count=100000 rows=ABC visible=ABC focus=B flags=C selected=C disclosed=A sort=1
+Route step=2 rev=5 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=6 serial=5 presented_ns=1970362524931917 backing=2
+Read step=3 list=AXOutline count=100000 rows=ABC visible=ABC focus=C flags=C selected=C disclosed=A sort=1
+Route step=3 rev=6 keys=1 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=7 serial=6 presented_ns=1970362549931876 backing=2
+Read step=4 list=AXOutline count=100000 rows=ABC visible=ABC focus=C flags=C selected=C disclosed=A sort=2
+Route step=4 rev=7 keys=1 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=8 serial=7 presented_ns=1970362583265042 backing=2
+Read step=5 list=AXOutline count=100000 rows=ACB visible=ACB focus=C flags=C selected=C disclosed=A sort=2
+Route step=5 rev=8 keys=1 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=9 serial=8 presented_ns=1970362616598334 backing=2
+Read step=6 list=AXOutline count=100000 rows=ACB visible=ACB focus=C flags=C selected=C disclosed=A sort=2
+Route step=6 rev=9 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=10 serial=9 presented_ns=1970362649931626 backing=2
+Read step=7 list=AXOutline count=100000 rows=AB visible=AB focus=group flags= selected= disclosed=A sort=2
+Retired step=7 id=C enabled=0 press=0
+Route step=7 rev=10 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=11 serial=10 presented_ns=1970362683264834 backing=2
+Read step=8 list=AXOutline count=100000 rows=ABD visible=ABD focus=D flags=D selected=D disclosed=A sort=2
+Retired step=8 id=C enabled=0 press=0
+Route step=8 rev=11 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=12 serial=11 presented_ns=1970362716598167 backing=2
+Read step=9 list=AXOutline count=99998 rows=A visible=A focus=group flags= selected= disclosed= sort=2
+Route step=9 rev=12 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=13 serial=12 presented_ns=1970362749931292 backing=2
+Read step=10 list=AXOutline count=100000 rows=AEF visible=AEF focus=F flags=F selected=F disclosed=A sort=2
+Route step=10 rev=13 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=14 serial=13 presented_ns=1970362783264584 backing=2
+Read step=11 list=AXOutline count=100000 rows=AEFG visible=AEFG focus=group flags=F selected=F disclosed=A sort=2
+Route step=11 rev=14 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=15 serial=14 presented_ns=1970362816597834 backing=2
+Read step=12 list=AXOutline count=100000 rows=AEFG visible=AEFG focus=group flags=FG selected=FG disclosed=AG sort=2
+Route step=12 rev=15 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=16 serial=15 presented_ns=1970362849931126 backing=2
+Read step=13 list=AXOutline count=100000 rows=AEFG visible=AEFG focus=group flags=FG selected=FG disclosed=AG sort=2
+Route step=13 rev=16 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=17 serial=16 presented_ns=1970362883264376 backing=2
+Read step=14 list=AXList count=100000 rows=AEFG visible= focus=group flags=F selected= disclosed= sort=0
+Route step=14 rev=17 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=18 serial=17 presented_ns=1970362916597626 backing=2
+Read step=15 list=AXList count=100000 rows=AEFG visible= focus=group flags=E selected= disclosed= sort=0
+Route step=15 rev=18 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=19 serial=18 presented_ns=1970362941597542 backing=2
+Read step=16 list=AXList count=100000 rows=AEFG visible= focus=header flags=E selected= disclosed= sort=0
+Route step=16 rev=19 keys=1 presses=1

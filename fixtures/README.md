@@ -14,6 +14,7 @@ Fixtures are small independent consumers of the engine. They demonstrate the und
 | Restoring an unfocused Mac window on Blood 0.0.26 | [Independent consumer](blood26-mac-restore/), [wake and retirement evidence](../docs/mac-restore26.md) |
 | Ordinary window visibility on Blood 0.0.26 | [Independent consumer](blood26-mac-visibility/), [AppKit comparison](../docs/mac-visibility26.md) |
 | Virtual row accessibility on Blood 0.0.26 | [Independent consumer](blood26-mac-hierarchy/), [AppKit comparison](../docs/mac-hierarchy26.md) |
+| Mac outline notifications on Blood 0.0.26 | [Runner and observer](blood26-mac-hierarchy/posts/), [posting boundary](../docs/mac-outline-posts26.md) |
 | Mac navigation during repaint on Blood 0.0.26 | [Runner and Scene consumers](blood26-mac-navigation/), [counterexample](../docs/mac-navigation26.md) |
 | Native keyboard delivery on Blood 0.0.26 | [Independent fixture](blood26-key-queue/queue_tests.blood), [queue ownership and measurements](../docs/key-queue26.md) |
 | Native input and rendering reference | [tracer/](tracer/), [framework-exam/](framework-exam/), [render-replay/](render-replay/) (historical gates) |

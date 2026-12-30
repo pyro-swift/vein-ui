@@ -1,0 +1,121 @@
+2026-12-30 UTC, macOS 26.5.2 (25F84), Apple Silicon, ordinary Runner, Metal 2x
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+Thread model: posix
+InstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
+macOS SDK 26.5, VoiceOver off, no client delivery, speech or physical input measured.
+
+First attempt incorrectly expected warmup focus to be one of the fixture controls.
+Read step=0 Assertion failed: ([rows indexOfObjectIdenticalTo:object] != NSNotFound), function identify, file observer.m, line 28.
+Observe the initial tree, then check focus only after the first explicit request.
+
+Initial active profile rejected by the independent corrected expectation
+AssertionError: ('active.log', 2, [], [('AXSelectedRowsChanged', 'list', 'AXOutline', '')])
+Post step=1 name=AXFocusedUIElementChanged to=B role=AXRow hints= list=AXOutline count=100000 rows=ABC focus=B flags=B selected=B disclosed=A sort=1
+Read step=1 list=AXOutline count=100000 rows=ABC focus=B flags=B selected=B disclosed=A sort=1
+Route step=1 rev=3 keys=0 presses=0
+Read step=2 list=AXOutline count=100000 rows=ABC focus=B flags=C selected=C disclosed=A sort=1
+Route step=2 rev=4 keys=0 presses=0
+Post step=3 name=AXFocusedUIElementChanged to=C role=AXRow hints= list=AXOutline count=100000 rows=ABC focus=C flags=C selected=C disclosed=A sort=1
+Read step=3 list=AXOutline count=100000 rows=ABC focus=C flags=C selected=C disclosed=A sort=1
+Route step=3 rev=5 keys=1 presses=0
+
+scripts/run-mac-onscreen-gates.sh <pin> --outline-posts
+Negative control on hierarchy without active (refused before patching)
+pkg/ui/a11y.blood: FAILED
+shasum: WARNING: 1 computed checksum did NOT match
+Stage failed. Discard this disposable workspace.
+
+Instrumented adapter hashes in order stock, active, posts (trace.h plus the exact adapter)
+427395b6c9fe0091ad70fa63bfe3fa0c2386c9f7945b0b1d9ffe803b85e5de43
+89ca1e6494b5d646f9ac68bddb4652797969838687723a14bcbdadd0c926cc2d
+7330aa7b328fb79670753ea1251b9f6a13dbc498d6515898f276bad22ac13b72
+Uninstrumented adapter hashes in the same order
+7c09bab909945b6e97649999c73260d813ffac2852612eb5a0a073f2768c9492
+4bd4d129969b220f61b33b71a60fa16c051a3ae54625550e79cf529bebd0f22a
+83ef2de5bb40835d785b493e1c7b1052f1fd4d412e625d7a97c8fe37e6ae4a90
+
+stock-plain.log query and action control passed, posting recorder omitted
+stock.log targets ['group', 'header', 'view'] posts 8 {'AXFocusedUIElementChanged': 2, 'AXLayoutChanged': 6}
+active-plain.log query and action control passed, posting recorder omitted
+active.log targets ['B', 'C', 'D', 'F', 'group', 'header', 'view'] posts 14 {'AXFocusedUIElementChanged': 8, 'AXLayoutChanged': 6}
+posts-plain.log query and action control passed, posting recorder omitted
+posts.log targets ['A', 'B', 'C', 'D', 'F', 'group', 'header', 'list', 'view'] posts 25 {'AXFocusedUIElementChanged': 8, 'AXSelectedRowsChanged': 5, 'AXLayoutChanged': 8, 'AXRowCountChanged': 2, 'AXRowCollapsed': 1, 'AXRowExpanded': 1}
+
+Untraced optional outline-posts stage, existing active control
+AX VoiceOver=0 scale=2.00
+Reducer step=0 active=3 selected=2 keys=0 presses=0
+AX step=1 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=41 disclosed=1 sort=1
+Reducer step=1 active=3 selected=2 keys=0 presses=0
+AX step=2 list=AXOutline count=100000 realized=3 focus=AXRow/42 selected=41 disclosed=1 sort=1
+Reducer step=2 active=3 selected=2 keys=0 presses=0
+AX step=3 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=42 disclosed=1 sort=1
+Reducer step=3 active=2 selected=3 keys=0 presses=0
+AX step=4 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=42 disclosed=1 sort=2
+Reducer step=4 active=2 selected=3 keys=0 presses=0
+AX step=5 list=AXOutline count=100000 realized=3 focus=AXRow/42 selected=42 disclosed=1 sort=2
+Reducer step=5 active=3 selected=3 keys=1 presses=0
+AX step=6 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=42 disclosed=1 sort=1
+Reducer step=6 active=3 selected=2 keys=1 presses=0
+Accepted row press key=3 count=1
+AX step=7 list=AXOutline count=99999 realized=2 focus=AXGroup/0 selected=41 disclosed=1 sort=1
+Reducer step=7 active=3 selected=2 keys=1 presses=1
+AX step=8 list=AXOutline count=100000 realized=3 focus=AXRow/42 selected=41 disclosed=1 sort=1
+AX reinserted index=42 enabled=1 retiredEnabled=0 retiredPress=0
+Reducer step=8 active=3 selected=2 keys=1 presses=1
+AX step=9 list=AXOutline count=100000 realized=3 focus=AXGroup/0 selected=41 disclosed=1 sort=1
+Reducer step=9 active=4 selected=2 keys=1 presses=1
+AX step=10 list=AXOutline count=100000 realized=3 focus=AXRow/43 selected=41 disclosed=0 sort=1
+Reducer step=10 active=4 selected=2 keys=1 presses=1
+AX step=11 list=AXOutline count=99997 realized=1 focus=AXGroup/0 selected=40 disclosed=0 sort=1
+Reducer step=11 active=4 selected=1 keys=1 presses=1
+AX step=12 list=AXOutline count=99997 realized=1 focus=AXRow/40 selected=40 disclosed=0 sort=1
+Reducer step=12 active=1 selected=1 keys=1 presses=1
+AX step=13 list=AXOutline count=99997 realized=1 focus=AXButton/0 selected=40 disclosed=0 sort=1
+Reducer step=13 active=1 selected=1 keys=1 presses=1
+AX step=14 list=AXOutline count=99997 realized=1 focus=AXGroup/0 selected=40 disclosed=0 sort=1
+Reducer step=14 active=1 selected=1 keys=1 presses=1
+AX step=15 list=AXOutline count=100000 realized=4 focus=AXGroup/0 selected=41 disclosed=1 sort=1
+Reducer step=15 active=4 selected=2 keys=1 presses=1
+Untraced optional outline-posts stage, existing hierarchy control
+AX VoiceOver=0
+AX step=1 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=1 selectedRows=1
+AX step=2 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=41 selected=42 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+Reducer step=2 presses=1
+AX step=3 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=99999 visible=2 focus=41 selected=41 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+AX step=4 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+AX step=5 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=1 selectedRows=1
+Reducer step=5 presses=2
+AX step=6 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=99998 visible=1 focus=40 selected=40 expanded=0 disclosed=0 level=0 sort=2 selectedRows=1
+AX step=7 scale=2.00 role=AXList row=AXRow subrole=AXTableRow count=99998 visible=1 focus=40 selected=40 expanded=0 disclosed=0 level=0 sort=0 selectedRows=0
+Reducer step=7 presses=3
+ALL_MAC_ONSCREEN_GATES_OK
+
+Existing --active and --hierarchy controls (built ahead of the shared foreground slot, executed serially through run-mac-onscreen-gates.sh with the corresponding gate checks)
+ok listed=0 picked=32 executed=32 passed=32 failed=0 skipped=0 refused=0
+Active profile stock
+stock exit=5
+Active profile staged
+staged exit=5
+Active profile outline
+outline exit=5
+Active profile trace
+trace exit=0
+Active profile active
+active exit=0
+Active profile direct
+direct exit=0
+Hierarchy profile stock
+stock exit=5
+Hierarchy profile staged
+staged exit=5
+Hierarchy profile outline
+outline exit=0
+Hierarchy profile trace
+trace exit=0
+ALL_MAC_ONSCREEN_GATES_OK
