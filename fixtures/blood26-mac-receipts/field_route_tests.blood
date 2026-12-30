@@ -1,0 +1,131 @@
+namespace ui.app
+
+priv struct Query {
+    text: str = ""
+    edits: u64 = 0u64
+    updated: bool = false
+}
+
+priv fn draw_query(q: Query, mut v: ui.View<str>) {
+    v.col("root", ui.Box.fill()) { mut v =>
+        v.field("search", "Search", q.text, ui.FieldSpec {}) { move text => move text }
+        v.text("status", if q.updated { "New" } else { "Old" }, ui.StyleId.none())
+    }
+}
+
+priv fn edit_query(mut q: Query, move text: str, move cmds: ui.Cmds<str>) -> ui.Cmds<str> {
+    q.text = move text
+    q.edits += 1u64
+    cmds
+}
+
+priv fn submit_query(mut scene: ui.Scene<str>, q: Query) -> ui.authority.Submission {
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(q, mut shell, ui.OutlineText {}, draw_query)
+    let stamp = scene.prepared_stamp() ?? ui.authority.Stamp { window: 0u64, rev: 0u64 }
+    let sub = ui.authority.Submission { stamp, device_gen: 7u64, fence: stamp.rev }
+    assert scene.submit_present(sub)
+    sub
+}
+
+priv fn focus_query(mut scene: ui.Scene<str>, mut q: Query) -> ui.Id {
+    scene.auto_confirm = false
+    scene.prefer(.Instant)
+    let id = ui.key("root").child("search")
+    let first = submit_query(mut scene, q)
+    assert scene.confirm_present(first, .Displayed)
+    scene.input_with(mut q, .Focus { id }, draw_query, edit_query)
+    let focus = submit_query(mut scene, q)
+    assert scene.confirm_present(focus, .Displayed)
+    assert scene.focused() == id && q.edits == 0u64
+    id
+}
+
+test "Mac text admission can omit one commit across an unrelated display update" {
+    // Hostless. Supply decoded payloads and receipt times at the Runner admission boundary.
+    for pending in [false, true] {
+        let identity = ui.MacReceiptIdentity { host_handle: 5u64, device_gen: 7u64, layer_gen: 9u64 }
+        let slot = ui.app.WindowSlot<ui.app.Main, str> {
+            id: ui.app.MAIN, seq: 2u64, sh: ui.Window.headless(.Dark),
+            session: ui.Session.open_in<str>(2u64, 32u64, 320.0, 220.0),
+            spec: ui.app.WindowSpec.standard(320.0, 220.0),
+            host_vis: .Visible, focused: true, mac_receipts: true, mac_identity: .Some(identity)
+        }
+        defer slot.session.scene.close()
+        let q = Query {}
+        let id = focus_query(mut slot.session.scene, mut q)
+        slot.mac_presented_ns = 100u64
+        let .Some(field) = slot.session.scene.control(id) else { assert false; return }
+
+        let bytes = std.bytes.of_str("Worker 0")
+        for i in 0u64..8u64 {
+            let t = 120u64 + 20u64 * i
+            let scalar = bytes.view_of()[i].to_u32()
+            let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0u32, a: 1, b: scalar.to_i32(), t_ns: t }
+            // With no marked text, Mac translates hardware Space as a named key.
+            let ev = if scalar == 32u32 {
+                ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 32, b: 49, ..commit }
+            } else { commit }
+            if i == 5u64 {
+                assert q.text == "Worke" && q.edits == 5u64
+                q.updated = true
+                slot.session.scene.invalidate()
+                let update = submit_query(mut slot.session.scene, q)
+                slot.mac_pending = .Some(MacPending { identity, submission: update, armed_ns: t - 4u64 })
+                slot.mac_presented_ns = 0u64
+                if !pending {
+                    assert slot.session.scene.confirm_present(update, .Displayed)
+                    slot.mac_pending = .None
+                    slot.mac_presented_ns = t - 1u64
+                }
+                assert mac_can_route(slot, ui.engine.HostEvent { kind: ui.engine.EV_TEXT, a: 0, ..ev }) == !pending
+                assert mac_can_route(slot, ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 1u32, a: 0, b: 1, ..ev }) == !pending
+            }
+            assert slot.session.scene.focused() == id
+            let .Some(current) = slot.session.scene.control(id) else { assert false; return }
+            assert current.target == field.target
+            let admitted = mac_can_route(slot, ev)
+            assert admitted == !(pending && i == 5u64)
+            let decoded = if ev.kind == ui.engine.EV_KEY { ev.input(0.0, 0.0) }
+                else { ev.ime_input(std.text.from_scalar(scalar)) }
+            let .Some(input) = decoded else { assert false; return }
+            if admitted {
+                slot.session.scene.input_with(mut q, input, draw_query, edit_query)
+                let edited = submit_query(mut slot.session.scene, q)
+                assert slot.session.scene.confirm_present(edited, .Displayed)
+            } else {
+                let .Some(p) = slot.mac_pending else { assert false; return }
+                assert slot.session.scene.confirm_present(p.submission, .Displayed)
+                slot.mac_pending = .None
+            }
+            slot.mac_presented_ns = t + 1u64
+            if !admitted {
+                assert !mac_can_route(slot, ev)
+                assert q.edits == 5u64 && q.text == "Worke"
+            }
+        }
+        let _ = dbg("pending=${pending} edits=${q.edits} query=${q.text}")
+        if pending { assert q.text == "Worke 0" && q.edits == 7u64 }
+        else { assert q.text == "Worker 0" && q.edits == 8u64 }
+    }
+}
+
+test "the same focused field can have a different draft when a delayed commit arrives" {
+    let scene = ui.Scene.open<str>(32u64, 320.0, 220.0)
+    defer scene.close()
+    let q = Query { text: "old" }
+    let id = focus_query(mut scene, mut q)
+    let .Some(before) = scene.control(id) else { assert false; return }
+    let delayed = ui.Input.Commit { text: "r" }
+
+    q.text = "new"
+    scene.invalidate()
+    let changed = submit_query(mut scene, q)
+    assert scene.confirm_present(changed, .Displayed)
+    let .Some(after) = scene.control(id) else { assert false; return }
+    assert after.target == before.target && scene.focused() == id
+    // Deliberately bypass admission as a negative control for replay by field key.
+    scene.input_with(mut q, delayed, draw_query, edit_query)
+    let _ = dbg("same target, replacement draft, edits=${q.edits} query=${q.text}")
+    assert q.edits == 1u64 && q.text == "newr"
+}
