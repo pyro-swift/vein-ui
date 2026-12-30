@@ -21,6 +21,24 @@ class CoverCheck(unittest.TestCase):
         if error:
             self.assertIn(error, result.stderr)
 
+    @unittest.skipUnless(sys.platform == "darwin", "requires the Mac fixture driver")
+    def test_meter_reports_the_receipt_nanosecond_at_a_half_tie(self):
+        # Reproduce sample 16 with an exact double. The product ends in 750.5 ns.
+        with tempfile.TemporaryDirectory() as tmp:
+            meter = Path(tmp) / "meter"
+            subprocess.run(["xcrun", "clang", "-std=c23", "-fobjc-arc", "-Wl,-dead_strip",
+                            "-framework", "AppKit", "-framework", "QuartzCore", "-framework", "Metal",
+                            CHECK.with_name("driver.m"), "-x", "c", "-", "-o", meter],
+                           check=True, text=True, input="""
+#include <stdint.h>
+extern void cover_result(double time, uint64_t value);
+int main(void) {
+    cover_result(0x1.e1f49c175ee9cp+20, 16);
+}
+""")
+            result = subprocess.run([meter], capture_output=True, text=True, check=True)
+        self.assertEqual(result.stderr, "drawable value=16 presented_ns=1974089755705751\n")
+
     def test_profile_and_mode_cannot_be_downgraded_by_renaming(self):
         trace = (EVIDENCE / "receipt-meter-idle.log").read_text()
         for name in ("receipts-idle.log", "receipt-meter-rest.log", "ws-idle.log"):
@@ -53,10 +71,12 @@ class CoverCheck(unittest.TestCase):
                     "stale first drawable uncover", name)
 
     def test_a_later_receipt_cannot_confirm_an_earlier_current_drawable(self):
-        # Same value as the receipt, different presentation.
-        earlier = "drawable value=16 presented_ns=1973103320000000\n"
-        self.replay(TRIAL.replace("interval uncover", earlier + "interval uncover"),
-                    "unconfirmed first drawable uncover")
+        # The first receipt is at 1973103336858667. Even one ns earlier is a different presentation.
+        for ns in (1973103320000000, 1973103336858666):
+            with self.subTest(ns=ns):
+                earlier = f"drawable value=16 presented_ns={ns}\n"
+                self.replay(TRIAL.replace("interval uncover", earlier + "interval uncover"),
+                            "unconfirmed first drawable uncover")
 
     def test_acceptance_must_match_the_first_drawable(self):
         self.replay(TRIAL.replace("accept partial value=11 current=11", "accept partial value=12 current=12"),
