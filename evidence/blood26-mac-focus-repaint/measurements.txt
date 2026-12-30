@@ -1,0 +1,277 @@
+Vein base b7b9cb41132091a86c2f14c609986aebea345863 plus inputs.sha256
+2026-12-30 UTC, macOS 26.5.2 (25F84) arm64, owned foreground Metal window at 2x
+scripts/run-mac-onscreen-gates.sh <Blood-0.0.26-pin> --focus-repaint
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+PARTIAL. Synthetic events only. No physical keyboard, reader speech or cross-host claims.
+
+Earlier failing diagnostic. Expected one Down after the first AppKit group query.
+Stock
+AX focus=AXList/0 scale=2.00 post=0
+Focus step=1 rev=2 gen=3 work=false
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=2 rev=3 gen=8 work=false
+AX focus=AXGroup/0 scale=2.00 post=1
+After post rev=3 work=true keys=1
+Receipts
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=2 serial=1 presented_ns=1961526884842292 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1961526926508834 backing=2
+AX focus=AXList/0 scale=2.00 post=0
+Focus step=1 rev=3 gen=3 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=4 serial=3 presented_ns=1961526951508709 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=2 rev=4 gen=8 work=false
+AX focus=AXGroup/0 scale=2.00 post=1
+After post rev=4 work=false keys=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=5 serial=4 presented_ns=1961526976508584 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=2 rev=5 gen=8 work=false
+blood trap: assertion_failed in hierarchy:hierarchy.replay at sample/main.blood:119
+
+Final replay. Trials per producer. inbox=false uses the AppKit queue.
+inbox=true checks Window.post_event. Start and end bracket the producer in ns.
+rev and gen describe the posted owner. poll_rev and the second gen describe the following turn.
+latest is the most recent route revision at that turn. keys is the final reducer delta.
+
+Profile stock
+inbox=false phase=leave 0/3
+inbox=false phase=paint 3/3
+inbox=false phase=query 3/3
+inbox=false phase=sorted 3/3
+inbox=false phase=sorting 3/3
+inbox=true phase=leave 0/3
+inbox=true phase=paint 3/3
+inbox=true phase=query 3/3
+inbox=true phase=sorted 3/3
+inbox=true phase=sorting 3/3
+
+Profile receipts
+inbox=false phase=leave 0/3
+inbox=false phase=paint 3/3
+inbox=false phase=query 0/3
+inbox=false phase=sorted 3/3
+inbox=false phase=sorting 0/3
+inbox=true phase=leave 0/3
+inbox=true phase=paint 3/3
+inbox=true phase=query 0/3
+inbox=true phase=sorted 3/3
+inbox=true phase=sorting 0/3
+
+Profile active
+inbox=false phase=leave 0/3
+inbox=false phase=paint 3/3
+inbox=false phase=query 0/3
+inbox=false phase=sorted 3/3
+inbox=false phase=sorting 0/3
+inbox=true phase=leave 0/3
+inbox=true phase=paint 3/3
+inbox=true phase=query 0/3
+inbox=true phase=sorted 3/3
+inbox=true phase=sorting 0/3
+
+Representative active trace. First AppKit query and first confirmed focus repaint.
+Trial n=1 inbox=false phase=query
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=4 serial=3 presented_ns=1961768721591376 backing=2
+AX focus=AXRow/42 scale=2.00 post=0
+Focus step=1 window=1 rev=4 latest=4 gen=3 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=5 serial=4 presented_ns=1961768746591292 backing=2
+AX focus=AXRow/41 scale=2.00 post=0
+Focus step=2 window=1 rev=5 latest=6 gen=8 work=false
+AX focus=AXRow/41 scale=2.00 post=1
+Post rev=5 start=1961768754217625 end=1961768754300666
+Poll rev=5 latest=6 gen=8 keys=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=6 serial=5 presented_ns=1961768771591250 backing=2
+AX focus=AXRow/41 scale=2.00 post=0
+Focus step=2 window=1 rev=6 latest=6 gen=8 work=false
+Result keys=0
+Trial n=1 inbox=false phase=paint
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=7 serial=6 presented_ns=1961768804924501 backing=2
+AX focus=AXRow/42 scale=2.00 post=0
+Focus step=1 window=1 rev=7 latest=8 gen=17 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=8 serial=7 presented_ns=1961768829924500 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=9 serial=8 presented_ns=1961768854924417 backing=2
+AX focus=AXRow/41 scale=2.00 post=0
+Focus step=2 window=1 rev=9 latest=10 gen=22 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=10 serial=9 presented_ns=1961768879924375 backing=2
+AX focus=AXRow/41 scale=2.00 post=0
+Focus step=2 window=1 rev=10 latest=10 gen=22 work=false
+AX focus=AXRow/41 scale=2.00 post=1
+Post rev=10 start=1961768885732250 end=1961768885765833
+Poll rev=10 latest=10 gen=22 keys=1
+Result keys=1
+
+Representative receipt trace. Checked inbox admission during and after same-owner update, then focus loss.
+Trial n=1 inbox=true phase=sorting
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=36 serial=35 presented_ns=1961759892442542 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=37 serial=36 presented_ns=1961759917442459 backing=2
+AX focus=AXList/0 scale=2.00 post=0
+Focus step=1 window=1 rev=37 latest=38 gen=101 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=38 serial=37 presented_ns=1961759942442417 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=39 serial=38 presented_ns=1961759967442334 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=2 window=1 rev=39 latest=40 gen=106 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=40 serial=39 presented_ns=1961759992442334 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=2 window=1 rev=40 latest=40 gen=106 work=false
+Sorting rev=40 latest=41
+AX focus=AXGroup/0 scale=2.00 post=0
+Post rev=40 start=1961760006991291 end=1961760007027958
+Poll rev=40 latest=41 gen=106 keys=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=41 serial=40 presented_ns=1961760025775584 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=3 window=1 rev=41 latest=41 gen=106 work=false
+Result keys=0
+Trial n=1 inbox=true phase=sorted
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=42 serial=41 presented_ns=1961760067442209 backing=2
+AX focus=AXList/0 scale=2.00 post=0
+Focus step=1 window=1 rev=42 latest=43 gen=115 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=43 serial=42 presented_ns=1961760092442125 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=44 serial=43 presented_ns=1961760117442042 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=2 window=1 rev=44 latest=45 gen=120 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=45 serial=44 presented_ns=1961760142442000 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=2 window=1 rev=45 latest=45 gen=120 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=46 serial=45 presented_ns=1961760175775292 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=3 window=1 rev=46 latest=46 gen=120 work=false
+AX focus=AXGroup/0 scale=2.00 post=0
+Post rev=46 start=1961760188333541 end=1961760188340041
+Poll rev=46 latest=46 gen=120 keys=1
+Result keys=1
+Trial n=1 inbox=true phase=leave
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=47 serial=46 presented_ns=1961760209108501 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=48 serial=47 presented_ns=1961760234108501 backing=2
+AX focus=AXList/0 scale=2.00 post=0
+Focus step=1 window=1 rev=48 latest=49 gen=129 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=49 serial=48 presented_ns=1961760259108417 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=50 serial=49 presented_ns=1961760284108376 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=2 window=1 rev=50 latest=51 gen=134 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=51 serial=50 presented_ns=1961760309108334 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=2 window=1 rev=51 latest=51 gen=134 work=false
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=52 serial=51 presented_ns=1961760354941542 backing=2
+AX focus=AXGroup/0 scale=2.00 post=0
+Focus step=3 window=1 rev=52 latest=52 gen=134 work=false
+AX focus=AXGroup/0 scale=2.00 post=0
+Post rev=52 start=1961760366935625 end=1961760366942333
+Poll rev=52 latest=53 gen=135 keys=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=53 serial=52 presented_ns=1961760388274792 backing=2
+AX focus=AXButton/0 scale=2.00 post=0
+Focus step=4 window=1 rev=53 latest=53 gen=135 work=false
+AX focus=AXButton/0 scale=2.00 post=0
+Result keys=0
+
+Profile stock
+n=1 inbox=false phase=query focus=AXGroup/0 gen=8 rev=3 start=1961752844256916 end=1961752844334541 poll_rev=3 latest=3 gen=8 keys=1
+n=1 inbox=false phase=paint focus=AXGroup/0 gen=22 rev=7 start=1961752862569875 end=1961752862604541 poll_rev=7 latest=7 gen=22 keys=1
+n=1 inbox=false phase=sorting focus=AXGroup/0 gen=36 rev=12 start=1961752906787375 end=1961752906842833 poll_rev=12 latest=12 gen=36 keys=1
+n=1 inbox=false phase=sorted focus=AXGroup/0 gen=50 rev=17 start=1961752948799125 end=1961752948839458 poll_rev=17 latest=17 gen=50 keys=1
+n=1 inbox=false phase=leave focus=AXGroup/0 gen=64 rev=22 start=1961752991747291 end=1961752991790166 poll_rev=23 latest=23 gen=65 keys=0
+n=1 inbox=true phase=query focus=AXGroup/0 gen=78 rev=25 start=1961753015472458 end=1961753015483750 poll_rev=25 latest=25 gen=78 keys=1
+n=1 inbox=true phase=paint focus=AXGroup/0 gen=92 rev=29 start=1961753048690125 end=1961753048696458 poll_rev=29 latest=29 gen=92 keys=1
+n=1 inbox=true phase=sorting focus=AXGroup/0 gen=106 rev=34 start=1961753090349416 end=1961753090354666 poll_rev=34 latest=34 gen=106 keys=1
+n=1 inbox=true phase=sorted focus=AXGroup/0 gen=120 rev=39 start=1961753141650458 end=1961753141665458 poll_rev=39 latest=39 gen=120 keys=1
+n=1 inbox=true phase=leave focus=AXGroup/0 gen=134 rev=44 start=1961753203522708 end=1961753203529250 poll_rev=45 latest=45 gen=135 keys=0
+n=2 inbox=false phase=query focus=AXGroup/0 gen=148 rev=47 start=1961753228112416 end=1961753228161166 poll_rev=47 latest=47 gen=148 keys=1
+n=2 inbox=false phase=paint focus=AXGroup/0 gen=162 rev=51 start=1961753261645833 end=1961753261688125 poll_rev=51 latest=51 gen=162 keys=1
+n=2 inbox=false phase=sorting focus=AXGroup/0 gen=176 rev=56 start=1961753303117500 end=1961753303163875 poll_rev=56 latest=56 gen=176 keys=1
+n=2 inbox=false phase=sorted focus=AXGroup/0 gen=190 rev=61 start=1961753353793083 end=1961753353834416 poll_rev=61 latest=61 gen=190 keys=1
+n=2 inbox=false phase=leave focus=AXGroup/0 gen=204 rev=66 start=1961753395619250 end=1961753395663625 poll_rev=67 latest=67 gen=205 keys=0
+n=2 inbox=true phase=query focus=AXGroup/0 gen=218 rev=69 start=1961753420432875 end=1961753420441916 poll_rev=69 latest=69 gen=218 keys=1
+n=2 inbox=true phase=paint focus=AXGroup/0 gen=232 rev=73 start=1961753453128250 end=1961753453134250 poll_rev=73 latest=73 gen=232 keys=1
+n=2 inbox=true phase=sorting focus=AXGroup/0 gen=246 rev=78 start=1961753511304208 end=1961753511315708 poll_rev=78 latest=78 gen=246 keys=1
+n=2 inbox=true phase=sorted focus=AXGroup/0 gen=260 rev=83 start=1961753553887333 end=1961753553898750 poll_rev=83 latest=83 gen=260 keys=1
+n=2 inbox=true phase=leave focus=AXGroup/0 gen=274 rev=88 start=1961753594314916 end=1961753594321875 poll_rev=89 latest=89 gen=275 keys=0
+n=3 inbox=false phase=query focus=AXGroup/0 gen=288 rev=91 start=1961753619645000 end=1961753619692166 poll_rev=91 latest=91 gen=288 keys=1
+n=3 inbox=false phase=paint focus=AXGroup/0 gen=302 rev=95 start=1961753653933875 end=1961753653987625 poll_rev=95 latest=95 gen=302 keys=1
+n=3 inbox=false phase=sorting focus=AXGroup/0 gen=316 rev=100 start=1961753695404833 end=1961753695447541 poll_rev=100 latest=100 gen=316 keys=1
+n=3 inbox=false phase=sorted focus=AXGroup/0 gen=330 rev=105 start=1961753736386750 end=1961753736431333 poll_rev=105 latest=105 gen=330 keys=1
+n=3 inbox=false phase=leave focus=AXGroup/0 gen=344 rev=110 start=1961753778456708 end=1961753778503875 poll_rev=111 latest=111 gen=345 keys=0
+n=3 inbox=true phase=query focus=AXGroup/0 gen=358 rev=113 start=1961753803762750 end=1961753803779208 poll_rev=113 latest=113 gen=358 keys=1
+n=3 inbox=true phase=paint focus=AXGroup/0 gen=372 rev=117 start=1961753845451291 end=1961753845466375 poll_rev=117 latest=117 gen=372 keys=1
+n=3 inbox=true phase=sorting focus=AXGroup/0 gen=386 rev=122 start=1961753887048125 end=1961753887055375 poll_rev=122 latest=122 gen=386 keys=1
+n=3 inbox=true phase=sorted focus=AXGroup/0 gen=400 rev=127 start=1961753927983000 end=1961753927989166 poll_rev=127 latest=127 gen=400 keys=1
+n=3 inbox=true phase=leave focus=AXGroup/0 gen=414 rev=132 start=1961753978856500 end=1961753978864750 poll_rev=133 latest=133 gen=415 keys=0
+Profile receipts
+n=1 inbox=false phase=query focus=AXGroup/0 gen=8 rev=4 start=1961758992621750 end=1961758992715416 poll_rev=4 latest=5 gen=8 keys=0
+n=1 inbox=false phase=paint focus=AXGroup/0 gen=22 rev=9 start=1961759130051208 end=1961759130093750 poll_rev=9 latest=9 gen=22 keys=1
+n=1 inbox=false phase=sorting focus=AXGroup/0 gen=36 rev=14 start=1961759274652541 end=1961759274700791 poll_rev=14 latest=15 gen=36 keys=0
+n=1 inbox=false phase=sorted focus=AXGroup/0 gen=50 rev=20 start=1961759444259583 end=1961759444302083 poll_rev=20 latest=20 gen=50 keys=1
+n=1 inbox=false phase=leave focus=AXGroup/0 gen=64 rev=26 start=1961759610826083 end=1961759610897416 poll_rev=26 latest=27 gen=65 keys=0
+n=1 inbox=true phase=query focus=AXGroup/0 gen=78 rev=30 start=1961759728987291 end=1961759728997250 poll_rev=30 latest=31 gen=78 keys=0
+n=1 inbox=true phase=paint focus=AXGroup/0 gen=92 rev=35 start=1961759869678916 end=1961759869687083 poll_rev=35 latest=35 gen=92 keys=1
+n=1 inbox=true phase=sorting focus=AXGroup/0 gen=106 rev=40 start=1961760006991291 end=1961760007027958 poll_rev=40 latest=41 gen=106 keys=0
+n=1 inbox=true phase=sorted focus=AXGroup/0 gen=120 rev=46 start=1961760188333541 end=1961760188340041 poll_rev=46 latest=46 gen=120 keys=1
+n=1 inbox=true phase=leave focus=AXGroup/0 gen=134 rev=52 start=1961760366935625 end=1961760366942333 poll_rev=52 latest=53 gen=135 keys=0
+n=2 inbox=false phase=query focus=AXGroup/0 gen=148 rev=56 start=1961760478030958 end=1961760478081333 poll_rev=56 latest=57 gen=148 keys=0
+n=2 inbox=false phase=paint focus=AXGroup/0 gen=162 rev=61 start=1961760617531333 end=1961760617574583 poll_rev=61 latest=61 gen=162 keys=1
+n=2 inbox=false phase=sorting focus=AXGroup/0 gen=176 rev=66 start=1961760751601625 end=1961760751659333 poll_rev=66 latest=67 gen=176 keys=0
+n=2 inbox=false phase=sorted focus=AXGroup/0 gen=190 rev=72 start=1961760921698125 end=1961760921752000 poll_rev=72 latest=72 gen=190 keys=1
+n=2 inbox=false phase=leave focus=AXGroup/0 gen=204 rev=78 start=1961761090483583 end=1961761090524875 poll_rev=78 latest=79 gen=205 keys=0
+n=2 inbox=true phase=query focus=AXGroup/0 gen=218 rev=82 start=1961761209233666 end=1961761209255208 poll_rev=82 latest=83 gen=218 keys=0
+n=2 inbox=true phase=paint focus=AXGroup/0 gen=232 rev=87 start=1961761350505833 end=1961761350512208 poll_rev=87 latest=87 gen=232 keys=1
+n=2 inbox=true phase=sorting focus=AXGroup/0 gen=246 rev=92 start=1961761488332750 end=1961761488349750 poll_rev=92 latest=93 gen=246 keys=0
+n=2 inbox=true phase=sorted focus=AXGroup/0 gen=260 rev=98 start=1961761657193708 end=1961761657201625 poll_rev=98 latest=98 gen=260 keys=1
+n=2 inbox=true phase=leave focus=AXGroup/0 gen=274 rev=104 start=1961761821665625 end=1961761821671666 poll_rev=104 latest=105 gen=275 keys=0
+n=3 inbox=false phase=query focus=AXGroup/0 gen=288 rev=108 start=1961761949258291 end=1961761949333666 poll_rev=108 latest=109 gen=288 keys=0
+n=3 inbox=false phase=paint focus=AXGroup/0 gen=302 rev=113 start=1961762096709875 end=1961762096753333 poll_rev=113 latest=113 gen=302 keys=1
+n=3 inbox=false phase=sorting focus=AXGroup/0 gen=316 rev=118 start=1961762232125750 end=1961762232181416 poll_rev=118 latest=119 gen=316 keys=0
+n=3 inbox=false phase=sorted focus=AXGroup/0 gen=330 rev=124 start=1961762400437250 end=1961762400488000 poll_rev=124 latest=124 gen=330 keys=1
+n=3 inbox=false phase=leave focus=AXGroup/0 gen=344 rev=130 start=1961762567506250 end=1961762567555250 poll_rev=130 latest=131 gen=345 keys=0
+n=3 inbox=true phase=query focus=AXGroup/0 gen=358 rev=134 start=1961762695732625 end=1961762695739750 poll_rev=134 latest=135 gen=358 keys=0
+n=3 inbox=true phase=paint focus=AXGroup/0 gen=372 rev=139 start=1961762830020541 end=1961762830027333 poll_rev=139 latest=139 gen=372 keys=1
+n=3 inbox=true phase=sorting focus=AXGroup/0 gen=386 rev=144 start=1961762961586416 end=1961762961612416 poll_rev=144 latest=145 gen=386 keys=0
+n=3 inbox=true phase=sorted focus=AXGroup/0 gen=400 rev=150 start=1961763125887666 end=1961763125901458 poll_rev=150 latest=150 gen=400 keys=1
+n=3 inbox=true phase=leave focus=AXGroup/0 gen=414 rev=156 start=1961763275944458 end=1961763275967458 poll_rev=156 latest=157 gen=415 keys=0
+Profile active
+n=1 inbox=false phase=query focus=AXRow/41 gen=8 rev=5 start=1961768754217625 end=1961768754300666 poll_rev=5 latest=6 gen=8 keys=0
+n=1 inbox=false phase=paint focus=AXRow/41 gen=22 rev=10 start=1961768885732250 end=1961768885765833 poll_rev=10 latest=10 gen=22 keys=1
+n=1 inbox=false phase=sorting focus=AXRow/41 gen=36 rev=15 start=1961769025119250 end=1961769025172541 poll_rev=15 latest=16 gen=36 keys=0
+n=1 inbox=false phase=sorted focus=AXRow/41 gen=50 rev=21 start=1961769188326833 end=1961769188371125 poll_rev=21 latest=21 gen=50 keys=1
+n=1 inbox=false phase=leave focus=AXRow/41 gen=64 rev=27 start=1961769346547000 end=1961769346592541 poll_rev=27 latest=28 gen=65 keys=0
+n=1 inbox=true phase=query focus=AXRow/41 gen=78 rev=31 start=1961769458718416 end=1961769458728833 poll_rev=31 latest=32 gen=78 keys=0
+n=1 inbox=true phase=paint focus=AXRow/41 gen=92 rev=36 start=1961769602729375 end=1961769602736208 poll_rev=36 latest=36 gen=92 keys=1
+n=1 inbox=true phase=sorting focus=AXRow/41 gen=106 rev=41 start=1961769734138208 end=1961769734157500 poll_rev=41 latest=42 gen=106 keys=0
+n=1 inbox=true phase=sorted focus=AXRow/41 gen=120 rev=47 start=1961769905064000 end=1961769905072208 poll_rev=47 latest=47 gen=120 keys=1
+n=1 inbox=true phase=leave focus=AXRow/41 gen=134 rev=53 start=1961770075826500 end=1961770075834083 poll_rev=53 latest=54 gen=135 keys=0
+n=2 inbox=false phase=query focus=AXRow/41 gen=148 rev=57 start=1961770190508458 end=1961770190550833 poll_rev=57 latest=58 gen=148 keys=0
+n=2 inbox=false phase=paint focus=AXRow/41 gen=162 rev=62 start=1961770331810041 end=1961770331856000 poll_rev=62 latest=62 gen=162 keys=1
+n=2 inbox=false phase=sorting focus=AXRow/41 gen=176 rev=67 start=1961770473336625 end=1961770473393416 poll_rev=67 latest=68 gen=176 keys=0
+n=2 inbox=false phase=sorted focus=AXRow/41 gen=190 rev=73 start=1961770645181750 end=1961770645243375 poll_rev=73 latest=73 gen=190 keys=1
+n=2 inbox=false phase=leave focus=AXRow/41 gen=204 rev=79 start=1961770803684000 end=1961770803726333 poll_rev=79 latest=80 gen=205 keys=0
+n=2 inbox=true phase=query focus=AXRow/41 gen=218 rev=83 start=1961770921656958 end=1961770921663583 poll_rev=83 latest=84 gen=218 keys=0
+n=2 inbox=true phase=paint focus=AXRow/41 gen=232 rev=88 start=1961771059287166 end=1961771059295791 poll_rev=88 latest=88 gen=232 keys=1
+n=2 inbox=true phase=sorting focus=AXRow/41 gen=246 rev=93 start=1961771198944416 end=1961771198969208 poll_rev=93 latest=94 gen=246 keys=0
+n=2 inbox=true phase=sorted focus=AXRow/41 gen=260 rev=99 start=1961771363855625 end=1961771363863041 poll_rev=99 latest=99 gen=260 keys=1
+n=2 inbox=true phase=leave focus=AXRow/41 gen=274 rev=105 start=1961771529987000 end=1961771529993541 poll_rev=105 latest=106 gen=275 keys=0
+n=3 inbox=false phase=query focus=AXRow/41 gen=288 rev=109 start=1961771638323250 end=1961771638366791 poll_rev=109 latest=110 gen=288 keys=0
+n=3 inbox=false phase=paint focus=AXRow/41 gen=302 rev=114 start=1961771771006166 end=1961771771049791 poll_rev=114 latest=114 gen=302 keys=1
+n=3 inbox=false phase=sorting focus=AXRow/41 gen=316 rev=119 start=1961771911319458 end=1961771911387875 poll_rev=119 latest=120 gen=316 keys=0
+n=3 inbox=false phase=sorted focus=AXRow/41 gen=330 rev=125 start=1961772092463625 end=1961772092504875 poll_rev=125 latest=125 gen=330 keys=1
+n=3 inbox=false phase=leave focus=AXRow/41 gen=344 rev=131 start=1961772254010250 end=1961772254051291 poll_rev=131 latest=132 gen=345 keys=0
+n=3 inbox=true phase=query focus=AXRow/41 gen=358 rev=135 start=1961772371673666 end=1961772371680875 poll_rev=135 latest=136 gen=358 keys=0
+n=3 inbox=true phase=paint focus=AXRow/41 gen=372 rev=140 start=1961772511323416 end=1961772511330000 poll_rev=140 latest=140 gen=372 keys=1
+n=3 inbox=true phase=sorting focus=AXRow/41 gen=386 rev=145 start=1961772650812875 end=1961772650829708 poll_rev=145 latest=146 gen=386 keys=0
+n=3 inbox=true phase=sorted focus=AXRow/41 gen=400 rev=151 start=1961772817998833 end=1961772818007625 poll_rev=151 latest=151 gen=400 keys=1
+n=3 inbox=true phase=leave focus=AXRow/41 gen=414 rev=157 start=1961772981784541 end=1961772981791416 poll_rev=157 latest=158 gen=415 keys=0
+ALL_MAC_ONSCREEN_GATES_OK
+
+scripts/run-mac-onscreen-gates.sh <Blood-0.0.26-pin> --active
+stock exit=5
+staged exit=5
+outline exit=5
+trace exit=0
+ok listed=0 picked=32 executed=32 passed=32 failed=0 skipped=0 refused=0
+active exit=0
+direct exit=0
+ALL_MAC_ONSCREEN_GATES_OK
+
+Offline checks on disposable copies of the logs. The original trace join reproduced all 30 summary rows per profile.
+Deleting the first Post on stock or the first accepted wrapper frame on either staged profile failed the trace check.

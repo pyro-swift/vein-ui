@@ -13,6 +13,7 @@ Run gates from the repository root. Most scripts are tied to a specific Blood re
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --visibility` | [Ordinary window visibility](../docs/mac-visibility26.md) by lifetime on Blood 0.0.26 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --hierarchy` | [Ordinary Runner virtual rows](../docs/mac-hierarchy26.md) and native AX actions on Blood 0.0.26 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --active` | [Active row and keyboard owner](../docs/mac-active26.md) on Blood 0.0.26 |
+| [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --focus-repaint` | [One Down across a focus repaint](../docs/mac-focus-repaint26.md) on stock and staged Blood 0.0.26 |
 | [mac-key-queue26.sh](mac-key-queue26.sh) | [Keyboard delivery](../docs/key-queue26.md) on stock and staged Blood 0.0.26, headless Mac |
 | [mac-ordinary-text.sh](mac-ordinary-text.sh) | Headless Mac ordinary Runner text geometry and readback (0.0.26) |
 | [mac-native-scale26.sh](mac-native-scale26.sh) | Fractional Metal document backing, hidden-window comparison and owner-only preview build ([scope](../docs/mac-exact-viewport26.md)) |
