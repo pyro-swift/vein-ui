@@ -1,4 +1,12 @@
 Selected Mac stdout on 0.0.27, ordinary Blood UI over Metal
+PARTIAL — owned-window receipts and synthetic AppKit input. VoiceOver was off. No physical keyboard, scanout, native framework budgets or two-hour soak.
+
+Offscreen replay on implementation 496ff9d confirmed the stock and mac-kit counts.
+The independent scripts/mac-image-alpha26.sh <pin> --blood27 gate returned 1.
+Both profiles passed the control and failed four filtering assertions (#278).
+SHA-256 of each profile log matched mac-alpha.log
+30e298bda437d4601c2158f5d879eaaa52e39d4fc193a02debada05511c3c8da
+The 0.0.26 --baseline comparison returned 0 with the archived failures intact.
 
 scripts/qualify-blood27.sh <pin> --mac
 ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
@@ -103,6 +111,8 @@ sample/paint_tests.blood:44: scale=2.5 offset=70 alpha=41..41 seams=0
 sample/paint_tests.blood:81: side=90 liveBytes=32400 tail=128 tip=255 clear=0
 ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
 
+Serial checks passed again with the shared preparation in 496ff9d,
+including the .26 accepted-frame rollback. Original observations follow.
 scripts/run-mac-onscreen-gates.sh <pin> --blood27
 === [SERIAL MAC ONSCREEN GATE] scripts/mac-accepted-frame.sh ===
 VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=2 serial=1 presented_ns=1977901957498167 backing=2

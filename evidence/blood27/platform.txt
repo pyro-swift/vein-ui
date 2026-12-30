@@ -1,4 +1,6 @@
 Blood 0.0.27 desktop cross-compilation, #283
+PARTIAL — no physical Windows host, MSVC link, UIA/NVDA runtime, displayed
+D3D11 input, hardware residency or soak. Linux software runs are in linux.txt.
 
 The source was 635fdfc3b31d20361847ba01d5da6d3fd8193937 and pkg/ui tree
 e899f50c8da8e98976f5ef6e2c5a22707985cb95. Engine sources came from
@@ -40,11 +42,17 @@ The stock Windows package still selects D3D12. The optional diagnostic
 uses vertopolkaLF/blood-ui-d3d11@415fa115a1b23ec2ff1b4430134447b8d0c219b1,
 native tree 63c53dcb64cf92cdf9ff66f8253244e5e69895bb. Fourteen of the 22
 earlier canonical files changed. The .27 gate checks 28 canonical files,
-18 renderer files and 46 postimages. The former include "ui_win.h" triggered
+18 renderer files and 46 postimages. It also checks all 431 stock and 449
+resulting pkg/ui files against the profile lock. Changed view.blood, added
+files, extra patch hunks and pkg/.git were refused without changing inputs.
+The former include "ui_win.h" triggered
 [lower] rejected emit: native include "../ui_host_abi.h" escapes package root
 in win/ui_win.h. The package-relative "../win/ui_win.h" resolves it.
 
+Staging replay with implementation 496ff9d on macOS arm64, selected stdout
+Blood 0.0.27 profile=d3d11 ui_sha256=27e4db97ccd7b4b34406f637631a1f7a62ee6c3da8b2512d68f57002b926748d manifest_sha256=ebface780b43942f42b3e3f0cb43db7e108bbd333017484e1567c2c4ecc4a307
 Staged explicit D3D11 for pristine Blood 0.0.27. No Vein receipt adapter.
+PASS complete .27 UI, changed and unlisted files, extra patch hunks, pkg/.git and refusal integrity
 PASS exact D3D11 source/postimage; double-stage, stale canonical, wrong renderer and Git worktree refused; rollback and input integrity passed
 
 Blood object checks
