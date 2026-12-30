@@ -1,4 +1,4 @@
-29d53d1a44476350550b33295feb214ff65b4678f9598ac976591b0a6e1e58cc  fixtures/blood26-mac-hierarchy/main.blood
+063cdc5d9411289c5f470d3441dbae4e93172589d898257d1ad76445adf1d32d  fixtures/blood26-mac-hierarchy/main.blood
 88fa05c79da464036a403cb28aa6ec458df30eea0d500b58f6bfb29ae499a4c7  fixtures/blood26-mac-hierarchy/observer.m
 53dedc219fe62e8e2ceaf471cfade99cee71ea362fabad198caaf6a2a7b418c1  fixtures/blood26-mac-hierarchy/outline.blood
 c5620d05d02109497cbadaefbebcaf5bf2e4f9a16bc3ea7bdbada0d847b76b12  fixtures/blood26-mac-hierarchy/package.blood
@@ -22,8 +22,8 @@ b87357cb9eb476d1abf6accaffdeb922807203f970f47bf5b633df5e51b44dc7  patches/blood-
 c287a1425b38540aada5e7eda90864c5ff7aa67b98cac061ed547695eea1b33b  patches/blood-v0.0.26-mac-accepted-frame.patch
 97ac7169f0b2e1f170301554c7cb6058635e015962c0c8b1d496c5247b6b1ccc  patches/blood-v0.0.26-mac-accepted-frame.before.sha256
 dc2174bb8350983d01223f9edc7252eb21dbb20df8e4ce0c63015577546dbe73  patches/blood-v0.0.26-mac-accepted-frame.after.sha256
-70773ef1442bed30e15387584d8c4bef4f1bc07fe24ce69ac86429fbeb1d9da6  patches/blood-v0.0.26-mac-hierarchy.patch
+71bc6e53c8886e63f4eab48cfe4b17f454f2f37f172627d30028587f5d7ed163  patches/blood-v0.0.26-mac-hierarchy.patch
 6425cb70225274137d682336401bb25da3becec04f320844293ea2482f7ac3d2  patches/blood-v0.0.26-mac-hierarchy.before.sha256
-203680c44692d927f3d2f7e184f8f4c86d99e9aedab20b001ba0e4862f04db24  patches/blood-v0.0.26-mac-hierarchy.after.sha256
+f7d1f7413d27575f0ca9b08b37aedb671e238ba3d653c323f61fb0ce92eba580  patches/blood-v0.0.26-mac-hierarchy.after.sha256
 865a7203dfda5e942d6887ea9be23d2761d0b7e7e552ba96e6227235b12201cf  patches/blood-v0.0.26-portable.after.sha256
-b4224b425c320eca62edd6ee118310100430baa886166bcb0e46c94150847ac6  evidence/blood26-mac-hierarchy/measurements.txt
+334e784027bcd89092dba4b1c8b2bdb82eaa1fbef2cfcf33c2f1eadf25381309  evidence/blood26-mac-hierarchy/measurements.txt
