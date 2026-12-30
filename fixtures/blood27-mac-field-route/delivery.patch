@@ -1,0 +1,64 @@
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -1843,5 +1843,8 @@
+     bool wake = pushed && !s->headless && !s->ime_in_key && !tl_live_poll.in_appkit_send;
+     s->ime_handled_key = accepted;
+-    fprintf(stderr,"INSERT ts=%llu len=%zu accepted=%d composed=%d fixture_r=%d\n",(unsigned long long)ts,raw_len,accepted,composed,scalar==114u);
++    uint64_t done = shell_now_ns(s);
++    unsigned byte = raw_len == 1 && memchr("Worker0", utf8[0], 7) ? utf8[0] : 0;
++    fprintf(stderr,"INSERT ts=%llu len=%zu accepted=%d composed=%d byte=%u done=%llu\n",
++            (unsigned long long)ts, raw_len, accepted, composed, byte, (unsigned long long)done);
+     pthread_mutex_unlock(&s->mu);
+     free(heap_utf8);
+@@ -3763,5 +3766,5 @@
+                         }
+                     } else if (t == NSEventTypeKeyDown) {
+-                        fprintf(stderr,"KEY ts=%llu\n",(unsigned long long)ts);
++                        fprintf(stderr,"KEY ts=%llu code=%u\n",(unsigned long long)ts, (unsigned)e.keyCode);
+                         NSEventModifierFlags flags = e.modifierFlags;
+                         uint32_t mods = translate_mods(flags);
+@@ -5077,5 +5080,6 @@
+     pthread_mutex_lock(&s->mu);
+     uint64_t n = (uint64_t)ui_ime_commit_queue_pop(&s->ime_commits, out, cap);
+-    fprintf(stderr,"POP len=%llu fixture_r=%d\n",(unsigned long long)n,n==1 && out[0]==114);
++    unsigned byte = n == 1 && cap && out && memchr("Worker0", out[0], 7) ? out[0] : 0;
++    fprintf(stderr,"POP len=%llu byte=%u\n",(unsigned long long)n,byte);
+     pthread_mutex_unlock(&s->mu);
+     return n;
+--- a/pkg/ui/app/runner.blood
++++ b/pkg/ui/app/runner.blood
+@@ -226,5 +226,5 @@
+                 if lw.session.scene.confirm_present(p.submission,.Displayed) {
+                     lw.mac_presented_ns=x.presented_ns
+-                    let _=dbg("DISPLAY presented=${x.presented_ns} now=${now}")
++                    let _=dbg("DISPLAY presented=${x.presented_ns} now=${now} arm=${p.armed_ns}")
+                     accepted=true
+                 }
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -2853,5 +2853,11 @@
+             v.request_consumed = true
+             let action = f.apply_change(item)
+-            if action is .Changed { .Some(f.value.clone()) } else { .None }
++            if action is .Changed {
++                let search = key == "exam-search" && label == "Search jobs"
++                let expected = "Worker 0".starts_with(f.value)
++                let dropped = "Worke 0".starts_with(f.value)
++                let _ = dbg("EDITOR search=${search} len=${f.value.len()} expected=${expected} dropped=${dropped}")
++                .Some(f.value.clone())
++            } else { .None }
+         } else {
+             .None
+--- a/consumer/window-task-monitor/exam.blood
++++ b/consumer/window-task-monitor/exam.blood
+@@ -171,7 +171,7 @@
+     if q=="" {s.table.selected=s.search_selection.clone();s.table.expanded=move s.search_expansion;s.search_expansion=[];s.search_selection=.None}
+     s.revision+=1u64;exam_rebuild(mut s)
+-    let complete=s.table.query=="Worker 0"
+-    let target=s.table.query=="Worke 0"
+-    let _=dbg("QUERY len=${s.table.query.len()} rev=${s.revision} tick=${s.tick} complete=${complete} target=${target}")
++    let current="Worker 0".starts_with(s.table.query)
++    let lost="Worke 0".starts_with(s.table.query)
++    let _=dbg("QUERY len=${s.table.query.len()} expected=${current} dropped=${lost} rev=${s.revision} tick=${s.tick}")
+ }
+ pub fn exam_resize(mut s:ExamProcess,width:f32,height:f32) {

@@ -1,0 +1,73 @@
+--- a/consumer/window-task-monitor/exam.blood
++++ b/consumer/window-task-monitor/exam.blood
+@@ -4,4 +4,5 @@
+ pub struct ExamRow {key:str,group:u64,child:Option<u64>=.None}
+ pub struct ExamProcess {
++    search_generation:u64
+     groups:u64
+     matching_jobs:u64=0u64
+@@ -116,5 +117,5 @@
+ }
+ pub fn exam_initial(groups:u64)->ExamProcess {
+-    let s=ExamProcess{groups:std.num.min<u64>(groups,1000u64),review:vein_ui_kit.Confirmation.new()}
++    let s=ExamProcess{search_generation:std.sync.next_unique_id(),groups:std.num.min<u64>(groups,1000u64),review:vein_ui_kit.Confirmation.new()}
+     exam_rebuild(mut s)
+     move s
+@@ -270,5 +271,5 @@
+     if event is .Edited{key,value} && key=="exam-search" {exam_set_query(mut s,value);return}
+     if event is .Activated(key) {
+-        if key=="exam-clear" {exam_set_query(mut s,"")}
++        if key=="exam-clear" {s.search_generation=std.sync.next_unique_id();exam_set_query(mut s,"")}
+         if key=="exam-sample" {exam_sample(mut s)}
+         return
+@@ -290,5 +291,5 @@
+                 exam_set_sort(mut s,.Some("cpu"),ascending);s.menu.revision+=1u64
+             }
+-            .SetFilter(q)=>{exam_set_query(mut s,q)}
++            .SetFilter(q)=>{s.search_generation=std.sync.next_unique_id();exam_set_query(mut s,q)}
+         }
+     }
+@@ -296,5 +297,5 @@
+
+ pub fn exam_draw<V:vein_ui_kit.WindowView>(s:ExamProcess,mode:vein_ui_kit.WindowTheme,mut v:V,width:f32) {
+-    v.command_bar("exam-search","Search jobs",s.table.query,vein_ui_kit.ActionItem{key:"exam-clear",label:"Clear"})
++    v.bound_command_bar(s.search_generation,"exam-search","Search jobs",s.table.query,vein_ui_kit.ActionItem{key:"exam-clear",label:"Clear"})
+     let _=v.menu(s.menu)
+     let compact=width<620.0
+--- a/kit/window.blood
++++ b/kit/window.blood
+@@ -133,4 +133,7 @@
+     fn number_field(mut v:Self,field:NumberField)->NumberDraft {.Unavailable}
+     fn command_bar(mut v:Self,field_key:str,label:str,text:str,action:ActionItem)
++    fn bound_command_bar(mut v:Self,generation:u64,field_key:str,label:str,text:str,action:ActionItem) {
++        v.command_bar(field_key,label,text,action)
++    }
+     /// Status with one trailing command. Disabled commands have no focus or activation.
+     /// Pass a focus destination for navigation, otherwise the action emits Activated.
+--- a/kit/appearance_adapter.blood
++++ b/kit/appearance_adapter.blood
+@@ -149,4 +149,7 @@
+         v.field_input.enabled=true
+         draw_number_field(mut v.native,field,v.appearance,mut v.field_input)
++    }
++    fn bound_command_bar(mut v:AppearanceView,generation:u64,field_key:str,label:str,text:str,action:ActionItem) {
++        v.native.bound_command_bar(generation,field_key,label,text,action)
+     }
+     fn command_bar(mut v:AppearanceView,field_key:str,label:str,text:str,action:ActionItem) {v.native.command_bar(field_key,label,text,action)}
+--- a/kit/window_adapter.blood
++++ b/kit/window_adapter.blood
+@@ -60,4 +60,7 @@
+     }
+     fn command_bar(mut v:ui.View<WindowEvent>,field_key:str,label:str,text:str,action:ActionItem) {
++        v.bound_command_bar(0u64,field_key,label,text,action)
++    }
++    fn bound_command_bar(mut v:ui.View<WindowEvent>,generation:u64,field_key:str,label:str,text:str,action:ActionItem) {
+         if field_key=="" || action.key=="" || field_key==action.key {return}
+         if command_conflict(v,field_key,action.key) {return}
+@@ -66,5 +69,5 @@
+         let line=v.open_row_at("kit-commands",field_key.hash(),ui.Box {h:.Fixed(32.0),gap:6.0})
+         let field=v.style(ui.Style {border_w:1.0,radius:4.0,border:.Some(ui.Color.from_rgb(0x808080u32,0.32))})
+-        v.field(field_key,label,text,ui.FieldSpec {h:.Fixed(32.0),style:field},|move next| .Edited {key:field_key.clone(),value:move next})
++        v.field(field_key,label,text,ui.FieldSpec {binding_generation:generation,h:.Fixed(32.0),style:field},|move next| .Edited {key:field_key.clone(),value:move next})
+         let style=v.style(ui.Style {text_align:.Some(.Center),radius:5.0})
+         v.button_box(action.key,action.label,.Fixed(button),.Fixed(32.0),style,.Activated(action.key.clone()))
