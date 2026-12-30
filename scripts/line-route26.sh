@@ -4,7 +4,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 if [[ $# == 1 && $(uname -sm) == 'Darwin arm64' ]]; then
     stage=mac
-    cases=11
+    cases=13
 elif [[ $# == 2 && $2 == --portable ]]; then
     stage=portable
     cases=2

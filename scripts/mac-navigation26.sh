@@ -41,3 +41,8 @@ for profile in ws probe; do
         'ui.app.Mac ordinary receipt gate never transfers queued inputs across pending or retired authority' \
         --engine native --timeout 30 --show-output
 done
+
+# The probe alone admits Down during a pending paint. Exercise that branch directly.
+cd "$out/probe"
+cp "$fixture/probe/navigation_tests.blood" pkg/ui/app/
+"$blood" --db "$out/probe-db" test pkg/ui/app/navigation_tests.blood --engine native --timeout 30 --show-output

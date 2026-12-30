@@ -99,47 +99,55 @@ priv fn post(mut r: ui.app.Runner<ui.app.Main, Message>, inbox: bool, n: u64) ne
     }
 }
 
+@derive(Copy, Eq)
+priv enum Transition { Paint, Redraw(Stage), Settled, Switch(Stage), Blur, Resize }
+
+priv struct Trial {
+    name: str
+    transition: Transition
+    posts: u64 = 1u64
+}
+
 priv fn measure(mut r: ui.app.Runner<ui.app.Main, Message>, mut s: State, inbox: bool,
-    name: str, n: u64) needs { ui.WindowHost, Observer, std.sys.Stdio } {
+    trial: Trial) needs { ui.WindowHost, Observer, std.sys.Stdio } {
+    let change = trial.transition
     let a = s.first
     let b = s.second
     let c = s.changed
-    std.sys.Stdio.eprintln("Trial name=${name} inbox=${inbox}")
+    std.sys.Stdio.eprintln("Trial name=${trial.name} inbox=${inbox}")
     assert r.send(mut s, ui.app.MAIN, .Show(.Start), update)
     let initial = wait_for(mut r, mut s, 0u64)
     assert r.send(mut s, ui.app.MAIN, .Show(.Mount), update)
-    let paint = name == "paint" || name == "paint-burst"
+    let paint = change == .Paint
     let base = wait_for(mut r, mut s, initial.rev, paint)
     assert base.window == initial.window && base.generation != initial.generation
     let frame = base
-    let overlap = name == "rebuild" || name == "burst" || name == "rebind" || name == "move"
-    if overlap {
-        let kind = if name == "move" { Stage.Moved } else if name == "rebind" { Stage.Rebind } else { Stage.Rebuild }
+    let overlap = paint || change is .Redraw(_)
+    if change is .Redraw(kind) {
         assert r.send(mut s, ui.app.MAIN, .Show(kind), update)
         frame = turn(mut r, mut s)
         assert frame.generation == base.generation && frame.window == base.window
-        assert (frame.y != base.y) == (name == "move")
+        assert (frame.y != base.y) == (kind == .Moved)
         if frame.deferred { assert frame.rev == base.rev && frame.latest > frame.rev }
     }
     if paint && frame.deferred { assert frame.latest > frame.rev }
-    if name == "blur" {
+    if change == .Blur {
         assert r.with_window(ui.app.MAIN, |mut w| { assert w.post_event(ui.engine.EV_BLUR, 0u32, 0, 0) })
     }
     let start = ui.WindowHost.now_ns()
-    post(mut r, inbox, n)
+    post(mut r, inbox, trial.posts)
     let end = ui.WindowHost.now_ns()
-    std.sys.Stdio.eprintln("Post window=${frame.window} rev=${frame.rev} latest=${frame.latest} gen=${frame.generation} n=${n} start=${start} end=${end}")
-    if name == "transfer" { assert r.send(mut s, ui.app.MAIN, .Show(.Other), update) }
-    if name == "retire" { assert r.send(mut s, ui.app.MAIN, .Show(.Remove), update) }
-    if name == "resize" {
+    std.sys.Stdio.eprintln("Post window=${frame.window} rev=${frame.rev} latest=${frame.latest} gen=${frame.generation} n=${trial.posts} start=${start} end=${end}")
+    if change is .Switch(stage) { assert r.send(mut s, ui.app.MAIN, .Show(stage), update) }
+    if change == .Resize {
         assert r.with_window(ui.app.MAIN, |mut w| { w.set_logical_size(270u32, 180u32) })
     }
     let poll = turn(mut r, mut s)
     std.sys.Stdio.eprintln("Poll rev=${poll.rev} latest=${poll.latest} gen=${poll.generation} first=${s.first-a} changed=${s.changed-c} second=${s.second-b}")
-    if frame.deferred && (overlap || paint) {
+    if frame.deferred && overlap {
         assert poll.rev == frame.rev && poll.latest == frame.latest && poll.generation == frame.generation
     }
-    if name == "blur" {
+    if change == .Blur {
         let .Some(info) = r.window(ui.app.MAIN) else { assert false; return }
         assert !info.focused
         assert r.with_window(ui.app.MAIN, |mut w| { assert w.post_event(ui.engine.EV_FOCUS, 0u32, 0, 0) })
@@ -147,19 +155,19 @@ priv fn measure(mut r: ui.app.Runner<ui.app.Main, Message>, mut s: State, inbox:
     }
     let settled = wait_for(mut r, mut s, 0u64)
     assert settled.window == frame.window
-    if name == "transfer" || name == "retire" {
+    if change is .Switch(_) {
         assert settled.generation == initial.generation
     } else {
         assert settled.generation == frame.generation
     }
-    if frame.deferred && (overlap || paint) { assert settled.rev >= frame.latest }
+    if frame.deferred && overlap { assert settled.rev >= frame.latest }
     std.sys.Stdio.eprintln("Result rev=${settled.rev} gen=${settled.generation} first=${s.first-a} changed=${s.changed-c} second=${s.second-b}")
-    if name == "transfer" || name == "retire" || name == "rebind" {
+    if change is .Switch(_) || change == .Redraw(.Rebind) {
         let from_a = s.first
         let from_b = s.second
         let from_c = s.changed
         let fresh = settled
-        if name == "retire" {
+        if change == .Switch(.Remove) {
             assert r.send(mut s, ui.app.MAIN, .Show(.Mount), update)
             fresh = wait_for(mut r, mut s, settled.rev)
             assert fresh.generation != frame.generation
@@ -189,9 +197,20 @@ priv fn replay(inbox: bool, closed: u64) -> u64 needs { ui.WindowHost, Observer,
     if closed != 0u64 {
         assert ui.WindowHost.post_event(closed, ui.engine.EV_KEY.to_u64(), 0u64, ui.engine.HOST_KEY_DOWN.to_i64(), 125) == 0u64
     }
-    for name in ["paint", "paint-burst", "rebuild", "burst", "settled", "rebind", "move", "transfer", "retire", "blur", "resize"] {
-        let burst = name == "paint-burst" || name == "burst" || name == "settled"
-        measure(mut r, mut s, inbox, name, if burst { 3u64 } else { 1u64 })
+    for trial in [
+        Trial { name: "paint", transition: .Paint },
+        Trial { name: "paint-burst", transition: .Paint, posts: 3u64 },
+        Trial { name: "rebuild", transition: .Redraw(.Rebuild) },
+        Trial { name: "burst", transition: .Redraw(.Rebuild), posts: 3u64 },
+        Trial { name: "settled", transition: .Settled, posts: 3u64 },
+        Trial { name: "rebind", transition: .Redraw(.Rebind) },
+        Trial { name: "move", transition: .Redraw(.Moved) },
+        Trial { name: "transfer", transition: .Switch(.Other) },
+        Trial { name: "retire", transition: .Switch(.Remove) },
+        Trial { name: "blur", transition: .Blur },
+        Trial { name: "resize", transition: .Resize },
+    ] {
+        measure(mut r, mut s, inbox, trial)
     }
     let count = s.first + s.second + s.changed
     post(mut r, inbox, 1u64)
