@@ -1,4 +1,4 @@
-Vein source 4dc297818f61a10b68d4a8d2044cbcfbbb8e59ca
+Vein source 961f656164fb9101dd56df0c99b8c5865bd74c42
 2026-12-30 UTC, macOS 26.5.2 (25F84), arm64, AppKit + Metal, 2x
 Two same-title standard windows (A and B) and a floating non-key panel (P) owned by the fixture.
 The delayed token comes from a native didMiniaturize notification and is consumed after same-key replacement.
@@ -15,7 +15,7 @@ Apple clang version 21.0.0 (clang-2100.1.1.101)
 Target: arm64-apple-darwin25.5.0
 Thread model: posix
 
-Shared wrapper verification. The hierarchy input manifest now pins this wrapper without changing its earlier measurements.
+Earlier shared wrapper verification at Vein source 4dc297818f61a10b68d4a8d2044cbcfbbb8e59ca. The hierarchy inputs are unchanged.
 scripts/run-mac-onscreen-gates.sh <Blood-0.0.26-pin> --hierarchy
 Profile stock
 stock exit=5
@@ -46,9 +46,9 @@ AppKit step=5 P scale=2.00 key=0 visible=0 mini=0 appHidden=1 unoccluded=1
 AppKit step=6 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
 AppKit step=6 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
 AppKit step=6 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
-AppKit step=7 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
-AppKit step=7 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
-AppKit step=7 P scale=2.00 key=0 visible=0 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=7 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
+AppKit step=7 P scale=2.00 key=0 visible=0 mini=0 appHidden=0 unoccluded=1
 AppKit step=8 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 AppKit step=8 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 AppKit step=9 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=0
@@ -80,7 +80,7 @@ AppKit step=7 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
 AppKit step=7 P scale=2.00 key=0 visible=0 mini=0 appHidden=0 unoccluded=0
 AppKit step=8 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 AppKit step=8 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
-AppKit step=9 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=9 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=1
 AppKit step=9 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 AppKit step=9 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 AppKit delayed didMiniaturize=1
@@ -129,7 +129,7 @@ AppKit step=8 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 Observation removed-A=unknown
 Observation B=shown
 Observation P=shown
-AppKit step=9 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=9 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
 AppKit step=9 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 AppKit step=9 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 AppKit delayed didMiniaturize=1
@@ -175,9 +175,9 @@ AppKit step=6 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
 Observation A=shown
 Observation B=shown
 Observation P=shown
-AppKit step=7 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
-AppKit step=7 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
-AppKit step=7 P scale=2.00 key=0 visible=0 mini=0 appHidden=0 unoccluded=1
+AppKit step=7 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=7 P scale=2.00 key=0 visible=0 mini=0 appHidden=0 unoccluded=0
 Observation A=shown
 Observation B=shown
 Observation P=hidden
@@ -186,7 +186,7 @@ AppKit step=8 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 Observation removed-A=unknown
 Observation B=shown
 Observation P=shown
-AppKit step=9 A scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=0
+AppKit step=9 A scale=2.00 key=1 visible=1 mini=0 appHidden=0 unoccluded=0
 AppKit step=9 B scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 AppKit step=9 P scale=2.00 key=0 visible=1 mini=0 appHidden=0 unoccluded=1
 AppKit delayed didMiniaturize=1
