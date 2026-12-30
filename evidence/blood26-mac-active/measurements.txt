@@ -1,0 +1,195 @@
+Vein base b7b9cb41132091a86c2f14c609986aebea345863 plus inputs.sha256
+2026-12-30 UTC, macOS 26.5.2 (25F84), arm64 Metal, 2x, owned foreground NSWindow
+scripts/run-mac-onscreen-gates.sh <Blood-0.0.26-pin> --active
+Control exit 5 requires direct row focus, then list and group owner focus.
+Trace and active run the same 15 states, followed by original direct-focus replay on the active stage.
+Key from an application-posted NSEvent. Press from the AppKit element. No physical input.
+PARTIAL assistive technology. No notification delivery, external client or speech observations.
+Overscan checked against the list viewport only. No enclosing scroll container.
+Stage without hierarchy refused at preimage verification before patch application.
+
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+
+Profile stock
+AX VoiceOver=0 scale=2.00
+Reducer step=0 active=3 selected=2 keys=0 presses=0
+AX step=1 list=AXList count=100000 realized=3 focus=AXRow/41 selected=41 disclosed=0 sort=0
+Reducer step=1 active=3 selected=2 keys=0 presses=0
+AX step=2 list=AXList count=100000 realized=3 focus=AXList/0 selected=41 disclosed=0 sort=0
+Reducer step=2 active=3 selected=2 keys=0 presses=0
+AX step=3 list=AXList count=100000 realized=3 focus=AXGroup/0 selected=42 disclosed=0 sort=0
+Reducer step=3 active=2 selected=3 keys=0 presses=0
+stock exit=5
+Profile staged
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=2 serial=1 presented_ns=1962345945345875 backing=2
+AX VoiceOver=0 scale=2.00
+Reducer step=0 active=3 selected=2 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1962345978679209 backing=2
+AX step=1 list=AXList count=100000 realized=3 focus=AXRow/41 selected=41 disclosed=0 sort=0
+Reducer step=1 active=3 selected=2 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=4 serial=3 presented_ns=1962346003679125 backing=2
+AX step=2 list=AXList count=100000 realized=3 focus=AXList/0 selected=41 disclosed=0 sort=0
+Reducer step=2 active=3 selected=2 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=5 serial=4 presented_ns=1962346037012459 backing=2
+AX step=3 list=AXList count=100000 realized=3 focus=AXGroup/0 selected=42 disclosed=0 sort=0
+Reducer step=3 active=2 selected=3 keys=0 presses=0
+staged exit=5
+Profile outline
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1962349820342209 backing=2
+AX VoiceOver=0 scale=2.00
+Reducer step=0 active=3 selected=2 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=4 serial=3 presented_ns=1962349853675542 backing=2
+AX step=1 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=41 disclosed=1 sort=1
+Reducer step=1 active=3 selected=2 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=5 serial=4 presented_ns=1962349878675501 backing=2
+AX step=2 list=AXOutline count=100000 realized=3 focus=AXOutline/0 selected=41 disclosed=1 sort=1
+Reducer step=2 active=3 selected=2 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=6 serial=5 presented_ns=1962349912008834 backing=2
+AX step=3 list=AXOutline count=100000 realized=3 focus=AXGroup/0 selected=42 disclosed=1 sort=1
+Reducer step=3 active=2 selected=3 keys=0 presses=0
+outline exit=5
+Profile trace
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=3 serial=2 presented_ns=1962352849505959 backing=2
+AX VoiceOver=0 scale=2.00
+Reducer step=0 active=3 selected=2 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=4 serial=3 presented_ns=1962352882839292 backing=2
+AX step=1 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=41 disclosed=1 sort=1
+Reducer step=1 active=3 selected=2 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=5 serial=4 presented_ns=1962352916172626 backing=2
+AX step=2 list=AXOutline count=100000 realized=3 focus=AXRow/42 selected=41 disclosed=1 sort=1
+Reducer step=2 active=3 selected=2 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=6 serial=5 presented_ns=1962352949505875 backing=2
+AX step=3 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=42 disclosed=1 sort=1
+Reducer step=3 active=2 selected=3 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=7 serial=6 presented_ns=1962352974505834 backing=2
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=8 serial=7 presented_ns=1962352999505792 backing=2
+AX step=4 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=42 disclosed=1 sort=2
+Reducer step=4 active=2 selected=3 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=9 serial=8 presented_ns=1962353032839084 backing=2
+AX step=5 list=AXOutline count=100000 realized=3 focus=AXRow/42 selected=42 disclosed=1 sort=2
+Reducer step=5 active=3 selected=3 keys=1 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=10 serial=9 presented_ns=1962353066172417 backing=2
+AX step=6 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=42 disclosed=1 sort=1
+Reducer step=6 active=3 selected=2 keys=1 presses=0
+Accepted row press key=3 count=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=11 serial=10 presented_ns=1962353099505709 backing=2
+AX step=7 list=AXOutline count=99999 realized=2 focus=AXGroup/0 selected=41 disclosed=1 sort=1
+Reducer step=7 active=3 selected=2 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=12 serial=11 presented_ns=1962353132838959 backing=2
+AX step=8 list=AXOutline count=100000 realized=3 focus=AXRow/42 selected=41 disclosed=1 sort=1
+AX reinserted index=42 enabled=1 retiredEnabled=0 retiredPress=0
+Reducer step=8 active=3 selected=2 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=13 serial=12 presented_ns=1962353166172376 backing=2
+AX step=9 list=AXOutline count=100000 realized=3 focus=AXGroup/0 selected=41 disclosed=1 sort=1
+Reducer step=9 active=4 selected=2 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=14 serial=13 presented_ns=1962353199505584 backing=2
+AX step=10 list=AXOutline count=100000 realized=3 focus=AXRow/43 selected=41 disclosed=0 sort=1
+Reducer step=10 active=4 selected=2 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=15 serial=14 presented_ns=1962353232838917 backing=2
+AX step=11 list=AXOutline count=99997 realized=1 focus=AXGroup/0 selected=40 disclosed=0 sort=1
+Reducer step=11 active=4 selected=1 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=16 serial=15 presented_ns=1962353266172209 backing=2
+AX step=12 list=AXOutline count=99997 realized=1 focus=AXRow/40 selected=40 disclosed=0 sort=1
+Reducer step=12 active=1 selected=1 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=17 serial=16 presented_ns=1962353299505500 backing=2
+AX step=13 list=AXOutline count=99997 realized=1 focus=AXButton/0 selected=40 disclosed=0 sort=1
+Reducer step=13 active=1 selected=1 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=18 serial=17 presented_ns=1962353324505501 backing=2
+AX step=14 list=AXOutline count=99997 realized=1 focus=AXGroup/0 selected=40 disclosed=0 sort=1
+Reducer step=14 active=1 selected=1 keys=1 presses=1
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=19 serial=18 presented_ns=1962353357838792 backing=2
+AX step=15 list=AXOutline count=100000 realized=4 focus=AXGroup/0 selected=41 disclosed=1 sort=1
+Reducer step=15 active=4 selected=2 keys=1 presses=1
+trace exit=0
+Profile active
+ok listed=0 picked=32 executed=32 passed=32 failed=0 skipped=0 refused=0
+AX VoiceOver=0 scale=2.00
+Reducer step=0 active=3 selected=2 keys=0 presses=0
+AX step=1 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=41 disclosed=1 sort=1
+Reducer step=1 active=3 selected=2 keys=0 presses=0
+AX step=2 list=AXOutline count=100000 realized=3 focus=AXRow/42 selected=41 disclosed=1 sort=1
+Reducer step=2 active=3 selected=2 keys=0 presses=0
+AX step=3 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=42 disclosed=1 sort=1
+Reducer step=3 active=2 selected=3 keys=0 presses=0
+AX step=4 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=42 disclosed=1 sort=2
+Reducer step=4 active=2 selected=3 keys=0 presses=0
+AX step=5 list=AXOutline count=100000 realized=3 focus=AXRow/42 selected=42 disclosed=1 sort=2
+Reducer step=5 active=3 selected=3 keys=1 presses=0
+AX step=6 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=42 disclosed=1 sort=1
+Reducer step=6 active=3 selected=2 keys=1 presses=0
+Accepted row press key=3 count=1
+AX step=7 list=AXOutline count=99999 realized=2 focus=AXGroup/0 selected=41 disclosed=1 sort=1
+Reducer step=7 active=3 selected=2 keys=1 presses=1
+AX step=8 list=AXOutline count=100000 realized=3 focus=AXRow/42 selected=41 disclosed=1 sort=1
+AX reinserted index=42 enabled=1 retiredEnabled=0 retiredPress=0
+Reducer step=8 active=3 selected=2 keys=1 presses=1
+AX step=9 list=AXOutline count=100000 realized=3 focus=AXGroup/0 selected=41 disclosed=1 sort=1
+Reducer step=9 active=4 selected=2 keys=1 presses=1
+AX step=10 list=AXOutline count=100000 realized=3 focus=AXRow/43 selected=41 disclosed=0 sort=1
+Reducer step=10 active=4 selected=2 keys=1 presses=1
+AX step=11 list=AXOutline count=99997 realized=1 focus=AXGroup/0 selected=40 disclosed=0 sort=1
+Reducer step=11 active=4 selected=1 keys=1 presses=1
+AX step=12 list=AXOutline count=99997 realized=1 focus=AXRow/40 selected=40 disclosed=0 sort=1
+Reducer step=12 active=1 selected=1 keys=1 presses=1
+AX step=13 list=AXOutline count=99997 realized=1 focus=AXButton/0 selected=40 disclosed=0 sort=1
+Reducer step=13 active=1 selected=1 keys=1 presses=1
+AX step=14 list=AXOutline count=99997 realized=1 focus=AXGroup/0 selected=40 disclosed=0 sort=1
+Reducer step=14 active=1 selected=1 keys=1 presses=1
+AX step=15 list=AXOutline count=100000 realized=4 focus=AXGroup/0 selected=41 disclosed=1 sort=1
+Reducer step=15 active=4 selected=2 keys=1 presses=1
+active exit=0
+Profile direct
+AX VoiceOver=0
+AX step=1 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=1 selectedRows=1
+AX step=2 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=41 selected=42 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+Reducer step=2 presses=1
+AX step=3 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=99999 visible=2 focus=41 selected=41 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+AX step=4 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=2 selectedRows=1
+AX step=5 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=100000 visible=3 focus=42 selected=42 expanded=1 disclosed=1 level=1 sort=1 selectedRows=1
+Reducer step=5 presses=2
+AX step=6 scale=2.00 role=AXOutline row=AXRow subrole=AXOutlineRow count=99998 visible=1 focus=40 selected=40 expanded=0 disclosed=0 level=0 sort=2 selectedRows=1
+AX step=7 scale=2.00 role=AXList row=AXRow subrole=AXTableRow count=99998 visible=1 focus=40 selected=40 expanded=0 disclosed=0 level=0 sort=0 selectedRows=0
+Reducer step=7 presses=3
+direct exit=0
+ALL_MAC_ONSCREEN_GATES_OK
+
+Historical checks and diagnostics from Vein b7b9cb41132091a86c2f14c609986aebea345863 follow.
+Existing --hierarchy replay on updated launcher, initial measurements retained separately.
+Profile stock
+stock exit=5
+Profile staged
+staged exit=5
+Profile outline
+outline exit=0
+Profile trace
+trace exit=0
+ALL_MAC_ONSCREEN_GATES_OK
+
+Existing --visibility replay on updated launcher, initial measurements retained separately.
+Profile stock
+stock exit=5
+Profile receipts
+receipts exit=5
+Profile stock-observed
+stock-observed exit=0
+Profile receipts-observed
+receipts-observed exit=0
+Profile hierarchy-observed
+hierarchy-observed exit=0
+ALL_MAC_ONSCREEN_GATES_OK
+
+Earlier diagnostic, before waiting for the sort-only update on a new owner.
+AX step=3 list=AXOutline count=100000 realized=3 focus=AXRow/41 selected=42 disclosed=1 sort=1
+Reducer step=3 active=2 selected=3 keys=0 presses=0
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=7 serial=6 presented_ns=1960921977618375 backing=2
+timeout step=3 presses=0
+
+Earlier diagnostic, before checking the overscan row against the list bounds.
+VEIN_FRAME backend=metal source=presentedTime window=1 device=1 layer=1 rev=19 serial=18 presented_ns=1960981423342584 backing=2
+AX step=15 failed focus == group

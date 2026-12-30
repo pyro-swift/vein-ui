@@ -1,0 +1,78 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -1488,8 +1488,44 @@
+     }
+ }
+ 
++// Only the native packet follows a marked outline's active option. Blood keeps
++// keyboard focus, input bindings, direct row focus and selection unchanged.
++@budget(max_heap_allocs: 0)
++priv fn outline_focus(t: ui.engine.SemTree, owner: ui.Id) -> ui.Id {
++    if owner.is_none() { return owner }
++    let .Some(at) = t.find(owner) else { return owner }
++    if at >= t.nodes.len() { return owner }
++    let list = t.nodes[at]
++    if list.role is .Group {
++        // A wrapper can own the keys for a single direct outline.
++        let found = false
++        for child in t.nodes {
++            if child.parent != owner || !(child.role is .List) || child.outline != 0x0100u16 { continue }
++            if found { return owner }
++            list = child
++            found = true
++        }
++    }
++    if !(list.role is .List) || list.outline != 0x0100u16 || (list.flags & ui.DISABLED) != 0u8 { return owner }
++    let .Some(sem) = list.composite else { return owner }
++    if !(sem.role is .ListBox) || sem.active.is_none() { return owner }
++    let .Some(index) = t.find(sem.active) else { return owner }
++    if index >= t.nodes.len() { return owner }
++    let row = t.nodes[index]
++    // The high byte from describe_outline identifies a leaf (2) or branch (3).
++    let part = row.outline >> 8u16
++    if row.parent != list.id || !(row.role is .ListItem) || (part != 2u16 && part != 3u16)
++        || (row.flags & ui.DISABLED) != 0u8 { return owner }
++    // A retained offscreen voice cursor loses its composite when it leaves the slice.
++    let .Some(option) = row.composite else { return owner }
++    if !(option.role is .Option) { return owner }
++    // Check overscan against the list's own viewport only. Ancestor clips are not tested.
++    let visible = clip_to(ui.Rect.new(0.0, 0.0, list.bounds.w, list.bounds.h), row.bounds)
++    if visible.w > 0.0 && visible.h > 0.0 { row.id } else { owner }
++}
++
+ /// Packs `a.update` into caller-owned C ABI buffers, rebasing `label_at`/`value_at` into `bytes`
+-/// so only changed nodes' text crosses FFI. Returns the updated keyboard focus, if it moved.
++/// so only changed nodes' text crosses FFI. Returns the projected accessibility focus, if it moved.
+ /// Makes zero heap allocations once output buffers have enough capacity.
+ pub fn Access.pack_update(
+     a: ui.engine.Access,
+@@ -1502,7 +1538,10 @@
+     bytes.clear()
+     pack_slice(a.update.nodes, a.curr.bytes, mut nodes, mut bytes)
+     for k in 0..a.update.removed.len() { removed.push(a.update.removed[k].bits) }
+-    a.update.focus
++    if a.update.is_empty() { return .None }
++    let focus = outline_focus(a.curr, a.focus)
++    if a.update.focus is .Some(_) || focus != outline_focus(a.was, a.focus) { return .Some(focus) }
++    .None
+ }
+ 
+ /// Packs the entire committed `a.curr` tree into caller-owned C ABI buffers (used when coalescing
+@@ -1517,7 +1556,7 @@
+     removed.clear()
+     bytes.clear()
+     pack_slice(a.curr.nodes, a.curr.bytes, mut nodes, mut bytes)
+-    Option<ui.Id>.Some { value: a.focus }
++    Option<ui.Id>.Some { value: outline_focus(a.curr, a.focus) }
+ }
+ 
+ /// Coalesces `a` onto an already-staged update buffer before native flush: replaces `nodes` and
+@@ -1547,7 +1586,7 @@
+     removed.truncate(kept)
+     for id in a.update.removed { removed.push(id.bits) }
+     pack_slice(a.curr.nodes, a.curr.bytes, mut nodes, mut bytes)
+-    Option<ui.Id>.Some { value: a.focus }
++    Option<ui.Id>.Some { value: outline_focus(a.curr, a.focus) }
+ }
+ 
+ /// The node `id` in the committed tree.
