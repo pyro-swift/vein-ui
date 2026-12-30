@@ -1,0 +1,45 @@
+2026-12-30 UTC, macOS 26.5.2 (25F84), arm64. Windowless fixture on Vein 489f051 plus this change.
+archive_sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 source=5e39bf1df33b6f948a10ad29dc8060682bf0233d ui_tree=b3426c1b1eb57aec47bd85e4e2729298e14d70dd
+24396022cdd65d8bbf61c8f4d4e3e091847107a4add767a15f679929cf5aef7b
+c30f7b6f7afea9e9391b97c34fe57943b6229eb311d0a2fc84a59b415f92c873
+blood 0.0.26 (#26b18274, store vintage #33f2e756)
+Darwin arm64
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin25.5.0
+scripts/mac-field-route26.sh <official-0.0.26-pin>
+query-v2 test scope=reaching
+ui.app.Mac text admission can omit one commit across an unrelated display update (depth 0, Direct) native
+  pass cases=1
+pkg/ui/app/field_route_tests.blood:107: pending=false edits=8 query=Worker 0
+pkg/ui/app/field_route_tests.blood:107: pending=true edits=7 query=Worke 0
+
+ui.app.the same focused field can have a different draft when a delayed commit arrives (depth 0, Direct) native
+  pass cases=1
+pkg/ui/app/field_route_tests.blood:129: same target, replacement draft, edits=1 query=newr
+
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+
+Both independent E01 stages matched all six files in patches/blood-v0.0.26-mac-receipts.after.sha256.
+The ordinary and outline AX adapters (pkg/ui/mac/a11y_mac.m) differed.
+The profiles below refer to E01 accessibility, both with the Mac receipts patch.
+Earlier external QA, Kit 988963f, Vein 8723690, macOS 26.5.2 arm64, VoiceOver off.
+SHA-256 of original process-scoped Swift producer and complete log
+a8f38308f8ec4140c567b76d3ebc240df3845107916009bfe4322512e5f08b92  external8.swift
+a8c9e2735db0a4ea6c7307d4514d023d72bf97cd8dfebcc4ccbef35ea7f748b8  external8.log
+SHA-256 of outline and ordinary binaries
+e71b27fee154f743df92c2a490bf41a888f93a521d25655e02f69906ca933a3a outline
+c10102ef0eee459a746e343943c286857e33073a795335ba37a78b00c71e4858 ordinary
+Result lines only, in original order. Columns give profile, wait ms, initial phase ms,
+send start offsets rounded down to ms, equality to Worker 0, focused AXValue after 750 ms extra.
+result outline 320 0 [0, 322, 646, 970, 1295, 1621, 1944, 2270] match true read Worker 0
+result ordinary 320 0 [0, 325, 650, 975, 1300, 1624, 1948, 2273] match true read Worker 0
+result outline 120 0 [0, 124, 249, 374, 499, 623, 748, 873] match false read Worke 0
+result ordinary 120 0 [0, 124, 250, 374, 500, 624, 750, 874] match true read Worker 0
+result outline 550 0 [0, 554, 1109, 1664, 2219, 2772, 3328, 3883] match true read Worker 0
+result ordinary 550 0 [0, 553, 1104, 1657, 2212, 2767, 3321, 3876] match true read Worker 0
+result outline 320 145 [0, 325, 648, 973, 1298, 1623, 1948, 2273] match true read Worker 0
+result ordinary 320 145 [0, 325, 650, 975, 1299, 1621, 1945, 2270] match true read Worker 0
+result outline 120 145 [0, 123, 249, 373, 496, 618, 742, 867] match true read Worker 0
+result ordinary 120 145 [0, 125, 246, 371, 495, 620, 745, 870] match true read Worker 0
+result outline 550 145 [0, 554, 1107, 1663, 2217, 2772, 3325, 3881] match true read Worker 0
+result ordinary 550 145 [0, 554, 1109, 1665, 2219, 2773, 3329, 3882] match true read Worker 0
