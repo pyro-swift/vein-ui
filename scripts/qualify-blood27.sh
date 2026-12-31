@@ -2,9 +2,22 @@
 # Opt-in portable and native offscreen qualification. No foreground windows.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --web || ( $2 == --mac && $(uname -sm) == 'Darwin arm64' ) ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--mac|--web]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --web || $2 == --focus || ( $2 == --mac && $(uname -sm) == 'Darwin arm64' ) ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--mac|--web|--focus]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
+if [[ ${2:-} == --focus ]]; then
+    for profile in portable mac-field web-hover web-font-hover; do
+        ws="$out/$profile"
+        blood27_workspace "$ws" "$profile"
+        python3 "$repo/scripts/stage-blood27.py" "$ws" "$profile-focus" --from "$profile"
+        cd "$ws"
+        cp "$repo/fixtures/blood27-focus-fill/fill_tests.blood" pkg/ui/
+        "$blood" --db "$out/$profile-db" test pkg/ui/{fill,focus_visible}_tests.blood --engine native \
+            --show-output --timeout 60 | tee "$out/$profile.log"
+        grep -Fq 'executed=14 passed=14 failed=0 skipped=0 refused=0' "$out/$profile.log"
+    done
+    exit 0
+fi
 if [[ ${2:-} == --web ]]; then
     for profile in stock web-measured web web-font web-hover web-font-hover; do
         if [[ $profile != stock ]]; then blood27_workspace "$out/$profile" "$profile"; fi

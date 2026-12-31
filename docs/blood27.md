@@ -25,6 +25,7 @@ The [setup](../scripts/prepare-blood27.sh) checks the release manifest, target a
 
 | Additional command | Scope |
 |---|---|
+| `scripts/qualify-blood27.sh "$pin" --focus` | Native focus and fill tests on portable, Mac field and both Web hover profiles. No display or browser required. |
 | `scripts/qualify-blood27.sh "$pin" --mac` | Offscreen keyboard, resize, text, controlled wheel and delayed edit diagnostics |
 | `scripts/run-mac-onscreen-gates.sh "$pin" --blood27` | Serial owned Metal windows, accepted frame, image retirement, outline actions and visibility |
 | `scripts/mac-image-alpha26.sh "$pin" --blood27` | Independent Metal alpha acceptance test. Currently exits 1 for four failures on both profiles |
@@ -82,3 +83,15 @@ python3 scripts/stage-blood27.py "$ws" win-d3d11-uia --from d3d11
 ```
 
 The standalone .27 D3D11 step requires the full `stock` digest and checks the full `d3d11` postimage before publishing. Both include files outside the Windows-specific manifests. Use `win-d3d11` to omit the provider guard. The separate C regression in an x64 Visual Studio shell is `scripts/win-uia-incarnation.ps1 -BloodSource <source> -BloodVersion 0.0.27`. [Windows object checks](../evidence/blood27/platform.txt) leave the runtime banner, native UIA action and displayed D3D11 input gates pending.
+
+## Optional focus fill
+
+Until [Blood #13191](https://github.com/anomalyco/blood/issues/13191) has an equivalent upstream fix, stage a locked `-focus` profile in a disposable workspace, for example:
+
+```sh
+python3 scripts/stage-blood27.py "$workspace" portable-focus --from portable
+```
+
+Only styles with `focus_preserves_fill: true` ignore keyboard focus when resolving quad fills. Press, hover, focus rings, borders and ink keep their previous rules. Subtree hover still restricts explicit colors without suppressing the unstyled button’s press fallback.
+
+The [manifest](../patches/blood-v0.0.27-profiles.json) lists exact predecessors, including the Mac trace variants. To roll back, omit the field and rebuild from the original profile. Retire the patch and its profile entries when the upstream implementation passes the [state and layout checks](../fixtures/blood27-focus-fill/fill_tests.blood).
