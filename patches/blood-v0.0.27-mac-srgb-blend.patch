@@ -14,7 +14,7 @@
 +    device const ClipRect *clips, constant float2 &target_px, float4 dst, bool srgb_blend
  ) {
      device const QuadInst &q = quads[in.iid];
-@@ -427,5 +424,30 @@
+@@ -427,5 +424,32 @@
          out_col.rgb = ign_dither_srgb(in.pos.xy, out_col);
      }
 +    if (srgb_blend && dst.a == 1.0f && out_col.a < 1.0f) {
@@ -23,6 +23,8 @@
 +        float3 se = select(1.055f * pow(src, float3(1.0f/2.4f)) - 0.055f, 12.92f * src, src <= 0.0031308f);
 +        float3 be = select(1.055f * pow(bg, float3(1.0f/2.4f)) - 0.055f, 12.92f * bg, bg <= 0.0031308f);
 +        float3 c = mix(be, se, out_col.a);
++        // Quantize once in the attachment's encoded 8-bit space before the hardware store.
++        c = floor(c * 255.0f + 0.5f) / 255.0f;
 +        float3 linear = select(pow((c+0.055f)/1.055f, float3(2.4f)), c/12.92f, c<=0.04045f);
 +        return quad_over(float4(linear, 1.0f));
 +    }

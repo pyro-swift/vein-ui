@@ -46,7 +46,7 @@
     "mac-field-unmark-bind": "285bc55d982fda5161616ff48c2b6c848f5e1782c123fc23c8903e59ab904cf2",
     "focus-fill": "6b0b99d5c8a3fa0a81c9a888a491f2d71dba38a7aedc38f72ea47d64f1016a0f",
     "srgb-blend": "8bdbddeeefb546729ed1a557f39a302f2bf63b8bf12a57f242435ded4309374f",
-    "mac-srgb-blend": "2091b88493a6ea340a690208203a5c69b7269c401d6fb48c12fe53060247f656"
+    "mac-srgb-blend": "d53b4f31ef76d46dbd3e676d9fd8e22bc14098c7b3fcec84443371de013810f7"
   },
   "profiles": {
     "stock": {
@@ -349,7 +349,7 @@
         "srgb-blend",
         "mac-srgb-blend"
       ],
-      "sha256": "42d149a9525a14e8608034a01f6beacd86eb7b3506680a4a946434ee7ccfa43e"
+      "sha256": "7f08fce6c82e462a5dd57839f4460b033c71c4489c513c116b4d8c651532100c"
     },
     "mac-outline-focus-srgb": {
       "base": "mac-outline-focus",
@@ -357,7 +357,7 @@
         "srgb-blend",
         "mac-srgb-blend"
       ],
-      "sha256": "44a114a7ee339c38f4cc8f630ffd0b05fff801cd09155ea977fa0c408f9690e8"
+      "sha256": "b191cc7a8541f5c1d9dfcc3d57356168ddb9343c72792fbba1f083d69f61e70b"
     },
     "mac-field-focus-srgb": {
       "base": "mac-field-focus",
@@ -365,7 +365,7 @@
         "srgb-blend",
         "mac-srgb-blend"
       ],
-      "sha256": "a69a76ab20dad602ac5282cdd9a043383834e425c9bfd6e762f66d7a2d9d4da8"
+      "sha256": "ac89651ebd967e2a763fc70c8bc1e4e945a12a715e7e4bb6f3474a1038314d92"
     },
     "mac-outline-field-focus-srgb": {
       "base": "mac-outline-field-focus",
@@ -373,7 +373,7 @@
         "srgb-blend",
         "mac-srgb-blend"
       ],
-      "sha256": "f8f1af61a95b5dc3284243526b0d1589ff4280d2730da36b2abff2af2ad147af"
+      "sha256": "4b054745bdd1ffb0bfb3509fd0b1100c84f3c38712ba58a35214bbe81541e088"
     },
     "mac-font-focus-srgb": {
       "base": "mac-font-focus",
@@ -381,7 +381,7 @@
         "srgb-blend",
         "mac-srgb-blend"
       ],
-      "sha256": "22476f9e3feab503aeb9978eb4d84de34867b7fd796549c5f08a9fbd45f36513"
+      "sha256": "661c5e183fcb92c03fa4de395e2239ad1dafc63ece7c2a580bd4e10b1bedb3cf"
     },
     "mac-image-focus-srgb": {
       "base": "mac-image-focus",
@@ -389,7 +389,7 @@
         "srgb-blend",
         "mac-srgb-blend"
       ],
-      "sha256": "9b63547852e6ba218008c6864760d6ac41b00e4ef80f50d91e522a28243c2e8d"
+      "sha256": "d494bc25055c629536a13e520c836c7da38d7609a5d17b384257611c4069bab2"
     },
     "web-hover-focus-srgb": {
       "base": "web-hover-focus",
@@ -418,7 +418,7 @@
         "srgb-blend",
         "mac-srgb-blend"
       ],
-      "sha256": "a41eaf7c66dff4a0ae1f00bdd8d772a163ddae2e0aada2ae8b3d24d8a76994c5"
+      "sha256": "20447592cc7de8482c46de619f21298df1254ebc9588577f3f4045e24575fcab"
     },
     "mac-active-trace-focus-srgb": {
       "base": "mac-active-trace-focus",
@@ -426,7 +426,7 @@
         "srgb-blend",
         "mac-srgb-blend"
       ],
-      "sha256": "857b989dde6db8bc3d2de5c5312230ff2bdc3670c3dad15d5f9161f92d549d26"
+      "sha256": "038d99ae276b94d1e75994727d8b33926f2754af6fa0656c0fff55cc71942e1e"
     },
     "mac-outline-trace-focus-srgb": {
       "base": "mac-outline-trace-focus",
@@ -434,7 +434,7 @@
         "srgb-blend",
         "mac-srgb-blend"
       ],
-      "sha256": "89cd8020bf3ae3a6e56b7d435bb0ec362754e8ea972731d5166c170a2d46dc6b"
+      "sha256": "f881daaa6d5d4612becdb6ad4241aaaf1ac1bfc8819f2ff83329884b7387aeb8"
     }
   }
 }
