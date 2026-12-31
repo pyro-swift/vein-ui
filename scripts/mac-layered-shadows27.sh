@@ -15,5 +15,12 @@ for fixture in blood27-layered-shadows blood27-srgb-blend; do
         -framework CoreVideo -framework IOSurface -o "$out/$fixture"
     "$out/$fixture" | tee "$out/$fixture.log"
 done
-grep -Fq 'layered_shadow=ok order=ok finite_caster=ok inset=ok dpr=1,2' "$out/blood27-layered-shadows.log"
+grep -Fq 'layered_shadow=ok order=ok finite_caster=ok inset=ok dpr=1,2 stripes=48' "$out/blood27-layered-shadows.log"
 grep -Fq 'srgb_blend=ok legacy=ok ordering=ok nonopaque=linear' "$out/blood27-srgb-blend.log"
+
+# Headless encoder control, not a browser render.
+blood27_workspace "$out/control" web-hover-focus-srgb-shadows
+cd "$out/control"
+cp "$repo/fixtures/blood27-layered-shadows/fallback_tests.blood" pkg/ui/shadow_fallback_tests.blood
+"$blood" --db "$out/control-db" test pkg/ui/shadow_fallback_tests.blood --engine native | tee "$out/control.log"
+grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/control.log"

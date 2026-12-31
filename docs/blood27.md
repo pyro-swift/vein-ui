@@ -110,28 +110,25 @@ The regression checks marker emission for rest, hover, press and focus states, s
 
 ## Optional layered rounded shadows
 
-[Blood #5379](https://github.com/anomalyco/blood/issues/5379) requests colored, offset, spread and stacked rounded shadows. The `-focus-srgb-shadows` profiles add a bounded, allocation-free style list:
+The `-focus-srgb-shadows` profiles add [ordered box shadows](https://github.com/anomalyco/blood/issues/5379). Replace the old `Style.shadow_layers` array with one `View.shadow_layer` call per layer, front first. Call immediately after a surface leaf or at the start of a container, before its children.
 
 ```blood
-ui.Style {
-    bg: .Some(ui.Color.srgb(240u8, 240u8, 240u8, 1.0)),
-    radius: 8.0,
-    srgb_blend: true,
-    shadow_layers: [
-        ui.ShadowLayer { x: 2.0, y: 4.0, blur: 8.0, spread: 1.0, color: ui.Color.srgb(0u8, 0u8, 0u8, 0.2) },
-        ui.ShadowLayer { inset: true, spread: 1.0, color: ui.Color.srgb(255u8, 255u8, 255u8, 0.2) },
-        ui.ShadowLayer {},
-        ui.ShadowLayer {}
-    ]
+let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(240u8, 240u8, 240u8, 1.0)), radius: 8.0 })
+v.rect("card", ui.Box { style: st, w: .Fixed(80.0), h: .Fixed(40.0) })
+if ui.LAYERED_SHADOWS {
+    assert v.shadow_layer(ui.ShadowLayer { x: 2.0, y: 4.0, blur: 8.0, spread: 1.0, color: ui.Color.srgb(0u8, 0u8, 0u8, 0.2) })
+    assert v.shadow_layer(ui.ShadowLayer { inset: true, spread: 1.0, color: ui.Color.srgb(255u8, 255u8, 255u8, 0.2) })
 }
 ```
 
-The list is front-to-back; transparent entries are inactive. Distances are logical points and scale with the surface. Blur follows CSS convention (Gaussian sigma = blur / 2); signed spread modifies the rounded caster before convolution. Inset layers draw inside the border after the body. Outer layers mask out the original caster, even if the body is transparent. Layered shadows do not remove the legacy `shadow_blur`, `shadow_dy`, `shadow_alpha` fields; choose one declaration to avoid double shadows. The optional `srgb_blend` path composites the shadow on the actual opaque destination, with the same fallback rules as plain quads.
+The return value reports declaration acceptance, not rendering. Missing targets, closed groups with children, non-surface nodes, non-finite geometry or alpha and negative blur return false. Transparent layers are accepted no-ops. Only Mac shadow profiles set `ui.LAYERED_SHADOWS`. Use ordinary rounded surfaces, including rectangles, capsules and circles. Squircle, glass, vibrancy and frost are not qualified. Web and Windows shadow profiles accept the same declarations but emit no layered primitives. Use the existing `shadow_blur`, `shadow_dy` and `shadow_alpha` fallback there, not both paths together. `Style.srgb_blend` independently selects encoded blending over opaque destinations.
 
-Only the Mac profile renders the layered list, on non-frosted rounded surfaces (including sharp corners, circles and capsules). Squircle, glass, vibrancy and frost surfaces are not qualified. Other profiles expose the list for source compatibility but do not emit the layered primitives: use the unchanged legacy shadow or another explicitly qualified renderer there. No unsupported backend is claimed. The fixed four-slot list grows `Style` from 488 to 632 bytes only in these optional profiles; `QuadInst` remains 80 bytes, and the default list emits no quads. The finite-caster blur uses analytic rectangular integration and bounded numerical corner quadrature; it is not a claim of pixel-exact Chromium blur kernels.
+Distances scale with the surface in logical points. Signed spread modifies the caster before convolution (Gaussian sigma = blur / 2). Outer shadows exclude the caster even under transparent fills. Insets draw after the body, inside its border. Each group paints back to front. The finite-caster blur uses analytic rectangle integration and numerical corner quadrature, not an exact browser kernel.
+
+There is no per-surface count limit. The declaration owns an ordered vector indexed by node, not a list in every style. A single cursor skips culled rows; encoding costs O(nodes + layers) for shadow traversal and one extra 80-byte quad per emitted layer. Style stays 488 bytes. Storage grows with active layers and reuses capacity; `Scene.trim()` can release excess after a large frame. Normal memory, frame and GPU resource limits still apply. Memo replay rebases ownership. Removed nodes do not carry this declaration-only paint into exit ghosts.
 
 ```sh
 scripts/mac-layered-shadows27.sh "$pin"
 ```
 
-Native regressions cover encoder order, geometry, alpha, presentation scale, existing focus and GPU ABI tests; offscreen Metal verifies differently colored overlapping layers, signed spread, crisp and blurred inset, transparent caster cutout and a wide finite rounded caster against an independent numerical integral at 1x and 2x. The earlier sRGB pixel suite also runs unchanged. No physical display or non-Metal layered-shadow acceptance is implied. Roll back by removing the list and using the predecessor profile. Retire this compatibility patch once upstream passes equivalent checks.
+The gate covers 513 mixed layers, order, opacity, scale, warm allocation counts, removal, trim, memo replay, skipped owners, live targets, focus and GPU ABI. Offscreen Metal checks 48 distinct stripes at 1x and 2x, transparent cutouts, signed spread, inset masks, finite blur against an independent integral and existing sRGB behavior. A headless Web-profile control checks fallback, not browser pixels. Roll back by removing the calls and using the predecessor profile. Retire the patch when upstream passes equivalent checks.

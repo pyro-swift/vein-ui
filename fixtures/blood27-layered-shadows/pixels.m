@@ -51,6 +51,18 @@ static bool test(int s) {
     if(!render(m,q,5,p,s) || !near(p,105,55,s,75,125,25,1) ||
         !near(p,65,33,s,80,80,80,1) || !near(p,65,32,s,115,115,115,1) ||
         !near(p,65,45,s,80,80,80,1) || !near(p,30,50,s,100,100,100,1))return false;
+    // Each layer owns a one-point stripe. Omitting any instance or reversing
+    // either range changes a sample, even when the front layers are opaque.
+    enum { outside=32, inside=16 };
+    QuadInst rings[2+outside+inside];
+    int n=0;
+    rings[n++]=bg;
+    for (int i=outside;i>0;--i) rings[n++]=layer(Outer,0,0,0,i,7*i,0,255-7*i,1);
+    rings[n++]=q[3];
+    for (int i=inside;i>0;--i) rings[n++]=layer(Inset,0,0,0,i,0,13*i,255-13*i,1);
+    if(!render(m,rings,n,p,s))return false;
+    for(int i=1;i<=outside;++i)if(!near(p,42-i,55,s,7*i,0,255-7*i,1))return false;
+    for(int i=1;i<=inside;++i)if(!near(p,41+i,55,s,0,13*i,255-13*i,1))return false;
     // Outer masks must not darken a transparent caster interior.
     q[1]=layer(Outer,0,0,20,0,0,0,0,.8);
     if(!render(m,q,2,p,s)||!near(p,65,45,s,100,100,100,0))return false;
@@ -78,6 +90,6 @@ static bool test(int s) {
 }
 int main(void){@autoreleasepool {
     if(!test(1)||!test(2))return 1;
-    puts("layered_shadow=ok order=ok finite_caster=ok inset=ok dpr=1,2");
+    puts("layered_shadow=ok order=ok finite_caster=ok inset=ok dpr=1,2 stripes=48");
     return 0;
 }}

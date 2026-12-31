@@ -48,3 +48,136 @@ test "Layered shadows preserve back-to-front outer, body, inset order and wire l
     }
     assert seen && ui.LAYERED_SHADOWS
 }
+
+priv fn stack(n: u64, mut v: ui.View<u64>) {
+    let st = v.style(ui.Style { opacity: 0.5, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 1.0)) })
+    let box = ui.Box { style: st, w: .Fixed(80.0), h: .Fixed(40.0) }
+    v.rect("many", box)
+    for i in 0u64..n {
+        assert v.shadow_layer(ui.ShadowLayer { x: (i+1u64).to_f32(), inset: i % 2u64 == 1u64,
+            color: ui.Color.srgb(0u8, 255u8, 0u8, 0.5) })
+    }
+    v.rect("same-style", box)
+}
+
+test "Mixed declaration order survives growth, reuse, removal and trim without warm allocations" {
+    let w = ui.Scene.open<u64>(16u64, 240.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Light)
+    for n in [5u64, 513u64, 7u64, 513u64] {
+        w.invalidate()
+        let _ = w.step_with(n, mut sh, ui.OutlineText {}, stack)
+        assert w.slab.v.decl.shadow_layers.len() == n
+        let k = 0u64
+        for q in sh.core.fb.quads {
+            if q.kind != ui.engine.QUAD_SHADOW_OUTER && q.kind != ui.engine.QUAD_SHADOW_INSET { continue }
+            assert (q.flags & ui.engine.QUAD_SRGB_BLEND) == 0u32
+            let outer = k < (n+1u64)/2u64
+            let expected = if outer { n - k*2u64 } else { (n-k)*2u64 }
+            assert (q.kind == ui.engine.QUAD_SHADOW_OUTER) == outer
+            assert std.simd.f16x4.to_array(q.shadow)[1u64].to_f32() == expected.to_f32()
+            assert std.simd.f16x4.to_array(q.fill)[3u64].to_f32() == 0.25
+            k += 1u64
+        }
+        assert k == n
+    }
+    let before = std.perf.heap_allocs()
+    for _ in 0u64..32u64 {
+        w.invalidate()
+        let _ = w.step_with(513u64, mut sh, ui.OutlineText {}, stack)
+        assert w.slab.v.decl.shadow_layers.len() == 513u64
+    }
+    assert std.perf.heap_allocs() == before
+    assert w.sidecars.shadow_layers >= 513u64
+    w.invalidate()
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, stack)
+    for q in sh.core.fb.quads {
+        assert q.kind != ui.engine.QUAD_SHADOW_OUTER && q.kind != ui.engine.QUAD_SHADOW_INSET
+    }
+    w.trim()
+    assert w.sidecars.shadow_layers == 0u64
+}
+
+priv fn memo_surface(mut v: ui.View<u64>) -> bool {
+    if v.begin_memo("piece", 1u64) is .Some(m) {
+        v.rect("body", ui.Box { h: .Fixed(40.0) })
+        for i in 0u64..9u64 {
+            assert v.shadow_layer(ui.ShadowLayer { y: i.to_f32(), color: ui.Color.srgb(255u8, 0u8, 0u8, 0.5) })
+        }
+        v.end_memo(move m)
+        return true
+    }
+    false
+}
+
+test "Memo replay shifts layer ownership without retaining a prior frame's indices" {
+    let v = ui.View.new<u64>(16u64, 240.0, 160.0)
+    assert !v.shadow_layer(ui.ShadowLayer {})
+    assert memo_surface(mut v)
+    v.finish_build()
+    v.begin()
+    v.rect("prefix", ui.Box {})
+    assert !v.shadow_layer(ui.ShadowLayer { blur: -1.0 })
+    assert !memo_surface(mut v)
+    assert v.decl.shadow_layers.len() == 9u64
+    for i in 0u64..9u64 {
+        let item = v.decl.shadow_layers[i]
+        assert item.node == 1u32 && item.layer.y == i.to_f32()
+    }
+    v.begin()
+    assert v.decl.shadow_layers.len() == 0u64
+}
+
+priv fn live(m: u64, mut v: ui.View<u64>) {
+    v.col("meter", ui.Box { h: .Fixed(40.0) }, |mut v| {
+        assert v.live_box(0u32)
+        for i in 0u64..m {
+            assert v.shadow_layer(ui.ShadowLayer { inset: true, spread: i.to_f32(), color: ui.Color.srgb(0u8, 0u8, 0u8, 0.5) })
+        }
+    })
+}
+
+test "A live binding targets the body rather than a trailing inset" {
+    let w = ui.Scene.open<u64>(16u64, 240.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Light)
+    let _ = w.step_with(8u64, mut sh, ui.OutlineText {}, live)
+    assert sh.core.fb.live_targets.len() == 1u64
+    let body = sh.core.fb.live_targets[0u64].quad.to_u64()
+    assert sh.core.fb.quads[body].kind == ui.engine.QUAD_RECT
+    assert sh.core.fb.quads[body+8u64].kind == ui.engine.QUAD_SHADOW_INSET
+}
+
+priv fn sparse(m: u64, mut v: ui.View<u64>) {
+    let ink = ui.Color.srgb(20u8, 40u8, 60u8, 1.0)
+    let st = v.style(ui.Style { bg: .Some(ink) })
+    let box = ui.Box { style: st, w: .Fixed(32.0), h: .Fixed(24.0) }
+    v.col("root", ui.Box {}, |mut v| {
+        v.rect("collapsed", ui.Box { h: .Fixed(0.0), ..box })
+        assert v.shadow_layer(ui.ShadowLayer { x: 99.0, color: ink })
+        v.spacer("space", .Fixed(1.0), .Fixed(1.0))
+        assert !v.shadow_layer(ui.ShadowLayer { color: ink })
+        v.rect("plain", box)
+        v.rect("cast", box)
+        assert v.shadow_layer(ui.ShadowLayer { x: 3.0, color: ink })
+        v.rect("plain-again", box)
+    })
+}
+
+test "A skipped owner does not leak onto the next surface sharing its style" {
+    let w = ui.Scene.open<u64>(16u64, 240.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Light)
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, sparse)
+    // Simulate a paint-time collapse independently of layout's sizing policy.
+    let .Some(i) = w.slab.shown.find(ui.key("root").child("collapsed")) else { assert false; return }
+    w.slab.shown.presented[i] = ui.Rect.new(0.0, 0.0, 32.0, 0.0)
+    ui.engine.encode_gpu(w.slab.v.decl, w.slab.shown, .Light, mut sh.core.fb)
+    let seen = 0u64
+    for q in sh.core.fb.quads {
+        if q.kind != ui.engine.QUAD_SHADOW_OUTER { continue }
+        assert std.simd.f16x4.to_array(q.shadow)[1u64].to_f32() == 3.0
+        seen += 1u64
+    }
+    assert seen == 1u64
+}
