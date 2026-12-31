@@ -49,8 +49,8 @@
     "focus-fill": "6b0b99d5c8a3fa0a81c9a888a491f2d71dba38a7aedc38f72ea47d64f1016a0f",
     "srgb-blend": "8bdbddeeefb546729ed1a557f39a302f2bf63b8bf12a57f242435ded4309374f",
     "mac-srgb-blend": "f226f6698a8bb3e742653f1ddfd55a45b78d6cbe16fd63fa1574a32644951de6",
-    "shadow-layers": "cdfa504e0692854e27ddee5fea82c1eadc07beef03e3e62e24c32916d0bf1a47",
-    "mac-shadow-layers": "7b8c266e9b76b3d05c1ce7d6df8d54068ce290b002b7f91638a69039872af1ee"
+    "shadow-layers": "21a83ca130d8b6986c9cd34042abd667a50af4e9cfbc7c549fbfc64058ef8e44",
+    "mac-shadow-layers": "dd767ada037b925b495f97382ff1b2c9b3517745a0e189e8e6a7bc8fcdbd1044"
   },
   "profiles": {
     "stock": {
@@ -445,7 +445,7 @@
       "patches": [
         "shadow-layers"
       ],
-      "sha256": "faf85eac71e67e0d7f93bf2c45a088adab61c895910e386c7057c3bc5a451a51"
+      "sha256": "f621320886fe53aca2c0c1f62e2cfad8c8f47216b389c458e7ce27cf9e3cbeab"
     },
     "mac-focus-srgb-shadows": {
       "base": "mac-focus-srgb",
@@ -453,7 +453,7 @@
         "shadow-layers",
         "mac-shadow-layers"
       ],
-      "sha256": "9614145b223cd8ff2ae39dde8b8b928b8daf67e7c3951b49d351f7d6433ea218"
+      "sha256": "bc91c9b3e0262cc2b2d876dd2b85ee3dac6b1399b742d6c1fdb309208d876e4d"
     },
     "mac-outline-focus-srgb-shadows": {
       "base": "mac-outline-focus-srgb",
@@ -461,7 +461,7 @@
         "shadow-layers",
         "mac-shadow-layers"
       ],
-      "sha256": "d709b999688140318fcf0438682d54dac3438e51fd93ab5d69341a59060d6d76"
+      "sha256": "dcfa830c5e818851e5cc8f4cc8175e8b6c2654366193e9c768d7af8947e26e18"
     },
     "mac-field-focus-srgb-shadows": {
       "base": "mac-field-focus-srgb",
@@ -469,7 +469,7 @@
         "shadow-layers",
         "mac-shadow-layers"
       ],
-      "sha256": "72d6b0419e30450ef9b098a12d1b840c621c14117e166af804249c3b1ce3851c"
+      "sha256": "5a5911d92baace4e8a5f3f192b81e51635b753e992a6fb02e0c597071f2516cd"
     },
     "mac-outline-field-focus-srgb-shadows": {
       "base": "mac-outline-field-focus-srgb",
@@ -477,7 +477,7 @@
         "shadow-layers",
         "mac-shadow-layers"
       ],
-      "sha256": "8a652614343edfbc7a44a5fe62d2958a432e1a141b0796726e7f13778921aa26"
+      "sha256": "e9640330dec38234aac608b105fbc58e798f42b936ebe79b82a1b38cac0ea90d"
     },
     "mac-font-focus-srgb-shadows": {
       "base": "mac-font-focus-srgb",
@@ -485,7 +485,7 @@
         "shadow-layers",
         "mac-shadow-layers"
       ],
-      "sha256": "5035220d96f3120489db84bf719b174777da0ae404a939ee655a3cefae5f1b88"
+      "sha256": "c83bcfed58e56d49a6c991d06fe1fabe7d224eddb7a22452952f37a46239b2ff"
     },
     "mac-image-focus-srgb-shadows": {
       "base": "mac-image-focus-srgb",
@@ -493,28 +493,28 @@
         "shadow-layers",
         "mac-shadow-layers"
       ],
-      "sha256": "ccd73cfcaf15e77a7a39d0b4e79436e84870f927788ffc6cbb361b64b667d823"
+      "sha256": "ccfc9dfd30bd6d900fb661174eb66eb2a46c0cb631742294034c1e1a05f11ffd"
     },
     "web-hover-focus-srgb-shadows": {
       "base": "web-hover-focus-srgb",
       "patches": [
         "shadow-layers"
       ],
-      "sha256": "2febebb3323b67286217cb33ce4e207c314cf11f26f6fa4310541ac33b50c1e4"
+      "sha256": "31cd15614c71d5ee16d580f041c5386add4a7722796dacfe6b4eae7717f65801"
     },
     "web-font-hover-focus-srgb-shadows": {
       "base": "web-font-hover-focus-srgb",
       "patches": [
         "shadow-layers"
       ],
-      "sha256": "0edaabcec8701aa1d17f3b229164371c0ffa6f3738df44174b87923b95f8905f"
+      "sha256": "6241f6df129640d10f3ce250fcff350ef10978b53230ee15f1f79ce476c5a5ca"
     },
     "win-d3d11-focus-srgb-shadows": {
       "base": "win-d3d11-focus-srgb",
       "patches": [
         "shadow-layers"
       ],
-      "sha256": "c5162719b7dc8b153e1cab0783ed0c160672363e0c9f65a4f342a80d9fadb1c4"
+      "sha256": "b125215c07829a0666e2e5f9d638570d8973fe337135439876d7abd2a23b1b74"
     },
     "mac-trace-focus-srgb-shadows": {
       "base": "mac-trace-focus-srgb",
@@ -522,7 +522,7 @@
         "shadow-layers",
         "mac-shadow-layers"
       ],
-      "sha256": "e26b8ebbed1c47f0fea2a2a88603821dc0228afa1f2e748943dc0c77c7a48bf7"
+      "sha256": "a774b86be873dfba5ea88ff795178bfb1096297f8870bd48b046c32617ffc18d"
     },
     "mac-active-trace-focus-srgb-shadows": {
       "base": "mac-active-trace-focus-srgb",
@@ -530,7 +530,7 @@
         "shadow-layers",
         "mac-shadow-layers"
       ],
-      "sha256": "b222462c30a758408a354d6e805aa02defecd5240ddab0473a040de45c4eed7d"
+      "sha256": "0117233e17f4bb32b1776d8362b012066b8fadc84ba1c667a0ab1181113006e2"
     },
     "mac-outline-trace-focus-srgb-shadows": {
       "base": "mac-outline-trace-focus-srgb",
@@ -538,7 +538,7 @@
         "shadow-layers",
         "mac-shadow-layers"
       ],
-      "sha256": "21192986953158750db25167e6801117ebe789ac19363db6499e518c3a11a3b5"
+      "sha256": "b1496a4145695a95becdea9a74c89051e91120e7255cc110f9cd865917c33590"
     }
   }
 }

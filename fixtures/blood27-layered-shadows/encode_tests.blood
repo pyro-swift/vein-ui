@@ -2,13 +2,12 @@ namespace ui.layered_shadow_tests
 
 priv fn draw(m: u64, mut v: ui.View<u64>) {
     let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(100u8, 100u8, 100u8, 1.0)), radius: 8.0, scale: if m == 1u64 { 2.0 } else { 1.0 },
-        shadow_layers: [
-            ui.ShadowLayer { x: 4.0, y: 6.0, blur: 14.0, spread: 2.0, color: ui.Color.srgb(0u8, 200u8, 0u8, 0.5) },
-            ui.ShadowLayer { x: -2.0, y: 3.0, blur: 80.0, spread: -2.0, color: ui.Color.srgb(200u8, 0u8, 0u8, 0.4) },
-            ui.ShadowLayer { inset: true, spread: 1.0, color: ui.Color.srgb(255u8, 255u8, 255u8, 0.2) },
-            ui.ShadowLayer {}
-        ], srgb_blend: true })
+        srgb_blend: true })
     v.button_box("body", "A", .Fixed(80.0), .Fixed(40.0), st, 1u64)
+    assert v.shadow_layer(ui.ShadowLayer { x: 4.0, y: 6.0, blur: 14.0, spread: 2.0, color: ui.Color.srgb(0u8, 200u8, 0u8, 0.5) })
+    assert v.shadow_layer(ui.ShadowLayer { x: -2.0, y: 3.0, blur: 80.0, spread: -2.0, color: ui.Color.srgb(200u8, 0u8, 0u8, 0.4) })
+    assert v.shadow_layer(ui.ShadowLayer { inset: true, spread: 1.0, color: ui.Color.srgb(255u8, 255u8, 255u8, 0.2) })
+    assert v.shadow_layer(ui.ShadowLayer {})
 }
 
 test "Layered shadows preserve back-to-front outer, body, inset order and wire lanes" {
@@ -34,12 +33,18 @@ test "Layered shadows preserve back-to-front outer, body, inset order and wire l
     assert count == 4u64
     assert std.mem.size_of<ui.engine.QuadInst>() == 80u64
     assert std.mem.size_of<ui.ShadowLayer>() == 36u64
-    assert std.mem.size_of<ui.Style>() == 632u64
+    assert std.mem.size_of<ui.Style>() == 488u64
     let scaled = ui.Scene.open<u64>(16u64, 240.0, 160.0)
     scaled.prefer(.Instant)
     let _ = scaled.step_with(1u64, mut sh, ui.OutlineText {}, draw)
-    let .Some(i) = scaled.slab.shown.find(ui.key("body")) else { assert false; return }
-    let l = scaled.slab.shown.style[i].shadow_layers[0u64]
-    assert l.x == 8.0 && l.y == 12.0 && l.blur == 28.0 && l.spread == 4.0
-
+    let seen = false
+    for q in sh.core.fb.quads {
+        if q.kind != ui.engine.QUAD_SHADOW_OUTER { continue }
+        let l = std.simd.f16x4.to_array(q.shadow)
+        if l[0u64].to_f32() == 28.0 {
+            assert l[1u64].to_f32() == 8.0 && l[2u64].to_f32() == 12.0 && l[3u64].to_f32() == 4.0
+            seen = true
+        }
+    }
+    assert seen && ui.LAYERED_SHADOWS
 }
