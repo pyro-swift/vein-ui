@@ -22,14 +22,16 @@
  
 --- a/pkg/ui/view.blood
 +++ b/pkg/ui/view.blood
-@@ -1623,4 +1623,19 @@
+@@ -1623,4 +1623,21 @@
  }
  
 +/// Append a box shadow in front-to-back order directly after declaring a
-+/// surface, before its children. Never attach a late call to a different row.
++/// surface, before its children. True means accepted (transparent is a no-op),
++/// not rendered. Check LAYERED_SHADOWS and use an ordinary rounded surface.
 +pub fn View.shadow_layer<Msg>(mut v: View<Msg>, layer: ui.ShadowLayer) -> bool {
 +    let .Some(node) = last_scoped_node(v) else { return false }
 +    if node.to_u64() + 1u64 != v.decl.len() { return false }
++    if v.decl.kind[node.to_u64()] is ui.engine.Kind.Text | ui.engine.Kind.Spacer | ui.engine.Kind.Icon | ui.engine.Kind.Surface { slot: _ } { return false }
 +    if !std.f32.is_finite(layer.x) || !std.f32.is_finite(layer.y)
 +        || !std.f32.is_finite(layer.blur) || layer.blur < 0.0
 +        || !std.f32.is_finite(layer.spread) || !std.f32.is_finite(layer.color.a) { return false }
@@ -90,17 +92,16 @@
 +        || src.shadow_layers.len() > a.shadow_layers
          || src.paints.len() > a.paints
          || src.paint_texts.len() > a.paint_texts
-@@ -392,5 +395,10 @@
+@@ -391,4 +394,9 @@
+         let item = src.live_boxes[i]
          dst.live_boxes.push(LiveAt { node: shifted_index(item.node, a.nodes, base), ..item })
-     }
++    }
 +    reserve_tail(src.shadow_layers.len(), a.shadow_layers, mut dst.shadow_layers)
-     reserve_tail(src.paints.len(), a.paints, mut dst.paints)
 +    for i in a.shadow_layers..src.shadow_layers.len() {
 +        let item = src.shadow_layers[i]
 +        dst.shadow_layers.push(ShadowAt { node: shifted_index(item.node, a.nodes, base), ..item })
-+    }
-     for i in a.paints..src.paints.len() {
-         let item = src.paints[i]
+     }
+     reserve_tail(src.paints.len(), a.paints, mut dst.paints)
 @@ -498,4 +506,5 @@
      if v.decl.slides.len() > a.slides && v.decl.slides[a.slides].node.to_u64() < a.nodes { return false }
      if v.decl.live_boxes.len() > a.live_boxes && v.decl.live_boxes[a.live_boxes].node.to_u64() < a.nodes { return false }

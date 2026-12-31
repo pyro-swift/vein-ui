@@ -86,7 +86,7 @@
 +    shadow_cur: u64 = 0u64
      img_cur: u64 = 0u64
      icon_cur: u64 = 0u64
-@@ -967,10 +1017,13 @@
+@@ -967,10 +1017,16 @@
  @inline
  @budget(max_heap_allocs: 0)
 -priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_btn: bool,
@@ -96,13 +96,16 @@
      if !(at.w > 0.0 && at.h > 0.0) { return false }
      let focus = shown.focus_anchor.to_u64() == i && !shown.focus_state_layer
 -    if !touches_clip(at, clip, quad_reach(shown.style[i], focus)) { return false }
-+    let sx = shown.scale_at(i)
-+    let sy = shown.scale_y_at(i)
-+    let (start, pad) = take_shadows(decl, i, sx, sy, mut bands.shadow_cur)
++    let pending = bands.shadow_cur < decl.shadow_layers.len()
++        && decl.shadow_layers[bands.shadow_cur].node.to_u64() <= i
++    let sx = if pending { shown.scale_at(i) } else { 1.0 }
++    let sy = if pending { shown.scale_y_at(i) } else { 1.0 }
++    let (start, pad) = if pending { take_shadows(decl, i, sx, sy, mut bands.shadow_cur) }
++        else { (bands.shadow_cur, 0.0f32) }
 +    if !touches_clip(at, clip, std.num.max<f32>(pad, quad_reach(shown.style[i], focus))) { return false }
      let clear = ui.Color.clear()
      let overlay = shown.style[i].overlay
-@@ -981,19 +1034,23 @@
+@@ -981,19 +1037,23 @@
      let shadow_alpha = ui.clamp01(ui.nonneg_f32(shown.style[i].shadow_alpha))
      let draw_focus = focus
 +    let (eff_radii, eff_squircle) = resolve_corners(shown.style[i], at)
@@ -128,20 +131,20 @@
 +    if layer_body { emit_shadow_layers(decl, start, bands.shadow_cur, sx, sy, shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, false, mut fb) }
      if draw_focus {
          // Both contours have the same corner centers; the ring's inner
-@@ -1069,4 +1126,5 @@
+@@ -1069,4 +1129,5 @@
          }
      }
 +    if layer_body { emit_shadow_layers(decl, start, bands.shadow_cur, sx, sy, shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, true, mut fb) }
      true
  }
-@@ -1622,5 +1680,5 @@
+@@ -1622,5 +1683,5 @@
          if has_surface {
              let q0 = fb.quads.len()
 -            let _ = emit_surface(shown, theme, i, is_btn, false, at, clip, clip_r, alpha, mut bands, mut fb, state)
 +            let _ = emit_surface(decl, shown, theme, i, is_btn, false, at, clip, clip_r, alpha, mut bands, mut fb, state)
              if live && ui.trace_active(trace) {
                  let cur_b = band_current(bands, shown.style[i].overlay)
-@@ -1916,5 +1974,5 @@
+@@ -1916,5 +1977,5 @@
              emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb, mut trace)
              let q0 = fb.quads.len()
 -            if at.w > 0.0 && at.h > 0.0 && emit_surface(shown, theme, i, false, true, at, safe_clip(shown.clip[i]), shown.clip_radii_at(i), shown.alpha[i], mut bands, mut fb, paint_state(shown.state[i], shown.focus_visible)) {
