@@ -1,9 +1,12 @@
 --- a/pkg/ui/style.blood
 +++ b/pkg/ui/style.blood
-@@ -321,4 +321,16 @@
+@@ -321,4 +321,19 @@
      /// are driven automatically (under `MotionPref.Full`).
      Stretch
 +}
++
++/// Rendering capability of this staged profile, independent of blend space.
++pub const LAYERED_SHADOWS: bool = false
 +
 +/// One ordered CSS-style box shadow. Distances are logical points; blur is the
 +/// CSS blur radius (Gaussian sigma = blur / 2), spread is signed.
@@ -17,10 +20,133 @@
 +    color: ui.Color = ui.Color.clear()
  }
  
-@@ -374,4 +386,6 @@
-     shadow_dy: f32 = 0.0
-     shadow_alpha: f32 = 0.0
-+    /// Front-to-back box shadows. Transparent entries are inactive.
-+    shadow_layers: [ui.ShadowLayer; 4] = [ui.ShadowLayer {}, ui.ShadowLayer {}, ui.ShadowLayer {}, ui.ShadowLayer {}]
-     /// Uniform presentation scale for this node and its children. Layout stays at natural size.
-     /// The anchor is a fraction of the node's bounds, measured from the physical top left.
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -1623,4 +1623,21 @@
+ }
+ 
++/// Append a box shadow in front-to-back order directly after declaring a
++/// surface, before its children. True means accepted (transparent is a no-op),
++/// not rendered. Check LAYERED_SHADOWS and use an ordinary rounded surface.
++pub fn View.shadow_layer<Msg>(mut v: View<Msg>, layer: ui.ShadowLayer) -> bool {
++    let .Some(node) = last_scoped_node(v) else { return false }
++    if node.to_u64() + 1u64 != v.decl.len() { return false }
++    if v.decl.kind[node.to_u64()] is ui.engine.Kind.Text | ui.engine.Kind.Spacer | ui.engine.Kind.Icon | ui.engine.Kind.Surface { slot: _ } { return false }
++    if !std.f32.is_finite(layer.x) || !std.f32.is_finite(layer.y)
++        || !std.f32.is_finite(layer.blur) || layer.blur < 0.0
++        || !std.f32.is_finite(layer.spread) || !std.f32.is_finite(layer.color.a) { return false }
++    if layer.color.a > 0.0 {
++        v.memo_edit(node.to_u64())
++        v.decl.shadow_layers.push(ui.engine.ShadowAt { node, layer })
++    }
++    true
++}
++
+ /// Attaches a click message to the current target node in `View.scope` — either immediately inside
+ /// an open `row`/`col`/`stack`/`grid`/`list` block before its children, immediately after that
+--- a/pkg/ui/slab/slab.blood
++++ b/pkg/ui/slab/slab.blood
+@@ -4,4 +4,7 @@
+ /// group is cleared, never dropped, so once reserved a warm frame allocates nothing.
+ namespace ui.engine
++
++@derive(Copy)
++pub struct ShadowAt { node: u32, layer: ui.ShadowLayer }
+ 
+ /// What a declared node is. `Scroll` is a column whose content moves by its scroll offset;
+@@ -241,4 +244,5 @@
+     slides: Vec<ui.engine.TextSlide>
+     live_boxes: Vec<ui.engine.LiveAt> = []
++    shadow_layers: Vec<ui.engine.ShadowAt> = []
+     paints: Vec<ui.engine.PaintAt> = []
+     paint_texts: Vec<ui.engine.PaintTextAt> = []
+@@ -322,4 +326,5 @@
+         slides: Vec.new<ui.engine.TextSlide>()
+         live_boxes: Vec.with_capacity<ui.engine.LiveAt>(cap)
++        shadow_layers: Vec.new<ui.engine.ShadowAt>()
+         paints: Vec.new<ui.engine.PaintAt>()
+         paint_texts: Vec.new<ui.engine.PaintTextAt>()
+@@ -442,4 +447,5 @@
+     d.slides.clear()
+     d.live_boxes.clear()
++    d.shadow_layers.clear()
+     d.paints.clear()
+     d.paint_texts.clear()
+--- a/pkg/ui/slab/memo.blood
++++ b/pkg/ui/slab/memo.blood
+@@ -53,4 +53,5 @@
+     slides: u64 = 0
+     live_boxes: u64 = 0
++    shadow_layers: u64 = 0
+     paints: u64 = 0
+     paint_texts: u64 = 0
+@@ -113,4 +114,5 @@
+         tracks: v.decl.tracks.len(), lists: v.decl.lists.len(), shares: v.decl.shares.len()
+         slides: v.decl.slides.len(), live_boxes: v.decl.live_boxes.len()
++        shadow_layers: v.decl.shadow_layers.len()
+         paints: v.decl.paints.len()
+         paint_texts: v.decl.paint_texts.len()
+@@ -365,4 +367,5 @@
+     src.slides.len() > a.slides
+         || src.live_boxes.len() > a.live_boxes
++        || src.shadow_layers.len() > a.shadow_layers
+         || src.paints.len() > a.paints
+         || src.paint_texts.len() > a.paint_texts
+@@ -391,4 +394,9 @@
+         let item = src.live_boxes[i]
+         dst.live_boxes.push(LiveAt { node: shifted_index(item.node, a.nodes, base), ..item })
++    }
++    reserve_tail(src.shadow_layers.len(), a.shadow_layers, mut dst.shadow_layers)
++    for i in a.shadow_layers..src.shadow_layers.len() {
++        let item = src.shadow_layers[i]
++        dst.shadow_layers.push(ShadowAt { node: shifted_index(item.node, a.nodes, base), ..item })
+     }
+     reserve_tail(src.paints.len(), a.paints, mut dst.paints)
+@@ -498,4 +506,5 @@
+     if v.decl.slides.len() > a.slides && v.decl.slides[a.slides].node.to_u64() < a.nodes { return false }
+     if v.decl.live_boxes.len() > a.live_boxes && v.decl.live_boxes[a.live_boxes].node.to_u64() < a.nodes { return false }
++    if v.decl.shadow_layers.len() > a.shadow_layers && v.decl.shadow_layers[a.shadow_layers].node.to_u64() < a.nodes { return false }
+     if v.decl.paints.len() > a.paints && v.decl.paints[a.paints].node.to_u64() < a.nodes { return false }
+     if v.decl.paint_texts.len() > a.paint_texts && v.decl.paint_texts[a.paint_texts].node.to_u64() < a.nodes { return false }
+--- a/pkg/ui/window/reserve.blood
++++ b/pkg/ui/window/reserve.blood
+@@ -37,4 +37,6 @@
+     /// Reserved count for `Decl.tris` and `Shown.tris` (both buffers).
+     tris: u64 = 0u64
++    /// Reserved count for `Decl.shadow_layers` (both buffers).
++    shadow_layers: u64 = 0u64
+     /// Reserved count for `Decl.paints` (both buffers).
+     paints: u64 = 0u64
+@@ -250,4 +252,5 @@
+     let canvases = primary.canvases.len()
+     let tris = primary.tris.len()
++    let shadow_layers = primary.shadow_layers.len()
+     let paints = primary.paints.len()
+     let paint_texts = primary.paint_texts.len()
+@@ -284,4 +287,5 @@
+         caps.tris = next
+     }
++    grow_sidecar_pair(mut primary.shadow_layers, mut other.shadow_layers, shadow_layers, PAINT_FLOOR, mut caps.shadow_layers)
+     grow_sidecar_pair(mut primary.paints, mut other.paints, paints, PAINT_FLOOR, mut caps.paints)
+     grow_sidecar_pair(mut primary.paint_texts, mut other.paint_texts, paint_texts, PAINT_FLOOR, mut caps.paint_texts)
+@@ -559,4 +563,5 @@
+         d_decl.canvases.clear()
+         d_decl.tris.clear()
++        d_decl.shadow_layers.clear()
+         d_decl.paints.clear()
+         d_decl.paint_texts.clear()
+@@ -605,4 +610,5 @@
+     }
+ 
++    trim_decl_pair(mut v_decl.shadow_layers, mut d_decl.shadow_layers, mode, PAINT_FLOOR, mut caps.shadow_layers)
+     trim_decl_pair(mut v_decl.paints, mut d_decl.paints, mode, PAINT_FLOOR, mut caps.paints)
+     trim_decl_pair(mut v_decl.paint_texts, mut d_decl.paint_texts, mode, PAINT_FLOOR, mut caps.paint_texts)
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -1509,5 +1509,5 @@
+     h = mix_decl(h, d.tris.len() ^ (d.slides.len() << 32u64))
+     h = mix_decl(h, d.live_boxes.len() ^ (d.paints.len() << 32u64))
+-    h = mix_decl(h, d.paint_texts.len())
++    h = mix_decl(h, d.paint_texts.len() ^ (d.shadow_layers.len() << 32u64))
+     h = mix_decl(h, d.images.len() ^ (d.icons.len() << 32u64))
+     if d.style.len() != n || d.justify.len() != n || d.snap.len() != n || d.pad.len() != n

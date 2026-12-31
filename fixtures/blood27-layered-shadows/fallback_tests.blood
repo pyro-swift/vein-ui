@@ -1,0 +1,25 @@
+namespace ui.shadow_fallback_tests
+
+priv fn draw(n: u64, mut v: ui.View<u64>) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(100u8, 100u8, 100u8, 1.0)), radius: 8.0,
+        shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.4, srgb_blend: true })
+    v.rect("box", ui.Box { w: .Fixed(80.0), h: .Fixed(40.0), style: st })
+    for i in 0u64..n {
+        assert v.shadow_layer(ui.ShadowLayer { x: i.to_f32(), color: ui.Color.srgb(200u8, 20u8, 10u8, 0.5) })
+    }
+}
+
+test "An unsupported profile accepts declarations but only emits legacy shadows" {
+    assert !ui.LAYERED_SHADOWS
+    let w = ui.Scene.open<u64>(16u64, 240.0, 160.0)
+    let sh = ui.Window.headless(.Light)
+    let _ = w.step_with(9u64, mut sh, ui.OutlineText {}, draw)
+    assert w.slab.v.decl.shadow_layers.len() == 9u64
+    let seen = false
+    for q in sh.core.fb.quads {
+        assert q.kind != 6u32 && q.kind != 7u32
+        let l = std.simd.f16x4.to_array(q.shadow)
+        if l[0u64].to_f32() == 12.0 { seen = true }
+    }
+    assert seen
+}

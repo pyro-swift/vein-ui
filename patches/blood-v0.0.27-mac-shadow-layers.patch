@@ -1,3 +1,12 @@
+--- a/pkg/ui/style.blood
++++ b/pkg/ui/style.blood
+@@ -324,5 +324,5 @@
+ 
+ /// Rendering capability of this staged profile, independent of blend space.
+-pub const LAYERED_SHADOWS: bool = false
++pub const LAYERED_SHADOWS: bool = true
+ 
+ /// One ordered CSS-style box shadow. Distances are logical points; blur is the
 --- a/pkg/ui/gpu/abi.blood
 +++ b/pkg/ui/gpu/abi.blood
 @@ -40,4 +40,7 @@
@@ -10,42 +19,49 @@
  pub const QUAD_MATERIAL_BASE: u32 = 64u32
 --- a/pkg/ui/gpu/encode.blood
 +++ b/pkg/ui/gpu/encode.blood
-@@ -298,4 +298,46 @@
+@@ -298,4 +298,53 @@
  }
  
-+/// Reject invalid geometry rather than feeding a non-finite half lane to the host.
++/// One monotonically advancing cursor also handles skipped rows. Projection
++/// never mutates the logical declaration, even across paint-only frames.
 +@budget(max_heap_allocs: 0)
-+priv fn shadow_layer_visible(l: ui.ShadowLayer) -> bool {
-+    l.color.a > 0.0 && std.f32.is_finite(l.color.a)
-+        && std.f32.is_finite(l.x) && std.f32.is_finite(l.y)
-+        && std.f32.is_finite(l.blur) && l.blur >= 0.0
-+        && std.f32.is_finite(l.spread)
++priv fn projected_shadow(l: ui.ShadowLayer, sx: f32, sy: f32) -> ui.ShadowLayer {
++    ui.ShadowLayer { x: l.x * sx, y: l.y * sy, blur: l.blur * sx, spread: l.spread * sx, ..l }
 +}
 +
 +@budget(max_heap_allocs: 0)
-+priv fn layer_reach(st: ui.Style) -> f32 {
++priv fn take_shadows(layers: Vec<ShadowAt>, i: u64, sx: f32, sy: f32, mut cursor: u64) -> (u64, f32) {
++    let end = layers.len()
++    while cursor < end && layers[cursor].node.to_u64() < i { cursor += 1u64 }
++    let start = cursor
 +    let pad = 0.0
-+    for l in st.shadow_layers {
-+        if shadow_layer_visible(l) && !l.inset {
++    while cursor < end && layers[cursor].node.to_u64() == i {
++        let l = projected_shadow(layers[cursor].layer, sx, sy)
++        if !l.inset {
 +            let reach = half_border_w(l.blur) * 2.1 + half_signed(l.spread).abs()
 +                + std.num.max<f32>(half_signed(l.x).abs(), half_signed(l.y).abs()) + 2.0
 +            pad = std.num.max<f32>(pad, reach)
 +        }
++        cursor += 1u64
 +    }
-+    pad
++    (start, pad)
 +}
 +
 +@budget(max_heap_allocs: 0)
-+priv fn emit_shadow_layers(st: ui.Style, at: ui.Rect, radii: [f32; 4], clip: ui.Rect,
++priv fn emit_shadow_layers(layers: Vec<ShadowAt>, start: u64, end: u64, sx: f32, sy: f32,
++    st: ui.Style, at: ui.Rect, radii: [f32; 4], clip: ui.Rect,
 +    clip_r: [f32; 4], flags: u32, alpha: f32, inset: bool, mut fb: FrameBuffers) {
 +    let box_inset = if inset { ui.nonneg_f32(st.border_w) } else { 0.0 }
 +    let box = at.inset(box_inset)
 +    if !(box.w > 0.0 && box.h > 0.0) { return }
 +    let ink_flags = flags | (if st.srgb_blend { ui.engine.QUAD_SRGB_BLEND } else { 0u32 })
 +    // CSS lists front-to-back; draw the last matching layer first.
-+    for j in 0u64..4u64 {
-+        let l = st.shadow_layers[3u64-j]
-+        if l.inset != inset || !shadow_layer_visible(l) { continue }
++    let j = end
++    while j > start {
++        j -= 1u64
++        let raw = layers[j].layer
++        if raw.inset != inset { continue }
++        let l = projected_shadow(raw, sx, sy)
 +        let kind = if inset { ui.engine.QUAD_SHADOW_INSET } else { ui.engine.QUAD_SHADOW_OUTER }
 +        let q = ui.engine.quad(box, clip, kind, ink_flags, 0.0, 0.0, l.color, ui.Color.clear(), 0.0, 0.0, 0.0, alpha)
 +        let q = ui.engine.QuadInst { shadow: half4(half_border_w(l.blur), half_signed(l.x), half_signed(l.y), half_signed(l.spread)), ..q }
@@ -57,43 +73,43 @@
 +
  /// Size to the upper bounds before clipping. Scrolling more of the same
  /// declaration into view and moving the one focus ring stay allocation-free.
-@@ -305,4 +347,5 @@
-     let grad_borders: u64 = 0
-     let grad_shadows: u64 = 0
-+    let layers: u64 = 0
-     for i in 0..shown.id.len() {
-         let has_rr = ui.has_clip_radii(shown.clip_radii_at(i))
-@@ -315,7 +358,8 @@
-         if i < shown.style.len() && has_gradient_border(shown.style[i]) { grad_borders += 1 }
-         if i < shown.style.len() && has_gradient_shadow(shown.style[i]) { grad_shadows += 1 }
-+        if i < shown.style.len() { for l in shown.style[i].shadow_layers { if shadow_layer_visible(l) { layers += 1u64 } } }
+@@ -317,5 +366,5 @@
      }
      // +2 for active/fading focus rings, +MAX_CARDS for optional rotation/stretch card markers.
 -    ui.engine.grow_vec(mut fb.quads, shown.id.len() + grad_borders + grad_shadows + decl.paints.len() + shown.field_paints.len() + 2u64 + MAX_CARDS)
-+    ui.engine.grow_vec(mut fb.quads, shown.id.len() + grad_borders + grad_shadows + layers + decl.paints.len() + shown.field_paints.len() + 2u64 + MAX_CARDS)
++    ui.engine.grow_vec(mut fb.quads, shown.id.len() + grad_borders + grad_shadows + decl.shadow_layers.len() + decl.paints.len() + shown.field_paints.len() + 2u64 + MAX_CARDS)
      ui.engine.grow_vec(mut fb.live_targets, decl.live_boxes.len())
      let gt_from = shown.ghost_texts_from.to_u64()
-@@ -523,5 +567,5 @@
-         if shadow > pad { pad = shadow }
-     }
--    pad + ui.nonneg_f32(st.border_w)
-+    std.num.max<f32>(pad, layer_reach(st)) + ui.nonneg_f32(st.border_w)
- }
- 
-@@ -937,4 +981,6 @@
-     let reach = if focus is .On { at.inset(-ring_outset(st)) } else { at }
-     let is_glass = is_glass_style(st)
-+    let lpad = layer_reach(st)
-+    if lpad > 0.0 { reach = reach.inset(-lpad) }
-     if body is .Present && !st.vibrancy && (st.gradient is .Some(_) || !is_glass) {
-         if has_visible_shadow(st, alpha) {
-@@ -981,14 +1027,17 @@
+@@ -565,4 +614,5 @@
+     base: LayerBand = LayerBand {}
+     ov: LayerBand = LayerBand {}
++    shadow_cur: u64 = 0u64
+     img_cur: u64 = 0u64
+     icon_cur: u64 = 0u64
+@@ -968,9 +1018,15 @@
+ @budget(max_heap_allocs: 0)
+ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_btn: bool,
+-    keep_clear: bool, at: ui.Rect, clip: ui.Rect, clip_r: [f32; 4], alpha: f32, mut bands: DrawBands, mut fb: FrameBuffers, state: u8 = 0u8) -> bool {
++    keep_clear: bool, at: ui.Rect, clip: ui.Rect, clip_r: [f32; 4], alpha: f32, mut bands: DrawBands, mut fb: FrameBuffers, state: u8 = 0u8, layers: Vec<ShadowAt> = []) -> bool {
+     // Zero-area or NaN bounds paint nothing (prevents 1 px squircle AA hairlines and bogus band/glass bits).
+     if !(at.w > 0.0 && at.h > 0.0) { return false }
+     let focus = shown.focus_anchor.to_u64() == i && !shown.focus_state_layer
+-    if !touches_clip(at, clip, quad_reach(shown.style[i], focus)) { return false }
++    let pending = bands.shadow_cur < layers.len()
++        && layers[bands.shadow_cur].node.to_u64() <= i
++    let sx = if pending { shown.scale_at(i) } else { 1.0 }
++    let sy = if pending { shown.scale_y_at(i) } else { 1.0 }
++    let (start, pad) = if pending { take_shadows(layers, i, sx, sy, mut bands.shadow_cur) }
++        else { (bands.shadow_cur, 0.0f32) }
++    if !touches_clip(at, clip, std.num.max<f32>(pad, quad_reach(shown.style[i], focus))) { return false }
+     let clear = ui.Color.clear()
+     let overlay = shown.style[i].overlay
+@@ -981,19 +1037,23 @@
      let shadow_alpha = ui.clamp01(ui.nonneg_f32(shown.style[i].shadow_alpha))
      let draw_focus = focus
 +    let (eff_radii, eff_squircle) = resolve_corners(shown.style[i], at)
 +    let layered = !vibrancy && !is_glass && !eff_squircle && !(frost > 0.0)
-+    let layer_body = false
-+    if layered { for l in shown.style[i].shadow_layers { if shadow_layer_visible(l) { layer_body = true } } }
++    let layer_body = layered && start < bands.shadow_cur
      let has_body = true
      let fill = clear
      if !vibrancy && shown.style[i].gradient is .None {
@@ -107,32 +123,46 @@
 -    let (eff_radii, eff_squircle) = resolve_corners(shown.style[i], at)
      let eff_radius: f32 = eff_radii[0u64]
      let asym = shown.style[i].radii is .Some(_)
-@@ -996,4 +1045,5 @@
+     let reach = surface_reach(shown.style[i], at, alpha, if draw_focus { .On } else { .Off }, if has_body { .Present } else { .Absent })
++    if layer_body && pad > 0.0 { reach = reach.inset(-pad) }
      let flags: u32 = (if eff_squircle { ui.engine.QUAD_SQUIRCLE } else { 0u32 })
          | quad_band_flags(mut bands, overlay, reach, clip, alpha > 0.0)
-+    if layer_body { emit_shadow_layers(shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, false, mut fb) }
++    if layer_body { emit_shadow_layers(layers, start, bands.shadow_cur, sx, sy, shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, false, mut fb) }
      if draw_focus {
          // Both contours have the same corner centers; the ring's inner
-@@ -1069,4 +1119,5 @@
+@@ -1069,4 +1129,5 @@
          }
      }
-+    if layer_body { emit_shadow_layers(shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, true, mut fb) }
++    if layer_body { emit_shadow_layers(layers, start, bands.shadow_cur, sx, sy, shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, true, mut fb) }
      true
  }
---- a/pkg/ui/routing/projection.blood
-+++ b/pkg/ui/routing/projection.blood
-@@ -997,4 +997,11 @@
-                 st[0u64].pad.bottom *= total_y
+@@ -1622,5 +1683,5 @@
+         if has_surface {
+             let q0 = fb.quads.len()
+-            let _ = emit_surface(shown, theme, i, is_btn, false, at, clip, clip_r, alpha, mut bands, mut fb, state)
++            let _ = emit_surface(shown, theme, i, is_btn, false, at, clip, clip_r, alpha, mut bands, mut fb, state, decl.shadow_layers)
+             if live && ui.trace_active(trace) {
+                 let cur_b = band_current(bands, shown.style[i].overlay)
+@@ -1916,5 +1977,5 @@
+             emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb, mut trace)
+             let q0 = fb.quads.len()
+-            if at.w > 0.0 && at.h > 0.0 && emit_surface(shown, theme, i, false, true, at, safe_clip(shown.clip[i]), shown.clip_radii_at(i), shown.alpha[i], mut bands, mut fb, paint_state(shown.state[i], shown.focus_visible)) {
++            if at.w > 0.0 && at.h > 0.0 && emit_surface(shown, theme, i, false, true, at, safe_clip(shown.clip[i]), shown.clip_radii_at(i), shown.alpha[i], mut bands, mut fb, paint_state(shown.state[i], shown.focus_visible), decl.shadow_layers) {
+                 record_live(mut fb, item, shown)
              }
-+            if total != 1.0 || total_y != 1.0 {
-+                for k in 0u64..4u64 {
-+                    let l = st[0u64].shadow_layers[k]
-+                    st[0u64].shadow_layers[k] = ui.ShadowLayer { x: l.x * total, y: l.y * total_y,
-+                        blur: l.blur * total, spread: l.spread * total, ..l }
-+                }
-+            }
-             if inherit_ov {
-                 st[0u64].overlay = true
+--- a/pkg/ui/window/live_box.blood
++++ b/pkg/ui/window/live_box.blood
+@@ -43,8 +43,9 @@
+ }
+ 
+-/// The body follows any focus ring. Clipped rows never call this.
++/// The body follows any focus ring and precedes inset shadows.
+ priv fn record_live(mut fb: FrameBuffers, item: ui.engine.LiveAt, s: ui.engine.Shown) {
+     let i = item.node.to_u64()
+     let q = fb.quads.len() - 1
++    while q > 0u64 && fb.quads[q].kind == QUAD_SHADOW_INSET { q -= 1u64 }
+     fb.live_targets.push(LiveTarget {
+         slot: item.slot, quad: q.to_u32(), at: s.presented[i], alpha: s.alpha[i], clip: s.clip[i]
 --- a/pkg/ui/mac/shaders.metal.inc
 +++ b/pkg/ui/mac/shaders.metal.inc
 @@ -223,4 +223,7 @@
