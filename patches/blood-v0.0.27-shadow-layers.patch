@@ -1,0 +1,26 @@
+--- a/pkg/ui/style.blood
++++ b/pkg/ui/style.blood
+@@ -321,4 +321,16 @@
+     /// are driven automatically (under `MotionPref.Full`).
+     Stretch
++}
++
++/// One ordered CSS-style box shadow. Distances are logical points; blur is the
++/// CSS blur radius (Gaussian sigma = blur / 2), spread is signed.
++@derive(Eq, Hash, Copy)
++pub struct ShadowLayer {
++    x: f32 = 0.0
++    y: f32 = 0.0
++    blur: f32 = 0.0
++    spread: f32 = 0.0
++    inset: bool = false
++    color: ui.Color = ui.Color.clear()
+ }
+ 
+@@ -374,4 +386,6 @@
+     shadow_dy: f32 = 0.0
+     shadow_alpha: f32 = 0.0
++    /// Front-to-back box shadows. Transparent entries are inactive.
++    shadow_layers: [ui.ShadowLayer; 4] = [ui.ShadowLayer {}, ui.ShadowLayer {}, ui.ShadowLayer {}, ui.ShadowLayer {}]
+     /// Uniform presentation scale for this node and its children. Layout stays at natural size.
+     /// The anchor is a fraction of the node's bounds, measured from the physical top left.

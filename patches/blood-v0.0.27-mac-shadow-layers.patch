@@ -1,0 +1,295 @@
+--- a/pkg/ui/gpu/abi.blood
++++ b/pkg/ui/gpu/abi.blood
+@@ -40,4 +40,7 @@
+ /// Rounded 2-stop linear gradient quad (`fill` -> `second_ink`, `shadow.x > 0.5` vertical, `border.x` + `shadow.y` optional inner rim).
+ pub const QUAD_GRADIENT: u32 = 5u32
++/// Mac layered-shadow profile: rounded exterior or interior mask.
++pub const QUAD_SHADOW_OUTER: u32 = 6u32
++pub const QUAD_SHADOW_INSET: u32 = 7u32
+ /// Base `QuadInst.kind` for user-registered per-material fragment pipelines (`1..=MAX_MATERIALS`).
+ pub const QUAD_MATERIAL_BASE: u32 = 64u32
+--- a/pkg/ui/gpu/encode.blood
++++ b/pkg/ui/gpu/encode.blood
+@@ -298,4 +298,46 @@
+ }
+ 
++/// Reject invalid geometry rather than feeding a non-finite half lane to the host.
++@budget(max_heap_allocs: 0)
++priv fn shadow_layer_visible(l: ui.ShadowLayer) -> bool {
++    l.color.a > 0.0 && std.f32.is_finite(l.color.a)
++        && std.f32.is_finite(l.x) && std.f32.is_finite(l.y)
++        && std.f32.is_finite(l.blur) && l.blur >= 0.0
++        && std.f32.is_finite(l.spread)
++}
++
++@budget(max_heap_allocs: 0)
++priv fn layer_reach(st: ui.Style) -> f32 {
++    let pad = 0.0
++    for l in st.shadow_layers {
++        if shadow_layer_visible(l) && !l.inset {
++            let reach = half_border_w(l.blur) * 2.1 + half_signed(l.spread).abs()
++                + std.num.max<f32>(half_signed(l.x).abs(), half_signed(l.y).abs()) + 2.0
++            pad = std.num.max<f32>(pad, reach)
++        }
++    }
++    pad
++}
++
++@budget(max_heap_allocs: 0)
++priv fn emit_shadow_layers(st: ui.Style, at: ui.Rect, radii: [f32; 4], clip: ui.Rect,
++    clip_r: [f32; 4], flags: u32, alpha: f32, inset: bool, mut fb: FrameBuffers) {
++    let box_inset = if inset { ui.nonneg_f32(st.border_w) } else { 0.0 }
++    let box = at.inset(box_inset)
++    if !(box.w > 0.0 && box.h > 0.0) { return }
++    let ink_flags = flags | (if st.srgb_blend { ui.engine.QUAD_SRGB_BLEND } else { 0u32 })
++    // CSS lists front-to-back; draw the last matching layer first.
++    for j in 0u64..4u64 {
++        let l = st.shadow_layers[3u64-j]
++        if l.inset != inset || !shadow_layer_visible(l) { continue }
++        let kind = if inset { ui.engine.QUAD_SHADOW_INSET } else { ui.engine.QUAD_SHADOW_OUTER }
++        let q = ui.engine.quad(box, clip, kind, ink_flags, 0.0, 0.0, l.color, ui.Color.clear(), 0.0, 0.0, 0.0, alpha)
++        let q = ui.engine.QuadInst { shadow: half4(half_border_w(l.blur), half_signed(l.x), half_signed(l.y), half_signed(l.spread)), ..q }
++        let q = q.with_radii(ui.nonneg_f32(radii[0u64]-box_inset), ui.nonneg_f32(radii[1u64]-box_inset),
++            ui.nonneg_f32(radii[2u64]-box_inset), ui.nonneg_f32(radii[3u64]-box_inset))
++        fb.quads.push(apply_quad_clip(q, clip, clip_r, mut fb))
++    }
++}
++
+ /// Size to the upper bounds before clipping. Scrolling more of the same
+ /// declaration into view and moving the one focus ring stay allocation-free.
+@@ -305,4 +347,5 @@
+     let grad_borders: u64 = 0
+     let grad_shadows: u64 = 0
++    let layers: u64 = 0
+     for i in 0..shown.id.len() {
+         let has_rr = ui.has_clip_radii(shown.clip_radii_at(i))
+@@ -315,7 +358,8 @@
+         if i < shown.style.len() && has_gradient_border(shown.style[i]) { grad_borders += 1 }
+         if i < shown.style.len() && has_gradient_shadow(shown.style[i]) { grad_shadows += 1 }
++        if i < shown.style.len() { for l in shown.style[i].shadow_layers { if shadow_layer_visible(l) { layers += 1u64 } } }
+     }
+     // +2 for active/fading focus rings, +MAX_CARDS for optional rotation/stretch card markers.
+-    ui.engine.grow_vec(mut fb.quads, shown.id.len() + grad_borders + grad_shadows + decl.paints.len() + shown.field_paints.len() + 2u64 + MAX_CARDS)
++    ui.engine.grow_vec(mut fb.quads, shown.id.len() + grad_borders + grad_shadows + layers + decl.paints.len() + shown.field_paints.len() + 2u64 + MAX_CARDS)
+     ui.engine.grow_vec(mut fb.live_targets, decl.live_boxes.len())
+     let gt_from = shown.ghost_texts_from.to_u64()
+@@ -523,5 +567,5 @@
+         if shadow > pad { pad = shadow }
+     }
+-    pad + ui.nonneg_f32(st.border_w)
++    std.num.max<f32>(pad, layer_reach(st)) + ui.nonneg_f32(st.border_w)
+ }
+ 
+@@ -937,4 +981,6 @@
+     let reach = if focus is .On { at.inset(-ring_outset(st)) } else { at }
+     let is_glass = is_glass_style(st)
++    let lpad = layer_reach(st)
++    if lpad > 0.0 { reach = reach.inset(-lpad) }
+     if body is .Present && !st.vibrancy && (st.gradient is .Some(_) || !is_glass) {
+         if has_visible_shadow(st, alpha) {
+@@ -981,14 +1027,17 @@
+     let shadow_alpha = ui.clamp01(ui.nonneg_f32(shown.style[i].shadow_alpha))
+     let draw_focus = focus
++    let (eff_radii, eff_squircle) = resolve_corners(shown.style[i], at)
++    let layered = !vibrancy && !is_glass && !eff_squircle && !(frost > 0.0)
++    let layer_body = false
++    if layered { for l in shown.style[i].shadow_layers { if shadow_layer_visible(l) { layer_body = true } } }
+     let has_body = true
+     let fill = clear
+     if !vibrancy && shown.style[i].gradient is .None {
+         fill = resolve_quad_fill(shown.style[i], is_btn, state, theme)
+-        if !(frost > 0.0) && !keep_clear && !is_glass && !(fill.a > 0.0) && !(border_w > 0.0) && !(shadow_alpha > 0.0) {
++        if !(frost > 0.0) && !keep_clear && !is_glass && !(fill.a > 0.0) && !(border_w > 0.0) && !(shadow_alpha > 0.0) && !layer_body {
+             has_body = false
+             if !draw_focus { return false }
+         }
+     }
+-    let (eff_radii, eff_squircle) = resolve_corners(shown.style[i], at)
+     let eff_radius: f32 = eff_radii[0u64]
+     let asym = shown.style[i].radii is .Some(_)
+@@ -996,4 +1045,5 @@
+     let flags: u32 = (if eff_squircle { ui.engine.QUAD_SQUIRCLE } else { 0u32 })
+         | quad_band_flags(mut bands, overlay, reach, clip, alpha > 0.0)
++    if layer_body { emit_shadow_layers(shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, false, mut fb) }
+     if draw_focus {
+         // Both contours have the same corner centers; the ring's inner
+@@ -1069,4 +1119,5 @@
+         }
+     }
++    if layer_body { emit_shadow_layers(shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, true, mut fb) }
+     true
+ }
+--- a/pkg/ui/routing/projection.blood
++++ b/pkg/ui/routing/projection.blood
+@@ -997,4 +997,11 @@
+                 st[0u64].pad.bottom *= total_y
+             }
++            if total != 1.0 || total_y != 1.0 {
++                for k in 0u64..4u64 {
++                    let l = st[0u64].shadow_layers[k]
++                    st[0u64].shadow_layers[k] = ui.ShadowLayer { x: l.x * total, y: l.y * total_y,
++                        blur: l.blur * total, spread: l.spread * total, ..l }
++                }
++            }
+             if inherit_ov {
+                 st[0u64].overlay = true
+--- a/pkg/ui/mac/shaders.metal.inc
++++ b/pkg/ui/mac/shaders.metal.inc
+@@ -223,4 +223,7 @@
+     // Only a plain rect casts a shadow: a glass quad keeps its rim light in the shadow lanes.
+     float pad  = (q.kind == 0u && blur > 0.01f && float(q.shadow.w) > 0.001f) ? (blur * 2.4f + abs(dy) + 2.0f) : 1.5f;
++    if (q.kind == 6u) {
++        pad = max(1.5f, blur*2.0f + max(abs(float(q.shadow.y)), abs(float(q.shadow.z))) + max(0.0f,float(q.shadow.w)) + 2.0f);
++    }
+ 
+     float x0 = q.rect.x - pad;
+@@ -240,4 +243,87 @@
+     out.iid = iid;
+     return out;
++}
++
++// The ordinary default still uses fixed-function linear blending. Encoded
++// composition is shared by opt-in flat quads and each ordered shadow layer.
++static inline QuadFOut compose_quad(float4 out_col, float4 dst, bool srgb_blend) {
++    if (srgb_blend && dst.a == 1.0f && out_col.a < 1.0f) {
++        float3 src = clamp(out_col.rgb / out_col.a, 0.0f, 1.0f);
++        float3 bg = clamp(dst.rgb, 0.0f, 1.0f);
++        float3 se = select(1.055f * pow(src, float3(1.0f/2.4f)) - 0.055f, 12.92f * src, src <= 0.0031308f);
++        float3 be = select(1.055f * pow(bg, float3(1.0f/2.4f)) - 0.055f, 12.92f * bg, bg <= 0.0031308f);
++        // Framebuffer fetch decodes an opaque sRGB8 attachment; recover its stored byte.
++        be = floor(be * 255.0f + 0.5f) / 255.0f;
++        float3 c = mix(be, se, out_col.a);
++        // Quantize once in the attachment's encoded 8-bit space before the hardware store.
++        c = floor(c * 255.0f + 0.5f) / 255.0f;
++        float3 linear = select(pow((c+0.055f)/1.055f, float3(2.4f)), c/12.92f, c<=0.04045f);
++        return quad_over(float4(linear, 1.0f));
++    }
++    return quad_over(out_col);
++}
++
++// Gaussian mass over a finite interval in one dimension.
++static inline float gaussian_mass(float lo, float hi, float p, float inv_s) {
++    return max(0.0f, 0.5f * (poly_erf((hi-p)*inv_s) - poly_erf((lo-p)*inv_s)));
++}
++
++static inline float4 spread_radii(float4 r, float spread, float2 half_sz) {
++    // CSS adjusts a small radius gradually for positive spread so sharp
++    // corners stay sharp; negative spread simply shrinks the radius.
++    float4 shifted = r + spread;
++    if (spread > 0.0f) {
++        float4 t = clamp(r / spread - 1.0f, -1.0f, 0.0f);
++        shifted = r + spread * (1.0f + t*t*t);
++    }
++    return clamp(shifted, 0.0f, max(0.0f,min(half_sz.x, half_sz.y)));
++}
++
++static inline float rounded_mask(float2 p, float2 half_sz, float4 r, float aa) {
++    if (any(half_sz <= 0.0f)) return 0.0f;
++    if (all(r <= 0.001f)) {
++        return all(p >= -half_sz) && all(p < half_sz) ? 1.0f : 0.0f;
++    }
++    float rad = quad_corner_radius(p, half4(r));
++    return clamp(0.5f - sdf_rrect(p, half_sz, rad, false)/(2.0f*aa), 0.0f, 1.0f);
++}
++
++// Full finite rounded caster: analytically integrate the rectangle then
++// subtract each omitted circular corner by bounded 1D quadrature. The
++// y Gaussian mass is exact per interval; the x interval varies smoothly.
++static inline float rounded_gaussian(float2 p, float2 h, float4 radii, float blur, float aa) {
++    if (any(h <= 0.0f)) return 0.0f;
++    if (blur <= 0.001f) return rounded_mask(p, h, radii, aa);
++    float sigma = max(blur*0.5f, 0.001f);
++    float inv_s = 1.0f/(1.41421356f*sigma);
++    float mass = gaussian_mass(-h.x,h.x,p.x,inv_s)*gaussian_mass(-h.y,h.y,p.y,inv_s);
++    if (mass <= 0.00001f) return 0.0f;
++    for (uint k=0; k<4; ++k) {
++        float r = min(radii[k],min(h.x,h.y));
++        if (r <= 0.001f) continue;
++        bool right = k==1u || k==2u;
++        bool bottom = k>=2u;
++        float y0 = bottom ? h.y-r : -h.y;
++        float y1 = bottom ? h.y : -h.y+r;
++        float lo = max(y0,p.y-4.0f*sigma);
++        float hi = min(y1,p.y+4.0f*sigma);
++        if (hi <= lo) continue;
++        float cut_x0 = right ? h.x-r : -h.x;
++        float cut_x1 = right ? h.x : -h.x+r;
++        if (gaussian_mass(cut_x0,cut_x1,p.x,inv_s) <= 0.00001f) continue;
++        float step = (hi-lo)/16.0f;
++        for (uint j=0; j<16; ++j) {
++            float yl = lo + float(j)*step;
++            float yh = yl+step;
++            float y = (yl+yh)*0.5f;
++            float cy = bottom ? y0 : y1;
++            float dy = y-cy;
++            float missing = r - sqrt(max(0.0f,r*r-dy*dy));
++            float xl = right ? h.x-missing : -h.x;
++            float xh = right ? h.x : -h.x+missing;
++            mass -= gaussian_mass(xl,xh,p.x,inv_s)*gaussian_mass(yl,yh,p.y,inv_s);
++        }
++    }
++    return clamp(mass,0.0f,1.0f);
+ }
+ 
+@@ -276,4 +362,20 @@
+             pt.y >= q.rect.y && pt.y < q.rect.y + q.rect.w) ? 1.0f : 0.0f)
+         : clamp(0.5f - d / (2.0f * aa), 0.0f, 1.0f);
++
++    if (q.kind == 6u || q.kind == 7u) {
++        bool inset = q.kind == 7u;
++        float mask = rounded_mask(p, half_sz, float4(q.radii), aa);
++        float boundary = inset ? mask : 1.0f-mask;
++        if (boundary <= 0.0005f) discard_fragment();
++        float spread = float(q.shadow.w) * (inset ? -1.0f : 1.0f);
++        float2 h = half_sz + spread;
++        float4 rr = spread_radii(float4(q.radii), spread, h);
++        float2 sp = p - float2(q.shadow.y, q.shadow.z);
++        float blurred = rounded_gaussian(sp,h,rr,float(q.shadow.x),aa);
++        float cov = boundary * (inset ? 1.0f-blurred : blurred) * clip_cov;
++        float4 out_col = float4(q.fill)*cov;
++        if (out_col.a <= 0.0005f) discard_fragment();
++        return compose_quad(out_col,dst,srgb_blend);
++    }
+ 
+     // Vibrancy hole: punch alpha (or replace with optional translucent tint) via dual-source
+@@ -424,18 +526,5 @@
+         out_col.rgb = ign_dither_srgb(in.pos.xy, out_col);
+     }
+-    if (srgb_blend && dst.a == 1.0f && out_col.a < 1.0f) {
+-        float3 src = clamp(out_col.rgb / out_col.a, 0.0f, 1.0f);
+-        float3 bg = clamp(dst.rgb, 0.0f, 1.0f);
+-        float3 se = select(1.055f * pow(src, float3(1.0f/2.4f)) - 0.055f, 12.92f * src, src <= 0.0031308f);
+-        float3 be = select(1.055f * pow(bg, float3(1.0f/2.4f)) - 0.055f, 12.92f * bg, bg <= 0.0031308f);
+-        // Framebuffer fetch decodes an opaque sRGB8 attachment; recover its stored byte.
+-        be = floor(be * 255.0f + 0.5f) / 255.0f;
+-        float3 c = mix(be, se, out_col.a);
+-        // Quantize once in the attachment's encoded 8-bit space before the hardware store.
+-        c = floor(c * 255.0f + 0.5f) / 255.0f;
+-        float3 linear = select(pow((c+0.055f)/1.055f, float3(2.4f)), c/12.92f, c<=0.04045f);
+-        return quad_over(float4(linear, 1.0f));
+-    }
+-    return quad_over(out_col);
++    return compose_quad(out_col, dst, srgb_blend);
+ }
+ 
+--- a/pkg/ui/mac/metal_mac.m
++++ b/pkg/ui/mac/metal_mac.m
+@@ -5778,5 +5778,5 @@
+         const QuadInst *q = m->slots[f->ri].quads.items;
+         for (uint32_t i = 0; i < f->base_q_end + f->ov_q_count; i++) {
+-            if (q[i].kind == 0u && (q[i].flags & 128u)) { srgb = true; break; }
++            if ((q[i].kind == 0u || q[i].kind == 6u || q[i].kind == 7u) && (q[i].flags & 128u)) { srgb = true; break; }
+         }
+     }
+@@ -6009,9 +6009,9 @@
+     while (run_start < limit) {
+         uint32_t s0 = quad_material_slot(quads[run_start].kind);
+-        id<MTLRenderPipelineState> pso = (s0 > 0u && mats && mats->state[s0 - 1u]) ? mats->state[s0 - 1u] : (srgb_pso && quads[run_start].kind == 0u && (quads[run_start].flags & 128u) ? srgb_pso : default_pso);
++        id<MTLRenderPipelineState> pso = (s0 > 0u && mats && mats->state[s0 - 1u]) ? mats->state[s0 - 1u] : (srgb_pso && (quads[run_start].kind == 0u || quads[run_start].kind == 6u || quads[run_start].kind == 7u) && (quads[run_start].flags & 128u) ? srgb_pso : default_pso);
+         uint32_t run_end = run_start + 1u;
+         while (run_end < limit) {
+             uint32_t sn = quad_material_slot(quads[run_end].kind);
+-            id<MTLRenderPipelineState> npso = (sn > 0u && mats && mats->state[sn - 1u]) ? mats->state[sn - 1u] : (srgb_pso && quads[run_end].kind == 0u && (quads[run_end].flags & 128u) ? srgb_pso : default_pso);
++            id<MTLRenderPipelineState> npso = (sn > 0u && mats && mats->state[sn - 1u]) ? mats->state[sn - 1u] : (srgb_pso && (quads[run_end].kind == 0u || quads[run_end].kind == 6u || quads[run_end].kind == 7u) && (quads[run_end].flags & 128u) ? srgb_pso : default_pso);
+             if (npso != pso) break;
+             run_end++;
