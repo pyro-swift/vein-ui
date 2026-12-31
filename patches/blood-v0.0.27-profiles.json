@@ -3,7 +3,8 @@
     "mac-field-unmark-accept",
     "mac-field-range",
     "mac-field-ordered",
-    "mac-field-unmark-bind"
+    "mac-field-unmark-bind",
+    "focus-fill"
   ],
   "rebases": [
     "layout-environment",
@@ -40,7 +41,8 @@
     "mac-field-unmark-accept": "d575e4a373ed8bb714005fb541926402089352277e1322103a1cd808b037c8b4",
     "mac-field-range": "989e8e04bbd1924bb09f38f5b895ca2f888a8202420d3845c7f798e7a1e17b28",
     "mac-field-ordered": "fdb1dcca9ee6592ad859c761e19f4cf051acf505ed60cc7bc931af67b1761c87",
-    "mac-field-unmark-bind": "285bc55d982fda5161616ff48c2b6c848f5e1782c123fc23c8903e59ab904cf2"
+    "mac-field-unmark-bind": "285bc55d982fda5161616ff48c2b6c848f5e1782c123fc23c8903e59ab904cf2",
+    "focus-fill": "6b0b99d5c8a3fa0a81c9a888a491f2d71dba38a7aedc38f72ea47d64f1016a0f"
   },
   "profiles": {
     "stock": {
@@ -236,6 +238,99 @@
         "mac-field-unmark-bind"
       ],
       "sha256": "06dc81ff1f01668206df01fd4fa5d02196a46221e3a342bbd39452a93ded54b1"
+    },
+    "portable-focus": {
+      "base": "portable",
+      "patches": [
+        "focus-fill"
+      ],
+      "sha256": "5f8aca044749fabd1df51cca911be9ffe01ec35863313e51b761562d9075b2b8"
+    },
+    "mac-focus": {
+      "base": "mac",
+      "patches": [
+        "focus-fill"
+      ],
+      "sha256": "b6ba442a25afbcbfc84069f7766fab46a273bdfec825e6e6eb6ad5fdc33a0b7c"
+    },
+    "mac-outline-focus": {
+      "base": "mac-outline",
+      "patches": [
+        "focus-fill"
+      ],
+      "sha256": "37561d51a7b04df3015df596e0105c1ae2b091c9b3a5a9f3c9804deeaadcf62e"
+    },
+    "mac-field-focus": {
+      "base": "mac-field",
+      "patches": [
+        "focus-fill"
+      ],
+      "sha256": "d4e42757ee053aef036fa335cec9f15e1bfe4573b4f32f9bc9205fe8e41f8bb4"
+    },
+    "mac-outline-field-focus": {
+      "base": "mac-outline-field",
+      "patches": [
+        "focus-fill"
+      ],
+      "sha256": "d6f7ce3290ac805024435281a5b13207ff686a7cea343239ed59ff6bf90dd5db"
+    },
+    "mac-font-focus": {
+      "base": "mac-font",
+      "patches": [
+        "focus-fill"
+      ],
+      "sha256": "6224ea25925b315d6d6d46bdc0c59954e3da9d3ae99b8a2f6bc5def794c88dd0"
+    },
+    "mac-image-focus": {
+      "base": "mac-image",
+      "patches": [
+        "focus-fill"
+      ],
+      "sha256": "1deb91b9cfda8b45ad69490eca233482787b7fa4cf23b4a3e5cb3b4fabffb3df"
+    },
+    "web-hover-focus": {
+      "base": "web-hover",
+      "patches": [
+        "focus-fill"
+      ],
+      "sha256": "6f600a6cab39853be5614f2ffc0fb52d39ec5d6ebf54574fb43592e79fff2689"
+    },
+    "web-font-hover-focus": {
+      "base": "web-font-hover",
+      "patches": [
+        "focus-fill"
+      ],
+      "sha256": "83d40a52ce6b3d2707be28fa58b682ed5981f423c0d38c8d077562156a275cde"
+    },
+    "win-d3d11-focus": {
+      "base": "win-d3d11",
+      "patches": [
+        "focus-fill"
+      ],
+      "sha256": "b12fec70f520b32f3b97e3fe5adab9fe13b88fffea675a1dbb9b7e909208dee2"
+    },
+    "mac-trace-focus": {
+      "base": "mac-focus",
+      "patches": [
+        "mac-accepted-frame"
+      ],
+      "sha256": "c7199ad60e1bf2b626b49ce8c26f38f8dc59db022666336fe578dadf8b90606b"
+    },
+    "mac-active-trace-focus": {
+      "base": "mac-focus",
+      "patches": [
+        "mac-accepted-frame",
+        "mac-hierarchy",
+        "mac-active"
+      ],
+      "sha256": "bc14d33587dce32c9ec8d06889cbd7d13f86312b652e88eadcd1d62d86b9188e"
+    },
+    "mac-outline-trace-focus": {
+      "base": "mac-outline-focus",
+      "patches": [
+        "mac-accepted-frame"
+      ],
+      "sha256": "9f580be4edbe5f51271e21660eaca13dcc9c29b0ee12f3525592ce75de98c8d8"
     }
   }
 }
