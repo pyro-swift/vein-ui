@@ -1,0 +1,39 @@
+namespace ui.srgb_blend_tests
+
+priv fn draw(_m: u64, mut v: ui.View<u64>) {
+    let color = ui.Color.srgb(200u8, 200u8, 200u8, 0.2)
+    let style = ui.Style { bg: .Some(color), hover_bg: .Some(ui.Color { a: 0.4, ..color }), pressed_bg: .Some(ui.Color { a: 0.8, ..color }), srgb_blend: true }
+    let a = v.style(style)
+    let b = v.style(ui.Style { srgb_blend: false, ..style })
+    v.col("root", ui.Box {}, |mut v| {
+        v.button_box("encoded", "A", .Fixed(80.0), .Fixed(30.0), a, 1u64)
+        v.button_box("linear", "B", .Fixed(80.0), .Fixed(30.0), b, 2u64)
+    })
+}
+
+test "Encoded quad marker survives all interactive fills and leaves legacy and focus ring unmarked" {
+    let w = ui.Scene.open<u64>(16u64, 240.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Light)
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, draw)
+    let .Some(i) = w.slab.shown.find(ui.key("root").child("encoded")) else { assert false; return }
+    let .Some(j) = w.slab.shown.find(ui.key("root").child("linear")) else { assert false; return }
+    w.slab.shown.focus_visible = true
+    for state in [0u8, ui.engine.HOVER, ui.engine.PRESS, ui.engine.FOCUS, ui.engine.FOCUS | ui.engine.PRESS] {
+        w.slab.shown.state[i] = state
+        w.slab.shown.state[j] = state
+        ui.engine.encode_gpu(w.slab.v.decl, w.slab.shown, .Light, mut sh.core.fb)
+        let encoded = 0u64
+        let want: f32 = if (state & (ui.engine.PRESS | ui.engine.FOCUS)) != 0u8 { 0.8 } else if state == ui.engine.HOVER { 0.4 } else { 0.2 }
+        for q in sh.core.fb.quads {
+            if (q.flags & ui.engine.QUAD_SRGB_BLEND) != 0u32 {
+                encoded += 1u64
+                assert q.kind == ui.engine.QUAD_RECT
+                let f = std.simd.f16x4.to_array(q.fill)
+                assert (f[3u64].to_f32() - want).abs() < 0.002
+            }
+        }
+        assert encoded == 1u64
+    }
+    assert std.mem.size_of<ui.Style>() == 488u64
+}

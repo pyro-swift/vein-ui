@@ -95,3 +95,15 @@ python3 scripts/stage-blood27.py "$workspace" portable-focus --from portable
 Only styles with `focus_preserves_fill: true` ignore keyboard focus when resolving quad fills. Press, hover, focus rings, borders and ink keep their previous rules. Subtree hover still restricts explicit colors without suppressing the unstyled button’s press fallback.
 
 The [manifest](../patches/blood-v0.0.27-profiles.json) lists exact predecessors, including the Mac trace variants. To roll back, omit the field and rebuild from the original profile. Retire the patch and its profile entries when the upstream implementation passes the [state and layout checks](../fixtures/blood27-focus-fill/fill_tests.blood).
+
+## Optional encoded sRGB quad composition
+
+[Blood #1454](https://github.com/anomalyco/blood/issues/1454) tracks an opt-in blend space. The compatibility profiles ending in `-focus-srgb` add `Style.srgb_blend` (default `false`) and an independent quad flag without changing the existing color or frame ABI. The opt-in applies to plain surface quads, including their resolved interactive colors and antialiasing, not gradients, glass, vibrancy, frost, glyphs, or focus rings.
+
+The Mac profiles additionally provide a lazy Metal pipeline for encoded sRGB source-over over opaque pixels on Apple-family GPUs. The shader reads the actual destination, rather than a theme-derived background. Other targets, transparent destinations and split transparent overlay surfaces retain their original blending; this is not a portable promise of CSS composition. The ordinary quad pipeline retains its original shader path and draw order. The staged Mac shader source is rebuilt at runtime by Blood after the existing embedded library digest check detects the change.
+
+```sh
+scripts/mac-srgb-blend27.sh "$pin"
+```
+
+The regression checks marker emission for rest, hover, press and focus states, style layout, exact legacy behavior, mixed draw ordering and nonopaque fallback. It renders a black 80% scrim over two distinct opaque backgrounds, then a second translucent quad over that result. No physical display or other backend qualification is implied. To roll back, omit the new field and rebuild with the predecessor profile. Remove these profiles when a pinned upstream implementation passes equivalent checks.
