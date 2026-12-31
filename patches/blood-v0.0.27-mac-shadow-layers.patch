@@ -30,13 +30,13 @@
 +}
 +
 +@budget(max_heap_allocs: 0)
-+priv fn take_shadows(decl: Decl, i: u64, sx: f32, sy: f32, mut cursor: u64) -> (u64, f32) {
-+    let end = decl.shadow_layers.len()
-+    while cursor < end && decl.shadow_layers[cursor].node.to_u64() < i { cursor += 1u64 }
++priv fn take_shadows(layers: Vec<ShadowAt>, i: u64, sx: f32, sy: f32, mut cursor: u64) -> (u64, f32) {
++    let end = layers.len()
++    while cursor < end && layers[cursor].node.to_u64() < i { cursor += 1u64 }
 +    let start = cursor
 +    let pad = 0.0
-+    while cursor < end && decl.shadow_layers[cursor].node.to_u64() == i {
-+        let l = projected_shadow(decl.shadow_layers[cursor].layer, sx, sy)
++    while cursor < end && layers[cursor].node.to_u64() == i {
++        let l = projected_shadow(layers[cursor].layer, sx, sy)
 +        if !l.inset {
 +            let reach = half_border_w(l.blur) * 2.1 + half_signed(l.spread).abs()
 +                + std.num.max<f32>(half_signed(l.x).abs(), half_signed(l.y).abs()) + 2.0
@@ -48,7 +48,7 @@
 +}
 +
 +@budget(max_heap_allocs: 0)
-+priv fn emit_shadow_layers(decl: Decl, start: u64, end: u64, sx: f32, sy: f32,
++priv fn emit_shadow_layers(layers: Vec<ShadowAt>, start: u64, end: u64, sx: f32, sy: f32,
 +    st: ui.Style, at: ui.Rect, radii: [f32; 4], clip: ui.Rect,
 +    clip_r: [f32; 4], flags: u32, alpha: f32, inset: bool, mut fb: FrameBuffers) {
 +    let box_inset = if inset { ui.nonneg_f32(st.border_w) } else { 0.0 }
@@ -59,7 +59,7 @@
 +    let j = end
 +    while j > start {
 +        j -= 1u64
-+        let raw = decl.shadow_layers[j].layer
++        let raw = layers[j].layer
 +        if raw.inset != inset { continue }
 +        let l = projected_shadow(raw, sx, sy)
 +        let kind = if inset { ui.engine.QUAD_SHADOW_INSET } else { ui.engine.QUAD_SHADOW_OUTER }
@@ -86,21 +86,20 @@
 +    shadow_cur: u64 = 0u64
      img_cur: u64 = 0u64
      icon_cur: u64 = 0u64
-@@ -967,10 +1017,16 @@
- @inline
+@@ -968,9 +1018,15 @@
  @budget(max_heap_allocs: 0)
--priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_btn: bool,
-+priv fn emit_surface(decl: Decl, shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_btn: bool,
-     keep_clear: bool, at: ui.Rect, clip: ui.Rect, clip_r: [f32; 4], alpha: f32, mut bands: DrawBands, mut fb: FrameBuffers, state: u8 = 0u8) -> bool {
+ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_btn: bool,
+-    keep_clear: bool, at: ui.Rect, clip: ui.Rect, clip_r: [f32; 4], alpha: f32, mut bands: DrawBands, mut fb: FrameBuffers, state: u8 = 0u8) -> bool {
++    keep_clear: bool, at: ui.Rect, clip: ui.Rect, clip_r: [f32; 4], alpha: f32, mut bands: DrawBands, mut fb: FrameBuffers, state: u8 = 0u8, layers: Vec<ShadowAt> = []) -> bool {
      // Zero-area or NaN bounds paint nothing (prevents 1 px squircle AA hairlines and bogus band/glass bits).
      if !(at.w > 0.0 && at.h > 0.0) { return false }
      let focus = shown.focus_anchor.to_u64() == i && !shown.focus_state_layer
 -    if !touches_clip(at, clip, quad_reach(shown.style[i], focus)) { return false }
-+    let pending = bands.shadow_cur < decl.shadow_layers.len()
-+        && decl.shadow_layers[bands.shadow_cur].node.to_u64() <= i
++    let pending = bands.shadow_cur < layers.len()
++        && layers[bands.shadow_cur].node.to_u64() <= i
 +    let sx = if pending { shown.scale_at(i) } else { 1.0 }
 +    let sy = if pending { shown.scale_y_at(i) } else { 1.0 }
-+    let (start, pad) = if pending { take_shadows(decl, i, sx, sy, mut bands.shadow_cur) }
++    let (start, pad) = if pending { take_shadows(layers, i, sx, sy, mut bands.shadow_cur) }
 +        else { (bands.shadow_cur, 0.0f32) }
 +    if !touches_clip(at, clip, std.num.max<f32>(pad, quad_reach(shown.style[i], focus))) { return false }
      let clear = ui.Color.clear()
@@ -128,27 +127,27 @@
 +    if layer_body && pad > 0.0 { reach = reach.inset(-pad) }
      let flags: u32 = (if eff_squircle { ui.engine.QUAD_SQUIRCLE } else { 0u32 })
          | quad_band_flags(mut bands, overlay, reach, clip, alpha > 0.0)
-+    if layer_body { emit_shadow_layers(decl, start, bands.shadow_cur, sx, sy, shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, false, mut fb) }
++    if layer_body { emit_shadow_layers(layers, start, bands.shadow_cur, sx, sy, shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, false, mut fb) }
      if draw_focus {
          // Both contours have the same corner centers; the ring's inner
 @@ -1069,4 +1129,5 @@
          }
      }
-+    if layer_body { emit_shadow_layers(decl, start, bands.shadow_cur, sx, sy, shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, true, mut fb) }
++    if layer_body { emit_shadow_layers(layers, start, bands.shadow_cur, sx, sy, shown.style[i], at, eff_radii, clip, clip_r, flags, alpha, true, mut fb) }
      true
  }
 @@ -1622,5 +1683,5 @@
          if has_surface {
              let q0 = fb.quads.len()
 -            let _ = emit_surface(shown, theme, i, is_btn, false, at, clip, clip_r, alpha, mut bands, mut fb, state)
-+            let _ = emit_surface(decl, shown, theme, i, is_btn, false, at, clip, clip_r, alpha, mut bands, mut fb, state)
++            let _ = emit_surface(shown, theme, i, is_btn, false, at, clip, clip_r, alpha, mut bands, mut fb, state, decl.shadow_layers)
              if live && ui.trace_active(trace) {
                  let cur_b = band_current(bands, shown.style[i].overlay)
 @@ -1916,5 +1977,5 @@
              emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb, mut trace)
              let q0 = fb.quads.len()
 -            if at.w > 0.0 && at.h > 0.0 && emit_surface(shown, theme, i, false, true, at, safe_clip(shown.clip[i]), shown.clip_radii_at(i), shown.alpha[i], mut bands, mut fb, paint_state(shown.state[i], shown.focus_visible)) {
-+            if at.w > 0.0 && at.h > 0.0 && emit_surface(decl, shown, theme, i, false, true, at, safe_clip(shown.clip[i]), shown.clip_radii_at(i), shown.alpha[i], mut bands, mut fb, paint_state(shown.state[i], shown.focus_visible)) {
++            if at.w > 0.0 && at.h > 0.0 && emit_surface(shown, theme, i, false, true, at, safe_clip(shown.clip[i]), shown.clip_radii_at(i), shown.alpha[i], mut bands, mut fb, paint_state(shown.state[i], shown.focus_visible), decl.shadow_layers) {
                  record_live(mut fb, item, shown)
              }
 --- a/pkg/ui/window/live_box.blood
