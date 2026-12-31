@@ -1,0 +1,30 @@
+--- a/pkg/ui/style.blood
++++ b/pkg/ui/style.blood
+@@ -397,4 +397,6 @@
+     /// Exact hover fill on this owner's confirmed control subtree, independent of focus.
+     hover_subtree: bool = false
++    /// Keep the focus ring without treating focus as a press for the quad fill.
++    focus_preserves_fill: bool = false
+     /// Presentation-only opacity window over the resolved presence opacity.
+     opacity_window: ui.OpacityWindow = ui.OpacityWindow {}
+--- a/pkg/ui/gpu/encode.blood
++++ b/pkg/ui/gpu/encode.blood
+@@ -59,6 +59,7 @@
+ @budget(max_heap_allocs: 0)
+ fn resolve_quad_fill(st: ui.Style, is_button: bool, state: u8, theme: ui.tokens.Theme) -> ui.Color {
+-    // Exact subtree hover does not imply focus/press coloration.
+-    let fill_state = if st.hover_subtree { state & ui.engine.HOVER } else { state }
++    let base_state = paint_state(state, !st.focus_preserves_fill)
++    // Subtree hover restricts explicit colors, not the unstyled button palette.
++    let fill_state = if st.hover_subtree { base_state & ui.engine.HOVER } else { base_state }
+     match pick_state_color(st.bg, st.hover_bg, st.pressed_bg, fill_state) {
+         .Some(fc) => fc
+@@ -67,6 +68,6 @@
+         } else {
+             let pal = theme_palette(theme)
+-            let pressed = (state & (ui.engine.PRESS | ui.engine.FOCUS)) != 0u8
+-            let hovered = (state & ui.engine.HOVER) != 0u8
++            let pressed = (base_state & (ui.engine.PRESS | ui.engine.FOCUS)) != 0u8
++            let hovered = (base_state & ui.engine.HOVER) != 0u8
+             if pressed { pal.border }
+             else if hovered { pal.surface }

@@ -1,0 +1,51 @@
+namespace ui.focus_fill_tests
+
+priv fn fill(st: ui.Style, state: u8) -> ui.Color {
+    ui.engine.resolve_quad_fill(st, true, state, ui.tokens.Theme.Light)
+}
+
+test "Focus fill fits the staged Style layout and survives interning" {
+    assert std.mem.size_of<ui.Style>() == 488u64
+    assert std.mem.align_of<ui.Style>() == 8u64
+    let v = ui.View.new<u64>(8u64, 100.0, 100.0)
+    let st = ui.Style { focus_preserves_fill: true }
+    let id = v.style(st)
+    assert id != v.style(ui.Style {})
+    assert id == v.style(st)
+    assert v.lookup_style(id).focus_preserves_fill
+}
+
+test "Opt-in removes only focus from explicit fill colors" {
+    let rest = ui.Color.srgb(1u8, 2u8, 3u8, 1.0)
+    let hover = ui.Color.srgb(4u8, 5u8, 6u8, 1.0)
+    let down = ui.Color.srgb(7u8, 8u8, 9u8, 1.0)
+    let f = ui.engine.FOCUS
+    let h = ui.engine.HOVER
+    let p = ui.engine.PRESS
+    let old = ui.Style { bg: .Some(rest), hover_bg: .Some(hover), pressed_bg: .Some(down),
+        pressed_border: .Some(down), pressed_color: .Some(down) }
+    let st = ui.Style { focus_preserves_fill: true, ..old }
+    assert fill(old, f) == down && fill(old, f | h) == down
+    assert fill(st, f) == rest && fill(st, 0u8) == rest
+    assert fill(st, f | h) == hover && fill(st, h) == hover
+    assert fill(st, f | p) == down && fill(st, p) == down
+    assert fill(st, f | p | h) == down && fill(st, p | h) == down
+    assert fill(ui.Style { pressed_bg: .None, ..st }, f | p) == hover
+    assert ui.engine.resolve_quad_border(st, f) == .Some(down)
+    assert ui.engine.resolve_ink_color(st, f) == .Some(down)
+    let subtree = ui.Style { hover_subtree: true, ..st }
+    assert fill(subtree, f | p) == rest && fill(subtree, f | h | p) == hover
+}
+
+test "Unstyled button fallback keeps press even with subtree hover" {
+    let pal = ui.Theme.light()
+    let f = ui.engine.FOCUS
+    let h = ui.engine.HOVER
+    let p = ui.engine.PRESS
+    let old = ui.Style { hover_subtree: true }
+    let st = ui.Style { focus_preserves_fill: true, ..old }
+    assert fill(ui.Style {}, f) == pal.border && fill(old, f | h) == pal.border
+    assert fill(st, f) == pal.bg && fill(st, f | h) == pal.surface
+    assert fill(st, f | p | h) == pal.border && fill(st, p) == pal.border
+    assert ui.engine.resolve_quad_fill(st, false, f, .Light) == ui.Color.clear()
+}
