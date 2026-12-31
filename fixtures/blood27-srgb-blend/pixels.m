@@ -28,32 +28,43 @@ static bool equal_at(uint8_t *p, int x, int expected) {
         abs(a[2]-expected) <= 1 && a[3] == 255;
 }
 // Read the actual base target, not a nominal theme color. Every grayscale byte
-// appears in this draw; exact encoded results distinguish store rounding.
-static bool exact_scrim_matrix(void) {
+// appears in each channel; exact encoded results distinguish fetch/store rounding.
+static bool exact_blend_matrix(void) {
     enum { Side = 256 };
     UiMetal *m = ui_metal_create(NULL, Side, H, 1.0f, true);
     if (!m) return false;
     uint8_t base[Side*H*4], out[Side*H*4];
     QuadInst q[Side+1];
-    for (int x=0; x<Side; x++) q[x] = quad(x,1,x,1,0);
+    for (int x=0; x<Side; x++) {
+        q[x] = quad(x,1,x,1,0);
+        q[x].fill = (blood_f16x4){decode(x),decode((x+85)%256),decode(255-x),1};
+    }
     if (!ui_metal_render(m,q,Side,NULL,0,NULL,0,NULL,0,NULL,0,false,0) ||
         ui_metal_read_pixels(m,base,sizeof(base)) != sizeof(base)) {
         ui_metal_destroy(m); return false;
     }
-    q[Side] = quad(0,Side,0,.8,Overlay|Srgb);
-    bool ok = ui_metal_render(m,q,Side+1,NULL,0,NULL,0,NULL,0,NULL,0,false,0) &&
-        ui_metal_read_pixels(m,out,sizeof(out)) == sizeof(out);
-    for (int x=0; ok && x<Side; x++) {
-        const uint8_t *b = base+(30*Side+x)*4;
-        const uint8_t *a = out+(30*Side+x)*4;
-        for (int c=0; c<3; c++) {
-            int expected = (int)floorf(b[c]*.2f+.5f);
-            if (a[c] != expected) {
-                fprintf(stderr,"scrim matrix x=%d base=%u got=%u wanted=%d\n",x,b[c],a[c],expected);
-                ok=false;
+    bool ok = true;
+    for (int color=0; ok && color<3; color++) {
+        const int fg[3] = {color*100, ((color+1)%3)*100, ((color+2)%3)*100};
+        for (int ai=1; ok && ai<=4; ai++) {
+            float alpha = ai*.2f;
+            q[Side] = quad(0,Side,0,alpha,Overlay|Srgb);
+            q[Side].fill = (blood_f16x4){decode(fg[2])*alpha,decode(fg[1])*alpha,decode(fg[0])*alpha,alpha};
+            ok = ui_metal_render(m,q,Side+1,NULL,0,NULL,0,NULL,0,NULL,0,false,0) &&
+                ui_metal_read_pixels(m,out,sizeof(out)) == sizeof(out);
+            for (int x=0; ok && x<Side; x++) {
+                const uint8_t *b = base+(30*Side+x)*4;
+                const uint8_t *a = out+(30*Side+x)*4;
+                for (int c=0; c<3; c++) {
+                    int expected = (int)floorf(b[c]*(1.0f-alpha)+fg[c]*alpha+.5f);
+                    if (a[c] != expected) {
+                        fprintf(stderr,"blend matrix x=%d base=%u fg=%d alpha=%.1f got=%u wanted=%d\n",x,b[c],fg[c],alpha,a[c],expected);
+                        ok=false;
+                    }
+                }
+                ok = ok && a[3]==255;
             }
         }
-        ok = ok && a[3]==255;
     }
     ui_metal_destroy(m);
     return ok;
@@ -85,7 +96,7 @@ int main(void) {
         q[2].flags |= Srgb;
         if (!render(m,q,3,pixels) || memcmp(control,pixels,sizeof(control))) return 9;
         ui_metal_destroy(m);
-        if (!exact_scrim_matrix()) return 10;
+        if (!exact_blend_matrix()) return 10;
         puts("srgb_blend=ok legacy=ok ordering=ok nonopaque=linear");
     }
     return 0;
