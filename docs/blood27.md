@@ -107,3 +107,31 @@ scripts/mac-srgb-blend27.sh "$pin"
 ```
 
 The regression checks marker emission for rest, hover, press and focus states, style layout, exact legacy behavior, mixed draw ordering and nonopaque fallback. It renders a black 80% scrim over two distinct opaque backgrounds, then a second translucent quad over that result. An exact matrix covers all 256 destination byte codes per RGB channel, three source colors and four alpha values. The Metal pipeline is fixed to BGRA8Unorm_sRGB; the shader explicitly recovers the stored destination byte and rounds the resulting encoded output before the hardware store, avoiding transfer-conversion rounding discrepancies. No float-target behavior is changed. No physical display or other backend qualification is implied. To roll back, omit the new field and rebuild with the predecessor profile. Remove these profiles when a pinned upstream implementation passes equivalent checks.
+
+## Optional layered rounded shadows
+
+[Blood #5379](https://github.com/anomalyco/blood/issues/5379) requests colored, offset, spread and stacked rounded shadows. The `-focus-srgb-shadows` profiles add a bounded, allocation-free style list:
+
+```blood
+ui.Style {
+    bg: .Some(ui.Color.srgb(240u8, 240u8, 240u8, 1.0)),
+    radius: 8.0,
+    srgb_blend: true,
+    shadow_layers: [
+        ui.ShadowLayer { x: 2.0, y: 4.0, blur: 8.0, spread: 1.0, color: ui.Color.srgb(0u8, 0u8, 0u8, 0.2) },
+        ui.ShadowLayer { inset: true, spread: 1.0, color: ui.Color.srgb(255u8, 255u8, 255u8, 0.2) },
+        ui.ShadowLayer {},
+        ui.ShadowLayer {}
+    ]
+}
+```
+
+The list is front-to-back; transparent entries are inactive. Distances are logical points and scale with the surface. Blur follows CSS convention (Gaussian sigma = blur / 2); signed spread modifies the rounded caster before convolution. Inset layers draw inside the border after the body. Outer layers mask out the original caster, even if the body is transparent. Layered shadows do not remove the legacy `shadow_blur`, `shadow_dy`, `shadow_alpha` fields; choose one declaration to avoid double shadows. The optional `srgb_blend` path composites the shadow on the actual opaque destination, with the same fallback rules as plain quads.
+
+Only the Mac profile renders the layered list, on non-frosted rounded surfaces (including sharp corners, circles and capsules). Squircle, glass, vibrancy and frost surfaces are not qualified. Other profiles expose the list for source compatibility but do not emit the layered primitives: use the unchanged legacy shadow or another explicitly qualified renderer there. No unsupported backend is claimed. The fixed four-slot list grows `Style` from 488 to 632 bytes only in these optional profiles; `QuadInst` remains 80 bytes, and the default list emits no quads. The finite-caster blur uses analytic rectangular integration and bounded numerical corner quadrature; it is not a claim of pixel-exact Chromium blur kernels.
+
+```sh
+scripts/mac-layered-shadows27.sh "$pin"
+```
+
+Native regressions cover encoder order, geometry, alpha, presentation scale, existing focus and GPU ABI tests; offscreen Metal verifies differently colored overlapping layers, signed spread, crisp and blurred inset, transparent caster cutout and a wide finite rounded caster against an independent numerical integral at 1x and 2x. The earlier sRGB pixel suite also runs unchanged. No physical display or non-Metal layered-shadow acceptance is implied. Roll back by removing the list and using the predecessor profile. Retire this compatibility patch once upstream passes equivalent checks.

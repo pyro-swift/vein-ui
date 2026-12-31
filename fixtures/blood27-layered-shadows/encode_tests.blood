@@ -1,0 +1,45 @@
+namespace ui.layered_shadow_tests
+
+priv fn draw(m: u64, mut v: ui.View<u64>) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(100u8, 100u8, 100u8, 1.0)), radius: 8.0, scale: if m == 1u64 { 2.0 } else { 1.0 },
+        shadow_layers: [
+            ui.ShadowLayer { x: 4.0, y: 6.0, blur: 14.0, spread: 2.0, color: ui.Color.srgb(0u8, 200u8, 0u8, 0.5) },
+            ui.ShadowLayer { x: -2.0, y: 3.0, blur: 80.0, spread: -2.0, color: ui.Color.srgb(200u8, 0u8, 0u8, 0.4) },
+            ui.ShadowLayer { inset: true, spread: 1.0, color: ui.Color.srgb(255u8, 255u8, 255u8, 0.2) },
+            ui.ShadowLayer {}
+        ], srgb_blend: true })
+    v.button_box("body", "A", .Fixed(80.0), .Fixed(40.0), st, 1u64)
+}
+
+test "Layered shadows preserve back-to-front outer, body, inset order and wire lanes" {
+    let w = ui.Scene.open<u64>(16u64, 240.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Light)
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, draw)
+    let count = 0u64
+    let expected = [ui.engine.QUAD_SHADOW_OUTER, ui.engine.QUAD_SHADOW_OUTER, ui.engine.QUAD_RECT, ui.engine.QUAD_SHADOW_INSET]
+    for q in sh.core.fb.quads {
+        if (q.flags & ui.engine.QUAD_SRGB_BLEND) == 0u32 { continue }
+        assert count < 4u64 && q.kind == expected[count]
+        let lanes = std.simd.f16x4.to_array(q.shadow)
+        if count == 0u64 {
+            assert lanes[0u64].to_f32() == 80.0 && lanes[1u64].to_f32() == -2.0 && lanes[2u64].to_f32() == 3.0 && lanes[3u64].to_f32() == -2.0
+        }
+        if count == 1u64 {
+            assert lanes[0u64].to_f32() == 14.0 && lanes[1u64].to_f32() == 4.0 && lanes[2u64].to_f32() == 6.0 && lanes[3u64].to_f32() == 2.0
+        }
+        if count == 3u64 { assert lanes[3u64].to_f32() == 1.0 }
+        count += 1u64
+    }
+    assert count == 4u64
+    assert std.mem.size_of<ui.engine.QuadInst>() == 80u64
+    assert std.mem.size_of<ui.ShadowLayer>() == 36u64
+    assert std.mem.size_of<ui.Style>() == 632u64
+    let scaled = ui.Scene.open<u64>(16u64, 240.0, 160.0)
+    scaled.prefer(.Instant)
+    let _ = scaled.step_with(1u64, mut sh, ui.OutlineText {}, draw)
+    let .Some(i) = scaled.slab.shown.find(ui.key("body")) else { assert false; return }
+    let l = scaled.slab.shown.style[i].shadow_layers[0u64]
+    assert l.x == 8.0 && l.y == 12.0 && l.blur == 28.0 && l.spread == 4.0
+
+}
