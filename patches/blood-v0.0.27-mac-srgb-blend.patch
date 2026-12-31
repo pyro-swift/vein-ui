@@ -1,0 +1,132 @@
+--- a/pkg/ui/mac/shaders.metal.inc
++++ b/pkg/ui/mac/shaders.metal.inc
+@@ -242,10 +242,7 @@
+ }
+ 
+-fragment QuadFOut quad_fs(
+-    QuadVOut in                    [[stage_in]],
+-    device const QuadInst *quads   [[buffer(0)]],
+-    constant FrameUniforms &u      [[buffer(1)]],
+-    device const ClipRect *clips   [[buffer(2)]],
+-    constant float2 &target_px     [[buffer(4)]]
++static inline QuadFOut shade_quad(
++    QuadVOut in, device const QuadInst *quads, constant FrameUniforms &u,
++    device const ClipRect *clips, constant float2 &target_px, float4 dst, bool srgb_blend
+ ) {
+     device const QuadInst &q = quads[in.iid];
+@@ -427,5 +424,34 @@
+         out_col.rgb = ign_dither_srgb(in.pos.xy, out_col);
+     }
++    if (srgb_blend && dst.a == 1.0f && out_col.a < 1.0f) {
++        float3 src = clamp(out_col.rgb / out_col.a, 0.0f, 1.0f);
++        float3 bg = clamp(dst.rgb, 0.0f, 1.0f);
++        float3 se = select(1.055f * pow(src, float3(1.0f/2.4f)) - 0.055f, 12.92f * src, src <= 0.0031308f);
++        float3 be = select(1.055f * pow(bg, float3(1.0f/2.4f)) - 0.055f, 12.92f * bg, bg <= 0.0031308f);
++        // Framebuffer fetch decodes an opaque sRGB8 attachment; recover its stored byte.
++        be = floor(be * 255.0f + 0.5f) / 255.0f;
++        float3 c = mix(be, se, out_col.a);
++        // Quantize once in the attachment's encoded 8-bit space before the hardware store.
++        c = floor(c * 255.0f + 0.5f) / 255.0f;
++        float3 linear = select(pow((c+0.055f)/1.055f, float3(2.4f)), c/12.92f, c<=0.04045f);
++        return quad_over(float4(linear, 1.0f));
++    }
+     return quad_over(out_col);
++}
++
++fragment QuadFOut quad_fs(
++    QuadVOut in [[stage_in]], device const QuadInst *quads [[buffer(0)]],
++    constant FrameUniforms &u [[buffer(1)]], device const ClipRect *clips [[buffer(2)]],
++    constant float2 &target_px [[buffer(4)]]
++) {
++    return shade_quad(in, quads, u, clips, target_px, float4(0.0f), false);
++}
++
++fragment QuadFOut quad_srgb_fs(
++    QuadVOut in [[stage_in]], device const QuadInst *quads [[buffer(0)]],
++    constant FrameUniforms &u [[buffer(1)]], device const ClipRect *clips [[buffer(2)]],
++    constant float2 &target_px [[buffer(4)]], float4 dst [[color(0)]]
++) {
++    return shade_quad(in, quads, u, clips, target_px, dst, true);
+ }
+ 
+--- a/pkg/ui/mac/metal_mac.m
++++ b/pkg/ui/mac/metal_mac.m
+@@ -378,5 +378,5 @@
+ 
+ typedef enum {
+-    PIPE_QUAD, PIPE_TRI, PIPE_GLYPH, PIPE_GLYPH_COLOR, PIPE_ICON, PIPE_STROKE, PIPE_IMAGE, PIPE_BLUR, PIPE_FROST, PIPE_COUNT
++    PIPE_QUAD, PIPE_TRI, PIPE_GLYPH, PIPE_GLYPH_COLOR, PIPE_ICON, PIPE_STROKE, PIPE_IMAGE, PIPE_BLUR, PIPE_FROST, PIPE_QUAD_SRGB, PIPE_COUNT
+ } UiPipeline;
+ 
+@@ -5701,4 +5701,5 @@
+     static NSString *const names[PIPE_COUNT][2] = {
+         [PIPE_QUAD]        = { @"quad_vs", @"quad_fs" },
++        [PIPE_QUAD_SRGB]   = { @"quad_vs", @"quad_srgb_fs" },
+         [PIPE_TRI]         = { @"tri_vs", @"tri_fs" },
+         [PIPE_GLYPH]       = { @"glyph_vs", @"glyph_fs" },
+@@ -5723,5 +5724,5 @@
+         // Premultiplied source-over except for the dual-source mask of vibrancy
+         // quads (punch a hole) and the alpha of a frosted composite.
+-        MTLBlendFactor dst = pass == PIPE_QUAD ? MTLBlendFactorOneMinusSource1Alpha : MTLBlendFactorOneMinusSourceAlpha;
++        MTLBlendFactor dst = (pass == PIPE_QUAD || pass == PIPE_QUAD_SRGB) ? MTLBlendFactorOneMinusSource1Alpha : MTLBlendFactorOneMinusSourceAlpha;
+         color.blendingEnabled = YES;
+         color.sourceRGBBlendFactor = MTLBlendFactorOne;
+@@ -5766,4 +5767,5 @@
+     if (!out->library) return false;
+     for (UiPipeline i = 0; i < PIPE_COUNT; i++) {
++        if (i == PIPE_QUAD_SRGB && !device_supports_direct_atlas(dev)) continue;
+         if (!build_pipeline(out, i, diag, cap)) return false;
+     }
+@@ -5772,5 +5774,13 @@
+ 
+ static bool frame_pipelines(UiMetal *m, const UiLastFrame *f, bool frost, UiMetalPipelines *out) {
++    bool srgb = false;
++    if (device_supports_direct_atlas(m->device)) {
++        const QuadInst *q = m->slots[f->ri].quads.items;
++        for (uint32_t i = 0; i < f->base_q_end + f->ov_q_count; i++) {
++            if (q[i].kind == 0u && (q[i].flags & 128u)) { srgb = true; break; }
++        }
++    }
+     const bool needed[PIPE_COUNT] = {
++        [PIPE_QUAD_SRGB] = srgb,
+         [PIPE_TRI] = f->base_t_count || f->ov_t_count,
+         [PIPE_GLYPH] = f->has_mono_glyphs,
+@@ -5978,4 +5988,5 @@
+     const FrameUniforms *u,
+     id<MTLRenderPipelineState> default_pso,
++    id<MTLRenderPipelineState> srgb_pso,
+     const UiMaterialPipelines *mats,
+     uint32_t start,
+@@ -5988,5 +5999,5 @@
+     [enc setFragmentBytes:u length:sizeof(*u) atIndex:1];
+     [enc setFragmentBuffer:clip_buf offset:0 atIndex:2];
+-    if (!mats || !mats->any) {
++    if ((!mats || !mats->any) && !srgb_pso) {
+         [enc setRenderPipelineState:default_pso];
+         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:count baseInstance:start];
+@@ -5998,9 +6009,9 @@
+     while (run_start < limit) {
+         uint32_t s0 = quad_material_slot(quads[run_start].kind);
+-        id<MTLRenderPipelineState> pso = (s0 > 0u && mats->state[s0 - 1u]) ? mats->state[s0 - 1u] : default_pso;
++        id<MTLRenderPipelineState> pso = (s0 > 0u && mats && mats->state[s0 - 1u]) ? mats->state[s0 - 1u] : (srgb_pso && quads[run_start].kind == 0u && (quads[run_start].flags & 128u) ? srgb_pso : default_pso);
+         uint32_t run_end = run_start + 1u;
+         while (run_end < limit) {
+             uint32_t sn = quad_material_slot(quads[run_end].kind);
+-            id<MTLRenderPipelineState> npso = (sn > 0u && mats->state[sn - 1u]) ? mats->state[sn - 1u] : default_pso;
++            id<MTLRenderPipelineState> npso = (sn > 0u && mats && mats->state[sn - 1u]) ? mats->state[sn - 1u] : (srgb_pso && quads[run_end].kind == 0u && (quads[run_end].flags & 128u) ? srgb_pso : default_pso);
+             if (npso != pso) break;
+             run_end++;
+@@ -6425,5 +6436,5 @@
+     const StrokeInst *sdst = slot->strokes.items;
+     if (max_band == 0u) {
+-        draw_quads_range(enc, qdst, slot->quads.buffer, slot->clips.buffer, u, psos->state[PIPE_QUAD], mats, q_start, q_count);
++        draw_quads_range(enc, qdst, slot->quads.buffer, slot->clips.buffer, u, psos->state[PIPE_QUAD], psos->state[PIPE_QUAD_SRGB], mats, q_start, q_count);
+         draw_tris(m, psos->state[PIPE_TRI], enc, ri, t_start, t_count, u);
+         draw_images(m, psos->state[PIPE_IMAGE], enc, slot->images.buffer, idst, i_start, i_count, slot->clips.buffer, u);
+@@ -6441,5 +6452,5 @@
+             uint32_t q_end = ui_quad_band_end(qdst, qi, qe, b);
+             if (q_end > qi) {
+-                draw_quads_range(enc, qdst, slot->quads.buffer, slot->clips.buffer, u, psos->state[PIPE_QUAD], mats, qi, q_end - qi);
++                draw_quads_range(enc, qdst, slot->quads.buffer, slot->clips.buffer, u, psos->state[PIPE_QUAD], psos->state[PIPE_QUAD_SRGB], mats, qi, q_end - qi);
+                 qi = q_end;
+             }

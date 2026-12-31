@@ -1,0 +1,27 @@
+--- a/pkg/ui/style.blood
++++ b/pkg/ui/style.blood
+@@ -399,4 +399,6 @@
+     /// Keep the focus ring without treating focus as a press for the quad fill.
+     focus_preserves_fill: bool = false
++    /// Composite plain quads in encoded sRGB on supporting opaque targets.
++    srgb_blend: bool = false
+     /// Presentation-only opacity window over the resolved presence opacity.
+     opacity_window: ui.OpacityWindow = ui.OpacityWindow {}
+--- a/pkg/ui/gpu/abi.blood
++++ b/pkg/ui/gpu/abi.blood
+@@ -80,4 +80,6 @@
+ /// rendering native text inputs (such as `pkg/ui/web`) suppress quads carrying this bit directly.
+ pub const QUAD_FIELD_MARK: u32 = 64u32
++/// Opt-in encoded sRGB composition of a plain quad over an opaque target.
++pub const QUAD_SRGB_BLEND: u32 = 128u32
+ /// Bit 2 in `TextRun.align`: vertically center single-line text on its cap height (`text-box-trim` / `cap alphabetic`),
+ /// and center short horizontally-centered runs on their inked glyph path bounds instead of em-box bearings.
+--- a/pkg/ui/gpu/encode.blood
++++ b/pkg/ui/gpu/encode.blood
+@@ -1044,5 +1044,5 @@
+         }
+         let q = if !is_glass {
+-            ui.engine.quad(at, clip, ui.engine.QUAD_RECT, flags, eff_radius, border_w, fill, b_col, shown.style[i].shadow_blur, shown.style[i].shadow_dy, shadow_alpha, alpha)
++            ui.engine.quad(at, clip, ui.engine.QUAD_RECT, flags | (if shown.style[i].srgb_blend && !(frost > 0.0) { ui.engine.QUAD_SRGB_BLEND } else { 0u32 }), eff_radius, border_w, fill, b_col, shown.style[i].shadow_blur, shown.style[i].shadow_dy, shadow_alpha, alpha)
+         } else {
+             let kind: u32 = if shown.style[i].glass is ui.Glass.Pill { ui.engine.QUAD_GLASS_PILL } else { ui.engine.QUAD_GLASS }

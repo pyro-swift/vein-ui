@@ -4,7 +4,9 @@
     "mac-field-range",
     "mac-field-ordered",
     "mac-field-unmark-bind",
-    "focus-fill"
+    "focus-fill",
+    "srgb-blend",
+    "mac-srgb-blend"
   ],
   "rebases": [
     "layout-environment",
@@ -42,7 +44,9 @@
     "mac-field-range": "989e8e04bbd1924bb09f38f5b895ca2f888a8202420d3845c7f798e7a1e17b28",
     "mac-field-ordered": "fdb1dcca9ee6592ad859c761e19f4cf051acf505ed60cc7bc931af67b1761c87",
     "mac-field-unmark-bind": "285bc55d982fda5161616ff48c2b6c848f5e1782c123fc23c8903e59ab904cf2",
-    "focus-fill": "6b0b99d5c8a3fa0a81c9a888a491f2d71dba38a7aedc38f72ea47d64f1016a0f"
+    "focus-fill": "6b0b99d5c8a3fa0a81c9a888a491f2d71dba38a7aedc38f72ea47d64f1016a0f",
+    "srgb-blend": "8bdbddeeefb546729ed1a557f39a302f2bf63b8bf12a57f242435ded4309374f",
+    "mac-srgb-blend": "f226f6698a8bb3e742653f1ddfd55a45b78d6cbe16fd63fa1574a32644951de6"
   },
   "profiles": {
     "stock": {
@@ -331,6 +335,106 @@
         "mac-accepted-frame"
       ],
       "sha256": "9f580be4edbe5f51271e21660eaca13dcc9c29b0ee12f3525592ce75de98c8d8"
+    },
+    "portable-focus-srgb": {
+      "base": "portable-focus",
+      "patches": [
+        "srgb-blend"
+      ],
+      "sha256": "eb5726c03f24125c967b7e5bed8d68fb09015e6eb9ea53684f05a62db7da2258"
+    },
+    "mac-focus-srgb": {
+      "base": "mac-focus",
+      "patches": [
+        "srgb-blend",
+        "mac-srgb-blend"
+      ],
+      "sha256": "2f74d237dc10e0b87ee67e09b30fa3493f8e20d8900940714854fbd4b7f10e0f"
+    },
+    "mac-outline-focus-srgb": {
+      "base": "mac-outline-focus",
+      "patches": [
+        "srgb-blend",
+        "mac-srgb-blend"
+      ],
+      "sha256": "5d2d139b0bfd14b1eb51ae005b5ca3507043b922b3dc98b84a4648db674aa09d"
+    },
+    "mac-field-focus-srgb": {
+      "base": "mac-field-focus",
+      "patches": [
+        "srgb-blend",
+        "mac-srgb-blend"
+      ],
+      "sha256": "5e422b51940b900eef51e696673da2faa21bf8eb91a10754213965920bf52d3b"
+    },
+    "mac-outline-field-focus-srgb": {
+      "base": "mac-outline-field-focus",
+      "patches": [
+        "srgb-blend",
+        "mac-srgb-blend"
+      ],
+      "sha256": "a43ccd2ac42ff8c513a57c3fe8a43a5a158962a10b0991b83bcf9d277520debf"
+    },
+    "mac-font-focus-srgb": {
+      "base": "mac-font-focus",
+      "patches": [
+        "srgb-blend",
+        "mac-srgb-blend"
+      ],
+      "sha256": "94cc05d8793882ca258bc9ba51979ba93299c6b659c97e73e97d51d8f43e0352"
+    },
+    "mac-image-focus-srgb": {
+      "base": "mac-image-focus",
+      "patches": [
+        "srgb-blend",
+        "mac-srgb-blend"
+      ],
+      "sha256": "5e62dc45d51145ffb0c0b19630ef3cc3b84437544d7faba4a867651e287de2da"
+    },
+    "web-hover-focus-srgb": {
+      "base": "web-hover-focus",
+      "patches": [
+        "srgb-blend"
+      ],
+      "sha256": "3cf189f5d85b257ba3bf8c46cfe46753b3963f959db73637ff85af02f5067c2a"
+    },
+    "web-font-hover-focus-srgb": {
+      "base": "web-font-hover-focus",
+      "patches": [
+        "srgb-blend"
+      ],
+      "sha256": "7895ddcebdddd4bd600d7d3778206f6f105eb9ef5440c5c60bb1db926ee3e63b"
+    },
+    "win-d3d11-focus-srgb": {
+      "base": "win-d3d11-focus",
+      "patches": [
+        "srgb-blend"
+      ],
+      "sha256": "697c454611f031ed5e85a3897efde11eb5ef5b4e909294b8518f5ee1affbfb7d"
+    },
+    "mac-trace-focus-srgb": {
+      "base": "mac-trace-focus",
+      "patches": [
+        "srgb-blend",
+        "mac-srgb-blend"
+      ],
+      "sha256": "09a306e77b8e92e1e78d1252410c42e3905ecc4dd3625573ebfe5b36f4040507"
+    },
+    "mac-active-trace-focus-srgb": {
+      "base": "mac-active-trace-focus",
+      "patches": [
+        "srgb-blend",
+        "mac-srgb-blend"
+      ],
+      "sha256": "5cfa04c03c3bfebb78c32832fa3bbac0c8895bca80821feb2442c9645c999fa5"
+    },
+    "mac-outline-trace-focus-srgb": {
+      "base": "mac-outline-trace-focus",
+      "patches": [
+        "srgb-blend",
+        "mac-srgb-blend"
+      ],
+      "sha256": "f5ed3e653bb6e112db02ac15c8b9262ab67807e010e9c8cc7818bb6342f11e5f"
     }
   }
 }
