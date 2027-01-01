@@ -33,6 +33,8 @@ intermediate and final UI digests. No relaxed patch application is used.
 Every new profile's full package digest matched an independent trial
 applying existing host patches before the role patches.
 
+For the explicit editable list capability, select the additive [common input profiles](../common-input27/README.md) instead. The existing profiles below keep their original declarations and digests.
+
 ## Reproduce
 
 ```sh
