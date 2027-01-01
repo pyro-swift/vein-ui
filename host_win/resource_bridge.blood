@@ -725,6 +725,7 @@ pub fn WinResourceBridge.suspend_at(
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     if br.is_gpu_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
+    let _ = s.window.set_ime_cursor(ui.ImeCursor.inactive())
     s.window.set_visible(false)
     let env = vein_ui_engine.Environment { visible: false, ..s.tree.environment() }
     if !s.tree.set_environment(env) {

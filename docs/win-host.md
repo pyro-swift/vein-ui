@@ -90,3 +90,15 @@ The windowed fixture checks the full receipt, layer and scale before
 pumping the frame, then verifies one texture release and a later 125%
 zoom. The 0.0.22 portable run passed 13 tests and type-checked this
 fixture. The HWND sequence still requires a connected Windows desktop.
+
+### Candidate position after restoring a field
+
+Suspend clears the IME cursor before hiding the window. Both geometry
+queries and cursor synchronization wait for a confirmed, enabled field
+with a current route. Re-sync after the restored frame is confirmed.
+
+The [portable visibility test](../fixtures/win-host/ime_visibility.blood.inc)
+reproduced the old position being returned between submission and
+confirmation. On Blood 0.0.22 the portable suite went from 13/14 to 14/14
+with focus and field value preserved. This uses a simulated presentation.
+Native IMM32 candidate placement still requires a Windows desktop.

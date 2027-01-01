@@ -377,14 +377,23 @@ pub fn WinSession.step_and_present_headless_dwrite(mut s: WinSession) -> bool ne
     s.window.flush_offscreen(s.frame_text.bytes.view_of(), kind, false) > 0u64
 }
 
+priv fn WinSession.text_route_ready(s: WinSession, id: ui.Id) -> bool {
+    if s.closed || !s.tree.has_presented() || s.tree.backing_request() is .Some(_) { return false }
+    let .Some(node) = s.tree.presented_node(id) else { return false }
+    !node.disabled && (s.tree.field_route(id) is .Some(_))
+}
+
 pub fn WinSession.ime_cursor_rect(s: WinSession) -> Option<vein_ui_engine.ImeCandidateRect> {
+    if !s.text_route_ready(s.tree.focused()) { return .None }
     s.tree.ime_cursor_rect()
 }
 
 pub fn WinSession.presented_ime_cursor_rect(
     s: WinSession,
 ) -> Result<vein_ui_engine.ImeCandidateRect, vein_ui_engine.GeometryError> {
-    s.tree.presented_ime_cursor_rect()
+    let result = s.tree.presented_ime_cursor_rect()
+    if result is .Ok(_) && !s.text_route_ready(s.tree.focused()) { return .Err(.NotPresented) }
+    result
 }
 
 pub fn WinSession.text_selection(s: WinSession, id: ui.Id) -> Option<vein_ui_engine.TextSelectionInfo> {
@@ -405,7 +414,7 @@ pub fn WinSession.check_text_coherence(
 /// `ImmSetCompositionWindow` / `ImmSetCandidateWindow`).
 pub fn WinSession.sync_ime_cursor(mut s: WinSession) -> bool needs { ui.WindowHost } {
     if s.closed || !s.window.is_open() { return false }
-    let cur = match s.tree.ime_cursor_rect() {
+    let cur = match s.ime_cursor_rect() {
         .Some(c) => ui.ImeCursor.at(c.rect, c.sel_start_utf16, c.sel_end_utf16)
         .None => ui.ImeCursor.inactive()
     }
