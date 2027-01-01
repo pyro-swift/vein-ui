@@ -181,3 +181,16 @@ exited 74 opening a window during device recovery. The private Xvfb
 now uses `-noreset` across last-client disconnect. All three probes
 were run again with the same executable. These compatibility timestamps
 measure local submission on llvmpipe. They cannot qualify scanout.
+
+### Application zoom while a frame is pending
+
+`LinuxSession.set_ui_scale` returns false while a submission awaits its
+receipt. Keep the requested zoom, settle the receipt through the submitting
+bridge, retry and call `sync_backing`. System resize notifications still
+follow their existing generation change path.
+
+In the strict image lease test, requesting 125% zoom previously cleared
+the pending submission before its retired texture could settle. The 0.0.22
+Linux native host and target replay went from 15/16 to 16/16 in headless
+software Vulkan. It checks the same serial and layer survive refusal,
+one texture is reclaimed, and zoom then succeeds and returns to 100%.

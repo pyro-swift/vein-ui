@@ -513,6 +513,10 @@ test "strict native API submission retires an image lease without confirmed life
         // Visibility requests must not manufacture a completion.
         let before = br.stats()
         let .Some(pending) = s.pending_receipt() else {assert false;return}
+        let layer=s.layer_gen()
+        let zoomed=s.set_ui_scale(1250u64)
+        assert s.pending_receipt() is .Some(original) && original.submit_serial==pending.submit_serial
+        assert !zoomed && s.layer_gen()==layer
         assert br.suspend(mut s) is .Err(.InFlightBusy)
         assert br.resume(mut s) is .Err(.InFlightBusy)
         assert s.environment().visible && br.stats().suspends == before.suspends
@@ -523,6 +527,9 @@ test "strict native API submission retires an image lease without confirmed life
         assert br.stats().pool.retired_pending_count == 0u64
         assert br.stats().reclaimed_gpu_textures == 1u64
         assert br.lifecycle().last_confirmed_ns == 0u64 && !s.has_presented()
+        assert s.set_ui_scale(1250u64) && s.sync_backing()
+        assert s.environment().backing_scale==2.5
+        assert s.set_ui_scale(1000u64) && s.sync_backing()
         assert br.suspend(mut s) is .Ok(()) && !s.environment().visible
         assert br.resume(mut s) is .Ok(()) && s.environment().visible
         assert br.stats().reclaimed_gpu_textures == 1u64 && !s.has_presented()

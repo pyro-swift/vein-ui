@@ -283,6 +283,9 @@ pub fn LinuxSession.set_logical_size(mut s: LinuxSession, w_pt: u32, h_pt: u32) 
 }
 
 pub fn LinuxSession.set_ui_scale(mut s: LinuxSession, scale_milli: u64) -> bool needs { ui.WindowHost, ui.LinuxHost } {
+    // Changing the layer would retire the receipt before the resource
+    // bridge can settle its leases. The caller can retry after polling.
+    if s.pending is .Some(_) { return false }
     if s.closed || !s.window.is_open() { return false }
     let ok = s.window.set_ui_scale(scale_milli)
     if ok {
