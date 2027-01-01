@@ -1,0 +1,47 @@
+// Each pair differs only in whether draw or layout chooses button widths.
+namespace preview
+
+@derive(Copy)
+enum Msg { Click }
+struct Model { changed: bool = false }
+
+priv fn pair(mut v: ui.View<Msg>, key: str, face: u8, explicit: bool, changed: bool) {
+    let font = ui.Font.sized(13.0, face)
+    let style = v.style(ui.Style { font, pad: ui.Insets.xy(21.0, 0.0) })
+    let row = v.open_row(key, ui.Box { w: .Fill, h: .Hug, gap: 4.0 })
+    for label in ["Overview", if changed {"MMMMMMMM"} else {"Settings"}] {
+        let width: ui.Sizing = if explicit { .Fixed(v.measure_text(label, font) + 42.0) } else { .Hug }
+        v.button_box(label, label, width, .Fixed(24.0), style, .Click)
+    }
+    v.end(move row)
+    assert v.flow_options(ui.FlowOptions { bounds: ui.LayoutOptions { wrap: .Wrap } })
+}
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) })
+    let root = v.open_col("root", ui.Box { w: .Fill, h: .Fill, style })
+    for face in [ui.FACE_REGULAR, ui.FACE_MEDIUM, 16u8, 17u8] {
+        let slot = if s.changed && face >= 16u8 { 33u8 - face } else { face }
+        pair(mut v, "draw$face", slot, true, s.changed)
+        pair(mut v, "hug$face", slot, false, s.changed)
+    }
+    let sample = if s.changed { "query-only-B" } else { "query-only-A" }
+    let font = ui.Font.sized(13.0, if s.changed {17u8} else {16u8})
+    let a = v.measure_text(sample, font)
+    let b = v.measure_text(sample, font)
+    let cache_style = v.style(ui.Style {font})
+    v.button_box("cache", "Cache", .Fixed(a + b), .Fixed(24.0), cache_style, .Click)
+    v.end(move root)
+}
+
+pub fn on(mut s: Model, move _msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    s.changed = !s.changed
+    cmds
+}
+
+@export("read_surface_state")
+pub fn read_surface_state(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return std.u32.MAX }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.changed { 1u32 } else { 0u32 }
+}
