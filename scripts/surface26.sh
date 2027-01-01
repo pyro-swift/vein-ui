@@ -33,6 +33,11 @@ if [[ $native != false ]]; then
     cp "$repo/fixtures/environment/surface_tests.blood" sample/
     "$blood" --db "$vein_build_root/native-db" test sample/surface_tests.blood --engine native --timeout 60 --show-output | tee "$out/surface.log"
     grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/surface.log"
-    [[ $(grep -c 'SURFACE width=' "$out/surface.log") == 24 ]]
+    expected=24
+    if [[ $native == mac ]]; then
+        expected=48
+        [[ $(grep -c 'zoom=1250 ' "$out/surface.log") == 12 ]]
+    fi
+    [[ $(grep -c 'SURFACE width=' "$out/surface.log") == "$expected" ]]
 fi
 shasum -a 256 engine/*.blood sample/*.blood grid/*.blood >"$out/sources.sha256"

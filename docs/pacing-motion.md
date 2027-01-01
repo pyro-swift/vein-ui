@@ -109,7 +109,7 @@ and when returning to a transparent root. It checks the opaque quad's full-viewp
 extent and first draw order, palette ink, and unchanged translucent HUD/overlay
 quads. For the [native comparison](../evidence/native-surface-162/), run
 `scripts/surface26.sh <pin26>` on Mac or append `--linux` on x86_64
-Linux with wgpu-native and Vulkan. Both headless hosts checked all four
+Linux with wgpu-native and Vulkan. The original headless runs checked all four
 corners in 24 frames at 1× and 2× across two viewport sizes. The
 [fixture](../fixtures/environment/surface_tests.blood) requires
 palette BGRA within two channel levels and a minimum count of strong
@@ -129,6 +129,19 @@ and 24 headless frames each on Apple Silicon and local Linux amd64 Docker
 with software Vulkan. The first sandboxed Mac run failed to open the headless
 window at line 13. The same fixture passed outside the sandbox. The pixel
 tests in that gate use integer backing scales.
+
+### Fractional Metal readback
+
+The updated [0.0.26 Metal replay](../evidence/native-surface-162/zoom/metal.log)
+keeps each 1× window and Tree alive through 100% → 125% → 100% zoom.
+The 161 × 81 and 239 × 81 point surfaces become 201 × 101 and 299 × 101
+pixels. The Tree receives the requested scale, independent of rounding
+in the pixel dimensions. The original 2× control stays at 100% zoom.
+All 48 readbacks passed, including 12 at 125%. Every group of six
+compares the last transparent frame with the first byte for byte.
+This exercises the staged Metal renderer without an AppKit display claim.
+The [Linux 0.0.26 control](../evidence/native-surface-162/zoom/linux.log)
+passed 24 integer-scale frames with the same byte comparison.
 
 ### Fractional Linux readback
 
