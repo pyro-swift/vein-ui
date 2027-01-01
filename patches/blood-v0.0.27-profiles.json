@@ -33,7 +33,8 @@
     "web-composition-events",
     "web-full-field-reveal",
     "web-passive-groups",
-    "anchor-flow"
+    "anchor-flow",
+    "web-dialog-policy"
   ],
   "rebases": [
     "layout-environment",
@@ -104,7 +105,8 @@
     "web-composition-events": "9aa8babc12bf30ff8e2c120d99d80ad87407cbdfc36e5c89c685905f93b11adb",
     "web-full-field-reveal": "3de7ddbe3cd0dc4f42f5985b0f4fc404ac004ee7c5fb2d0019806cf952e5ed40",
     "web-passive-groups": "b92f2a74c276a1045b8b571ffe5d4a626fa5b7c7822471829229ff3f209e5ba9",
-    "anchor-flow": "4adc99be98cf3414054c2c78ce0fd383ecbc463e5de08a666a25a49e9fdff12e"
+    "anchor-flow": "4adc99be98cf3414054c2c78ce0fd383ecbc463e5de08a666a25a49e9fdff12e",
+    "web-dialog-policy": "26635211431b8f6cdc8747bdd87f458d054a2a1079885d69dfdbdd0960e123e2"
   },
   "profiles": {
     "stock": {
@@ -1050,6 +1052,20 @@
         "anchor-flow"
       ],
       "sha256": "4660f81c6dcc67ae3f0a2ade68f82824cd1661f9c090bdb84141cc2dcea59684"
+    },
+    "web-common-roles-groups-dialog-policy": {
+      "base": "web-common-roles-groups",
+      "patches": [
+        "web-dialog-policy"
+      ],
+      "sha256": "cf3507305c7b79fb977b4751a2dfca51097c53a36fe9d605215c1b1f49df4c7a"
+    },
+    "web-font-common-roles-groups-dialog-policy": {
+      "base": "web-font-common-roles-groups",
+      "patches": [
+        "web-dialog-policy"
+      ],
+      "sha256": "718bfea086f541f4b041837ca9a42e8788a5880d28c4a1e7505db0e56c177481"
     }
   },
   "rebase_sources": {

@@ -1,0 +1,84 @@
+namespace preview
+fn matches_name(t:ui.engine.SemTree,n:ui.engine.Sem,want:str)->bool {
+    if n.label_len.to_u64()!=want.len() {return false}
+    let bytes=t.name_bytes()
+    for i in 0u64..want.len() {if bytes[n.label_at.to_u64()+i]!=want.byte(i) {return false}}
+    true
+}
+fn frame(mut scene:ui.Scene<Msg>,mut shell:ui.FakeShell,s:Model) {
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+}
+test "confirmed explicit popup scope preserves declared role name and nonoverlapping trigger" {
+    for mode in 0u32..4u32 {
+        let scene=ui.Scene.open<Msg>(64,480.0,300.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let shell=ui.FakeShell{}
+        let s=Model{mode}
+        frame(mut scene,mut shell,s)
+        let .Some(t)=scene.a11y.node(trigger()) else {assert false;return}
+        assert t.role is .Button && matches_name(scene.a11y.curr,t,"Configure")
+        assert (t.flags&ui.EXPANDED)==0u8
+        assert scene.a11y.node(panel()).is_none() && scene.overlay_scope_count()==0u64
+        scene.input_with(mut s,.Activate{id:trigger()},draw,on)
+        frame(mut scene,mut shell,s)
+        assert s.open && s.opens==1u32 && scene.focused()==done()
+        let .Some(g)=scene.a11y.node(panel()) else {assert false;return}
+        assert g.role is .Dialog && matches_name(scene.a11y.curr,g,"Adjust settings")
+        let .Some(t)=scene.a11y.node(trigger()) else {assert false;return}
+        assert t.role is .Button && (t.flags&ui.EXPANDED)!=0u8
+        assert scene.control(trigger()).is_some()
+        assert scene.control(done()).is_some()
+        if mode==2u32 { assert scene.overlay_scope_count()==0u64 }
+        else {
+            assert scene.overlay_semantics_current() && scene.overlay_scope_count()==1u64
+            let .Some(scope)=scene.overlay_scope(0u64) else {assert false;return}
+            assert scope.id==panel() && scope.anchor==trigger() && scope.modal==(mode==1u32)
+        }
+        // The passive dialog does not get an action. The independently
+        // clickable container may have its own real action, not the trigger's.
+        assert scene.control(panel()).is_some()==(mode==3u32)
+        scene.input_with(mut s,.Activate{id:panel()},draw,on)
+        frame(mut scene,mut shell,s)
+        assert s.open && s.opens==1u32 && s.panels==(if mode==3u32 {1u32} else {0u32})
+        scene.input_with(mut s,.Activate{id:done()},draw,on)
+        frame(mut scene,mut shell,s)
+        assert !s.open && scene.focused()==trigger() && scene.a11y.node(panel()).is_none()
+        let .Some(t)=scene.a11y.node(trigger()) else {assert false;return}
+        assert (t.flags&ui.EXPANDED)==0u8 && scene.overlay_scope_count()==0u64
+        let _=dbg("mode=$mode explicit=${mode!=2u32} modal=${mode==1u32} trigger=accepted dialog=labelled panel_clicks=${s.panels} restores=trigger")
+    }
+}
+
+test "nested receipt policies are independent with a focused editable field" {
+    for mode in [4u32,5u32,6u32,8u32] {
+        let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let shell=ui.FakeShell{}
+        let s=Model{mode}
+        frame(mut scene,mut shell,s)
+        scene.input_with(mut s,.Activate{id:trigger()},draw,on)
+        frame(mut scene,mut shell,s)
+        scene.input_with(mut s,.Activate{id:nested()},draw,on)
+        frame(mut scene,mut shell,s)
+        assert s.inner && scene.focused()==entry() && scene.overlay_semantics_current()
+        assert scene.overlay_scope_count()==(if mode==8u32 {1u64} else {2u64})
+        let .Some(outer)=scene.overlay_scope(0u64) else {assert false;return}
+        assert outer.id==panel() && outer.modal==(mode==5u32)
+        if mode!=8u32 {
+            let .Some(inner)=scene.overlay_scope(1u64) else {assert false;return}
+            assert inner.id==inner_panel() && inner.anchor==nested() && inner.modal==(mode==4u32)
+        }
+        scene.input_with(mut s,.Commit{text:"q"},draw,on)
+        frame(mut scene,mut shell,s)
+        assert s.value=="q" && scene.focused()==entry()
+        scene.input_with(mut s,.Activate{id:return_id()},draw,on)
+        frame(mut scene,mut shell,s)
+        assert !s.inner && s.open && scene.overlay_scope_count()==1u64 && scene.focused()==nested()
+        scene.input_with(mut s,.Activate{id:done()},draw,on)
+        frame(mut scene,mut shell,s)
+        assert !s.open && scene.overlay_scope_count()==0u64 && scene.focused()==trigger()
+        let _=dbg("nested mode=$mode outer_modal=${mode==5u32} inner_modal=${mode==4u32} edit=q focus=restored")
+    }
+}
