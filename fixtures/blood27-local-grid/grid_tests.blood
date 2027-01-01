@@ -1,0 +1,59 @@
+namespace local_grid
+
+@derive(Copy)
+priv struct Panel { width: f32, mode: u64 }
+
+priv fn draw(p: Panel, mut v: ui.View<u64>) {
+    let root = v.open_col("root", ui.Box.fill())
+    let panel = v.open_col("panel", ui.Box { w: .Fixed(p.width), h: .Hug })
+    if p.mode == 1u64 {
+        let wrap = v.open_col("wrap", ui.Box { w: .Fill, h: .Hug })
+        content(mut v)
+        v.end(move wrap)
+    } else if p.mode == 2u64 {
+        v.scope("wrap", |move m: u64| -> u64 { m }, |mut child| { content(mut child) })
+    } else {
+        content(mut v)
+    }
+    v.end(move panel)
+    v.end(move root)
+}
+
+test "local width and reserved height agree across the four-track boundary" {
+    check(0u64)
+    check(1u64)
+    check(2u64)
+}
+
+priv fn content(mut v: ui.View<u64>) {
+    cells(mut v)
+    v.rect("after", ui.Box.fixed(10.0, 10.0))
+}
+
+priv fn check(mode: u64) {
+    let scene = ui.Scene.open<u64>(32, 1000.0, 360.0)
+    scene.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let panel = ui.key("root").child("panel")
+    let wrap = if mode == 0u64 { panel } else { panel.child("wrap") }
+    let grid = wrap.child("grid")
+    for width in [300.0f32, 332.0, 331.0, 400.0, 300.0] {
+        scene.invalidate()
+        let _ = scene.step_with(Panel { width, mode }, mut sh, ui.OutlineText {}, draw)
+        let .Some(g) = scene.rect_of(grid) else { assert false; return }
+        let .Some(first) = scene.rect_of(grid.child("a")) else { assert false; return }
+        let .Some(last) = scene.rect_of(grid.child("d")) else { assert false; return }
+        let .Some(after) = scene.rect_of(wrap.child("after")) else { assert false; return }
+        assert g.w == width
+        assert last.y == first.y + offset(width)
+        assert g.h == 30.0 + offset(width)
+        assert after.y == last.y + last.h
+    }
+}
+
+fn items(mut v: ui.View<u64>) {
+    v.rect("a", ui.Box.fixed(80.0, 30.0))
+    v.rect("b", ui.Box.fixed(80.0, 30.0))
+    v.rect("c", ui.Box.fixed(80.0, 30.0))
+    v.rect("d", ui.Box.fixed(80.0, 30.0))
+}
