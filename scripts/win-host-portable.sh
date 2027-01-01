@@ -46,4 +46,4 @@ WORKSPACE
 shasum -a 256 host_win/*.blood engine/*.blood fixtures/win-strict-session/*.blood > "$out/sources.sha256"
 "$blood" --db "$vein_build_root/db" check host_win/input_bridge.blood fixtures/win-strict-session/main.blood
 "$blood" --db "$vein_build_root/db" test host_win/resource_bridge.blood host_win/strict_session.blood host_win/resize_order.blood host_win/frame_text.blood | tee "$out/tests.txt"
-grep -Fq 'picked=11 executed=11 passed=11 failed=0 skipped=0 refused=0' "$out/tests.txt"
+grep -Fq 'picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0' "$out/tests.txt"

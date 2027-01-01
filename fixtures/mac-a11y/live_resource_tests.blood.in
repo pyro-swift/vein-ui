@@ -1,5 +1,8 @@
 test "textured labels preserve measured widths and receipt ownership" {
     provide {ui.WindowHost,ui.MacReceiptHost} {
+        let .Some(peer)=vein_host_mac.MacSession.open(240.0,160.0,"Peer",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {},32u64) else {assert false;return}
+        defer vein_host_mac.MacSession.close(move peer)
+        let foreign=vein_host_mac.MacResourceBridge.open_for(peer,4u64,2u64,1u64)
         for cold in [true,false] {
             let .Some(s)=vein_host_mac.MacSession.open(360.0,260.0,"Image labels",ui.tokens.Theme.Dark,ui.SurfaceMode.Standard {},64u64) else {assert false;return}
             defer vein_host_mac.MacSession.close(move s)
@@ -32,6 +35,11 @@ test "textured labels preserve measured widths and receipt ownership" {
                 assert br.step_and_present_measured_with(mut s,[first,first]) is .Ok(_)
                 assert br.step_and_present_with(mut s,[first]) is .Err(.InFlightBusy)
                 assert br.stats().pool.in_flight_count==1u64
+                assert foreign.poll_and_settle(mut s) is .Err(.WrongWindow)
+                assert br.retire_image(mut peer,first) is .Err(.WrongWindow)
+                assert foreign.suspend(mut s) is .Err(.WrongWindow)
+                foreign.teardown(mut s)
+                assert s.pending_receipt() is .Some(_) && s.environment().visible
                 if scale==1.0 {
                     assert br.retire_image(mut s,first) is .Ok(())
                     assert br.stats().reclaimed_gpu_textures==0u64

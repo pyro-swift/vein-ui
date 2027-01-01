@@ -66,3 +66,19 @@ WEB_PREVIEW_BUILD_ONLY=1 bash scripts/web-preview.sh <Blood-v0.0.22-directory> -
 
 An optional [resource gauge ledger](resource-gauges.md) observes these logical
 leases without modifying lifetime or presentation authority.
+
+## Binding a bridge to one window
+
+Mac, Linux and Windows resource bridges compare both the logical window
+ID and the current native handle before reading receipts or manipulating
+resources. Use one bridge per session. Check `bridge.owns_session(session)`
+before moving a session into a lifecycle operation. Ownership checks do
+not replace generation checks or validate display authority.
+
+On mismatch, fallible bridge operations report `WrongWindow`. Cleanup
+leaves both sessions intact. The consuming APIs `recreate_window` and
+`recover_from_device_loss` have an Option return type. They return the
+original live session in `Some` and set `bridge.lifecycle().last_error`
+to `WrongWindow` on mismatch. Check ownership before interpreting the
+returned session as a replacement. Adoption returns the original session
+together with the explicit error.

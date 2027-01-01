@@ -739,3 +739,37 @@ test "Linux resource capacity is checked before submitting a textured frame" {
         br.teardown(mut s)
     }
 }
+
+test "a foreign Linux bridge cannot consume another window receipt or retire its image" {
+    if std.os.target_os()!=0u8 {return}
+    provide {ui.WindowHost,ui.LinuxHost} {
+        let .Some(a)=vein_host_linux.LinuxSession.open_strict(320.0,220.0,"A",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {},64u64) else {assert false;return}
+        defer vein_host_linux.LinuxSession.close(move a)
+        let .Some(peer)=vein_host_linux.LinuxSession.open_strict(320.0,220.0,"B",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {},64u64) else {assert false;return}
+        let owner=vein_host_linux.LinuxResourceBridge.open_for(a,4u64,2u64,2u64)
+        let handle=peer.host_handle()
+        assert !owner.owns_session(peer)
+        let .Some(saved)=owner.recreate_window(move peer,240.0,120.0,"Wrong",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {}) else {assert false;return}
+        assert saved.host_handle()==handle && owner.lifecycle().last_error==.Some(.WrongWindow)
+        let .Some(b)=owner.recover_from_device_loss(move saved,240.0,120.0,"Wrong",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {}) else {assert false;return}
+        defer vein_host_linux.LinuxSession.close(move b)
+        assert b.host_handle()==handle && owner.lifecycle().last_error==.Some(.WrongWindow)
+        let other=vein_host_linux.LinuxResourceBridge.open_for(b,4u64,2u64,2u64)
+        let img=rgba_checker(16u64,16u64,240u8,60u8,40u8,30u8,30u8,40u8)
+        let .Ok(first)=owner.upload_image(mut a,img.view_of(),16u64,16u64) else {assert false;return}
+        assert commit_s3(mut a,slice3_nodes(first.slot,"A","Owner"))
+        assert owner.step_and_present_with(mut a,[first]) is .Ok(_)
+        assert other.poll_and_settle(mut a) is .Err(.WrongWindow)
+        assert a.pending_receipt() is .Some(_)
+        assert owner.retire_image(mut b,first) is .Err(.WrongWindow)
+        assert owner.suspend(mut b) is .Err(.WrongWindow) && b.environment().visible
+        assert other.upload_image(mut a,img.view_of(),16u64,16u64) is .Err(.WrongWindow)
+        other.teardown(mut a)
+        assert other.can_present(b) is .Ok(())
+        assert owner.retire_image(mut a,first) is .Ok(())
+        assert owner.poll_and_settle(mut a) is .Ok(.Submitted {receipt}) && receipt.status is .Unknown
+        assert owner.stats().reclaimed_gpu_textures==1u64
+        owner.teardown(mut a)
+        other.teardown(mut b)
+    }
+}
