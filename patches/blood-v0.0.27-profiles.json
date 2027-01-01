@@ -17,7 +17,8 @@
     "orphan-portal-focus",
     "multiple-list-semantics",
     "web-tab-exit",
-    "inline-anchor-hug"
+    "inline-anchor-hug",
+    "select-only-semantics"
   ],
   "rebases": [
     "layout-environment",
@@ -68,7 +69,8 @@
     "orphan-portal-focus": "bed0db04d162308dedbb3f733dde05b1eea9d086a7396f0a42d4f5ebfeed05c6",
     "multiple-list-semantics": "76f2bb61ca232fe949dc339efbbc747dfa4161cf44e6cfa7a918b2f79b0d01eb",
     "web-tab-exit": "cff2fd5466dc010eb3b206f1d2fc9d93156041c8aeeb8ff90eff92536ba815ee",
-    "inline-anchor-hug": "5a3401782c33875c5123103247b9c15ee94e5a545647bac9decdc507a1eee378"
+    "inline-anchor-hug": "5a3401782c33875c5123103247b9c15ee94e5a545647bac9decdc507a1eee378",
+    "select-only-semantics": "ff10f21042fd3cce9909c01716e1d39e3475727f123bda01adf474a44a7d42bd"
   },
   "profiles": {
     "stock": {
@@ -634,6 +636,13 @@
         "inline-anchor-hug"
       ],
       "sha256": "713aed3c4d6afa39590594c2877f66efcb25611c766811c7fc8ac31e19df5d4d"
+    },
+    "mac-orphan-portal-focus-multiple-lists-inline-anchor-hug-select-only": {
+      "base": "mac-orphan-portal-focus-multiple-lists-inline-anchor-hug",
+      "patches": [
+        "select-only-semantics"
+      ],
+      "sha256": "27f85e354c8d882148bdbc3c7e26247c3e2e7133e9a0683dc7333a27a0dedf72"
     }
   }
 }

@@ -1,0 +1,321 @@
+--- a/pkg/ui/sem.blood
++++ b/pkg/ui/sem.blood
+@@ -3,7 +3,7 @@
+ 
+ /// Portable semantic extension. Never alter the host ABI role ordinals or flags.
+ @derive(Copy, Eq)
+-pub enum CompositeRole { ListBox, Option, TabList, Tab, TabPanel, Range, Checkbox, Radio, Alert, TextEntry }
++pub enum CompositeRole { ListBox, Option, TabList, Tab, TabPanel, Range, Checkbox, Radio, Alert, TextEntry, SelectOnlyComboBox }
+ @derive(Copy, Eq)
+ pub enum CheckState { Unset, Off, On, Mixed }
+ @derive(Copy, Eq)
+@@ -24,7 +24,7 @@
+ }
+ @budget(max_heap_allocs: 0)
+ pub fn CompositeSem.signature(s: ui.CompositeSem) -> u64 {
+-    let role = match s.role { .ListBox => 1u64, .Option => 2u64, .TabList => 3u64, .Tab => 4u64, .TabPanel => 5u64, .Range => 6u64, .Checkbox => 7u64, .Radio => 8u64, .Alert => 9u64, .TextEntry => 10u64 }
++    let role = match s.role { .ListBox => 1u64, .Option => 2u64, .TabList => 3u64, .Tab => 4u64, .TabPanel => 5u64, .Range => 6u64, .Checkbox => 7u64, .Radio => 8u64, .Alert => 9u64, .TextEntry => 10u64, .SelectOnlyComboBox => 11u64 }
+     let checked = match s.checked { .Unset => 0u64, .Off => 1u64, .On => 2u64, .Mixed => 3u64 }
+     let h = role | (checked << 8u64) | (if s.selected { 1024u64 } else { 0u64 }) | (if s.expanded { 2048u64 } else { 0u64 })
+     if s.multiple { h = h | 4096u64 }
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -122,7 +122,13 @@
+ }
+ 
+ /// One frame's semantic nodes, their ids (which `index` finds them by) and their text.
+-pub struct SemTree { priv nodes: Vec<ui.engine.Sem>, priv ids: Vec<ui.Id>, priv bytes: Vec<u8>, priv index: ui.engine.IdIndex }
++pub struct SemTree {
++    priv nodes: Vec<ui.engine.Sem>
++    priv ids: Vec<ui.Id>
++    priv bytes: Vec<u8>
++    priv index: ui.engine.IdIndex
++    priv choice_owners: Vec<ui.engine.Sem> = []
++}
+ 
+ pub fn SemTree.new(cap: u64) -> ui.engine.SemTree {
+     ui.engine.SemTree {
+@@ -137,11 +143,17 @@
+ @inline
+ pub fn SemTree.name_bytes(t: ui.engine.SemTree) -> [u8] from { t } { t.bytes.view_of() }
+ 
++/// Current non-actionable select-only triggers whose accepted popup covers them.
++/// These are intentionally not part of find(), native AX updates, or control routes.
++/// Names share the current tree's UTF-8 name buffer; no prior tree is consulted.
++pub fn SemTree.choice_owners(t: ui.engine.SemTree) -> [ui.engine.Sem] from { t } { t.choice_owners.view_of() }
++
+ @budget(max_heap_allocs: 0)
+ priv fn clear_tree(mut t: ui.engine.SemTree) {
+     t.nodes.clear()
+     t.ids.clear()
+     t.bytes.clear()
++    t.choice_owners.clear()
+ }
+ 
+ priv fn seal(mut t: ui.engine.SemTree) { t.index.fill(t.ids) }
+@@ -284,6 +296,7 @@
+     scrolling: bool = false
+     scroll_clock: u64 = 0
+     priv defer_sync: bool = false
++    priv choice_modal: bool = false
+ }
+ 
+ pub fn Access.new(cap: u64) -> ui.engine.Access {
+@@ -734,6 +747,7 @@
+ priv enum NodeVis {
+     Hidden,
+     Skipped,
++    Covered,
+     Visible(ui.Rect),
+ }
+ 
+@@ -752,7 +766,7 @@
+ 
+ /// Advances `w` across node `i` in preorder, folding its visibility bit into `w.hash`.
+ /// Returns `.Hidden` when `i` and its subtree are hidden, `.Skipped` when `i` is empty without
+-/// clipping children or is modal-occluded (so `build` preserves container state), or
++/// clipping children, `.Covered` when a backdrop occludes positive visible area, or
+ /// `.Visible(area)` otherwise.
+ priv fn VisWalk.step(
+     mut w: VisWalk,
+@@ -806,8 +820,8 @@
+             let end = decl.end[i].to_u64()
+             if end > w.occluded_until { w.occluded_until = end }
+         }
+-        w.hash = w.hash.wrapping_mul(std.hash.FNV_PRIME)
+-        return .Skipped
++        w.hash = (w.hash ^ 2u64).wrapping_mul(std.hash.FNV_PRIME)
++        return .Covered
+     }
+     w.hash = (w.hash ^ 1u64).wrapping_mul(std.hash.FNV_PRIME)
+     .Visible(area)
+@@ -1010,8 +1024,141 @@
+             if !c.controls.is_none() && t.find(c.controls) is .None { c.controls = ui.Id.none() }
+             if !c.active.is_none() && t.find(c.active) is .None { c.active = ui.Id.none() }
+             t.nodes[j].composite = .Some(c)
++        }
++    }
++}
++
++// View.place_anchor admits at most 32 markers. Reject unrelated declarations
++// using only that bounded list, before any declaration scan or retained record.
++priv fn choice_anchor(decl: ui.engine.Decl, trigger: ui.Id, list: ui.Id) -> Option<u32> {
++    if trigger.is_none() || list.is_none() || trigger == list { return .None }
++    for a in decl.anchors {
++        if a.gate_only || a.anchor != trigger || a.node.to_u64() >= decl.len() { continue }
++        if decl.id[a.node.to_u64()] != list { continue }
++        if a.policy is .Some(policy) && policy.modal { continue }
++        return .Some(a.node)
++    }
++    .None
++}
++
++// Only a real anchor pair requires checking for ambiguous declared IDs.
++priv fn unique_choice_pair(decl: ui.engine.Decl, trigger: ui.Id, list: ui.Id) -> bool {
++    let seen_trigger = false
++    let seen_list = false
++    for i in 0..decl.len() {
++        let id = decl.id[i]
++        if id == trigger {
++            if seen_trigger { return false }
++            seen_trigger = true
++        } else if id == list {
++            if seen_list { return false }
++            seen_list = true
++        }
++    }
++    seen_trigger && seen_list
++}
++
++// A selectable popup is a current accepted ListBox anchored to this exact
++// trigger, with a visible direct Option witness. Disabled options still witness
++// a real list. No arbitrary list, empty list, or stale owner qualifies.
++priv fn accepted_choice_list(decl: ui.engine.Decl, t: ui.engine.SemTree, trigger: ui.Id, list: ui.Id) -> bool {
++    let .Some(n) = choice_anchor(decl, trigger, list) else { return false }
++    let .Some(ix) = t.find(list) else { return false }
++    let .Some(c) = t.nodes[ix].composite else { return false }
++    if !(c.role is .ListBox) || !unique_choice_pair(decl,trigger,list) { return false }
++    for k in n.to_u64() + 1u64..decl.end[n.to_u64()].to_u64() {
++        if t.find(decl.id[k]) is .Some(row) {
++            let node = t.nodes[row]
++            if node.parent == list && node.composite is .Some(item) && item.role is .Option { return true }
++        }
++    }
++    false
++}
++
++// A modal is always conservative: never retain a covered background owner in
++// its semantic side channel. Dialog backdrops and explicit modal policies
++// both count, independent of how they were declared.
++priv fn has_choice_modal(decl: ui.engine.Decl, shown: ui.engine.Shown, overlays: Vec<ui.engine.OverlayBackdrop>) -> bool {
++    for a in decl.anchors {
++        let n = a.node.to_u64()
++        if a.gate_only || n >= decl.len() || n >= shown.live_row_len() || shown.id[n] != decl.id[n] { continue }
++        if a.policy is .Some(policy) && policy.modal && shown.alpha[n] > 0.0 {
++            let r = ui.engine.clip_to(shown.clip[n], shown.presented[n])
++            if r.w > 0.0 && r.h > 0.0 { return true }
++        }
++    }
++    for m in decl.marks {
++        if !m.is_dialog { continue }
++        let n = m.node.to_u64()
++        for ov in overlays {
++            if n >= ov.at && n < ov.end { return true }
++        }
++    }
++    false
++}
++
++// This is a semantic-only record, not another hit. A real clickable Button
++// must explicitly name its list and have an explicit or literal button name.
++// Delay packing the name until the current list has been established.
++priv fn remember_choice_owner(mut t: ui.engine.SemTree, decl: ui.engine.Decl, i: u64, c: ui.CompositeSem, label_at: u32, label_len: u32) {
++    if label_len == 0u32 || !c.expanded || c.controls.is_none() { return }
++    let id = decl.id[i]
++    if choice_anchor(decl,id,c.controls).is_none() { return }
++    // One pending record per actual anchor owner. Duplicate declarations are
++    // rejected by the pair uniqueness check after the current tree is sealed.
++    for owner in t.choice_owners { if owner.id == id { return } }
++    t.choice_owners.push(ui.engine.Sem {
++        id, parent: ui.Id.none(), role: .Button,
++        label_at, label_len, label: 0u64,
++        value_at: 0u32, value_len: 0u32, value: std.hash.FNV_BASIS,
++        flags: ui.EXPANDED, pos_in_set: 0, set_size: 0, bounds: ui.Rect.zero(),
++        composite: .Some(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:true,controls:c.controls,active:c.active})
++    })
++}
++
++priv fn valid_choice_active(t: ui.engine.SemTree, c: ui.CompositeSem) -> ui.Id {
++    if c.active.is_none() {return ui.Id.none()}
++    if t.find(c.active) is .Some(ix) {
++        let row = t.nodes[ix]
++        if row.parent == c.controls && row.composite is .Some(item) && item.role is .Option
++            && (row.flags & ui.DISABLED) == 0u8 { return c.active }
++    }
++    ui.Id.none()
++}
++
++// Commit relations only after sealing the current ordinary semantic tree.
++// Invalid declarations leave the former ordinary role unchanged. Covered
++// records never enter that tree, its native bridge, or any action lookup.
++priv fn finish_choice_owners(decl: ui.engine.Decl, modal: bool, mut t: ui.engine.SemTree) {
++    for j in 0..t.nodes.len() {
++        if t.nodes[j].composite is .Some(binding) && binding.role is .SelectOnlyComboBox {
++            let c = binding
++            let n = t.nodes[j]
++            if !(n.role is .Button) || n.label_len == 0u32 || t.index.duplicates ||
++                (c.expanded && !accepted_choice_list(decl, t, n.id, c.controls)) {
++                t.nodes[j].composite = .None
++            } else {
++                if !c.expanded { c.controls = ui.Id.none() }
++                c.active = valid_choice_active(t,c)
++                t.nodes[j].composite = .Some(c)
++            }
+         }
++    }
++    if t.choice_owners.len() == 0u64 { return }
++    if modal || t.index.duplicates { t.choice_owners.clear(); return }
++    let kept = 0u64
++    for i in 0..t.choice_owners.len() {
++        let n = t.choice_owners[i]
++        let .Some(binding) = n.composite else { continue }
++        let c = binding
++        if t.find(n.id).is_some() || !accepted_choice_list(decl,t,n.id,c.controls) { continue }
++        let (at,len) = put_text(mut t, decl.bytes, n.label_at, n.label_len)
++        if len == 0u32 { continue }
++        c.active = valid_choice_active(t,c)
++        t.choice_owners[kept] = ui.engine.Sem { label_at: at, label_len: len, label: text_hash(t.bytes,at,len), composite:.Some(c), ..n }
++        kept += 1u64
+     }
++    t.choice_owners.truncate(kept)
+ }
+ 
+ /// Pass 2: this frame's nodes in declaration order, then the VoiceOver row when it is no longer
+@@ -1029,6 +1176,7 @@
+     let saw_voice = false
+     let disabled_until: u64 = 0
+     let has_composite = false
++    let has_choice_owner = false
+     let m: u64 = 0
+     for i in 0..decl.len() {
+         let k = decl.kind[i]
+@@ -1079,7 +1227,11 @@
+                     flags = flags & (255u8 ^ ui.CHECKED)
+                 }
+                 flags = flags | mk.flags
+-                if mk.composite is .Some(_) { composite = mk.composite; has_composite = true }
++                if mk.composite is .Some(c) {
++                    composite = mk.composite
++                    has_composite = true
++                    if c.role is .SelectOnlyComboBox { has_choice_owner = true }
++                }
+                 if mk.extra == 0u8 && mk.value_len > 0u32 {
+                     vat = mk.value_at
+                     vlen = mk.value_len
+@@ -1103,6 +1255,14 @@
+             || is_dialog
+             || (non_scroll_routes && is_input_handler)
+         let .Visible(area) = step else {
++            if step is .Covered && clickable && decl.msg[i] is .Some && !is_switch && !is_radio
++                && !is_heading && !has_range && !is_draggable && field_label.is_none() && !is_dialog && !is_image && i >= disabled_until
++                && (flags & ui.DISABLED) == 0u8 && composite is .Some(c) && c.role is .SelectOnlyComboBox
++                && (a.seat.len() == 0u64 || a.seat[i] is .Plain) {
++                let raw_len = if k is .Button { decl.text_len[i] } else { 0u32 }
++                let (lat, llen) = explicit_label ?? (decl.text_at[i], raw_len)
++                remember_choice_owner(mut a.curr, decl, i, c, lat, llen)
++            }
+             disabled_until = preserve_skipped_container(decl, i, flags, is_interactive, disabled_until, mut a)
+             continue
+         }
+@@ -1114,6 +1274,7 @@
+         else if (flags & ui.DISABLED) != 0 { disabled_until = decl.end[i].to_u64() }
+         let seat: Seat = if is_heading { .Header } else if a.seat.len() == 0 { .Plain } else { a.seat[i] }
+         let action_click = non_scroll_routes && decl.msg[i] is .Some
++        if composite is .Some(c) && c.role is .SelectOnlyComboBox && !action_click && (flags & ui.DISABLED) == 0u8 { composite = .None }
+         let raw_llen = if k is .Text || k is .Button { decl.text_len[i] } else { 0u32 }
+         let (label_at, label_len) = explicit_label
+             ?? (field_label ?? (alt_label ?? (decl.text_at[i], raw_llen)))
+@@ -1289,7 +1450,12 @@
+     if !voice.is_none() && !saw_voice {
+         if a.was.find(voice) is .Some(value) && value < a.was.nodes.len() {
+             let s = a.was.nodes[value]
+-            if !offscreen_row(decl, shown, a.curr, s) { seal(mut a.curr); if has_composite { prune_composite_relations(mut a.curr) }; return walk.hash }
++            if !offscreen_row(decl, shown, a.curr, s) {
++                seal(mut a.curr)
++                if has_composite { prune_composite_relations(mut a.curr) }
++                if has_choice_owner { finish_choice_owners(decl,a.choice_modal,mut a.curr) }
++                return walk.hash
++            }
+             let (lat, llen) = put_text(mut a.curr, a.was.bytes, s.label_at, s.label_len)
+             let (vat, vlen) = put_text(mut a.curr, a.was.bytes, s.value_at, s.value_len)
+             s.label_at = lat
+@@ -1303,6 +1469,7 @@
+     }
+     seal(mut a.curr)
+     if has_composite { prune_composite_relations(mut a.curr) }
++    if has_choice_owner { finish_choice_owners(decl,a.choice_modal,mut a.curr) }
+     walk.hash
+ }
+ 
+@@ -1410,11 +1577,20 @@
+     if a.defer_sync { return }
+     let marks = mark_signature(decl)
+     collect_overlays(decl, shown, mut a.overlays)
++    let choice_modal = false
++    for m in decl.marks {
++        if m.composite is .Some(c) && c.role is .SelectOnlyComboBox {
++            choice_modal = has_choice_modal(decl,shown,a.overlays)
++            break
++        }
++    }
++    let choice_scope_changed = choice_modal != a.choice_modal
++    a.choice_modal = choice_modal
+     // A sprung scroll settling is its own event: another busy track must not hide it.
+     let settled = shown.bounds_settled || (a.moving && !shown.moving) || (a.scrolling && !shown.scrolling)
+     a.moving = shown.moving
+     a.scrolling = shown.scrolling
+-    let forced = laid_out || eph.voice != a.voice || marks != a.marks || settled || a.scroll_clock != eph.scroll_clock
++    let forced = laid_out || eph.voice != a.voice || marks != a.marks || settled || a.scroll_clock != eph.scroll_clock || choice_scope_changed
+     if forced || visibility_signature(decl, shown, a.overlays) != a.vis_sig {
+         a.marks = marks
+         a.scroll_clock = eph.scroll_clock

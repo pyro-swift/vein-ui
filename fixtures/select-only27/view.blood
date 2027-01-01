@@ -1,0 +1,89 @@
+namespace select_only_probe
+
+pub enum Msg { Open, Close, Pick, FocusLast, Keep }
+pub struct Model {
+    open: bool = false
+    cover: bool = true
+    dialog: bool = false
+    modal_policy: bool = false
+    renamed: bool = false
+    replaced: bool = false
+    wrong_list: bool = false
+    unrelated: bool = false
+    disabled: bool = false
+    disabled_rows: bool = false
+    empty: bool = false
+    omit_trigger: bool = false
+    opens: u32 = 0u32
+    picks: u32 = 0u32
+}
+
+fn trigger_id()->ui.Id {ui.key("root").child("base").child("choose")}
+fn popup_id(s:Model)->ui.Id {ui.key("root").child(if s.replaced {"replacement"} else {"choices"})}
+fn first_id(s:Model)->ui.Id {popup_id(s).child("alpha")}
+fn last_id(s:Model)->ui.Id {popup_id(s).child("gamma")}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let root=v.open_stack("root",ui.Box.fill())
+    let base=v.open_col("base",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    v.button_box("before","Before",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+    if !s.omit_trigger {
+        v.button_box("choose","Choose",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),if s.open {.Close} else {.Open})
+        if s.disabled {v.describe(ui.DISABLED,"")}
+        if !s.open {v.on_key(.Down,ui.Mods{},.Open)}
+        v.describe_label(if s.renamed {"Colors"} else {"Choose"})
+        v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:s.open,
+            controls:if !s.open {ui.Id.none()} else if s.wrong_list {ui.key("missing")} else {popup_id(s)},
+            active:if s.open {first_id(s)} else {ui.Id.none()}})
+    }
+    v.button_box("after","After",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+    if s.unrelated {
+        v.button_box("unrelated","Other",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+        v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:s.open,controls:popup_id(s)})
+    }
+    v.field("notes","Notes","",ui.FieldSpec{h:.Fixed(32.0)}){move _value=>.Keep}
+    // A field cannot use a select-only declaration to become a button.
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox})
+    v.end(move base)
+    if s.open {
+        if s.cover {
+            let cv=v.style(ui.Style{overlay:true,blocks_input:true})
+            let cover=v.open_stack("cover",ui.Box{w:.Fill,h:.Fill,style:cv})
+            if s.dialog {v.describe_dialog()} else {v.on_click(.Close)}
+            v.end(move cover)
+        }
+        let ov=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xdadddf,1.0))})
+        let list=v.open_col(if s.replaced {"replacement"} else {"choices"},ui.Box{w:.Fixed(120.0),h:.Fixed(100.0),style:ov,gap:4.0})
+        if !s.empty {
+            v.button_box("alpha","Alpha",.Fill,.Fixed(32.0),ui.StyleId.none(),.Pick)
+            if s.disabled_rows {v.describe(ui.DISABLED,"")}
+            v.describe_composite(ui.CompositeSem{role:.Option,checked:.Off})
+            v.on_key(.Down,ui.Mods{},.FocusLast)
+            v.on_key(.Escape,ui.Mods{},.Close)
+            v.button_box("gamma","Gamma",.Fill,.Fixed(32.0),ui.StyleId.none(),.Pick)
+            if s.disabled_rows {v.describe(ui.DISABLED,"")}
+            v.describe_composite(ui.CompositeSem{role:.Option,checked:.On})
+            v.on_key(.Escape,ui.Mods{},.Close)
+        } else {
+            v.text("empty","No choices",ui.StyleId.none())
+        }
+        v.end(move list)
+        v.describe_label("Choices")
+        v.describe_composite(ui.CompositeSem{role:.ListBox,multiple:true})
+        let _=v.place_anchor(trigger_id(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,
+            offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false,
+            .Some(ui.OverlayPolicy{modal:s.modal_policy,dismiss_on_escape:true,dismiss_on_outside:true}))
+    }
+    v.end(move root)
+}
+
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Open=>{if !s.open {s.open=true;s.opens+=1u32;c.focus(first_id(s))}}
+        .Close=>{s.open=false;c.focus(trigger_id())}
+        .Pick=>{s.picks+=1u32}
+        .FocusLast=>c.focus(last_id(s))
+        .Keep=>()
+    }
+    c
+}
