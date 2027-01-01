@@ -1,0 +1,47 @@
+namespace preview
+
+enum Event { Complete, Edit(str) }
+struct Probe {sequence:u64=0u64,text:str="draft"}
+priv fn draw_probe(s:Probe,mut v:ui.View<Event>) {
+    let root=v.open_col("root",ui.Box.fill())
+    v.field("query","Query",s.text,ui.FieldSpec{h:.Fixed(32.0)}){move t=>.Edit(move t)}
+    v.describe_label("Query")
+    assert !v.describe_polite_notice(0u64,"invalid initial event")
+    assert !v.describe_polite_notice(1u64,"")
+    assert v.describe_polite_notice(s.sequence,if s.sequence==0u64 {""} else {"Operation completed"})
+    v.on_key(.Enter,ui.Mods{},.Complete)
+    v.end(move root)
+}
+priv fn on_probe(mut s:Probe,move msg:Event,move c:ui.Cmds<Event>)->ui.Cmds<Event> {
+    match move msg {
+        .Complete=>{s.sequence=4294967297u64}
+        .Edit(t)=>{s.text=move t}
+    }
+    c
+}
+priv fn unchanged(scene:ui.Scene<Event>) {
+    let id=ui.key("root").child("query")
+    let .Some(n)=scene.a11y.node(id) else {assert false;return}
+    assert n.role is .TextField
+    assert n.label_len.to_u64()==5u64 && n.value_len.to_u64()==5u64
+    let bytes=scene.a11y.curr.name_bytes()
+    for i in 0u64..5u64 {
+        assert bytes[n.label_at.to_u64()+i]=="Query".byte(i)
+        assert bytes[n.value_at.to_u64()+i]=="draft".byte(i)
+    }
+}
+test "Independent notice declaration leaves the ordinary portable editor semantic value intact" {
+    let scene=ui.Scene.open<Event>(32u64,320.0,140.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let s=Probe{};let shell=ui.FakeShell{}
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw_probe)
+    unchanged(scene)
+    let id=ui.key("root").child("query")
+    scene.input_with(mut s,.Focus{id},draw_probe,on_probe)
+    scene.input_with(mut s,.Key{key:.Enter},draw_probe,on_probe)
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw_probe)
+    assert s.sequence==4294967297u64 && s.text=="draft"
+    assert scene.focused()==id
+    unchanged(scene)
+}

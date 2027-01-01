@@ -1,0 +1,243 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -125,6 +125,11 @@
+     std.hash.FNV_BASIS
+ }
+ 
++/// Sparse event metadata for one currently emitted semantic node. The message
++/// shares this tree's packed bytes but is not the semantic label or value.
++@derive(Copy)
++pub struct PoliteNotice { node: u64, sequence: u64, at: u32, len: u32 }
++
+ /// One frame's semantic nodes, their ids (which `index` finds them by) and their text.
+ pub struct SemTree {
+     priv nodes: Vec<ui.engine.Sem>
+@@ -132,6 +137,7 @@
+     priv bytes: Vec<u8>
+     priv index: ui.engine.IdIndex
+     priv choice_owners: Vec<ui.engine.Sem> = []
++    priv polite_notices: Vec<ui.engine.PoliteNotice> = []
+ }
+ 
+ pub fn SemTree.new(cap: u64) -> ui.engine.SemTree {
+@@ -153,11 +159,33 @@
+ pub fn SemTree.choice_owners(t: ui.engine.SemTree) -> [ui.engine.Sem] from { t } { t.choice_owners.view_of() }
+ 
+ @budget(max_heap_allocs: 0)
++pub fn SemTree.has_polite_notices(t: ui.engine.SemTree) -> bool {
++    !t.index.duplicates && t.polite_notices.len() != 0u64
++}
++
++/// Notice records are appended in semantic node order. Lookup uses the
++/// existing semantic index, then a binary search over only opted-in rows.
++@budget(max_heap_allocs: 0)
++pub fn SemTree.polite_notice(t: ui.engine.SemTree, id: ui.Id) -> Option<ui.engine.PoliteNotice> {
++    if !t.has_polite_notices() { return .None }
++    let ix = t.find(id)?
++    let lo = 0u64
++    let hi = t.polite_notices.len()
++    while lo < hi {
++        let mid = lo + (hi - lo) / 2u64
++        if t.polite_notices[mid].node < ix { lo = mid + 1u64 } else { hi = mid }
++    }
++    if lo < t.polite_notices.len() && t.polite_notices[lo].node == ix { .Some(t.polite_notices[lo]) } else { .None }
++}
++
++
++@budget(max_heap_allocs: 0)
+ priv fn clear_tree(mut t: ui.engine.SemTree) {
+     t.nodes.clear()
+     t.ids.clear()
+     t.bytes.clear()
+     t.choice_owners.clear()
++    t.polite_notices.clear()
+ }
+ 
+ priv fn seal(mut t: ui.engine.SemTree) { t.index.fill(t.ids) }
+@@ -1293,6 +1321,8 @@
+         let composite: Option<ui.CompositeSem> = .None
+         let vat: u32 = 0u32
+         let vlen: u32 = 0u32
++        let notice = Option<u64>.None
++        let notice_duplicate = false
+         m = loop (q: u64 = m) {
+             if q < decl.marks.len() && decl.marks[q].node.to_u64() == i {
+                 let mk = decl.marks[q]
+@@ -1327,6 +1357,9 @@
+                     composite = mk.composite
+                     has_composite = true
+                     if c.role is .SelectOnlyComboBox { has_choice_owner = true }
++                }
++                if mk.extra == MARK_POLITE_NOTICE {
++                    if notice.is_some() { notice_duplicate = true } else { notice = .Some(q) }
+                 }
+                 if mk.extra == 0u8 && mk.value_len > 0u32 {
+                     vat = mk.value_at
+@@ -1481,6 +1514,20 @@
+                 }
+             })
+             let sem_ix = a.curr.nodes.len() - 1u64
++            // Only emitted controls can carry an independent notice. The
++            // visible semantic owner, including a composite editor, keeps
++            // its unchanged label/value. Ambiguous duplicate marks retire
++            // this notice instead of guessing which event to announce.
++            if !notice_duplicate && (final_role is .Button | .TextField) && notice is .Some(ni) {
++                let mk = decl.marks[ni]
++                let sequence = mk.aux0.to_u64() | (mk.aux1.to_u64() << 32u64)
++                if mk.aux2 == 0u32 && ((sequence == 0u64) == (mk.value_len == 0u32)) {
++                    let (at,len) = if mk.value_len == 0u32 { (0u32,0u32) } else { put_text(mut a.curr, decl.bytes, mk.value_at, mk.value_len) }
++                    if len == mk.value_len {
++                        a.curr.polite_notices.push(ui.engine.PoliteNotice{node:sem_ix,sequence,at,len})
++                    }
++                }
++            }
+             let has_children = decl.end[i].to_u64() > i + 1u64
+             let derives_name = match final_role {
+                 .Button | .Switch | .RadioButton | .ListItem | .Heading => true
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -501,6 +501,23 @@
+             }
+         }
+         owners.push(ui.engine.A11yNode{reserved:SEM_NUMBER_EDITOR,pad:m.aux0,pos_in_set:m.aux1,set_size:m.aux2,..row})
++    }
++}
++
++
++// Independent event notice on a real current projected control.
++pub const SEM_POLITE_NOTICE: u16 = 12u16
++priv fn collect_polite_notices<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, mut owners: Vec<ui.engine.A11yNode>) {
++    if !win.a11y.curr.has_polite_notices() { return }
++    let modal = has_active_modal_dialog(win)
++    for control in controls {
++        if modal && (control.flags & CTRL_OVERLAY) == 0u8 { continue }
++        let .Some(notice) = win.a11y.curr.polite_notice(ui.Id{bits:control.id}) else { continue }
++        // Exact raw control geometry, role and name. Only the extension
++        // record carries the notice text and lossless sequence words.
++        owners.push(ui.engine.A11yNode{reserved:SEM_POLITE_NOTICE,pad:0u32,
++            value_at:notice.at,value_len:notice.len,
++            pos_in_set:(notice.sequence & 0xffffffffu64).to_u32(),set_size:(notice.sequence >> 32u64).to_u32(),..control})
+     }
+ }
+ 
+@@ -818,6 +835,7 @@
+     collect_ordinary_list_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen)
+     collect_live_status(s.win,mut s.group_owners)
+     collect_number_editors(s.win,s.field_control_nodes,mut s.controls,mut s.group_owners)
++    collect_polite_notices(s.win,s.controls,mut s.group_owners)
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+     // field survives control projection (and omits declared label placeholders on empty fields).
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -339,6 +339,7 @@
+       mix(Number(c.id & 0xffffffffn)); mix(Number(c.id >> 32n))
+       mix(Number(c.parent & 0xffffffffn)); mix(Number(c.parent >> 32n))
+       mix(c.choice); mix(c.list); mix(c.flags); mixStr(c.name)
++      if (c.choice === SEM_POLITE_NOTICE) { mix(c.posInSet); mix(c.setSize); mixStr(c.value) }
+       if (c.choice === SEM_ORDINARY_GROUP_MEMBER || c.choice === SEM_DIALOG_TRIGGER || c.choice === SEM_ORDINARY_LIST_ITEM || c.choice === SEM_NUMBER_EDITOR) {
+         mix(c.posInSet); mix(c.setSize)
+       }
+@@ -428,6 +429,29 @@
+ const SEM_ORDINARY_LIST = 8, SEM_ORDINARY_LIST_ITEM = 9
+ const SEM_LIVE_STATUS = 10
+ const SEM_NUMBER_EDITOR = 11
++const SEM_POLITE_NOTICE = 12
++function preparePoliteNotices(frame) {
++  if (!frame.groupOwners?.some(m=>m.choice===SEM_POLITE_NOTICE)) return null
++  const fail=()=>{throw Error('Invalid polite event notice')}
++  const real=new Map(frame.controls.map(c=>[c.id,c]))
++  if (real.size!==frame.controls.length || real.has(0n)) fail()
++  const events=new Map()
++  for (const m of frame.groupOwners) {
++    if (m.choice!==SEM_POLITE_NOTICE) continue
++    const c=real.get(m.id)
++    if (!c || events.has(m.id) || m.list || m.ownedNav || ![ROLE.button,ROLE.textField].includes(m.role) ||
++        m.role!==c.role || m.parent!==c.parent || m.id===m.parent || m.flags!==c.flags || m.name!==c.name ||
++        !m.rect.every(Number.isFinite) || !(m.rect[2]>0 && m.rect[3]>0) || !m.rect.every((v,i)=>v===c.rect[i]) ||
++        (frame.modal && !(m.flags&CTRL_OVERLAY)) || typeof m.value!=='string') fail()
++    if ([m.posInSet,m.setSize].some(x=>!Number.isInteger(x)||x<0||x>0xffffffff)) fail()
++    const sequence=BigInt(m.posInSet) | (BigInt(m.setSize)<<32n)
++    if (sequence===0n ? m.value!=='' : !m.value.trim()) fail()
++    events.set(m.id,{sequence,text:m.value})
++  }
++  return events
++}
++
++
+ function prepareNumberEditors(frame) {
+   if (!frame.groupOwners?.some(m=>m.choice===SEM_NUMBER_EDITOR)) return null
+   const fail=()=>{throw Error('Invalid number editor owner')}
+@@ -640,6 +664,9 @@
+   return {controls:frame.controls.map(c=>aliases.get(c.id)??c),records:semanticRecords,groups,aliases,members,...dialogPlan}
+ }
+ function prepareChoices(frame, idFor) {
++  const noticeEvents=preparePoliteNotices(frame)
++  if (noticeEvents) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_POLITE_NOTICE)}
++
+   const numberEditors=prepareNumberEditors(frame)
+   if(numberEditors) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_NUMBER_EDITOR)}
+   const liveValues=prepareLiveStatus(frame)
+@@ -666,7 +693,7 @@
+     for (const [list,plan] of plans)
+       list.groupedChildren=[...new Set(list.children.map(id=>plan.owners.get(id)??id))]
+   }
+-  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors}
++  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents}
+   const fail = () => { throw Error('Invalid semantic owner relation') }
+   const controls = new Map()
+   for (const control of semanticControls) {
+@@ -713,7 +740,7 @@
+       }
+     }
+   }
+-  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors}
++  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents}
+ }
+ 
+ // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
+@@ -1692,6 +1719,7 @@
+   let createdLiveIds = []
+   let announcer = createAnnouncer(null, null)
+   let announcedValues = null
++  let noticeSequences = null
+   const removeCreatedOverlays = () => {
+     detachCancellation()
+     announcer.destroy()
+@@ -1861,7 +1889,7 @@
+     if (dropInput) { type = 0; mods = 0; a = 0; b = 0 }
+     if (recovering) recoveryInFlight = true
+     const mySeq = ++sendSeq
+-    let frame, candidate, liveValues
++    let frame, candidate, liveValues, noticeEvents
+     lastFrame = null
+     lastInterleaved = false
+     try {
+@@ -1898,6 +1926,7 @@
+       }
+       const prepared = frame.semanticOwners?.length || frame.groupOwners?.length ? sync.prepare(frame) : null
+       liveValues = prepared?.liveValues ?? null
++      noticeEvents = prepared?.noticeEvents ?? null
+       if (onState) candidate = ui.state()
+       lastFrame = frame
+       frame.pointerFocus = lastInputWasPointer
+@@ -1935,6 +1964,19 @@
+       if (announcedValues.has(id) && announcedValues.get(id)!==value && value.trim()) announcer.announce(value,true)
+     }
+     announcedValues=liveValues
++    // A sequence belongs to the currently admitted owner lifetime. A
++    // stale or cleared sequence never lowers the accepted high-water mark;
++    // a new admission merely records its initial state. Only a strictly
++    // newer accepted nonblank event is delivered, even when text repeats.
++    if (noticeEvents) {
++      const next = new Map()
++      for (const [id,event] of noticeEvents) {
++        const old = noticeSequences?.get(id)
++        if (old !== undefined && event.sequence > old) announcer.announce(event.text,true)
++        next.set(id,old !== undefined && old > event.sequence ? old : event.sequence)
++      }
++      noticeSequences=next
++    } else noticeSequences=null
+     if (onState && candidate !== accepted) {
+       accepted = candidate
+       try { onState(candidate) } catch (err) { console.error('State observer failed', err) }

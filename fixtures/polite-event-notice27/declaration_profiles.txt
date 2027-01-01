@@ -1,0 +1,11 @@
+portable-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis portable-polite-notice-declaration
+mac-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis mac-polite-notice-declaration
+mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal-preferred-fit-declared-text-ellipsis-direct-outside-composed-action-reveal mac-field-polite-notice-declaration
+mac-outline-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis mac-outline-polite-notice-declaration
+mac-outline-field-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis mac-outline-field-polite-notice-declaration
+mac-image-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis mac-image-polite-notice-declaration
+mac-font-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis mac-font-polite-notice-declaration
+mac-trace-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis mac-trace-polite-notice-declaration
+mac-active-trace-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis mac-active-trace-polite-notice-declaration
+mac-outline-trace-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis mac-outline-trace-polite-notice-declaration
+win-d3d11-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis win-d3d11-polite-notice-declaration

@@ -55,7 +55,9 @@
     "web-ordinary-lists",
     "web-ime-pointer-order",
     "web-live-status",
-    "web-number-editor"
+    "web-number-editor",
+    "polite-notice-declaration",
+    "web-polite-notice"
   ],
   "rebases": [
     "layout-environment",
@@ -151,7 +153,9 @@
     "web-ordinary-lists": "9487e689900b7be4cc3d084d8fe265e8757818876f51d710fc9723a4922b140c",
     "web-ime-pointer-order": "49226cbe4318c528aaeb6aac71237b21cfbe2fd0e455c6de308c92ff6d1ae7ea",
     "web-live-status": "427003304d28bc6c12e468542d5dae45518173f4dd5235b1945851044adab7f6",
-    "web-number-editor": "ec7633c68a454e17447caec1cc26c7cfe8edcddd2f6ac2cce957551bca7ceb70"
+    "web-number-editor": "ec7633c68a454e17447caec1cc26c7cfe8edcddd2f6ac2cce957551bca7ceb70",
+    "polite-notice-declaration": "f1ddde7718ca162f119f12d805c8a8f50ba4234d813835e6f755a127fee432bd",
+    "web-polite-notice": "164c3c8636e5c376f4777c188aa2abb84ec1a3d352ade4c8ae9b4e681db8836a"
   },
   "profiles": {
     "stock": {
@@ -1676,6 +1680,99 @@
         "web-number-editor"
       ],
       "sha256": "c8032e6755ad65db60c55e0b8107d26ed2c6e6e5b21e0702f958d1a9484621b9"
+    },
+    "portable-polite-notice-declaration": {
+      "base": "portable-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "fa4ed5c7e0771631f28970f130fec35176be56b925c457588969b5d6732cbdfc"
+    },
+    "mac-polite-notice-declaration": {
+      "base": "mac-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "0fa3bd3ecbdda9644231bf69c1dbe857d17676730044d4dbe2b4fec13de749d2"
+    },
+    "mac-field-polite-notice-declaration": {
+      "base": "mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal-preferred-fit-declared-text-ellipsis-direct-outside-composed-action-reveal",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "a645e0073377c3d2d059293ec92d05771bf65af01a462464f58f43b3cfee1137"
+    },
+    "mac-outline-polite-notice-declaration": {
+      "base": "mac-outline-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "25b01404d69870353843e9da06af663f5a28483682354cceaf8c8d71e3cc6b4c"
+    },
+    "mac-outline-field-polite-notice-declaration": {
+      "base": "mac-outline-field-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "34f1c9ada5c5263130a63f54294bdc6ad647b9ad574f24b3ff300cee06959cf3"
+    },
+    "mac-image-polite-notice-declaration": {
+      "base": "mac-image-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "a601c8c97f2f671b4ad0d7735d74d89afc0298b3fbed3298aa52be27431cc332"
+    },
+    "mac-font-polite-notice-declaration": {
+      "base": "mac-font-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "ed62b3df897800a6df21b6e2c4d13714494424640c310d88affa0131996823cd"
+    },
+    "mac-trace-polite-notice-declaration": {
+      "base": "mac-trace-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "7a68394da82bff4712ed9fa577a383e8684d8b93207a692e61ee7539e99c87e6"
+    },
+    "mac-active-trace-polite-notice-declaration": {
+      "base": "mac-active-trace-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "754f578cc25074754c02233cd1770697920dddc166e13491af73a513601b1071"
+    },
+    "mac-outline-trace-polite-notice-declaration": {
+      "base": "mac-outline-trace-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "1ac83e6072bea567a09f477b4253306f1082649db16adc61534f513f5c9943b6"
+    },
+    "win-d3d11-polite-notice-declaration": {
+      "base": "win-d3d11-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "polite-notice-declaration"
+      ],
+      "sha256": "0183b067c263c778823f224211c852b7b8cb9c98ff79e8d342e5359577af9e8f"
+    },
+    "web-polite-event-notice": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order-live-status-number-editor",
+      "patches": [
+        "polite-notice-declaration",
+        "web-polite-notice"
+      ],
+      "sha256": "dd3f14de9d07e23fa10ea33dd79c40a43b409579791c318db60fa608d1f68124"
+    },
+    "web-font-polite-event-notice": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order-live-status-number-editor",
+      "patches": [
+        "polite-notice-declaration",
+        "web-polite-notice"
+      ],
+      "sha256": "20d53464078b214ceef5175025bc1134d9d9790f54cf98983cccd0e7165e9aff"
     }
   },
   "rebase_sources": {
