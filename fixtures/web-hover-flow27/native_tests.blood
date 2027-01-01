@@ -1,0 +1,61 @@
+namespace preview
+
+fn step(mut scene:ui.Scene<Msg>,mut win:ui.Window,s:Model) needs {ui.WindowHost} {
+    let kind=scene.step_host_with(s,mut win,draw)
+    if !(kind is .Idle) {assert win.present_offscreen(mut scene,kind,false)>0u64}
+}
+fn mid_x(r:ui.Rect)->f32 {r.x+r.w*0.5}
+fn mid_y(r:ui.Rect)->f32 {r.y+r.h*0.5}
+
+test "Delayed hover tooltip leaves the first Hug child without moving text action siblings" {
+    provide {ui.WindowHost} {
+        for width in [358.0f32,700.0f32] {
+            let win=ui.Window.open(width,180.0,"Hover flow",.Light,.Headless{scale:.Scale1x})
+            assert win.is_open();defer win.close()
+            for opted in [true,false] {
+                let scene=ui.Scene.open<Msg>(96,width,180.0)
+                defer scene.close();scene.prefer(.Instant)
+                let s=Model{opted}
+                step(mut scene,mut win,s)
+                scene.input_with(mut s,.Tick{now_ns:1_000_000_000u64},draw,on)
+                scene.input_with(mut s,.Key{key:.Tab},draw,on)
+                step(mut scene,mut win,s)
+                assert scene.focused()==link_id(1u32)
+                let .Some(first)=scene.rect_of(link_id(1u32)) else {assert false;return}
+                let .Some(second)=scene.rect_of(link_id(2u32)) else {assert false;return}
+                let .Some(third)=scene.rect_of(link_id(3u32)) else {assert false;return}
+                scene.input_with(mut s,.Move{x:mid_x(first),y:mid_y(first)},draw,on)
+                step(mut scene,mut win,s)
+                assert s.hover==1u32 && !s.tip && s.opened==0u32
+                scene.input_with(mut s,.Tick{now_ns:1_199_999_999u64},draw,on)
+                step(mut scene,mut win,s);assert !s.tip
+                scene.input_with(mut s,.Tick{now_ns:1_200_000_000u64},draw,on)
+                step(mut scene,mut win,s)
+                assert s.tip && s.opened==1u32 && scene.focused()==link_id(1u32)
+                let .Some(p)=scene.rect_of(tip_id()) else {assert false;return}
+                let .Some(label)=scene.rect_of(tip_id().child("label")) else {assert false;return}
+                assert label.x>=p.x && label.y>=p.y && label.x+label.w<=p.x+p.w && label.y+label.h<=p.y+p.h
+                assert scene.control(tip_id()).is_none()
+                let stable=scene.rect_of(link_id(1u32))==.Some(first) && scene.rect_of(link_id(2u32))==.Some(second)
+                    && scene.rect_of(link_id(3u32))==.Some(third)
+                let _=dbg("width=$width opted=$opted stable=$stable")
+                assert stable==opted
+                scene.input_with(mut s,.Move{x:mid_x(second),y:mid_y(second)},draw,on)
+                step(mut scene,mut win,s)
+                assert !s.tip && s.opened==1u32 && scene.focused()==link_id(1u32)
+                if opted {assert s.hover==2u32 && scene.hovered()==link_id(2u32)}
+                scene.input_with(mut s,.Down{x:mid_x(second),y:mid_y(second)},draw,on)
+                scene.input_with(mut s,.Up{x:mid_x(second),y:mid_y(second)},draw,on)
+                step(mut scene,mut win,s)
+                let _=dbg("width=$width opted=$opted hover=${s.hover} hits=${s.first_hits},${s.second_hits},${s.third_hits}")
+                if opted {assert s.second_hits==1u32 && s.first_hits==0u32 && s.third_hits==0u32 && scene.focused()==link_id(2u32)}
+                else {assert s.first_hits+s.second_hits+s.third_hits<=1u32}
+                scene.input_with(mut s,.Move{x:-1.0,y:-1.0},draw,on)
+                step(mut scene,mut win,s)
+                scene.input_with(mut s,.Tick{now_ns:1_500_000_000u64},draw,on)
+                step(mut scene,mut win,s)
+                assert !s.tip && s.hover==0u32 && s.opened==1u32
+            }
+        }
+    }
+}
