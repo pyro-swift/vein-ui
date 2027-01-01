@@ -1,0 +1,4 @@
+Package {
+    name:"inline_anchor_hug27"
+    deps:[Dep{name:"ui",allow_ffi:true}]
+}

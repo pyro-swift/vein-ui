@@ -1,0 +1,28 @@
+--- a/pkg/ui/slab/layout.blood
++++ b/pkg/ui/slab/layout.blood
+@@ -1743,7 +1743,24 @@
+             loop (j: u64 = i + 1) {
+                 if j >= end { break () } else {
+                     laid.target[j].y = y0
+-                    laid.target[j].h = clamp_h(decl, j, match percent_len(decl, heights, i, j, inner_h, false) { .Some(v) => v, .None => across_len(heights[j], inner_h, laid.nat[j].h) })
++                    // An explicitly sized inline owner does not supply the height
++                    // constraint for its declared anchored Hug panel. The current
++                    // width pass has already measured the panel's natural height.
++                    // Projection still verifies the anchor, fits and clips the
++                    // panel and remeasures on a narrower available side.
++                    let anchored_hug = false
++                    if decl.w[i] is .Fixed && heights[i] is .Fixed &&
++                        decl.w[j] is .Fixed && heights[j] is .Hug {
++                        for a in decl.anchors {
++                            if a.node.to_u64() != j || a.gate_only { continue }
++                            let .Some(anchor) = decl.find(a.anchor) else { continue }
++                            if anchor.to_u64() < j { anchored_hug = true; break }
++                        }
++                    }
++                    laid.target[j].h = clamp_h(decl, j, match percent_len(decl, heights, i, j, inner_h, false) {
++                        .Some(v) => v,
++                        .None => if anchored_hug { laid.nat[j].h } else { across_len(heights[j], inner_h, laid.nat[j].h) }
++                    })
+                     continue(decl.end[j].to_u64())
+                 }
+             }
