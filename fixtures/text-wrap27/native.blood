@@ -1,0 +1,32 @@
+namespace preview
+
+fn run() -> u8 needs { ui.WindowHost, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() != 1u64 { return 2u8 }
+    for width in [206.0f32, 216.0f32, 230.0f32] {
+        let win = ui.Window.open(width, 480.0, "Widths", .Light, .Headless { scale: .Scale1x })
+        assert win.is_open() && win.window_display().is_none()
+        defer win.close()
+        assert win.font(16u8, args[0u64], 0u8) && win.font(17u8, args[0u64], 1u8)
+        let scene = ui.Scene.open<Msg>(64u64, width, 480.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let frame = scene.step_host_with(Model {}, mut win, draw)
+        assert win.present_offscreen(mut scene, frame, false) > 0u64
+        for face in [ui.FACE_REGULAR, ui.FACE_MEDIUM, 16u8, 17u8] {
+            for kind in ["draw", "hug"] {
+                let row = ui.key("root").child("$kind$face")
+                let .Some(a) = scene.rect_of(row.child("Overview")) else { return 3u8 }
+                let .Some(b) = scene.rect_of(row.child("Settings")) else { return 4u8 }
+                assert (a.w - 42.0 - win.measure_text("Overview", 13.0, face, "")).abs() < 0.02
+                assert (b.w - 42.0 - win.measure_text("Settings", 13.0, face, "")).abs() < 0.02
+                assert (a.y == b.y) == (a.w + b.w + 20.0 <= width)
+                try { std.sys.Stdio.write_out("Metal $width $face $kind ${a.w} ${b.w} ${a.y} ${b.y}\n")? }
+                catch { _ => return 5u8 }
+            }
+        }
+    }
+    0u8
+}
+
+pub fn main() -> u8 { provide { ui.WindowHost, std.sys.SystemStdio, std.sys.SystemEnv } { run() } }
