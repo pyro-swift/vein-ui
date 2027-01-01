@@ -1,0 +1,388 @@
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -420,9 +420,120 @@
+         if (mk.flags & ui.DISABLED) != 0 && node < d.end[start].to_u64() { return true }
+     }
+     false
++}
++
++// A single geometry-only reveal calculation using authoritative scroll values.
++// Both tab admission and execution use the same computation. No layout or
++// route owns an inferred offset, and no fixed ancestor depth is required.
++@derive(Copy)
++struct ScrollRevealMove {
++    id: ui.Id
++    before: f32
++    to: f32
++    most: f32
++    target: ui.Rect
++    fresh: bool
++}
++
++@budget(max_heap_allocs: 0)
++fn reveal_scroll_value(scrolls: [ScrollAt], id: ui.Id, now: u64) -> Option<f32> {
++    for entry in scrolls { if entry.id == id { return .Some(entry.y.at(now).x) } }
++    .None
++}
++
++@budget(max_heap_allocs: 0)
++fn scroll_reveal_move(d: Decl, laid: Laid, shown: Shown, i: u64, target: ui.Rect,
++    value: Option<f32>) -> Option<ScrollRevealMove> {
++    let (inner, radii) = inner_clip_box(shown.style[i], shown.presented[i])
++    if !(inner.w > 0.0 && inner.h > 0.0) || ui.has_clip_radii(radii)
++        || target.x < inner.x || target.right() > inner.right() || target.h > inner.h { return .None }
++    let range = laid_scroll_range(d, laid, i, d.id[i])
++    let before = value ?? 0.0
++    if !std.f32.is_finite(before) || before < 0.0 || before > range.most { return .None }
++    let top = target.y - inner.y
++    let bottom = target.bottom() - inner.bottom()
++    let dy = if top < 0.0 { top } else if bottom > 0.0 { bottom } else { 0.0 }
++    let to = ui.engine.clamp(before + dy, range.most)
++    let next = target
++    next.y -= to - before
++    if next.y < inner.y || next.bottom() > inner.bottom() { return .None }
++    .Some(ScrollRevealMove { id:d.id[i], before, to, most:range.most, target:next, fresh:value.is_none() })
+ }
+ 
+ @budget(max_heap_allocs: 0)
++fn scroll_reveal_plan(d: Decl, laid: Laid, shown: Shown, node: u32,
++    scrolls: [ScrollAt], cap: u64, now: u64) -> Option<bool> {
++    let n = node.to_u64()
++    if n >= d.len() || n >= shown.live_row_len() || n >= laid.target.len()
++        || d.len() != shown.exiting_from.to_u64() || shown.id[n] != d.id[n]
++        || shown.moving || d.anchors.len() != 0u64 { return .None }
++    let target = shown.presented[n]
++    if !finite_rect(target) || !(target.w > 0.0 && target.h > 0.0) { return .None }
++    let child = node
++    let cur = node
++    let scroll_count = 0u64
++    let new_slots = 0u64
++    let moved = false
++    while cur != ui.NO_NODE {
++        let i = cur.to_u64()
++        let seen = shown.presented[i]
++        let raw = laid.target[i]
++        if shown.scale_at(i) != 1.0 || shown.scale_y_at(i) != 1.0 || shown.style[i].rotation != 0.0
++            || seen.w != raw.w || seen.h != raw.h { return .None }
++        if child != cur {
++            let c = child.to_u64()
++            let child_seen = shown.presented[c]
++            let child_raw = laid.target[c]
++            let value: Option<f32> = if d.kind[i] is .Scroll { reveal_scroll_value(scrolls, d.id[i], now) } else { .None }
++            let before = value ?? 0.0
++            // Match the existing projection's f32 operation order rather than
++            // recovering a logical offset from two rounded screen coordinates.
++            if child_seen.x != child_raw.x + (seen.x - raw.x)
++                || child_seen.y != child_raw.y + ((seen.y - raw.y) - before) { return .None }
++            if d.kind[i] is .Scroll {
++                let .Some(m) = scroll_reveal_move(d, laid, shown, i, target, value) else { return .None }
++                target = m.target
++                scroll_count += 1u64
++                if m.to != m.before {
++                    moved = true
++                    if m.fresh { new_slots += 1u64 }
++                }
++            } else if d.kind[i] is .List || d.clips_children(i) { return .None }
++        }
++        child = cur
++        cur = d.parent[i]
++    }
++    // Never evict an unrelated resting scroll entry to perform a reveal.
++    if scroll_count == 0u64 || scrolls.len + new_slots > cap ||
++        target.x < 0.0 || target.y < 0.0 || target.right() > shown.viewport_w ||
++        target.bottom() > shown.viewport_h { return .None }
++    .Some(moved)
++}
++
++/// A fully clipped ordinary editable field may participate in keyboard traversal
++/// only if the same existing reveal geometry can bring it into view. This uses
++/// the membership lookup shape also used by focused_offscreen_field; no Hit or
++/// RouteTable row is inserted. Overlay scenes retain their existing admission.
++@budget(max_heap_allocs: 0)
++fn hidden_scroll_field_target(window: u64, m: Membership, d: Decl, laid: Laid,
++    shown: Shown, f: FieldBinding, scrolls: [ScrollAt], cap: u64, now: u64) -> Option<ui.authority.Target> {
++    if !(f.kind is .SingleLine) || f.read_only || !(f.input_owner is .Scene) || d.has_overlay { return .None }
++    let i = f.node.to_u64()
++    if i >= d.len() || i >= shown.live_row_len() || shown.id[i] != f.id || d.id[i] != f.id
++        || !(shown.alpha[i] > 0.0) || !std.f32.is_finite(shown.alpha[i]) || node_in_disabled_subtree(d, i) { return .None }
++    let clipped = clip_to(shown.clip[i], shown.presented[i])
++    if clipped.w > 0.0 && clipped.h > 0.0 { return .None }
++    if scroll_reveal_plan(d, laid, shown, f.node, scrolls, cap, now) != .Some(true) { return .None }
++    let probe = Hit {
++        id:f.id, node:f.node, at:ui.Rect.zero(), kind:.Button,
++        overlay:false, blocks:false, clip:ui.Rect.zero(), clip_radii:ui.CornerRadii.zero()
++    }
++    let .Some(target) = m.projected(probe) else { return .None }
++    if target.window != window || target.action != Action.Field.to_u32() { return .None }
++    .Some(target)
++}
++
++@budget(max_heap_allocs: 0)
+ priv fn focused_offscreen_field(window: u64, m: Membership, d: Decl, shown: Shown,
+     fields: [FieldBinding]) -> Option<(ui.authority.FieldRoute, DisplayedKey)> {
+     let n = std.num.min<u64>(d.len(), shown.live_row_len())
+@@ -513,7 +624,8 @@
+ fn Routing.prepare_at(mut r: Routing, mut latch: ui.authority.DisplayedLatch, m: Membership,
+     d: Decl, laid: Laid, shown: Shown, hits: [Hit], fields: [FieldBinding], stops: [ui.authority.GlyphStop],
+     pick_hover: bool, px: f32, py: f32, focus: ui.Id,
+-    use_m_index: bool) -> Option<ui.authority.Pick> {
++    use_m_index: bool, reveal_scrolls: [ScrollAt] = [], reveal_cap: u64 = 0u64,
++    reveal_now: u64 = 0u64) -> Option<ui.authority.Pick> {
+     r.revision += 1
+     let stamp = ui.authority.Stamp { window: r.window, rev: r.revision }
+     r.scratch.stamp = stamp
+@@ -532,7 +644,20 @@
+     let check_scroll_modal = r.backdrops.len() > 0 || (!aligned && d.has_overlay)
+     let scroll_modal: Option<ModalRange> = .None
+     let slide: u64 = 0u64
++    // Field bindings and projected hits share declaration preorder. Merge
++    // focus-only candidates into the existing sequence, never into hit rows.
++    let ordered = true
++    for i in 1u64..fields.len { if fields[i - 1u64].node >= fields[i].node { ordered = false } }
++    let field = if ordered && aligned && reveal_cap > 0u64 { 0u64 } else { fields.len }
+     for h in hits {
++        while field < fields.len && fields[field].node <= h.node {
++            if fields[field].node < h.node {
++                if hidden_scroll_field_target(r.window, m, d, laid, shown, fields[field], reveal_scrolls, reveal_cap, reveal_now) is .Some(t) {
++                    r.staged.tabs.push(t)
++                }
++            }
++            field += 1u64
++        }
+         let prev_scrolls = r.staged.scrolls.len()
+         push_region(mut r, h, m, d, laid, shown, fields, stops, mut slide)
+         if check_scroll_modal && r.staged.scrolls.len() > prev_scrolls {
+@@ -552,6 +677,10 @@
+                 r.staged.scrolls[prev_scrolls].reader_hidden = hidden
+             }
+         }
++    }
++    while field < fields.len {
++        if hidden_scroll_field_target(r.window, m, d, laid, shown, fields[field], reveal_scrolls, reveal_cap, reveal_now) is .Some(t) { r.staged.tabs.push(t) }
++        field += 1u64
+     }
+     // Reserve the maximum number of hover recipients outside pointer dispatch.
+     r.hover_path.clear()
+@@ -708,6 +837,12 @@
+     false
+ }
+ 
++@budget(max_heap_allocs: 0)
++fn Routing.displayed_has_tab(r: Routing, target: ui.authority.Target) -> bool {
++    for t in r.displayed.tabs { if t == target { return true } }
++    false
++}
++
+ /// Auto mode publishes on return from Shell.present (encoding for Window).
+ /// Deferred hosts submit and confirm independently using actual display receipts.
+ @budget(max_heap_allocs: 0)
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -788,9 +788,19 @@
+     w.hover_only_paint = false
+     if !target_live_admitted(w.authority, target) { return false }
+     let id = ui.Id { bits: target.owner.key }
+-    let .Some(pick) = w.control(id) else { return false }
+-    if pick.target != target { return false }
+     if !w.eph.focus.is_none() && w.eph.focus != id { return false }
++    let .Some(pick) = w.control(id) else {
++        // The receipt admitted an exact hidden traversal candidate, not a
++        // pointer route. Keep the request pending until a visible frame admits
++        // it; do not focus or edit an unpresented field.
++        if target.action == ui.engine.Action.Field.to_u32() && w.routing.displayed_has_tab(target) {
++            if w.pending_focus is .Some(other) && other != target { return false }
++            w.pending_focus = .Some(target)
++            return true
++        }
++        return false
++    }
++    if pick.target != target { return false }
+     let moved = focus_button(mut w.eph, id)
+     w.eph.focus_owner = .Some(target.owner)
+     let field_moved = ui.engine.place_field_focus(mut w, id)
+@@ -799,6 +809,7 @@
+ 
+ @budget(max_heap_allocs: 0)
+ priv fn resolve_pending_focus<Msg>(mut w: Scene<Msg>) -> Option<ui.authority.Target> {
++    let queued = w.pending_focus
+     let candidate: Option<ui.authority.Target> = match w.pending_focus {
+         .Some(pf) => .Some(pf)
+         .None => if !w.auto_confirm { w.routing.staged.focus } else { .None }
+@@ -807,7 +818,33 @@
+     let .Some(target) = candidate else { return .None }
+     if !target_live_admitted(w.authority, target) { return .None }
+     let id = ui.Id { bits: target.owner.key }
++    // A hidden Tab request retains the existing focus until its target has
++    // a feasible visible presentation. A canceled/declined reveal cannot
++    // steal that focus. Newer explicit focus requests clear pending state.
++    let replace_tab = queued == .Some(target) && w.routing.displayed_has_tab(target) &&
++        !w.eph.focus.is_none() && w.eph.focus != id
++    if !ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, id) {
++        if ui.engine.current_field(w, id) is .Some(f) {
++            if ui.engine.hidden_scroll_field_target(w.routing.window, w.members, w.slab.v.decl, w.slab.laid, w.slab.shown, f,
++                w.eph.scroll.view_of(), w.eph.scroll_cap, w.now_ns) == .Some(target) {
++                if !w.eph.focus.is_none() && w.eph.focus != id && !replace_tab { return .None }
++                // A new deferred candidate must first be admitted by its own
++                // Displayed receipt. No speculative scroll on a dropped one.
++                if !w.auto_confirm && !w.routing.displayed_has_tab(target) { return .Some(target) }
++                if w.reveal_field_geometry(id) {
++                    ui.engine.commit(w.slab.v.decl, w.slab.laid, w.eph, w.slab.prev,
++                        mut w.motion, .Paint, w.now_ns, mut w.slab.shown)
++                    w.scroll_moved = true
++                    w.surfaces_dirty = ui.engine.surfaces_differ(w.slab.prev.surfaces.view_of(), w.slab.shown.surfaces.view_of())
++                }
++            }
++        }
++    }
+     if ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, id) {
++        if replace_tab {
++            let _ = focus_button(mut w.eph, ui.Id.none())
++            ui.engine.sync_focus_shown(w.slab.v.decl, w.eph, mut w.slab.shown)
++        }
+         if w.auto_confirm {
+             if !w.eph.focus.is_none() && w.eph.focus != id { return .None }
+             let _ = focus_button(mut w.eph, id)
+@@ -1655,9 +1692,33 @@
+     true
+ }
+ 
+-/// For a live, already admitted partially visible field, reveal the newly active
+-/// owner exactly once using the current projected geometry. Fully clipped fields
+-/// are not granted new focus or a synthetic hit by this operation.
++/// Execute the same geometry-only plan used to admit clipped tab candidates.
++/// Preflight every ancestor and scroll slot before writing; the second walk
++/// uses the same local calculation and has no allocation or fixed depth cap.
++@budget(max_heap_allocs: 0)
++priv fn Scene.reveal_field_geometry<Msg>(mut w: Scene<Msg>, id: ui.Id) -> bool {
++    if w.scroll_moved { return false }
++    let .Some(node) = w.slab.v.decl.find(id) else { return false }
++    if ui.engine.scroll_reveal_plan(w.slab.v.decl, w.slab.laid, w.slab.shown, node,
++        w.eph.scroll.view_of(), w.eph.scroll_cap, w.now_ns) != .Some(true) { return false }
++    let target = w.slab.shown.presented[node.to_u64()]
++    let cur = w.slab.v.decl.parent[node.to_u64()]
++    let moved = false
++    while cur != ui.NO_NODE {
++        let i = cur.to_u64()
++        if w.slab.v.decl.kind[i] is .Scroll {
++            let value = ui.engine.reveal_scroll_value(w.eph.scroll.view_of(), w.slab.v.decl.id[i], w.now_ns)
++            let .Some(m) = ui.engine.scroll_reveal_move(w.slab.v.decl, w.slab.laid, w.slab.shown, i, target, value) else { return moved }
++            target = m.target
++            if m.to != m.before && w.eph.scroll_by(m.id, m.to - m.before, m.most, w.now_ns) { moved = true }
++        }
++        cur = w.slab.v.decl.parent[i]
++    }
++    moved
++}
++
++/// For a live, already admitted partially visible field, reveal a newly active
++/// owner once. Stationary focus does not follow manual scrolling.
+ @budget(max_heap_allocs: 0)
+ priv fn Scene.reveal_active_field_once<Msg>(mut w: Scene<Msg>) -> bool {
+     let .Some(owner) = w.eph.focus_owner else {
+@@ -1672,49 +1733,8 @@
+     w.revealed_focus_owner = .Some(owner)
+     let .Some(right) = w.authority.right(owner.key) else { return false }
+     if !right.enabled || right.target.owner != owner || right.target.window != w.routing.window { return false }
+-    // An explicit scroll (or another scroll movement this step) wins over reveal.
+-    // Anchored remeasurement has its own bounded pass protocol.
+-    if w.scroll_moved || w.slab.shown.moving || w.slab.v.decl.anchors.len() != 0u64 ||
+-        !ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, w.eph.focus) { return false }
+-    let .Some(node) = w.slab.v.decl.find(w.eph.focus) else { return false }
+-    let ni = node.to_u64()
+-    // A projected delta is a logical scroll delta only at unit scale and
+-    // without rotation/stretch. Check the whole path before changing any pane.
+-    let check = node
+-    while check != ui.NO_NODE {
+-        let i = check.to_u64()
+-        if w.slab.shown.scale_at(i) != 1.0 || w.slab.shown.scale_y_at(i) != 1.0 ||
+-            w.slab.shown.style[i].rotation != 0.0 { return false }
+-        if w.slab.v.decl.kind[i] is .Scroll {
+-            let (inner, radii) = ui.engine.inner_clip_box(w.slab.shown.style[i], w.slab.shown.presented[i])
+-            if !(inner.w > 0.0 && inner.h > 0.0) || ui.has_clip_radii(radii) { return false }
+-        } else if w.slab.v.decl.kind[i] is .List || w.slab.v.decl.clips_children(i) { return false }
+-        check = w.slab.v.decl.parent[i]
+-    }
+-    let target = w.slab.shown.presented[ni]
+-    let cur = w.slab.v.decl.parent[ni]
+-    let moved = false
+-    while cur != ui.NO_NODE {
+-        let i = cur.to_u64()
+-        if w.slab.v.decl.kind[i] is .Scroll {
+-            let (inner, _) = ui.engine.inner_clip_box(w.slab.shown.style[i], w.slab.shown.presented[i])
+-            if inner.h > 0.0 && target.h > 0.0 {
+-                let top = target.y - inner.y
+-                let bottom = target.bottom() - inner.bottom()
+-                let dy = if target.h > inner.h || top < 0.0 { top } else if bottom > 0.0 { bottom } else { 0.0 }
+-                let laid_h = ui.engine.scroll_viewport_h(w.slab.v.decl, i, w.slab.laid.target[i])
+-                let most = ui.nonneg_f32(ui.engine.content_h_laid(w.slab.v.decl, i, w.slab.laid.target) - laid_h)
+-                let id = w.slab.v.decl.id[i]
+-                let before = w.eph.scroll_at(id, w.now_ns).x
+-                if dy != 0.0 && w.eph.scroll_by(id, dy, most, w.now_ns) {
+-                    target.y -= w.eph.scroll_at(id, w.now_ns).x - before
+-                    moved = true
+-                }
+-            }
+-        }
+-        cur = w.slab.v.decl.parent[i]
+-    }
+-    moved
++    if !ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, w.eph.focus) { return false }
++    w.reveal_field_geometry(w.eph.focus)
+ }
+ 
+ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem>(
+@@ -1795,7 +1815,7 @@
+             sync_hover_state(w.slab.v.decl, mut w.slab.shown, mut w.slab.out, projects_paint, w.eph.hover)
+             let _ = w.routing.prepare_at(mut w.latch, w.members, w.slab.v.decl, w.slab.laid, w.slab.shown,
+                 w.slab.out.hits, w.slab.v.fields, w.slab.v.field_stops, false, w.eph.pointer_x, w.eph.pointer_y,
+-                w.eph.focus, !w.staged && w.slab.v.decl.has_routes)
++                w.eph.focus, !w.staged && w.slab.v.decl.has_routes, w.eph.scroll.view_of(), w.eph.scroll_cap, w.now_ns)
+             if w.routing.prepared is .Some(_) {
+                 w.routing.routes_hash = w.live_routes_hash
+             }
+@@ -1841,7 +1861,7 @@
+             ui.engine.project(w.slab.v.decl, w.slab.shown, projects_paint, mut w.slab.out)
+             let picked_hover = w.routing.prepare_at(mut w.latch, w.members, w.slab.v.decl, w.slab.laid, w.slab.shown,
+                 w.slab.out.hits, w.slab.v.fields, w.slab.v.field_stops, repick, w.eph.pointer_x, w.eph.pointer_y,
+-                w.eph.focus, !w.staged && w.slab.v.decl.has_routes)
++                w.eph.focus, !w.staged && w.slab.v.decl.has_routes, w.eph.scroll.view_of(), w.eph.scroll_cap, w.now_ns)
+             if w.routing.prepared is .Some(_) {
+                 w.routing.routes_hash = w.live_routes_hash
+                 if staged_focus is .Some(sf) && w.routing.staged_has_tab(sf) {
+@@ -1866,7 +1886,7 @@
+                         }
+                         let _ = w.routing.prepare_at(mut w.latch, w.members, w.slab.v.decl, w.slab.laid, w.slab.shown,
+                             w.slab.out.hits, w.slab.v.fields, w.slab.v.field_stops, false, w.eph.pointer_x, w.eph.pointer_y,
+-                            w.eph.focus, !w.staged && w.slab.v.decl.has_routes)
++                            w.eph.focus, !w.staged && w.slab.v.decl.has_routes, w.eph.scroll.view_of(), w.eph.scroll_cap, w.now_ns)
+                         if w.routing.prepared is .Some(_) {
+                             w.routing.routes_hash = w.live_routes_hash
+                             if staged_focus is .Some(sf) && w.routing.staged_has_tab(sf) {
+@@ -4580,6 +4600,16 @@
+         ui.KeyIn.Tab => {
+             clear_pending_focus(mut w)
+             let target = tab_focus(w, mods.shift)
++            if !target.is_none() && w.control(target).is_none() {
++                if w.authority.right(target.bits) is .Some(right) {
++                    if right.enabled && right.target.action == ui.engine.Action.Field.to_u32() &&
++                        w.routing.displayed_has_tab(right.target) {
++                        w.pending_focus = .Some(right.target)
++                        return (.Paint, .Done)
++                    }
++                }
++                return (.Idle, .Done)
++            }
+             let moved = focus_button(mut w.eph, target)
+             let field_moved = ui.engine.place_field_focus(mut w, target)
+             (paint_if(moved || field_moved), .Done)
+--- a/pkg/ui/window/shell.blood
++++ b/pkg/ui/window/shell.blood
+@@ -517,7 +517,7 @@
+     ui.engine.refresh_field_chrome_host_text(st.decl, st.fields, st.stops.view_of(), st.laid, st.text, mut st.shown, st.eph)
+     ui.engine.project(st.decl, st.shown, false, mut st.out)
+     let _ = st.routing.prepare_at(mut st.latch, st.members, st.decl, st.laid, st.shown,
+-        st.out.hits, st.fields, st.stops, false, 0.0, 0.0, st.eph.focus, false)
++        st.out.hits, st.fields, st.stops, false, 0.0, 0.0, st.eph.focus, false, st.eph.scroll.view_of(), st.eph.scroll_cap, st.now_ns)
+     st.a11y.sync(st.decl, st.shown, st.eph, layout)
+     st.ran.push(ui.engine.Phase.Paint)
+     ui.engine.Backend.present(mut st.sh, st.decl, st.shown, st.out, kind)
