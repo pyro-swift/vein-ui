@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-  echo "Usage: $0 <path-to-blood-v0.0.22-pin> [--receipts22|--live-resource22|--live-scale22|--live-text22|--rest-routes22]" >&2
+  echo "Usage: $0 <path-to-blood-v0.0.22-pin> [--input22|--receipts22|--live-resource22|--live-scale22|--live-text22|--rest-routes22]" >&2
   echo "       $0 <list320-build-directory> --list320" >&2
   echo "       $0 <pin> --metal-activity (standalone Metal, no Blood build)" >&2
   echo "       $0 <path-to-blood-v0.0.25-pin> --cpu-invalidation|--cpu-damage" >&2
@@ -65,6 +65,8 @@ elif [[ ${2:-} == --blood27 ]]; then
   GATES=(scripts/mac-accepted-frame.sh scripts/mac-image-retirement.sh scripts/mac-outline-posts26.sh scripts/mac-visibility26.sh)
 elif [[ ${2:-} == --live-text22 || ${2:-} == --live-resource22 || ${2:-} == --live-scale22 ]]; then
   GATES=(scripts/mac-a11y.sh)
+elif [[ ${2:-} == --input22 ]]; then
+  GATES=(scripts/geometry-input.sh scripts/focus-modal.sh scripts/text-ime.sh)
 elif [[ ${2:-} == --receipts22 ]]; then
   GATES=(scripts/mac-receipts.sh scripts/resource-lifetime.sh)
 elif [[ ${2:-} == --rest-routes22 ]]; then

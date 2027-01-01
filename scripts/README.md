@@ -80,6 +80,15 @@ python3 fixtures/blood27-mac-navigation/test_navigation.py
 These validate the trace checkers. They do not qualify a live E01 run or
 prove keyboard traversal during refresh.
 
+Run `scripts/run-mac-onscreen-gates.sh "$pin22" --input22` for
+[Mac input, modal focus and IME](../evidence/mac-input22/run.txt).
+The three gates use the frozen native engine. The text fixture substitutes
+a unique Cocoa pasteboard in its disposable shell before compilation.
+It checks Unicode round trips without reading or writing the general
+pasteboard. The AppKit client receives scripted marked text and commits.
+These checks leave physical keyboard input, system IME selection and
+cross-application clipboard behavior unqualified.
+
 Run `scripts/run-mac-onscreen-gates.sh "$pin22" --receipts22` to verify
 presentation order, resize, hide, recreation and teardown serially.
 Both gates archive the qualified engine identified in `engine.txt`.

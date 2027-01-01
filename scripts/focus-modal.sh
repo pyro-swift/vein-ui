@@ -47,7 +47,8 @@ git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C 
 "$repo/scripts/stage-mac-input.sh" "$out/ws" | tee "$out/mac-input-patch.txt"
 
 mkdir -p "$out/ws/fixtures"
-cp -R "$repo/engine" "$out/ws/engine"
+"$repo/scripts/stage-native-engine22.sh" "$out"
+(cd "$out/ws" && shasum -a 256 engine/*.blood > "$out/engine.sha256")
 cp -R "$repo/host_mac" "$out/ws/host_mac"
 cp -R "$repo/fixtures/focus-modal" "$out/ws/fixtures/focus-modal"
 cat > "$out/ws/workspace.blood" <<'WORKSPACE'
@@ -85,8 +86,8 @@ print(f"VERIFIED native focus & modal: presented_ns={times}")
 PY
 
 shasum -a 256 \
-    engine/package.blood engine/identity.blood engine/presented.blood engine/geometry.blood engine/input.blood engine/focus_modal.blood \
     host_mac/package.blood host_mac/receipt.blood host_mac/input_bridge.blood \
     fixtures/focus-modal/package.blood fixtures/focus-modal/focus_modal_tests.blood fixtures/focus-modal/native_main.blood \
     | tee "$out/sources.sha256"
 (cd "$repo" && shasum -a 256 -c "$out/sources.sha256")
+shasum -a 256 -c "$out/engine.sha256"
