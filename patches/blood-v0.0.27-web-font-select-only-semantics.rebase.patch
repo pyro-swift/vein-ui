@@ -1,0 +1,24 @@
+--- a/blood-v0.0.27-web-font-select-only-semantics.patch
++++ b/blood-v0.0.27-web-font-select-only-semantics.patch
+@@ -181,7 +181,7 @@
+          const focus = hv.getBigUint64(HEADER.focus, true)
+          const deadlineNs = hv.getBigUint64(HEADER.deadlineNs, true)
+          const anchor = hv.getUint32(HEADER.selectionAnchor, true)
+-@@ -352,11 +357,23 @@
++@@ -352,14 +357,26 @@
+          const nctrl = pull(planes.controls, wantCtrl)
+          const nnames = pull(planes.names, wantNames)
+          const nsurf = pull(planes.surfaces, wantSurf)
+@@ -204,8 +204,11 @@
+ +        const semanticOwners = readControls(buffer, wantSemantic, nnames, planes.semanticOwners)
+          const surfaces = readSurfaces(buffer, nsurf)
+          const runs = readRuns(buffer, planes.runs.ptr, nr, planes.text.ptr, ntext, clips, nc)
++         if (fontSet) for (const run of runs) {
++           if (run.face >= 16) run.font = fontSet.font(run.face, run.size)
++         }
+          let focusValue = null
+-@@ -373,6 +390,7 @@
++@@ -376,6 +393,7 @@
+            quit: !!(flags & FLAG_QUIT),
+            selection: [anchor, caret],
+            controls,

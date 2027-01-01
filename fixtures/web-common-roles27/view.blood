@@ -1,0 +1,116 @@
+namespace preview
+
+enum Msg { Open, Close, First, Last, ToggleFirst, ToggleLast, Edit(str), Edge(str), Keep }
+struct Model {
+    face:u8=ui.FACE_MEDIUM
+    scroll:bool=false
+    open:bool=false
+    first:bool=false
+    last:bool=false
+    value:str=""
+    edge:str=""
+}
+fn owner()->ui.Id {ui.key("root").child("owner")}
+fn trigger()->ui.Id {owner().child("trigger")}
+fn panel()->ui.Id {owner().child("panel")}
+fn first()->ui.Id {panel().child("first")}
+fn last()->ui.Id {panel().child("last")}
+fn font(s:Model)->ui.Font {ui.Font.sized(13.0,s.face)}
+fn exit_keys(mut v:ui.View<Msg>) {
+    v.on_key(.Escape,ui.Mods{},.Close)
+    v.on_key(.Tab,ui.Mods{},.Close)
+    v.on_key(.Tab,ui.Mods{shift:true},.Close)
+}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let r=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    if s.scroll {
+        let pane=v.open_scroll("pane",ui.Box.fill())
+        v.button_box("top","Top",.Fill,.Fixed(24.0),ui.StyleId.none(),.Keep)
+        v.spacer("lead",.Fill,.Fixed(136.0));v.decorative()
+        v.field("edge","Edge",s.edge,ui.FieldSpec{h:.Fixed(32.0)}){move t=>.Edge(move t)}
+        v.describe_composite(ui.CompositeSem{role:.TextEntry})
+        v.spacer("tail",.Fill,.Fixed(60.0));v.decorative()
+        v.field("hidden","Hidden","",ui.FieldSpec{h:.Fixed(32.0)}){move _text=>.Keep}
+        v.end(move pane)
+        v.end(move r)
+        return
+    }
+    let address=v.open_col("address",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    let scope=v.scope_id()
+    v.field("entry","Address",s.value,ui.FieldSpec{h:.Fixed(32.0)}){move t=>.Edit(move t)}
+    v.describe_composite(ui.CompositeSem{role:.TextEntry,required:true,invalid:s.value=="",
+        description:scope.child("hint"),
+        error:if s.value=="" {scope.child("feedback")} else {ui.Id.none()},
+        status:if s.value!="" {scope.child("feedback")} else {ui.Id.none()}})
+    v.text("hint","Street and number",ui.StyleId.none())
+    v.text("feedback",if s.value=="" {"Missing number"} else {"Region found"},ui.StyleId.none())
+    v.end(move address)
+    v.button_box("before","Before",.Fixed(100.0),.Fixed(24.0),ui.StyleId.none(),.Keep)
+    let o=v.open_stack("owner",ui.Box.fixed(100.0,24.0))
+    v.button_box("trigger","Choose",.Fill,.Fixed(24.0),ui.StyleId.none(),if s.open {.Close} else {.Open})
+    if !s.open {v.on_key(.Down,ui.Mods{},.Open)}
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:s.open,
+        controls:if s.open {panel()} else {ui.Id.none()}})
+    if s.open {
+        let style=v.style(ui.Style{overlay:true,blocks_input:true,clip_children:true,
+            bg:.Some(ui.Color.from_rgb(0x303030u32,1.0)),pad:ui.Insets.all(4.0)})
+        let p=v.open_col("panel",ui.Box{w:.Fixed(160.0),h:.Hug,gap:4.0,style})
+        v.button_box("first","Amber",.Fill,.Fixed(24.0),ui.StyleId.none(),.ToggleFirst)
+        v.describe_composite(ui.CompositeSem{role:.Option,checked:if s.first {.On} else {.Off}})
+        v.on_key(.Down,ui.Mods{},.Last);exit_keys(mut v)
+        v.button_box("last","Blue",.Fill,.Fixed(24.0),ui.StyleId.none(),.ToggleLast)
+        v.describe_composite(ui.CompositeSem{role:.Option,checked:if s.last {.On} else {.Off}})
+        v.on_key(.Up,ui.Mods{},.First);exit_keys(mut v)
+        v.end(move p)
+        v.describe_label("Colors")
+        v.describe_composite(ui.CompositeSem{role:.ListBox,multiple:true})
+        assert v.place_anchor(trigger(),ui.AnchorSpec{anchor:ui.PtRect.zero(),
+            offset_main:0,offset_cross:0,margin:0,placement:.BottomStart,flip:true,shift:true},false,.Some(ui.OverlayPolicy{}))
+    }
+    v.end(move o)
+    v.button_box("after","After",.Fixed(100.0),.Fixed(24.0),ui.StyleId.none(),.Keep)
+    let style=v.style(ui.Style{font:font(s),pad:ui.Insets.xy(12.0,0.0)})
+    v.button_box("draw","Overview",.Fixed(v.measure_text("Overview",font(s))+24.0),.Fixed(24.0),style,.Keep)
+    v.button_box("hug","Overview",.Hug,.Fixed(24.0),style,.Keep)
+    v.end(move r)
+}
+
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Open=>{s.open=true;c.focus(first())}
+        .Close=>{s.open=false;c.focus(trigger())}
+        .First=>c.focus(first())
+        .Last=>c.focus(last())
+        .ToggleFirst=>s.first=!s.first
+        .ToggleLast=>s.last=!s.last
+        .Edit(t)=>s.value=move t
+        .Edge(t)=>s.edge=move t
+        .Keep=>()
+    }
+    c
+}
+
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value>3u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.face=if (value&1u32)!=0u32 {16u8} else {ui.FACE_MEDIUM}
+    s.model.scroll=(value&2u32)!=0u32
+    true
+}
+
+@export("read_surface_semantic_owners")
+pub fn read_surface_semantic_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_semantic_owners(mut out)
+}
+
+@export("read_surface_field_owners")
+pub fn read_surface_field_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_field_owners(mut out)
+}
