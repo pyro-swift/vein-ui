@@ -7,6 +7,8 @@ The [frozen dev experiment](../evidence/blood-head/pin.txt) used commit 2843736.
 
 Run `scripts/local-grid27.sh "$pin27"` for [direct and retained local reflow on the opt-in 0.0.27 focus profile](../fixtures/blood27-local-grid/README.md).
 
+Run `scripts/panel27.sh "$pin27"` for [measured content height and the historical direct orphan-focus counterexample](../fixtures/panel27/README.md).
+
 Run `scripts/measured-lines26.sh "$pin26" --portable` for [measured labels](../docs/measured-lines26.md) and [paragraphs](../docs/paragraph26.md). Omit the flag for offscreen Metal on Apple silicon or use `--linux` for the Linux x86_64 fixture.
 
 Run gates from the repository root. Most scripts are tied to a specific Blood release. Read the script's usage and pin before running it; historical gates are not a test suite for current main.

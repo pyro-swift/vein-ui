@@ -1,0 +1,212 @@
+namespace panel27
+
+@derive(Copy)
+struct Model {
+    sample: u8 = 0u8
+    side: ui.Placement = .BottomStart
+    anchor: bool = true
+    visible: bool = true
+    fixed_h: f32 = 0.0
+    hits: u64 = 0u64
+    dismissed: u64 = 0u64
+}
+
+fn sample_text(sample: u8) -> str {
+    match sample {
+        0u8 => "Six words with variable character widths and additional words.",
+        1u8 => "中文换行测试 中文换行测试 中文换行测试 中文换行测试",
+        2u8 => "🌍🌍🌍🌍🌍🌍 🌍🌍🌍🌍🌍🌍 🌍🌍🌍🌍🌍🌍 🌍🌍🌍🌍🌍🌍",
+        _ => "One\nTwo\nThree"
+    }
+}
+
+fn root() -> ui.Id { ui.key("root") }
+fn trigger() -> ui.Id { root().child("base").child("row").child("trigger") }
+fn panel() -> ui.Id { root().child("gate").child("panel") }
+fn done() -> ui.Id { panel().child("done") }
+fn font() -> ui.Font { ui.Font.sized(14.0, ui.FACE_REGULAR) }
+
+fn draw(m: Model, mut v: ui.View<u64>) {
+    let r = v.open_stack("root", ui.Box.fill())
+    let base = v.open_col("base", ui.Box.fill())
+    if m.side is .BottomEnd { v.rect("bottom", ui.Box.fixed(1.0, 580.0)) }
+    let row = v.open_row("row", ui.Box {w:.Fill,h:.Fixed(20.0)})
+    if m.side is .RightStart { v.rect("right", ui.Box.fixed(340.0, 1.0)) }
+    if m.anchor { v.button_box("trigger", "Open", .Fixed(60.0), .Fixed(20.0), ui.StyleId.none(), 1u64) }
+    v.end(move row)
+    v.end(move base)
+    if m.visible {
+        let gate = v.open_stack("gate", ui.Box { style:v.style(ui.Style{overlay:true}),w:.Fill,h:.Fill })
+        let style = v.style(ui.Style {overlay:true,blocks_input:true,clip_children:true})
+        let ht: ui.Sizing = if m.fixed_h > 0.0 { .Fixed(m.fixed_h) } else { .Hug }
+        let p = v.open_col("panel", ui.Box {w:.Fixed(240.0),h:ht,style})
+        v.describe_dialog()
+        v.key(.Escape, ui.Mods {}, 3u64)
+        let text_style = v.style(ui.Style{font:font()})
+        v.text_box("text",sample_text(m.sample),.Fill,.Hug,text_style)
+        v.button_box("done","Done",.Fill,.Fixed(24.0),ui.StyleId.none(),2u64)
+        v.end(move p)
+        let spec = ui.AnchorSpec { anchor:ui.PtRect.zero(),offset_main:0,offset_cross:0,margin:0,
+            placement:m.side,flip:true,shift:true }
+        assert v.place_anchor(trigger(),spec,false,.Some(ui.OverlayPolicy{}))
+        v.end(move gate)
+        assert v.place_anchor(trigger(),spec,true)
+    }
+    v.end(move r)
+}
+
+fn on(mut m:Model,move msg:u64,move c:ui.Cmds<u64>)->ui.Cmds<u64> {
+    if msg==2u64 {m.hits+=1u64}
+    if msg==3u64 {
+        m.dismissed+=1u64
+        m.visible=false
+        c.focus(trigger())
+    }
+    c
+}
+fn click(mut scene:ui.Scene<u64>,mut m:Model,x:f32,y:f32) {
+    scene.input_with(mut m,.Down{x,y},draw,on)
+    scene.input_with(mut m,.Up{x,y},draw,on)
+}
+
+fn step(mut scene:ui.Scene<u64>,mut win:ui.Window,m:Model) needs {ui.WindowHost} {
+    let kind=scene.step_host_with(m,mut win,draw)
+    if !(kind is .Idle) {assert win.present_offscreen(mut scene,kind,false)>0u64}
+}
+
+test "measured root panel reflows against final width and restores geometry" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(400.0,600.0,"Panel",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open() && win.window_display().is_none()
+        defer win.close()
+        for sample in [0u8,1u8,2u8,3u8] {
+            let m=Model{sample}
+            let scene=ui.Scene.open<u64>(64,400.0,600.0)
+            defer scene.close()
+            scene.prefer(.Instant)
+            let wide_h=0.0f32
+            let old_y=0.0f32
+            for width in [400u32,120u32,400u32] {
+                win.set_logical_size(width,600u32)
+                scene.input_with(mut m,.Resize{width:width.to_f32(),height:600.0},draw,on)
+                step(mut scene,mut win,m)
+                let .Some(p)=scene.rect_of(panel()) else {assert false;return}
+                let .Some(t)=scene.rect_of(panel().child("text")) else {assert false;return}
+                let .Some(d)=scene.rect_of(done()) else {assert false;return}
+                let offered=if width==120u32 {120.0f32} else {240.0f32}
+                let bytes=std.bytes.of_str(sample_text(sample))
+                let len=bytes.len().to_u32()
+                let metrics=win.host_text().wrap(font(),bytes,0u32,len,offered)
+                let _=dbg("sample=$sample viewport=$width text=${t.w}x${t.h} host=${metrics.w}x${metrics.h} panel=${p.w}x${p.h} done=${d.y}")
+                assert p.w==offered && t.w==offered && d.w==offered
+                assert (t.h-metrics.h).abs()<0.02 && (p.h-t.h-24.0).abs()<0.02
+                if sample==3u8 {
+                    let single=win.host_text().line(font(),std.bytes.of_str("One"),0u32,3u32)
+                    assert (t.h-3.0*single.h).abs()<0.02
+                }
+                assert (d.y-t.y-t.h).abs()<0.02
+                if width==120u32 {
+                    if sample<=1u8 {assert t.h>wide_h}
+                    else {assert sample==2u8 || t.h==wide_h}
+                    if d.y>old_y+8.0 {
+                        let before=m.hits
+                        click(mut scene,mut m,10.0,old_y+8.0)
+                        assert m.hits==before
+                    }
+                } else if wide_h==0.0 {
+                    wide_h=t.h
+                    old_y=d.y
+                } else {assert t.h==wide_h && d.y==old_y}
+                let .Some(sem)=scene.a11y.node(done()) else {assert false;return}
+                assert sem.parent==panel() && (sem.bounds.h-24.0).abs()<0.02
+                click(mut scene,mut m,d.x+8.0,d.y+12.0)
+                step(mut scene,mut win,m)
+            }
+            assert m.hits==3u64
+        }
+    }
+}
+
+test "panel edge flips and deliberate fixed height clips hit and semantics" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(400.0,600.0,"Edges",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open()
+        defer win.close()
+        let scene=ui.Scene.open<u64>(64,400.0,600.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        for side in [ui.Placement.TopStart,.BottomEnd,.LeftStart,.RightStart] {
+            let m=Model{side}
+            scene.invalidate()
+            step(mut scene,mut win,m)
+            let .Some(p)=scene.rect_of(panel()) else {assert false;return}
+            let .Some(t)=scene.rect_of(panel().child("text")) else {assert false;return}
+            assert (p.h-t.h-24.0).abs()<0.02 && p.h>20.0
+            if side is .TopStart {assert p.y==20.0}
+            if side is .BottomEnd {assert (p.y+p.h-580.0).abs()<0.02}
+            if side is .LeftStart {assert p.x==60.0}
+            if side is .RightStart {assert (p.x+p.w-340.0).abs()<0.02}
+            m.fixed_h=t.h+8.0
+            scene.invalidate()
+            step(mut scene,mut win,m)
+            let .Some(fixed)=scene.rect_of(panel()) else {assert false;return}
+            let .Some(d)=scene.rect_of(done()) else {assert false;return}
+            let .Some(sem)=scene.a11y.node(done()) else {assert false;return}
+            assert (fixed.h-m.fixed_h).abs()<0.02 && (sem.bounds.h-8.0).abs()<0.02
+            click(mut scene,mut m,d.x+8.0,d.y+12.0)
+            assert m.hits==0u64
+            click(mut scene,mut m,d.x+8.0,d.y+4.0)
+            assert m.hits==1u64
+        }
+    }
+}
+
+test "anchor loss hides panel and reports keyboard restoration boundary" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(400.0,600.0,"Focus",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open()
+        defer win.close()
+        let scene=ui.Scene.open<u64>(64,400.0,600.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let m=Model{}
+        step(mut scene,mut win,m)
+        scene.input_with(mut m,.Focus{id:done()},draw,on)
+        assert scene.focused()==done()
+        scene.input_with(mut m,.Key{key:.Escape},draw,on)
+        step(mut scene,mut win,m)
+        assert m.dismissed==1u64 && scene.focused()==trigger()
+        m.visible=true
+        scene.invalidate()
+        step(mut scene,mut win,m)
+        scene.input_with(mut m,.Focus{id:done()},draw,on)
+        assert scene.overlay_outside_pending(390.0,590.0)
+        scene.input_with(mut m,.Cancel,draw,on)
+        assert scene.dismiss_outside_with(mut m,390.0,590.0,draw,on)
+        step(mut scene,mut win,m)
+        assert m.dismissed==2u64 && scene.focused()==trigger()
+        m.visible=true
+        scene.invalidate()
+        step(mut scene,mut win,m)
+        scene.input_with(mut m,.Focus{id:done()},draw,on)
+        let .Some(d)=scene.rect_of(done()) else {assert false;return}
+        assert scene.focused()==done()
+        m.anchor=false
+        scene.invalidate()
+        step(mut scene,mut win,m)
+        assert scene.control(done()) is .None && scene.a11y.node(done()) is .None
+        let stale=scene.focused()==done()
+        let _=dbg("orphan focus retained=$stale")
+        assert scene.pick(.Control,d.x+8.0,d.y+12.0) is .None
+        assert m.hits==0u64
+        m.anchor=true
+        scene.invalidate()
+        step(mut scene,mut win,m)
+        let revived=scene.focused()==done()
+        scene.input_with(mut m,.Key{key:.Enter},draw,on)
+        let _=dbg("returned focus=$revived enter hits=${m.hits}")
+        // Record the observed pin; a disappearing trigger must not be called safe
+        // simply because the old panel disappears from hit and semantic routes.
+        assert stale && revived && m.hits==1u64
+    }
+}
