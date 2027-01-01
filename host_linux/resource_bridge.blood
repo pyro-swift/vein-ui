@@ -287,6 +287,13 @@ priv fn LinuxResourceBridge.step_and_present_using(
         .Ok(()) => ()
         .Err(e) => return .Err(e)
     }
+    // The session owns a single pending receipt. Do not invalidate the
+    // layer or encode again until its resource flight has settled.
+    let limits=br.pool.stats()
+    if s.pending_receipt() is .Some(_) || limits.in_flight_count!=0u64 {
+        return .Err(br.record_err(.InFlightBusy))
+    }
+    if limits.max_flights==0u64 {return .Err(br.record_err(.CapacityExhausted))}
     if s.device_gen == br.lifecycle.device_gen && (s.layer_gen != br.lifecycle.layer_gen || s.layer_gen != br.synced_pool_layer_gen) && s.layer_gen != 0u64 {
         let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
         for dead in dead_list {
@@ -301,6 +308,21 @@ priv fn LinuxResourceBridge.step_and_present_using(
         match br.pool.validate_lease(leases[i]) {
             .Ok(()) => ()
             .Err(e) => return .Err(br.record_err(e))
+        }
+    }
+    // record_submission counts distinct textures. Mirror that rule before
+    // flushing so a capacity error cannot leave an untracked submission.
+    if leases.len>limits.max_uses {
+        let uses=0u64
+        for i in 0u64..leases.len {
+            let seen=false
+            for j in 0u64..i {
+                if leases[j].texture==leases[i].texture {seen=true;break}
+            }
+            if !seen {
+                uses+=1u64
+                if uses>limits.max_uses {return .Err(br.record_err(.CapacityExhausted))}
+            }
         }
     }
     let submitted = if freetype { s.step_and_present_freetype() } else { s.step_and_present() }
