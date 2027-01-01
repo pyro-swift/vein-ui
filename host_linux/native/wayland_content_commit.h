@@ -216,11 +216,14 @@ static inline bool wc_state_commit_allowed(const WcOwner *o) {
 /* On configure/scale/remap the caller advances generation before any state
  * commit. A prepared buffer for the old geometry must not be submitted. */
 static inline bool wc_geometry_changed(WcOwner *o,uint64_t gen,int w,int h,int buffer_scale) {
-    if(!wc_state_commit_allowed(o)||gen<=o->geometry_gen||!wc_backing_admissible(w,h,buffer_scale))return false;
+    if(!wc_state_commit_allowed(o)||
+       !wc_advance_geometry(&o->geometry_gen,gen,o->active?&o->active->r:NULL))return false;
+    /* Suspend prepare/submit until a valid backing is installed. */
+    o->width=o->height=o->buffer_scale=0;
     for(unsigned i=0;i<WC_SLOT_COUNT;i++)
         if(o->slots[i].prepared&&!wc_cancel_prepared(o,i))return false;
-    if(o->active)receipt_invalidate(&o->active->r);
-    o->geometry_gen=gen;o->width=w;o->height=h;o->buffer_scale=buffer_scale;return true;
+    if(!wc_backing_admissible(w,h,buffer_scale))return false;
+    o->width=w;o->height=h;o->buffer_scale=buffer_scale;return true;
 }
 /* At most one receipt outstanding. Timeout settles UNKNOWN, never display;
  * native buffer release is still independently required for reuse. */
