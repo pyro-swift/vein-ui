@@ -1,0 +1,19 @@
+{
+  "lane": "Candidate",
+  "version": "0.0.30",
+  "source": "https://github.com/anomalyco/blood.git",
+  "commit": "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309",
+  "workspace_sha256": "d69ee79fbb514552ff72bf08dc873357127fbb5d08237567c94f8a10f20bf8e6",
+  "assets_sha256": {
+    "blood-0.0.30-linux-arm64.tar.gz": "db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387",
+    "blood-0.0.30-linux-x86_64.tar.gz": "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab",
+    "blood-0.0.30-macos-arm64.tar.gz": "302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed",
+    "blood-0.0.30-windows-x86_64.zip": "cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec"
+  },
+  "comparators": {
+    "zed-industries/gpui": {"version":"0.3.0", "commit":"531fd5df2f7fb9c6f8406f885c5254dfa5755ba9", "cargo_lock_sha256":"2386ce0612294b661a489e1e9e5ca562c364cac2d6af8ab742cb838176ab0853"},
+    "longbridge/gpui-kit": {"version":"1.2.0", "commit":"418ca9386eed10fc33e1d2bf778fb987180366b5", "reference_only":true},
+    "anomalyco/rune": {"version":null, "commit":"a9c429fe8c2e4815d49437b196edeb5909c634c6", "cargo_lock_sha256":"dee8ba26f8696f295665431d63f89d27e7b4aa7b7f6e23250854c65b71c0500b"},
+    "taffy": {"version":"=0.16.1", "cargo_lock_sha256":"eefd05264a5c1b4eb63b67fb3bc6a90f263df799d88e16376c6abd7ad8aa7812"}
+  }
+}

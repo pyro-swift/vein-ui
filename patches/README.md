@@ -1,5 +1,10 @@
 # Blood compatibility patches
 
+Follow [ADR-0006](../docs/adr/0006-prefer-upstream-releases.md). Daily work, CI and releases use Stable Blood 0.0.26 for the portable engine and each qualified native pin. [Blood v0.0.30](../evidence/blood30/README.md) is Candidate only.
+
+Run `scripts/check-blood30-stock.sh "$pin"` for the isolated Candidate layout check.
+The [frozen dev experiment](../evidence/blood-head/pin.txt) used commit 2843736. Its version string does not identify the official release.
+
 The engine consumes Blood's UI package rather than copying it into the repository. These patch files and their SHA-256 manifests are applied to a disposable source archive, never an installed toolchain. Keep patch preimages, postimages and version identifiers together.
 
 [Blood 0.0.27 profiles](blood-v0.0.27-profiles.json) use checked 0.0.26 patch inputs with version-specific context changes and four [opt-in Mac field layers](../docs/mac-field-route27.md#opt-in-field-profiles) for 0.0.27. Use the [0.0.27 staging guide](../docs/blood27.md) and a fresh archive.
