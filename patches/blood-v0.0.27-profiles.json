@@ -54,7 +54,8 @@
     "web-dialog-trigger",
     "web-ordinary-lists",
     "web-ime-pointer-order",
-    "web-live-status"
+    "web-live-status",
+    "web-number-editor"
   ],
   "rebases": [
     "layout-environment",
@@ -149,7 +150,8 @@
     "web-dialog-trigger": "fab48c5d2e13853dcec2b2afaf47cef7b136de8ae7373ddb69ea334c95ac0011",
     "web-ordinary-lists": "9487e689900b7be4cc3d084d8fe265e8757818876f51d710fc9723a4922b140c",
     "web-ime-pointer-order": "49226cbe4318c528aaeb6aac71237b21cfbe2fd0e455c6de308c92ff6d1ae7ea",
-    "web-live-status": "427003304d28bc6c12e468542d5dae45518173f4dd5235b1945851044adab7f6"
+    "web-live-status": "427003304d28bc6c12e468542d5dae45518173f4dd5235b1945851044adab7f6",
+    "web-number-editor": "ec7633c68a454e17447caec1cc26c7cfe8edcddd2f6ac2cce957551bca7ceb70"
   },
   "profiles": {
     "stock": {
@@ -1660,6 +1662,20 @@
         "declared-text-ellipsis"
       ],
       "sha256": "7c663afd0b03e035f3ed157e52fbb6a1899364bcdb264270625bc854ada82017"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order-live-status-number-editor": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order-live-status",
+      "patches": [
+        "web-number-editor"
+      ],
+      "sha256": "92752919e4f0cec7edc55dfcf90a9f82ed4dbe6227f541ad6e03c2ef87ef4186"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order-live-status-number-editor": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order-live-status",
+      "patches": [
+        "web-number-editor"
+      ],
+      "sha256": "c8032e6755ad65db60c55e0b8107d26ed2c6e6e5b21e0702f958d1a9484621b9"
     }
   },
   "rebase_sources": {

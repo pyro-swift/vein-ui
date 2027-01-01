@@ -1,0 +1,88 @@
+namespace preview
+
+enum Msg { Edit(str), PlainEdit(str), Up, Down, PlainArrow, Shape, Direction, Negative }
+struct Model {
+    number:i32=25
+    steps:u32=0u32
+    plain_steps:u32=0u32
+    edits:u32=0u32
+    mode:u32=0u32
+    up:bool=true
+    draft:str="12.5"
+    plain:str="text"
+    face:u8=ui.FACE_MEDIUM
+}
+fn numeric_value(s:Model)->f32 {s.number.to_f32()*0.5}
+fn entry(mode:u32)->ui.Id {ui.key("root").child(if mode==2u32 {"replacement"} else {"entry"})}
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let text=v.style(ui.Style{font:ui.Font.sized(14.0,s.face)})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:8.0})
+    if s.mode!=2u32 {
+        v.field("prefix","Filter","unchanged",ui.FieldSpec{h:.Fixed(24.0),style:text}){move t=>.PlainEdit(move t)}
+    }
+    v.field(if s.mode==2u32 {"replacement"} else {"entry"},"Quantity",s.draft,ui.FieldSpec{h:.Fixed(32.0),style:text}){move t=>.Edit(move t)}
+    if s.mode!=1u32 {
+        v.describe_range(numeric_value(s),-2.5,if s.mode==4u32 {-3.0} else {15.0},s.mode!=6u32,s.mode==5u32)
+        if s.mode==7u32 {v.describe_composite(ui.CompositeSem{role:.TextEntry,list_autocomplete:true})}
+    }
+    if s.mode==3u32 {v.describe(ui.DISABLED,"")}
+    if s.up {v.on_key(.Up,ui.Mods{},.Up)}
+    v.on_key(.Down,ui.Mods{},.Down)
+    v.field("plain","Notes",s.plain,ui.FieldSpec{h:.Fixed(32.0),style:text}){move t=>.PlainEdit(move t)}
+    v.on_key(.Up,ui.Mods{},.PlainArrow)
+    v.on_key(.Down,ui.Mods{},.PlainArrow)
+    let actions=v.open_col("actions",ui.Box{w:.Fill,h:.Hug,gap:8.0})
+    v.button_box("shape","Next shape",.Fixed(140.0),.Fixed(32.0),text,.Shape)
+    v.describe(0u8,"Shape ${s.mode}")
+    v.describe_live_polite()
+    v.button_box("direction","Toggle up",.Fixed(140.0),.Fixed(32.0),text,.Direction)
+    v.button_box("negative","Set negative",.Fixed(140.0),.Fixed(32.0),text,.Negative)
+    v.end(move actions)
+    v.describe_label("Adjustments")
+    v.end(move root)
+}
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Edit(t)=>{s.draft=move t;s.edits+=1u32}
+        .PlainEdit(t)=>{s.plain=move t;s.edits+=1u32}
+        .Up=>{if s.number<30 {s.number+=1};s.draft="${numeric_value(s)}";s.steps+=1u32}
+        .Down=>{if s.number> -5 {s.number-=1};s.draft="${numeric_value(s)}";s.steps+=1u32}
+        .PlainArrow=>{s.plain_steps+=1u32}
+        .Shape=>{s.mode=(s.mode+1u32)%8u32;if s.mode!=3u32 {c.focus(entry(s.mode))}}
+        .Direction=>{s.up=!s.up;c.focus(entry(s.mode))}
+        .Negative=>{s.number= -5;s.draft="-2.5";c.focus(entry(s.mode))}
+    }
+    c
+}
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value!=0u32 && value!=16u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    if value==16u32 {s.model.face=16u8}
+    true
+}
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    (s.model.number+5).to_u32()*1000000u32+s.model.steps*10000u32+s.model.plain_steps*1000u32+s.model.edits*10u32+s.model.mode
+}
+@export("read_surface_semantic_owners")
+pub fn read_surface_semantic_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_semantic_owners(mut out)
+}
+@export("read_surface_field_owners")
+pub fn read_surface_field_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_field_owners(mut out)
+}
+@export("read_surface_group_owners")
+pub fn read_surface_group_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_group_owners(mut out)
+}

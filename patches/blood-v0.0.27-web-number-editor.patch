@@ -1,0 +1,251 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -442,6 +442,68 @@
+ pub const SEM_ORDINARY_LIST_ITEM: u16 = 9u16
+ // Passive live-status payload, not a route or a DOM control.
+ pub const SEM_LIVE_STATUS: u16 = 10u16
++// Floating-point range bits in the existing semantic-owner record. Preserve
++// the original control identity, geometry, label and draft text.
++pub const SEM_NUMBER_EDITOR: u16 = 11u16
++
++// Marks are ordered by node. Require one explicit adjustable, non-slider
++// range declaration; conflicting or invalid metadata does not claim a role.
++priv fn number_range(decl: ui.engine.Decl, node: u32) -> Option<ui.engine.Mark> {
++    let lo=0u64
++    let hi=decl.marks.len()
++    while lo<hi {
++        let mid=lo+(hi-lo)/2u64
++        if decl.marks[mid].node<node {lo=mid+1u64} else {hi=mid}
++    }
++    let found=Option<ui.engine.Mark>.None
++    for i in lo..decl.marks.len() {
++        let m=decl.marks[i]
++        if m.node!=node {break}
++        if !(m.extra==ui.engine.MARK_RANGE || m.extra==ui.engine.MARK_RANGE_ADJ || m.extra==ui.engine.MARK_SLIDER) {continue}
++        if found.is_some() || m.extra!=ui.engine.MARK_RANGE_ADJ {return .None}
++        let current=std.f32.from_bits(m.aux0)
++        let min=std.f32.from_bits(m.aux1)
++        let max=std.f32.from_bits(m.aux2)
++        if !std.f32.is_finite(current) || !std.f32.is_finite(min) || !std.f32.is_finite(max) || min>max || current<min || current>max {return .None}
++        found=.Some(m)
++    }
++    found
++}
++
++priv fn collect_number_editors<Msg>(win: ui.Scene<Msg>, field_nodes: Vec<u32>, mut controls: Vec<ui.engine.A11yNode>, mut owners: Vec<ui.engine.A11yNode>) {
++    let decl=win.slab.v.decl
++    let modal=Option<bool>.None
++    let cursor=0u64
++    // The ordinary projection already records each emitted TextField's
++    // declaration node in control order, including disabled and unmarked
++    // fields. Consume that exact mapping, never rescan declarations by ID.
++    for i in 0..controls.len() {
++        let row=controls[i]
++        if row.role!=ui.engine.Role.TextField.raw() {continue}
++        if cursor>=field_nodes.len() {return}
++        let ix=field_nodes[cursor]
++        cursor+=1u64
++        if ix.to_u64()>=decl.len() || decl.id[ix.to_u64()].bits!=row.id || row.label_len==0u32 || row.pad!=0u32
++            || (row.reserved & (255u16 | 32768u16))!=0u16 {continue}
++        let id=ui.Id{bits:row.id}
++        let .Some(m)=number_range(decl,ix) else {continue}
++        let .Some(sem)=win.a11y.node(id) else {continue}
++        if sem.composite is .Some(c) && !(c.role is .TextEntry) {continue}
++        if modal.is_none() {modal=.Some(has_active_modal_dialog(win))}
++        if modal==.Some(true) && (row.flags & CTRL_OVERLAY)==0u8 {continue}
++        // The accepted focused field route is the only source of key
++        // ownership. No host handler is inferred from range metadata.
++        if id==win.eph.focus && (row.flags & (ui.DISABLED | ui.READ_ONLY))==0u8 {
++            if win.field_route(id) is .Some(field) && field.kind is .SingleLine {
++                if win.has_owned_key(.Up,ui.Mods{}) {row.reserved |= 256u16}
++                if win.has_owned_key(.Down,ui.Mods{}) {row.reserved |= 512u16}
++                controls[i]=row
++            }
++        }
++        owners.push(ui.engine.A11yNode{reserved:SEM_NUMBER_EDITOR,pad:m.aux0,pos_in_set:m.aux1,set_size:m.aux2,..row})
++    }
++}
++
+ 
+ priv fn collect_live_status<Msg>(win: ui.Scene<Msg>, mut owners: Vec<ui.engine.A11yNode>) {
+     let decl=win.slab.v.decl
+@@ -755,6 +817,7 @@
+     collect_dialog_owners(s.win,s.controls,mut s.group_owners)
+     collect_ordinary_list_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen)
+     collect_live_status(s.win,mut s.group_owners)
++    collect_number_editors(s.win,s.field_control_nodes,mut s.controls,mut s.group_owners)
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+     // field survives control projection (and omits declared label placeholders on empty fields).
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -339,7 +339,7 @@
+       mix(Number(c.id & 0xffffffffn)); mix(Number(c.id >> 32n))
+       mix(Number(c.parent & 0xffffffffn)); mix(Number(c.parent >> 32n))
+       mix(c.choice); mix(c.list); mix(c.flags); mixStr(c.name)
+-      if (c.choice === SEM_ORDINARY_GROUP_MEMBER || c.choice === SEM_DIALOG_TRIGGER || c.choice === SEM_ORDINARY_LIST_ITEM) {
++      if (c.choice === SEM_ORDINARY_GROUP_MEMBER || c.choice === SEM_DIALOG_TRIGGER || c.choice === SEM_ORDINARY_LIST_ITEM || c.choice === SEM_NUMBER_EDITOR) {
+         mix(c.posInSet); mix(c.setSize)
+       }
+     }
+@@ -427,6 +427,33 @@
+ const SEM_DIALOG_TRIGGER = 7
+ const SEM_ORDINARY_LIST = 8, SEM_ORDINARY_LIST_ITEM = 9
+ const SEM_LIVE_STATUS = 10
++const SEM_NUMBER_EDITOR = 11
++function prepareNumberEditors(frame) {
++  if (!frame.groupOwners?.some(m=>m.choice===SEM_NUMBER_EDITOR)) return null
++  const fail=()=>{throw Error('Invalid number editor owner')}
++  const real=new Map(frame.controls.map(c=>[c.id,c]))
++  if(real.size!==frame.controls.length || real.has(0n)) fail()
++  const values=new Map(), bits=new DataView(new ArrayBuffer(4))
++  const f32=n=>{bits.setUint32(0,n,true);return bits.getFloat32(0,true)}
++  for(const m of frame.groupOwners) {
++    if(m.choice!==SEM_NUMBER_EDITOR)continue
++    const c=real.get(m.id)
++    if(!c || !m.id || values.has(m.id) || m.role!==ROLE.textField || c.role!==m.role ||
++        c.parent!==m.parent || c.flags!==m.flags || c.name!==m.name || !c.name || c.value!==m.value ||
++        c.choice || c.list || c.listAutocomplete || m.ownedNav ||
++        !m.rect.every((v,i)=>Number.isFinite(v)&&v===c.rect[i]) || !(m.rect[2]>0&&m.rect[3]>0) ||
++        (frame.modal&&!(c.flags&CTRL_OVERLAY)) || (c.ownedNav & ~3) ||
++        (c.ownedNav && (frame.focus!==c.id || (c.flags&(A11Y_FLAG.disabled|A11Y_FLAG.readOnly))))) fail()
++    const codes=[m.list,m.posInSet,m.setSize]
++    if(codes.some(n=>!Number.isInteger(n)||n<0||n>0xffffffff))fail()
++    const [now,min,max]=codes.map(f32)
++    if(![now,min,max].every(Number.isFinite)||min>max||now<min||now>max)fail()
++    values.set(m.id,{now,min,max,mask:c.ownedNav})
++  }
++  if(frame.semanticOwners?.some(m=>values.has(m.id)) ||
++      frame.groupOwners.some(m=>m.choice!==SEM_NUMBER_EDITOR&&values.has(m.id))) fail()
++  return values
++}
+ // The existing semantic extension plane carries non-actionable status
+ // records. Validate them before any paint or DOM reconciliation; remove
+ // only this known tag from structural ownership, retaining strict checks
+@@ -613,6 +640,8 @@
+   return {controls:frame.controls.map(c=>aliases.get(c.id)??c),records:semanticRecords,groups,aliases,members,...dialogPlan}
+ }
+ function prepareChoices(frame, idFor) {
++  const numberEditors=prepareNumberEditors(frame)
++  if(numberEditors) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_NUMBER_EDITOR)}
+   const liveValues=prepareLiveStatus(frame)
+   if (liveValues) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_LIVE_STATUS)}
+ 
+@@ -637,7 +666,7 @@
+     for (const [list,plan] of plans)
+       list.groupedChildren=[...new Set(list.children.map(id=>plan.owners.get(id)??id))]
+   }
+-  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues}
++  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors}
+   const fail = () => { throw Error('Invalid semantic owner relation') }
+   const controls = new Map()
+   for (const control of semanticControls) {
+@@ -684,7 +713,7 @@
+       }
+     }
+   }
+-  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues}
++  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors}
+ }
+ 
+ // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
+@@ -699,7 +728,7 @@
+   const scope = ++nextScope
+   const idFor = c => 'blood-choice-' + scope + '-' + c.id.toString(16)
+   let suggestionOwner = null, ownedNavigation = null
+-  let emptyBackspaceOwner = null
++  let emptyBackspaceOwner = null, numberOwner = null
+   let navigationAccepted = false
+   let revealTab = 0
+   // Canvas paints the labels. Only their accepted text belongs in the
+@@ -1137,12 +1166,16 @@
+         && nodes.get(lastFocus) === e.target && !e.target.disabled && !e.target.readOnly
+         && (!modalOpen || accessOverlay?.contains(e.target))
+         ? (e.key === 'ArrowUp' ? 63232 : e.key === 'ArrowDown' ? 63233 : 0) : 0
++      const numericArrow = navigationAccepted && !e.shiftKey && !e.repeat && numberOwner?.node === e.target
++        && document.activeElement === e.target && nodes.get(lastFocus) === e.target
++        && !e.target.disabled && !e.target.readOnly && (!modalOpen || accessOverlay?.contains(e.target))
++        ? (e.key==='ArrowUp' && (numberOwner.mask&1) ? 63232 : e.key==='ArrowDown' && (numberOwner.mask&2) ? 63233 : 0) : 0
+       const emptyBackspace = navigationAccepted && e.key === 'Backspace' && !e.shiftKey && !e.repeat
+         && emptyBackspaceOwner === e.target && document.activeElement === e.target
+         && nodes.get(lastFocus) === e.target && isInputElement(e.target) && !e.target.disabled && !e.target.readOnly
+         && e.target.value === '' && e.target.selectionStart === 0 && e.target.selectionEnd === 0
+         && (!modalOpen || accessOverlay?.contains(e.target))
+-      const forward = inAccess(e.target) && (arrow || emptyBackspace ||
++      const forward = inAccess(e.target) && (arrow || numericArrow || emptyBackspace ||
+         (e.key === 'Escape' && isEditableTarget(e.target)) ||
+         (e.key === 'Enter' && isInputElement(e.target))
+       )
+@@ -1150,7 +1183,7 @@
+         noteTab(false)
+         e.preventDefault()
+         setClass('pointer-focus', false)
+-        if (!e.repeat) send(ev.key, e.shiftKey ? 2 : 0, emptyBackspace ? 127 : arrow || keyCode(e.key))
++        if (!e.repeat) send(ev.key, e.shiftKey ? 2 : 0, emptyBackspace ? 127 : arrow || numericArrow || keyCode(e.key))
+         else if (wasPointer) send(ev.key, 0, 0)
+         return
+       }
+@@ -1223,13 +1256,14 @@
+   }
+ 
+   const sync = (frame, pointerDown, prepared = null) => {
+-    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers} = prepared ?? prepareChoices(frame,idFor)
++    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,numberEditors} = prepared ?? prepareChoices(frame,idFor)
+     const prevSyncing = syncing
+     syncing = true
+     navigationAccepted = false
+     revealTab = 0
+     ownedNavigation = null
+     emptyBackspaceOwner = null
++    numberOwner = null
+     let clearedParkedFocus = false
+     let restoredFocusId = 0n
+     const active = document.activeElement
+@@ -1316,18 +1350,25 @@
+         b.removeAttribute('aria-setsize')
+         const isMixedSwitch = c.role === ROLE.switch && c.value === 'mixed'
+         if (input) setChoiceAttribute(b, 'aria-autocomplete', autocomplete ? 'list' : null)
+-        const role = selectOnly || autocomplete ? 'combobox' : !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
++        const numeric=numberEditors?.get(c.id)
++        const role = numeric ? 'spinbutton' : selectOnly || autocomplete ? 'combobox' : !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
+         if (!selectOnly && b.dataset.selectOnly) {
+           b.removeAttribute('id')
+           delete b.dataset.selectOnly
+         }
+-        if (b.role && b.role !== role && (role || ['combobox', 'listbox', 'option'].includes(b.role))) {
++        if (b.role && b.role !== role && (role || ['combobox', 'listbox', 'option', 'spinbutton'].includes(b.role))) {
+           for (const attr of ['role', 'aria-controls', 'aria-activedescendant', 'aria-owns',
+             'aria-multiselectable', 'aria-selected', 'aria-checked', 'id']) b.removeAttribute(attr)
+         }
+         if (role) {
+           if (b.role !== role) b.role = role
+-          if (selectOnly) {
++          if (numeric) {
++            b.dataset.numberEditor='1'
++            setChoiceAttribute(b,'aria-valuemin',String(numeric.min))
++            setChoiceAttribute(b,'aria-valuemax',String(numeric.max))
++            setChoiceAttribute(b,'aria-valuenow',String(numeric.now))
++            if(c.id===nextFocus && !disabled && !readOnly && numeric.mask) numberOwner={node:b,mask:numeric.mask}
++          } else if (selectOnly) {
+             b.dataset.selectOnly = '1'
+             setChoiceAttribute(b,'id',idFor(c))
+             setChoiceAttribute(b,'aria-expanded',String(!!(selectOnly.record.flags & A11Y_FLAG.expanded)))
+@@ -1357,6 +1398,10 @@
+           b.removeAttribute('role')
+           b.removeAttribute('aria-checked')
+         }
++        if (!numeric && b.dataset.numberEditor) {
++          for(const attr of ['aria-valuemin','aria-valuemax','aria-valuenow']) b.removeAttribute(attr)
++          delete b.dataset.numberEditor
++        }
+         if (members?.has(c.id) && !role) {
+           setChoiceAttribute(b,'id',idFor(c))
+           b.dataset.passiveGroupMember='1'
+@@ -1563,6 +1608,7 @@
+     revealTab = 0
+     ownedNavigation = null
+     emptyBackspaceOwner = null
++    numberOwner = null
+     suggestionOwner = null
+   }
+   sync.quiesceEditors = () => {
