@@ -1,0 +1,59 @@
+namespace preview
+
+priv fn native_choice_state(scene:ui.Scene<Msg>,id:ui.Id,expected:ui.CheckState) {
+    let .Some(sem)=scene.a11y.node(id) else {assert false;return}
+    let .Some(composite)=sem.composite else {assert false;return}
+    assert composite.role is .Option
+    assert composite.checked==expected
+    assert sem.parent==list_id()
+}
+
+test "one declaration exposes multiple list membership and distinct committed checks on native Scene" {
+    let scene=ui.Scene.open<Msg>(32,358.0,400.0)
+    defer scene.close()
+    let app=Model{}
+    let shell=ui.FakeShell{}
+    scene.prefer(.Instant)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    let .Some(list)=scene.a11y.node(list_id()) else {assert false;return}
+    let .Some(composite)=list.composite else {assert false;return}
+    assert composite.role is .ListBox && composite.multiple
+    assert list.label_len==6u32
+    let names=scene.a11y.curr.name_bytes()
+    for i in 0u64..6u64 {assert names[list.label_at.to_u64()+i]=="Colors".byte(i)}
+    let .Some(single)=scene.a11y.node(ui.key("root").child("single")) else {assert false;return}
+    let .Some(single_composite)=single.composite else {assert false;return}
+    assert single_composite.role is .ListBox && !single_composite.multiple
+    native_choice_state(scene,first_id(),.Off)
+    native_choice_state(scene,second_id(),.Off)
+    scene.input_with(mut app,.Focus{id:first_id()},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert scene.focused()==first_id() && !app.first && !app.second
+    scene.input_with(mut app,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert app.first && !app.second
+    scene.input_with(mut app,.Key{key:.Down},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert scene.focused()==second_id() && app.first && !app.second
+    scene.input_with(mut app,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert app.first && app.second
+    native_choice_state(scene,first_id(),.On)
+    native_choice_state(scene,second_id(),.On)
+    scene.input_with(mut app,.Key{key:.Up},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert scene.focused()==first_id() && app.first && app.second
+    scene.input_with(mut app,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    native_choice_state(scene,first_id(),.Off)
+    native_choice_state(scene,second_id(),.On)
+    scene.input_with(mut app,.Focus{id:ui.key("root").child("rename")},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    scene.input_with(mut app,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    let .Some(renamed)=scene.a11y.node(list_id()) else {assert false;return}
+    assert renamed.label_len==15u32
+    let renamed_names=scene.a11y.curr.name_bytes()
+    for i in 0u64..15u64 {assert renamed_names[renamed.label_at.to_u64()+i]=="Favorite colors".byte(i)}
+    assert app.first==false && app.second
+}

@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --orphan-focus || $2 == --orphan-focus-mac ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav|--orphan-focus|--orphan-focus-mac]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav|--orphan-focus|--orphan-focus-mac|--multi-list]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 if [[ ${2:-} != --orphan-focus-mac ]]; then
     clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
@@ -64,6 +64,10 @@ PY
                 cp "$fixture/native_probe.blood" pkg/preview/
             fi
             node pkg/ui/web/js/window_render_test.js
+        elif [[ $2 == multi-list27 ]]; then
+            python3 "$repo/scripts/stage-blood27.py" . "$4"
+            cp "$fixture/native_probe.blood" pkg/preview/
+            node pkg/ui/web/js/window_render_test.js
         elif [[ $2 == web-popup-nav27 ]]; then
             python3 "$repo/scripts/stage-blood27.py" . "$4"
             cp "$fixture/native_probe.blood" pkg/preview/
@@ -112,6 +116,27 @@ console.log('Verified preview imports', expected)
 JS
     copy_host . "$out/$1"
 )
+
+if [[ ${2:-} == --multi-list ]]; then
+    parent=web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus
+    build_preview web multi-list27 320 "$parent"
+    if [[ $(uname -sm) == "Darwin arm64" ]]; then
+        profile=mac-orphan-portal-focus-multiple-lists
+        blood27_workspace "$out/mac" "$profile"
+        (
+            cd "$out/mac"
+            mkdir probe
+            cp "$repo/fixtures/multi-list27/"{view,native_probe}.blood probe/
+            echo 'Package {name:"preview",deps:[Dep{name:"ui",allow_ffi:true}]}' >probe/package.blood
+            members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
+            echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
+            "$blood" --db "$out/mac-db" test probe/native_probe.blood --engine native --show-output --timeout 60
+        ) | tee "$out/mac.log"
+        grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/mac.log"
+    fi
+    echo "Multiple list evidence: $out"
+    exit
+fi
 
 if [[ ${2:-} == --orphan-focus || ${2:-} == --orphan-focus-mac ]]; then
     [[ $(uname -sm) == "Darwin arm64" ]] || exit 2
