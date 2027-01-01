@@ -183,6 +183,50 @@ async function nested(browser,backend,profile,mode){
     assert.deepEqual(errors,[])
   }finally{await page.close()}
 }
+async function composed(browser,backend,profile,mode,wheel){
+  const {page,errors}=await setup(browser,backend,profile,mode)
+  try{
+    await firstTab(page,field(page,'Entry 0'))
+    async function key(k,label) {
+      await page.keyboard.press(k)
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
+      const actual=await page.evaluate(()=>document.activeElement?.ariaLabel||document.activeElement?.id)
+      assert.equal(actual,label)
+      const target=page.getByLabel(label,{exact:true}),r=await target.boundingBox(),surface=await page.locator('#surface').boundingBox()
+      assert(r&&r.y>=surface.y&&r.y+r.height<=surface.y+surface.height&&r.height===32,label)
+    }
+    for(let i=0;i<6;i++){
+      await page.keyboard.insertText(String(i))
+      await key('Tab','Remove '+i)
+      if(i===5)break
+      if(i<3)await key('Tab','Entry '+(i+1))
+      else {await key('Tab','Append');await key('Enter','Entry '+(i+1))}
+    }
+    if(wheel){
+      const r=await page.locator('#surface').boundingBox()
+      await page.mouse.move(r.x+r.width/2,r.y+r.height/2)
+      await page.mouse.wheel(0,1000)
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
+    }
+    for(let i=5;i>0;i--){
+      await key('Shift+Tab','Entry '+i)
+      if(i===1){
+        const prev=button(page,'Remove 0'), before=await prev.count()
+        if(wheel)assert.equal(before,0,'wheel did not hide preceding action')
+        console.log('REVERSE',backend,profile,mode,wheel,JSON.stringify({before,focus:await page.evaluate(()=>document.activeElement.ariaLabel)}))
+      }
+      await key('Shift+Tab','Remove '+(i-1))
+    }
+    await key('Shift+Tab','Entry 0')
+    assert.equal(await field(page,'Entry 0').inputValue(),'0')
+    await key('Tab','Remove 0')
+    await page.keyboard.press('Enter')
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
+    assert.equal(await field(page,'Entry 0').inputValue(),'1','wrong record removed')
+    assert.deepEqual(errors,[])
+    console.log('PASS COMPOSED',backend,profile,mode,wheel)
+  }finally{await page.close()}
+}
 async function fault(browser,backend,mode){
   const {page}=await setup(browser,backend,'ordinary','field')
   try{
@@ -242,6 +286,16 @@ async function fault(browser,backend,mode){
     args:['--disable-background-networking','--no-first-run','--enable-gpu','--use-angle=metal']})
   try{
     console.log(browser.version())
+    if(process.argv.includes('--composed-only')){
+      let failures=0
+      for(const backend of ['Canvas 2D','WebGPU'])for(const profile of ['ordinary','font'])
+        for(const [mode,wheel] of [['leaf',true],['composed',false],['composed',true]]){
+          try{await composed(browser,backend,profile,mode,wheel)}
+          catch(e){console.error('FAIL COMPOSED',backend,profile,mode,wheel,e.message);failures++}
+        }
+      if(failures)process.exitCode=1
+      return
+    }
     const nestedOnly=process.argv.includes('--nested-only')
     if(!nestedOnly){
       if(!process.argv.includes('--fault-only')){

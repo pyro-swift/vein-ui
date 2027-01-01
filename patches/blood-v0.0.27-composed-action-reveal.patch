@@ -1,0 +1,70 @@
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -552,6 +552,54 @@
+     .Some(target)
+ }
+ 
++// A content-composed action is one labeled primary press, with only
++// explicitly decorative leaf content. No general container acquires a
++// hidden route and no nested action or owned keyboard binding is inferred.
++@budget(max_heap_allocs: 0)
++priv fn ordinary_composed_press(d: Decl, i: u64) -> bool {
++    if !(d.kind[i] is .Row) || d.end[i].to_u64() <= i + 1u64 { return false }
++    let named = false
++    let mark = mark_lower_bound(d, i.to_u32())
++    while mark < d.marks.len() && d.marks[mark].node == i.to_u32() {
++        let mk = d.marks[mark]
++        if mk.extra == MARK_LABEL && mk.value_len > 0u32 { named = true }
++        else if mk.extra != 0u8 || mk.value_len != 0u32 { return false }
++        if mk.flags != 0u8 || mk.decorative || mk.composite.is_some()
++            || mk.is_switch || mk.is_dialog || mk.is_heading || mk.field_label.is_some()
++            || mk.draggable || mk.input_mask != 0u16 || mk.right_click.is_some() { return false }
++        mark += 1u64
++    }
++    if !named { return false }
++    for k in d.keys { if k.owner == d.id[i] || k.scope == d.id[i] { return false } }
++    let end = d.end[i].to_u64()
++    if end > d.len() { return false }
++    for j in (i + 1u64)..end {
++        if d.parent[j] != i.to_u32() || d.end[j].to_u64() != j + 1u64
++            || !(d.kind[j] is .Text | .Spacer | .Icon) || d.msg[j].is_some() { return false }
++        let decorative = false
++        let mark = mark_lower_bound(d, j.to_u32())
++        while mark < d.marks.len() && d.marks[mark].node == j.to_u32() {
++            let mk = d.marks[mark]
++            if !mk.decorative || mk.flags != 0u8 || mk.extra != 0u8 || mk.value_len != 0u32
++                || mk.composite.is_some() || mk.is_switch || mk.is_dialog || mk.is_heading
++                || mk.field_label.is_some() || mk.draggable || mk.input_mask != 0u16
++                || mk.right_click.is_some() { return false }
++            decorative = true
++            mark += 1u64
++        }
++        if !decorative { return false }
++        for k in d.keys { if k.owner == d.id[j] || k.scope == d.id[j] { return false } }
++    }
++    let parent = d.parent[i]
++    while parent != ui.NO_NODE {
++        let p = parent.to_u64()
++        if d.msg[p].is_some() || is_draggable_node(d, p) || is_input_handler_node(d, p)
++            || is_right_click_node(d, p) { return false }
++        parent = d.parent[p]
++    }
++    true
++}
++
+ /// The same scroll preflight as editable fields, limited to an ordinary
+ /// primary-action button. No synthetic Hit, editor or pointer route exists.
+ @budget(max_heap_allocs: 0)
+@@ -559,10 +607,11 @@
+     shown: Shown, node: u32, scrolls: [ScrollAt], cap: u64, now: u64, hidden_only: bool) -> Option<(ui.authority.Target, bool)> {
+     let i = node.to_u64()
+     if d.has_overlay || i >= d.len() || i >= shown.live_row_len() || shown.id[i] != d.id[i]
+-        || !(d.kind[i] is .Button) || d.msg[i] is .None
++        || d.msg[i] is .None
+         || !(shown.alpha[i] > 0.0) || !std.f32.is_finite(shown.alpha[i]) { return .None }
+     let clipped = clip_to(shown.clip[i], shown.presented[i])
+     if hidden_only && clipped.w > 0.0 && clipped.h > 0.0 { return .None }
++    if !(d.kind[i] is .Button) && !ordinary_composed_press(d, i) { return .None }
+     let .Some(target) = m.projected_node(node, d.id[i]) else { return .None }
+     if target.window != window || target.action != Action.Press.to_u32()
+         || node_in_disabled_subtree(d, i) || is_draggable_node(d, i)
