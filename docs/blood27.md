@@ -37,7 +37,7 @@ The [setup](../scripts/prepare-blood27.sh) checks the release manifest, target a
 
 ## Stage a consumer
 
-After the controls pass, use a fresh archive for each desired profile. The [manifest](../patches/blood-v0.0.27-profiles.json) names each predecessor, ordered patches, effective patch digests and complete UI postimage. Entries in `native` read `blood-v0.0.27-<name>.patch` directly. Other layers reuse existing 0.0.26 patch bytes. A `.rebase.patch` is a small unified diff applied to a **temporary copy of the old patch** where the upstream context or implementation changed. The new stage never runs an old stage script.
+After the controls pass, use a fresh archive for each desired profile. The [manifest](../patches/blood-v0.0.27-profiles.json) names each predecessor, ordered patches, effective patch digests and complete UI postimage. Entries in `native` read `blood-v0.0.27-<name>.patch` directly; other layers reuse existing 0.0.26 patch bytes. An explicitly aliased `patch_fragments` entry selects a bounded byte range and exact file header from an immutable source patch, checking both source and fragment digests before applying it. This allows native profiles to reuse the shared group-admission file diff without importing Web transport or changing the historical Web patch. A `.rebase.patch` is a small unified diff applied to a **temporary copy of the old patch** where the upstream context or implementation changed. The new stage never runs an old stage script.
 
 ```sh
 ws=$(mktemp -d)

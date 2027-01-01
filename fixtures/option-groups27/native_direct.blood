@@ -1,0 +1,140 @@
+namespace preview
+
+priv fn expect_native_choice(scene:ui.Scene<Msg>,model:Model) {
+    let .Some(list)=scene.a11y.node(panel_id()) else {assert false;return}
+    assert list.composite is .Some(c) && c.role is .ListBox
+    for first in [true,false] {
+        let .Some(row)=scene.a11y.node(option_id(model,first)) else {assert false;return}
+        let .Some(choice)=row.composite else {assert false;return}
+        assert choice.role is .Option && choice.selected==(if first {model.selected==1u32} else {model.selected==2u32})
+        if model.grouped && (!model.mixed || first) {
+            let .Some(group)=scene.a11y.node(group_id(first)) else {assert false;return}
+            assert group.role is .Group && group.parent==panel_id() && row.parent==group.id
+            assert scene.control(group.id).is_none()
+        } else {assert row.parent==panel_id()}
+        assert scene.control(row.id).is_some()
+    }
+    assert scene.control(trigger_id()).is_none()
+    let owners=scene.a11y.curr.choice_owners()
+    let _=dbg("grouped=${model.grouped} mixed=${model.mixed} covered choice owners=${owners.len()}")
+    assert owners.len()==1u64 && owners[0].id==trigger_id()
+    let .Some(combo)=owners[0].composite else {assert false;return}
+    assert combo.role is .SelectOnlyComboBox && combo.expanded && combo.controls==panel_id()
+}
+
+priv fn native_choice_journey(mode:u32) {
+    let scene=ui.Scene.open<Msg>(48u64,358.0,340.0)
+    defer scene.close()
+    let shell=ui.FakeShell{}
+    let model=Model{grouped:mode!=0u32,mixed:mode==2u32,selected:2u32}
+    scene.prefer(.Instant)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    scene.input_with(mut model,.Focus{id:trigger_id()},draw,on)
+    scene.input_with(mut model,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert model.open && scene.focused()==option_id(model,true)
+    expect_native_choice(scene,model)
+    scene.input_with(mut model,.Key{key:.Down},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert scene.focused()==option_id(model,false)
+    scene.input_with(mut model,.Key{key:.Up},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert scene.focused()==option_id(model,true)
+    scene.input_with(mut model,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert !model.open && model.selected==1u32 && scene.focused()==trigger_id()
+    assert scene.a11y.curr.choice_owners().len()==0u64
+    scene.input_with(mut model,.Focus{id:trigger_id()},draw,on)
+    scene.input_with(mut model,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    expect_native_choice(scene,model)
+    scene.input_with(mut model,.Key{key:.Escape},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert !model.open && scene.focused()==trigger_id()
+    assert scene.a11y.curr.choice_owners().len()==0u64
+}
+
+test "flat list retains covered owner and ordered actions" {
+    native_choice_journey(0u32)
+}
+
+test "grouped and mixed lists retain covered owner and ordered actions" {
+    native_choice_journey(1u32)
+    native_choice_journey(2u32)
+}
+
+priv struct Witness {mode:u32=0u32}
+priv fn witness_group(s:Witness)->ui.Id {
+    let parent=if s.mode==3u32 || s.mode==5u32 {panel_id().child("outer")} else {panel_id()}
+    parent.child("group")
+}
+priv fn draw_witness(s:Witness,mut v:ui.View<Msg>) {
+    let root=v.open_stack("root",ui.Box.fill())
+    let base=v.open_col("base",ui.Box.fill())
+    v.button_box("trigger","Choose",.Fixed(130.0),.Fixed(30.0),ui.StyleId.none(),.Keep)
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:true,controls:panel_id(),active:witness_group(s).child("option")})
+    v.end(move base)
+    let backdrop=v.style(ui.Style{overlay:true,blocks_input:true})
+    let cover=v.open_stack("cover",ui.Box{w:.Fill,h:.Fill,style:backdrop})
+    v.on_click(.Keep)
+    v.decorative()
+    v.end(move cover)
+    // An actual nonmodal anchored list covers the declaration's trigger.
+    let list=v.open_col("choices",ui.Box{w:.Fixed(130.0),h:.Fixed(150.0),style:backdrop,gap:4.0})
+    let outer:Option<ui.Group>=if s.mode==3u32 || s.mode==5u32 {
+        .Some(v.open_col("outer",ui.Box{w:.Fill,h:.Hug}))
+    } else {.None}
+    let group=v.open_col("group",ui.Box{w:.Fill,h:.Hug})
+    v.button_box("option","Choice",.Fill,.Fixed(32.0),ui.StyleId.none(),.Keep)
+    if s.mode==1u32 {v.describe(ui.DISABLED,"")}
+    v.describe_composite(ui.CompositeSem{role:.Option})
+    v.end(move group)
+    if s.mode!=2u32 {v.describe_label("Named group")}
+    if s.mode==4u32 {v.on_click(.Keep)}
+    match move outer {
+        .Some(g)=>{
+            v.end(move g)
+            v.describe_label("Other owner")
+            if s.mode==5u32 {v.describe_composite(ui.CompositeSem{role:.ListBox})}
+        }
+        .None=>{}
+    }
+    v.end(move list)
+    v.describe_label("Choices")
+    v.describe_composite(ui.CompositeSem{role:.ListBox})
+    let _=v.place_anchor(trigger_id(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,
+        offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false,
+        .Some(ui.OverlayPolicy{dismiss_on_escape:true,dismiss_on_outside:true}))
+    v.end(move root)
+}
+
+test "only named passive direct members witness the controlled list; disabled active clears" {
+    for mode in 0u32..6u32 {
+        let scene=ui.Scene.open<Msg>(48u64,358.0,340.0)
+        defer scene.close()
+        let shell=ui.FakeShell{}
+        let model=Witness{mode}
+        scene.prefer(.Instant)
+        let _=scene.step_with(model,mut shell,ui.OutlineText{},draw_witness)
+        let .Some(list)=scene.a11y.node(panel_id()) else {assert false;return}
+        assert list.composite is .Some(c) && c.role is .ListBox
+        let group=witness_group(model)
+        let option=group.child("option")
+        let .Some(row)=scene.a11y.node(option) else {assert false;return}
+        assert row.parent==group && row.composite is .Some(c) && c.role is .Option
+        let .Some(g)=scene.a11y.node(group) else {assert false;return}
+        assert g.parent==(if mode==3u32 || mode==5u32 {panel_id().child("outer")} else {panel_id()})
+        if mode==4u32 {assert scene.control(group).is_some()}
+        else {assert scene.control(group).is_none()}
+        assert scene.control(trigger_id()).is_none()
+        let owners=scene.a11y.curr.choice_owners()
+        if mode<=1u32 {
+            assert owners.len()==1u64 && owners[0].id==trigger_id()
+            let .Some(combo)=owners[0].composite else {assert false;return}
+            assert combo.active==(if mode==1u32 {ui.Id.none()} else {option})
+            assert ((row.flags & ui.DISABLED)!=0u8)==(mode==1u32)
+        } else {
+            assert owners.len()==0u64
+        }
+    }
+}
