@@ -14,8 +14,8 @@ Honesty guarantees:
   - Reports raw p50/p95/p99/max/jank and every passed/failed trial.
   - Reports both sequential synchronous #27 ping-pong and pipelined 60Hz Metal intervals.
   - Separates CPU physical/RSS, Blood heap, and GPU/Metal UMA memory.
-  - Requires continuous native/host receipt evidence for full 7200s, and marks
-    Windows D3D12 (#3) and Linux Vulkan (#4) BLOCKED.
+  - Requires continuous native/host receipt evidence for the full 7200s.
+  - Only the Mac lane runs here. Other desktop hosts have independent gates.
 """
 
 from __future__ import annotations
@@ -637,8 +637,8 @@ def main() -> int:
         "soak_seconds_requested": args.soak_seconds,
         "soak_status": "NOT_RUN",
         "cross_os_status": {
-            "windows_d3d12": "BLOCKED (#3/#10/#14: no physical host)",
-            "linux_vulkan": "BLOCKED (#4/#11/#15: no physical host)",
+            "windows_d3d12": "NOT_RUN",
+            "linux_vulkan": "NOT_RUN",
             "web_ios_android": "DEFERRED_POST_RC_OPTIONAL (#22-#24)",
         },
         "phases": {},
@@ -891,7 +891,7 @@ def main() -> int:
         print("100 NSWindow Cycles    : SKIPPED (mandatory evidence not passed)")
     print(f"Peak Process RSS       : {peak_rss_mib:.2f} MiB (ceiling <= {CEILINGS['max_rss_mib']:.1f} MiB) -> {'PASS' if verdict['rss_pass'] else 'FAIL'}")
     print(f"Soak Status            : {report['soak_status']} (observed {observed_soak_ns / 1e9:.3f}s, requested {args.soak_seconds}s / 7200s)")
-    print("Cross-OS Status        : Windows D3D12 (#3/#10/#14) BLOCKED; Linux Vulkan (#4/#11/#15) BLOCKED")
+    print("Cross-OS Status        : Windows D3D12 and Linux Vulkan not run by this Mac gate")
 
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(report, indent=2))

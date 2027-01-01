@@ -201,9 +201,12 @@ class CycleSampleTests(unittest.TestCase):
         soak.update(receipt(15, 15 * NS))
         with tempfile.TemporaryDirectory() as td:
             report = Path(td) / "report.json"
-            with patch("soak_runner.run_phase_with_probe", side_effect=[bench, idle, live, soak]), patch.object(sys, "argv", ["soak_runner", sys.executable, "--skip-cycles", "--json-out", str(report)]), contextlib.redirect_stdout(io.StringIO()):
+            with patch("soak_runner.run_phase_with_probe", side_effect=[bench, idle, live, soak]), patch.object(sys, "argv", ["soak_runner", sys.executable, "--skip-cycles", "--json-out", str(report)]), contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(main(), 1)
             result = json.loads(report.read_text())
+            for lane in ("linux_vulkan", "windows_d3d12"):
+                self.assertEqual(result["cross_os_status"][lane], "NOT_RUN")
+            self.assertNotIn("BLOCKED", output.getvalue())
             self.assertEqual(result["phases"]["cycles"]["status"], "SKIPPED")
             self.assertFalse(result["verdict"]["cycles_100_pass"])
             self.assertTrue(result["verdict"]["soak_receipt_pass"])
