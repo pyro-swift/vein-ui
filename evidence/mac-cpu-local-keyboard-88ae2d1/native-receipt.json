@@ -1,0 +1,22 @@
+{
+  "assertion_line": null,
+  "binary_sha256": "d44d3cb442e1557cf01b5f9e8073d365a3dbe037003e2bff2a91cf33edd7d2a0",
+  "displayed_claim": false,
+  "elapsed_ns": 2548385625,
+  "exit_code": 42,
+  "forced": false,
+  "owned_reaped": true,
+  "source": "88ae2d1d95459e967377c94b95f40b18a2ea021c",
+  "stderr_bytes": 548,
+  "stderr_sha256": "61001174856fc0edcec33a371fecaa3a4d88eb20c0ad04cae701f7050531ba80",
+  "stdout_bytes": 0,
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "success_markers": 0,
+  "synthetic_process_local_only": true,
+  "visibility_flags": [
+    [
+      35,
+      63
+    ]
+  ]
+}

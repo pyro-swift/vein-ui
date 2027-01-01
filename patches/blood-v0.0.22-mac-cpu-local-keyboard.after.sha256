@@ -1,0 +1,4 @@
+219016b562d63542916469d42e062659afc112503123306017e0318ffdd15d6f  pkg/ui/mac/shell_mac.m
+5bcf60c4d0cec2a10455c7e4dd2ed022f5cb78096d80c624e91b8508a9d5f8d0  pkg/ui/mac/cpu_local_authority.h
+d7189f2c49221e2016dc1ba463488cdb214d025b3522367f4ad7845e9efac504  pkg/ui/mac/cpu_local_host.h
+db267ecc0c97a33286886f24682d4dbcb86f305e04f0af15d9951ebd8129d818  pkg/ui/mac/cpu_local_host.inc
