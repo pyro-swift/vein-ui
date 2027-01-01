@@ -1,0 +1,71 @@
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -4266,5 +4266,5 @@
+ /// Cycle confirmed, still-admitted controls, wrapping in either direction.
+ @budget(max_heap_allocs: 0)
+-fn tab_focus<Msg>(w: Scene<Msg>, reverse: bool) -> ui.Id {
++pub fn tab_focus<Msg>(w: Scene<Msg>, reverse: bool) -> ui.Id {
+     let table = w.latch.routes()
+     let n = w.routing.displayed.tabs.len()
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -363,4 +363,9 @@
+                 if s.win.has_owned_key(.Home, ui.Mods {}) { node.reserved |= 1024u16 }
+                 if s.win.has_owned_key(.End, ui.Mods {}) { node.reserved |= 2048u16 }
++                // Bits 12 and 13 opt an overlay owner into directional Tab exit.
++                if hit.overlay {
++                    if s.win.has_owned_key(.Tab, ui.Mods {}) { node.reserved |= 4096u16 }
++                    if s.win.has_owned_key(.Tab, ui.Mods { shift: true }) { node.reserved |= 8192u16 }
++                }
+             }
+             node.x = hit.at.x
+@@ -496,4 +501,17 @@
+     let t_ns = if now_ns < prev_now_ns { prev_now_ns } else { now_ns }
+     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns }
++    // A modal takes precedence over an overlay's optional Tab exit binding.
++    // Reuse the Scene's confirmed traversal; do not invoke the close action.
++    if kind == ui.engine.EV_KEY && a == 9 && (mods == 0u32 || mods == 2u32) && has_active_modal_dialog(s.win) {
++        let mask = if mods == 2u32 { 8192u16 } else { 4096u16 }
++        for c in s.controls {
++            if c.id == s.win.focused().bits && (c.reserved & mask) != 0u16 {
++                let id = ui.tab_focus(s.win, mods == 2u32).bits
++                ev = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_FOCUS,
++                    a: id.to_u32().to_i32(), b: (id >> 32u64).to_u32().to_i32(), t_ns }
++                break
++            }
++        }
++    }
+     StepSnapshot {
+         ev
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -238,5 +238,5 @@
+         parent: d.getBigUint64(A11Y.parent, true),
+         choice: reserved & 255,
+-        ownedNav: (reserved >>> 8) & 15,
++        ownedNav: (reserved >>> 8) & 63,
+         list: d.getUint32(A11Y.pad, true),
+         flags,
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -758,4 +758,20 @@
+       : 0
+     // The engine admitted the actual View.on_key route, not a role inference.
++    if (e.key === 'Tab' && e.keyCode !== 229 && accessOverlay?.contains(e.target)
++        && e.target.tagName === 'BUTTON' && document.activeElement === e.target
++        && nodes.get(lastFocus) === e.target && !e.target.disabled) {
++      const exit = !modalOpen && ownedNavigation?.node === e.target && (ownedNavigation.mask & (e.shiftKey ? 32 : 16))
++      if (modalOpen || exit) {
++        setClass('pointer-focus', false)
++        const frame = navigationAccepted && !e.repeat && send(ev.key, e.shiftKey ? 2 : 0, 9)
++        // Only a completed handoff may resume the browser's default traversal.
++        // The app closes and restores its trigger; the browser owns tab order.
++        const base = nodes.get(lastFocus)
++        if (!exit || !frame || !navigationAccepted || modalOpen || e.target.isConnected
++            || !base || base.disabled || !access.contains(base) || document.activeElement !== base
++            || frame.focus !== lastFocus) e.preventDefault()
++        return
++      }
++    }
+     const focusedOwned = navigationAccepted && !e.shiftKey && e.keyCode !== 229
+       && document.activeElement === e.target && nodes.get(lastFocus) === e.target

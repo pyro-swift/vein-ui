@@ -24,4 +24,17 @@ test "explicit owner keys navigate and reopen the same anchored popup on native 
     scene.input_with(mut app,.Key{key:.Down},draw,on)
     let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
     assert app.open && app.opens==2u32 && scene.focused()==row_id(app,0u32)
+    // Both directions can already dismiss and restore the trigger when
+    // a real Tab event reaches the Scene. Traversal beyond it is host-owned.
+    scene.input_with(mut app,.Key{key:.Escape},draw,on)
+    app.backdrop=true
+    for reverse in [false,true] {
+        let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+        scene.input_with(mut app,.Key{key:.Down},draw,on)
+        let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+        assert app.open && scene.focused()==row_id(app,0u32)
+        scene.input_with(mut app,.Key{key:.Tab,mods:ui.Mods{shift:reverse}},draw,on)
+        let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+        assert !app.open && app.picks==0u32 && scene.focused()==trigger_id()
+    }
 }

@@ -31,6 +31,7 @@ The [setup](../scripts/prepare-blood27.sh) checks the release manifest, target a
 | `scripts/mac-image-alpha26.sh "$pin" --blood27` | Independent Metal alpha acceptance test. Currently exits 1 for four failures on both profiles |
 | `scripts/qualify-blood27.sh "$pin" --web` | Node ABI, render and trap checks on stock and all Web profiles, plus text and font controls |
 | `scripts/web-blood27.sh "$pin"` | Local Wasm previews, import checks, matched stock and staged host comparisons. Set `WASM_CLANG` and `WASM_LD` if needed |
+| `scripts/web-blood27.sh "$pin" --popup-exit` | [Non-modal Tab handoff and modal button traversal](../fixtures/web-popup-nav27/README.md#leaving-an-anchored-popup-on-tab-372) |
 | `scripts/web-blood27.sh "$pin" --choices` | Build the [list ownership and editor key replay](../fixtures/web-choices27/README.md) for old and new Web hosts |
 | `scripts/web-blood27.sh "$pin" --browser` | Same build and loopback-only browser probes using local `CHROME` and `PLAYWRIGHT_MODULE`. See [Web evidence](../evidence/blood27/web.txt) for tested GPU flags |
 

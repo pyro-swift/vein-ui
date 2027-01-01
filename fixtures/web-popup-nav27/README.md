@@ -73,3 +73,64 @@ patch hashes are unchanged. Roll back by selecting the exact predecessor
 profile, without changing any app declarations. The font and draw-measure
 branches are not qualified for this route. Native physical input, actual IME
 sessions, and screen reader interaction were not exercised.
+
+## Leaving an anchored popup on Tab (#372)
+
+This [follow-up](https://github.com/pyro-swift/vein-ui/issues/372) tests a
+focused overlay option, not an editable field or a trigger that keeps focus.
+The fixture binds both directions to the same close action as Escape:
+
+```blood
+v.on_key(.Tab,ui.Mods{},.Close)
+v.on_key(.Tab,ui.Mods{shift:true},.Close)
+```
+
+The reducer dismisses the panel and calls `cmds.focus(trigger_id())`. It
+neither selects an option nor names the next or previous control. The browser
+owns that order. A dialog takes precedence even if its options also bind
+Tab to dismissal. The Surface uses the Scene's existing read-only
+`ui.tab_focus` target for that conflict and issues a focus action instead of
+running the close command. Modal buttons without a conflict receive Tab
+normally.
+
+```sh
+scripts/web-blood27.sh "$pin" --popup-exit-parent
+scripts/web-blood27.sh "$pin" --popup-exit
+# Use the respective printed stage roots and installed Chrome and Playwright as above.
+node fixtures/web-popup-nav27/browser.cjs "$BASELINE" baseline
+node fixtures/web-popup-nav27/browser.cjs "$EXIT" exit
+```
+
+The parent is `web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus`.
+It can deliver a Tab directly to the Scene in a native replay. In the browser,
+the host treats Tab as a change in keyboard modality, not a named key sent
+to the app. An option blur cannot distinguish forward traversal, reverse
+traversal and a pointer transfer. Keeping focus on the trigger would change
+the interaction being tested.
+
+The opt-in `web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus-tab-exit`
+profile projects explicit owned Tab and Shift+Tab in bits 12 and 13 of the
+existing control word. The Web host sends key 9 only for the focused,
+enabled overlay button with that direction bound, or for traversal within a
+modal. It allows the original browser Tab to continue only after the previous
+option has detached and the accepted base focus matches the active DOM node.
+A rejected frame, disabled trigger or repeat cannot complete that handoff.
+Use the exact parent to roll back. No existing profile or ABI size changes.
+
+Headless Chrome 159.0.8154.113, macOS arm64, Blood 0.0.27. Both Canvas 2D
+and WebGPU produced these focus transitions:
+
+| Starting point and key | Parent | Tab exit |
+| --- | --- | --- |
+| Alpha, Tab | Gamma, still open | Choose then After |
+| Gamma, Shift+Tab | Alpha, still open | Choose then Before |
+| Alpha in dialog, Shift+Tab | Document body | Gamma; Tab wraps to Alpha |
+
+The transient Choose focus and single external arrival are observed DOM
+events. Both dialog variants wrap in both directions. The disabled Skip
+button is bypassed. Picks and selection do not
+change. The replay also covers unbound overlays, Escape, detached options,
+disabled and removed triggers, and refusal of the dismissal frame followed
+by recovery without replaying Tab. Both builds passed 49 pristine tests,
+28 native Scene/wire/Surface tests and the renderer unit test. Native OS
+traversal, other browsers and modal text inputs are not qualified here.
