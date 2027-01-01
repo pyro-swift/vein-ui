@@ -1,0 +1,68 @@
+namespace autofit_preferred27
+
+test "OutlineText respects preferred fit without hiding hard column or child demand" {
+    let s=Model{offer:616.0,wrapper:true,explicit_fit:.Some(200.0)}
+    let scene=ui.Scene.open<u64>(128,1440.0,320.0)
+    defer scene.close();scene.prefer(.Instant)
+    let shell=ui.FakeShell{}
+    let root=group(s)
+    let target=root.child("item2")
+    for offer in [616.0f32,100.0,820.0,100.0,616.0] {
+        s.offer=offer
+        scene.invalidate()
+        let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+        let n=if offer==100.0 {1u64} else if offer==616.0 {3u64} else {4u64}
+        let r=bounds(scene,root)
+        let width=(offer-(n-1u64).to_f32()*4.0)/n.to_f32()
+        assert near(r.w,offer)
+        for i in 0u64..5u64 {
+            let id=root.child("item$i")
+            let d=bounds(scene,id)
+            let a=semantics(scene,id)
+            assert near(d.w,width) && near(a.w,width)
+            assert near(d.x,r.x+(i%n).to_f32()*(width+4.0))
+            assert near(d.y,r.y+(i/n).to_f32()*34.0)
+            assert d.right()<=r.right()+0.006
+        }
+        let d=bounds(scene,target)
+        let before=s.hits
+        if offer==100.0 {
+            let x=r.right()+4.0;let y=d.y+15.0
+            assert scene.pick(.Control,x,y).is_none()
+            scene.input_with(mut s,.Down{x,y},draw,on)
+            scene.input_with(mut s,.Up{x,y},draw,on)
+            assert s.hits==before
+        }
+        scene.input_with(mut s,.Down{x:d.x+4.0,y:d.y+15.0},draw,on)
+        scene.input_with(mut s,.Up{x:d.x+4.0,y:d.y+15.0},draw,on)
+        let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert s.hits==before+1u64 && s.selected==3u64 && scene.focused()==target
+        let _=dbg("outline offer=$offer n=$n equal=$width")
+    }
+    // Legacy hard floor, explicit fixed child, opt-in hard floor, explicit child min.
+    for mode in [0u8,3u8,4u8,5u8] {
+        s.mode=mode;s.offer=100.0
+        scene.invalidate();let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+        let g=bounds(scene,root)
+        let first=bounds(scene,root.child("item0"))
+        let d=bounds(scene,target)
+        let expected_first=if mode==0u8 {200.0f32} else if mode==4u8 {120.0f32} else {100.0f32}
+        let expected_target=if mode==3u8 {220.0f32} else if mode==5u8 {120.0f32} else {expected_first}
+        assert near(g.w,100.0) && near(first.w,expected_first) && near(d.w,expected_target)
+        assert d.right()>g.right()
+        let _=dbg("hard control=$mode first=${first.w} target=${d.w}")
+    }
+}
+
+test "preferred fit validates only finite bounded fractional auto-fit columns" {
+    let good=ui.GridPlan{columns:[ui.GridColumn{min:40.0,fraction:1.0}],max_fit:.Some(4u64),preferred_fit:.Some(100.0)}
+    assert good.valid(5u64)
+    assert !ui.GridPlan{columns:[ui.GridColumn{min:40.0,fraction:1.0}],preferred_fit:.Some(100.0)}.valid(5u64)
+    assert !ui.GridPlan{columns:[ui.GridColumn{min:40.0,fraction:1.0}],max_fit:.Some(4u64),preferred_fit:.Some(0.0)}.valid(5u64)
+    assert !ui.GridPlan{columns:[ui.GridColumn{min:40.0,fraction:1.0}],max_fit:.Some(4u64),preferred_fit:.Some(39.0)}.valid(5u64)
+    assert !ui.GridPlan{columns:[ui.GridColumn{min:40.0,max:.Some(80.0),fraction:1.0}],max_fit:.Some(4u64),preferred_fit:.Some(100.0)}.valid(5u64)
+    assert !ui.GridPlan{columns:[ui.GridColumn{min:40.0,fraction:0.0}],max_fit:.Some(4u64),preferred_fit:.Some(100.0)}.valid(5u64)
+    assert !ui.GridPlan{columns:[ui.GridColumn{min:40.0,fraction:1.0}],max_fit:.Some(4u64),preferred_fit:.Some(100.0),cells:[ui.GridCell{row:0u64,col:0u64}]}.valid(5u64)
+    assert ui.GridPlan{columns:[ui.GridColumn{min:40.0,fraction:1.0}],max_fit:.Some(4u64)}.valid(5u64)
+    assert !ui.GridPlan{columns:[ui.GridColumn{min:0.0,fraction:1.0}],max_fit:.Some(4u64)}.valid(5u64)
+}

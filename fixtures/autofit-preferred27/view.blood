@@ -1,0 +1,204 @@
+namespace autofit_preferred27
+
+@derive(Copy)
+struct Model { offer:f32, wrapper:bool=false, mode:u8=1u8, explicit_fit:Option<f32>=.None, selected:u64=0u64, hits:u64=0u64 }
+
+fn names()->Vec<str> {["Start","History","A longer labelled action","Apply","Retry"]}
+fn font(selected:bool)->ui.Font {ui.Font.sized(13.0,if selected {ui.FACE_MEDIUM} else {ui.FACE_REGULAR})}
+fn insets()->f32 {16.0}
+fn threshold(mut v:ui.View<u64>)->f32 {
+    let minimum=0.0f32
+    for name in names() {
+        for selected in [false,true] {
+            minimum=std.num.max<f32>(minimum,v.measure_text(name.clone(),font(selected))+insets())
+        }
+    }
+    std.f32.ceil(minimum)
+}
+fn grid(s:Model,mut v:ui.View<u64>) {
+    let preferred=s.explicit_fit ?? threshold(mut v)
+    let box=ui.Box{w:.Fill,h:.Hug,gap:4.0}
+    let group=if s.mode==2u8 {v.open_row("grid",box)} else {v.open_planned_grid("grid",box,4u64)}
+    let labels=names()
+    let green=ui.Color.from_rgb(0x00ff00u32,1.0)
+    for i in 0u64..labels.len() {
+        let selected=s.selected==i+1u64
+        let style=v.style(ui.Style{font:font(selected),pad:ui.Insets.xy(insets()/2.0,0.0),
+            bg:.Some(green),hover_bg:.Some(green),pressed_bg:.Some(green)})
+        let size=if s.mode==3u8 && i==2u64 {ui.Sizing.Fixed(preferred+20.0)} else {ui.Sizing.Fill}
+        v.button_box("item$i",labels[i].clone(),size,.Fixed(30.0),style,i+1u64)
+        if s.mode==2u8 {assert v.flow_options(ui.FlowOptions{basis:.Some(preferred),grow:1.0,shrink:1.0})}
+        if s.mode==5u8 && i==2u64 {assert v.flow_options(ui.FlowOptions{bounds:ui.LayoutOptions{min_w:7680}})}
+        v.describe(if selected {ui.SELECTED} else {0u8},"")
+    }
+    v.end(move group)
+    if s.mode==2u8 {assert v.flow_options(ui.FlowOptions{bounds:ui.LayoutOptions{wrap:.Wrap}})}
+    else {assert v.grid_plan(plan(preferred,s.mode))}
+}
+fn draw(s:Model,mut v:ui.View<u64>) {
+    let bg=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xffffffu32,1.0))})
+    let r=v.open_col("root",ui.Box{w:.Fill,h:.Fill,style:bg})
+    let outer=v.open_row("split",ui.Box{w:.Fixed((s.offer+16.0)*1.5),h:.Hug})
+    let pane=v.open_col("pane",ui.Box{w:.Fill,h:.Hug,pad:ui.Insets.all(8.0),gap:6.0})
+    if s.wrapper {
+        let wrapper=v.open_col("wrap",ui.Box{w:.Fill,h:.Hug})
+        grid(s,mut v)
+        v.end(move wrapper)
+    } else {grid(s,mut v)}
+    v.rect("after",ui.Box.fixed(1.0,1.0))
+    v.end(move pane)
+    assert v.flow_options(ui.FlowOptions{basis:.Some(0.0),grow:2.0})
+    v.rect("other",ui.Box.fixed(0.0,1.0))
+    assert v.flow_options(ui.FlowOptions{basis:.Some(0.0),grow:1.0})
+    v.end(move outer)
+    v.end(move r)
+}
+fn pane()->ui.Id {ui.key("root").child("split").child("pane")}
+fn group(s:Model)->ui.Id {(if s.wrapper {pane().child("wrap")} else {pane()}).child("grid")}
+fn on(mut s:Model,move msg:u64,move c:ui.Cmds<u64>)->ui.Cmds<u64> {s.hits+=1u64;s.selected=msg;c}
+fn step(mut scene:ui.Scene<u64>,mut win:ui.Window,s:Model) needs {ui.WindowHost} {
+    let k=scene.step_host_with(s,mut win,draw)
+    if !(k is .Idle) {assert win.present_offscreen(mut scene,k,false)>0u64}
+}
+fn near(a:f32,b:f32)->bool {(a-b).abs()<0.006}
+fn bounds(scene:ui.Scene<u64>,id:ui.Id)->ui.Rect {
+    let .Some(r)=scene.rect_of(id) else {assert false;return ui.Rect.zero()}
+    r
+}
+fn semantics(scene:ui.Scene<u64>,id:ui.Id)->ui.Rect {
+    let .Some(n)=scene.a11y.node(id) else {assert false;return ui.Rect.zero()}
+    let r=n.bounds;let parent=n.parent
+    for _ in 0u64..32u64 {
+        if parent.is_none() {break}
+        let .Some(p)=scene.a11y.node(parent) else {assert false;return ui.Rect.zero()}
+        r.x+=p.bounds.x;r.y+=p.bounds.y;parent=p.parent
+    }
+    assert parent.is_none()
+    r
+}
+fn green_pixel(win:ui.Window,x:f32,y:f32)->bool needs {ui.WindowHost} {
+    let px=win.pixel_size()
+    let x=x.to_u64();let y=y.to_u64()
+    assert x<px.w.to_u64() && y<px.h.to_u64()
+    let bytes=Vec.filled<u8>(px.byte_len(),0u8)
+    assert win.read_pixels(mut bytes)==px.byte_len()
+    let i=4u64*(y*px.w.to_u64()+x)
+    bytes[i]<35u8 && bytes[i+1u64]>220u8 && bytes[i+2u64]<35u8 && bytes[i+3u64]>220u8
+}
+fn measured(win:ui.Window)->f32 needs {ui.WindowHost} {
+    let minimum=0.0f32
+    for name in names() {
+        for selected in [false,true] {
+            minimum=std.num.max<f32>(minimum,win.measure_text(name.clone(),13.0,font(selected).face,"")+insets())
+        }
+    }
+    std.f32.ceil(minimum)
+}
+
+test "preferred equal tracks contain narrow actions and retain full and partial rows" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(1440.0,320.0,"Bounded equal columns",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open() && win.window_display().is_none()
+        defer win.close()
+        let minimum=measured(win)
+        assert minimum>100.0 && minimum<230.0
+        let narrow=100.0f32
+        let ordinary=minimum*3.0+8.0+8.0
+        let wide=minimum*4.0+12.0+8.0
+        let failures=0u64
+        for wrapper in [false,true] {
+            let s=Model{offer:ordinary,wrapper}
+            let scene=ui.Scene.open<u64>(128,1440.0,320.0)
+            defer scene.close();scene.prefer(.Instant)
+            let root=group(s)
+            let id=root.child("item2")
+            step(mut scene,mut win,s)
+            let start=bounds(scene,id)
+            let cx=start.x+start.w/2.0;let cy=start.y+15.0
+            scene.input_with(mut s,.Down{x:cx,y:cy},draw,on)
+            scene.input_with(mut s,.Up{x:cx,y:cy},draw,on)
+            step(mut scene,mut win,s)
+            assert s.hits==1u64 && s.selected==3u64 && scene.focused()==id
+            let .Some(old)=scene.control(id) else {assert false;return}
+            for offer in [ordinary,narrow,wide,narrow,ordinary] {
+                s.offer=offer;s.hits=0u64
+                scene.invalidate();step(mut scene,mut win,s)
+                let n=if offer==narrow {1u64} else if offer==ordinary {3u64} else {4u64}
+                let room=bounds(scene,root)
+                let h=bounds(scene,pane())
+                let after=bounds(scene,pane().child("after"))
+                let track=(offer-(n-1u64).to_f32()*4.0)/n.to_f32()
+                let rows=(5u64+n-1u64)/n
+                assert near(room.w,offer) && near(room.w,h.w-16.0)
+                assert near(room.h,rows.to_f32()*34.0-4.0) && near(after.y,room.bottom()+6.0)
+                for i in 0u64..5u64 {
+                    let cell=root.child("item$i")
+                    let r=bounds(scene,cell);let a=semantics(scene,cell)
+                    if !(near(r.w,track) && near(r.x,room.x+(i%n).to_f32()*(track+4.0)) &&
+                        near(r.y,room.y+(i/n).to_f32()*34.0) && r.right()<=room.right()+0.006 &&
+                        near(a.w,r.w) && near(a.x,r.x) && near(a.y,r.y)) {failures+=1u64}
+                    assert scene.control(cell).is_some()
+                }
+                let d=bounds(scene,id)
+                let last=bounds(scene,root.child("item4"))
+                let first=bounds(scene,root.child("item0"))
+                let _=dbg("offer=$offer wrapper=$wrapper columns=$n first_track=${first.w} last_track=${last.w} next_y=${after.y}")
+                assert scene.focused()==id && s.selected==3u64
+                let .Some(mark)=scene.a11y.node(id) else {assert false;return}
+                assert (mark.flags & ui.SELECTED)!=0u8
+                if offer==narrow {
+                    let x=room.right()+4.0;let y=d.y+15.0
+                    let painted=green_pixel(win,x,d.y+4.0)
+                    assert green_pixel(win,d.x+4.0,d.y+4.0)
+                    let accepted=scene.pick(.Control,x,y).is_some()
+                    scene.dispatch_pick_with(mut s,old,draw,on)
+                    assert s.hits==0u64
+                    scene.input_with(mut s,.Down{x,y},draw,on)
+                    scene.input_with(mut s,.Up{x,y},draw,on)
+                    step(mut scene,mut win,s)
+                    let a=semantics(scene,id)
+                    let _=dbg("preferred wrapper=$wrapper offer=$offer threshold=$minimum track=${d.w} semantic_right=${a.right()} owner_right=${room.right()} pixel_out=$painted pick_out=$accepted hits_out=${s.hits}")
+                    if painted || accepted || s.hits!=0u64 {failures+=1u64}
+                    assert win.screenshot("preferred-$wrapper-narrow.png")
+                } else {assert win.screenshot("preferred-$wrapper-$offer.png")}
+                let before=s.hits
+                scene.input_with(mut s,.Down{x:d.x+5.0,y:d.y+15.0},draw,on)
+                scene.input_with(mut s,.Up{x:d.x+5.0,y:d.y+15.0},draw,on)
+                step(mut scene,mut win,s)
+                assert s.hits==before+1u64 && scene.focused()==id && s.selected==3u64
+            }
+            let before=s.hits
+            scene.input_with(mut s,.Key{key:.Enter},draw,on)
+            step(mut scene,mut win,s)
+            assert s.hits==before+1u64 && s.selected==3u64
+        }
+        let _=dbg("preferred containment failures=$failures")
+        assert failures==0u64
+    }
+}
+
+test "existing hard minimum and wrapping flow remain separate contracts" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(1440.0,320.0,"Equal track controls",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open()
+        defer win.close()
+        let minimum=measured(win)
+        let s=Model{offer:100.0,mode:0u8}
+        let scene=ui.Scene.open<u64>(128,1440.0,320.0)
+        defer scene.close();scene.prefer(.Instant)
+        step(mut scene,mut win,s)
+        let g=bounds(scene,group(s));let d=bounds(scene,group(s).child("item2"))
+        assert near(g.w,100.0) && near(d.w,minimum) && d.right()>g.right()
+        assert green_pixel(win,g.right()+4.0,d.y+4.0)
+        let x=g.right()+4.0;let y=d.y+15.0
+        scene.input_with(mut s,.Down{x,y},draw,on);scene.input_with(mut s,.Up{x,y},draw,on)
+        assert s.hits==1u64
+        let _=dbg("hard minimum=${d.w} offer=${g.w} outside hit=${s.hits}")
+        s.mode=2u8;s.offer=minimum*3.0+16.0
+        scene.invalidate();step(mut scene,mut win,s)
+        let first=bounds(scene,group(s).child("item0"))
+        let last=bounds(scene,group(s).child("item4"))
+        let _=dbg("flow full row=${first.w} partial row=${last.w}")
+        assert last.w>first.w
+    }
+}
