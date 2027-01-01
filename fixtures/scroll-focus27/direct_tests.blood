@@ -1,0 +1,280 @@
+namespace scroll_focus27
+
+enum Msg { Append, Remove, Ignore }
+@derive(Copy)
+struct State {
+    count:u64=4u64
+    nested:bool=false
+    leading:f32=150.0
+    root_scale:f32=1.0
+    inner_border:f32=0.0
+    inner_top:f32=0.0
+    inner_bottom:f32=0.0
+}
+
+fn outer()->ui.Id {ui.key("root").child("outer")}
+fn body(s:State)->ui.Id {if s.nested {outer().child("inner")} else {outer()}}
+fn field(s:State,i:u64)->ui.Id {body(s).child("row").index(i).child("field")}
+fn draw_fields(s:State,mut v:ui.View<Msg>) {
+    let ink=ui.Color.from_rgb(0x00ff00u32,1.0)
+    let field_style=v.style(ui.Style{bg:.Some(ink),hover_bg:.Some(ink),pressed_bg:.Some(ink)})
+    for i in 0u64..s.count {
+        let row=v.open_col_at("row",i,ui.Box{w:.Fill,h:.Fixed(66.0)})
+        v.spacer("leading",.Fill,.Fixed(34.0));v.decorative()
+        v.field("field","Entry $i","",ui.FieldSpec{h:.Fixed(32.0),style:field_style},|move _text| .Ignore)
+        v.end(move row)
+    }
+    v.button_box("append","Append",.Fill,.Fixed(32.0),ui.StyleId.none(),.Append)
+}
+fn draw(s:State,mut v:ui.View<Msg>) {
+    let root_style=if s.root_scale!=1.0 {v.style(ui.Style{scale:s.root_scale,anchor_x:0.0,anchor_y:0.0})} else {ui.StyleId.none()}
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,style:root_style})
+    let pane=v.open_scroll("outer",ui.Box.fill())
+    if s.nested {
+        v.spacer("before",.Fill,.Fixed(s.leading));v.decorative()
+        let style=if s.inner_border!=0.0 {v.style(ui.Style{border_w:s.inner_border})} else {ui.StyleId.none()}
+        let inner=v.open_scroll("inner",ui.Box{w:.Fill,h:.Fixed(180.0),style,pad:ui.Insets{top:s.inner_top,bottom:s.inner_bottom}})
+        draw_fields(s,mut v)
+        v.end(move inner)
+        v.spacer("after",.Fill,.Fixed(90.0));v.decorative()
+    } else {
+        draw_fields(s,mut v)
+    }
+    v.end(move pane)
+    v.end(move root)
+}
+fn update(mut s:State,move message:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    if message is .Append {
+        c.focus(field(s,s.count))
+        s.count+=1u64
+    } else if message is .Remove && s.count>0u64 {
+        s.count-=1u64
+    }
+    c
+}
+fn bounds(scene:ui.Scene<Msg>,id:ui.Id)->ui.Rect {
+    let .Some(r)=scene.rect_of(id) else {assert false;return ui.Rect.zero()}
+    r
+}
+fn contained(a:ui.Rect,b:ui.Rect)->bool { a.y>=b.y && a.bottom()<=b.bottom() }
+fn frame(mut scene:ui.Scene<Msg>,mut window:ui.Window,s:State) needs {ui.WindowHost} {
+    let kind=scene.step_host_with(s,mut window,draw)
+    if !(kind is .Idle) {assert window.present_offscreen(mut scene,kind,false)>0u64}
+}
+fn tab(mut scene:ui.Scene<Msg>,mut window:ui.Window,mut s:State,reverse:bool) needs {ui.WindowHost} {
+    scene.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:reverse}},draw,update)
+    frame(mut scene,mut window,s)
+}
+fn show(scene:ui.Scene<Msg>,s:State,i:u64)->bool {
+    let id=field(s,i);let r=bounds(scene,id)
+    let pane=bounds(scene,body(s))
+    let viewport=bounds(scene,outer())
+    let _=dbg("REVEAL i=$i focus=${scene.focused()==id} inner=${scene.scroll_of(body(s))} outer=${scene.scroll_of(outer())} y=${r.y} bottom=${r.bottom()} pane=${pane.y}..${pane.bottom()}")
+    scene.focused()==id && contained(r,pane) && contained(r,viewport)
+}
+fn check_target(scene:ui.Scene<Msg>,s:State,i:u64) {
+    let id=field(s,i);let r=bounds(scene,id)
+    let .Some(p)=scene.control(id) else {assert false;return}
+    assert scene.pick(.Control,r.x+r.w/2.0,r.y+r.h/2.0)==.Some(p)
+    let .Some(n)=scene.a11y.node(id) else {assert false;return}
+    let global=n.bounds;let parent=n.parent
+    for _ in 0u64..32u64 {
+        if parent.is_none() {break}
+        let .Some(pn)=scene.a11y.node(parent) else {assert false;return}
+        global.x+=pn.bounds.x;global.y+=pn.bounds.y;parent=pn.parent
+    }
+    assert parent.is_none() && global==r
+}
+// Sample a field's distinctive body away from its ordinary text and caret.
+fn field_pixel(window:ui.Window,r:ui.Rect)->bool needs {ui.WindowHost} {
+    let px=window.pixel_size()
+    let bytes=Vec.filled<u8>(px.byte_len(),0u8)
+    assert window.read_pixels(mut bytes)==px.byte_len()
+    let x=(r.x+r.w*0.8).to_u64();let y=(r.y+r.h/2.0).to_u64()
+    assert x<px.w.to_u64() && y<px.h.to_u64()
+    let i=4u64*(y*px.w.to_u64()+x)
+    bytes[i]<35u8 && bytes[i+1u64]>220u8 && bytes[i+2u64]<35u8 && bytes[i+3u64]>220u8
+}
+test "focus request on a new field reveals it and user scrolling stays independent" {
+    provide {ui.WindowHost} {
+        let s=State{}
+        let window=ui.Window.open(340.0,300.0,"Field reveal",.Light,.Headless{scale:.Scale1x})
+        defer window.close();assert window.is_open() && window.window_display().is_none()
+        let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+        defer scene.close();scene.prefer(.Full)
+        frame(mut scene,mut window,s)
+        for i in 0u64..4u64 {
+            tab(mut scene,mut window,mut s,false)
+            assert show(scene,s,i) && scene.scroll_of(body(s))==0.0
+        }
+        tab(mut scene,mut window,mut s,false)
+        assert scene.focused()==body(s).child("append")
+        scene.input_with(mut s,.Key{key:.Enter},draw,update)
+        frame(mut scene,mut window,s)
+        assert s.count==5u64 && scene.focused()==field(s,4u64)
+        assert show(scene,s,4u64)
+        assert scene.scroll_of(body(s))==30.0
+        check_target(scene,s,4u64)
+        let revealed=bounds(scene,field(s,4u64))
+        assert field_pixel(window,revealed)
+        scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:-100.0},draw,update)
+        frame(mut scene,mut window,s)
+        assert scene.scroll_of(body(s))==0.0 && scene.focused()==field(s,4u64)
+        assert !contained(bounds(scene,field(s,4u64)),bounds(scene,body(s)))
+        assert !field_pixel(window,revealed)
+        scene.invalidate();frame(mut scene,mut window,s)
+        assert scene.scroll_of(body(s))==0.0
+        tab(mut scene,mut window,mut s,true)
+        assert show(scene,s,3u64)
+        tab(mut scene,mut window,mut s,false)
+        assert show(scene,s,4u64)
+        check_target(scene,s,4u64)
+        assert field_pixel(window,bounds(scene,field(s,4u64)))
+        for j in 0u64..4u64 {
+            tab(mut scene,mut window,mut s,true)
+            assert show(scene,s,3u64-j)
+        }
+        assert scene.scroll_of(body(s))==30.0
+        // With content shorter than its offer, no reveal should invent offset.
+        s.count=1u64;scene.invalidate();frame(mut scene,mut window,s)
+        assert scene.scroll_of(body(s))==0.0 && show(scene,s,0u64)
+    }
+}
+test "nested scroll ancestors reveal a traversed field without a second focus order" {
+    provide {ui.WindowHost} {
+        let s=State{nested:true}
+        let window=ui.Window.open(340.0,300.0,"Nested reveal",.Light,.Headless{scale:.Scale1x})
+        defer window.close();assert window.is_open() && window.window_display().is_none()
+        let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+        defer scene.close();scene.prefer(.Reduced)
+        frame(mut scene,mut window,s)
+        for i in 0u64..4u64 {
+            tab(mut scene,mut window,mut s,false)
+            let visible=show(scene,s,i)
+            if i==2u64 && !visible {
+                assert scene.focused()!=field(s,i) && scene.control(field(s,i)).is_none()
+                assert scene.scroll_of(body(s))==0.0 && scene.scroll_of(outer())==0.0
+                let _=dbg("FULL_CLIP_TAB remains unadmitted; no synthetic hit or scroll")
+            }
+            assert visible
+            check_target(scene,s,i)
+        }
+        assert scene.scroll_of(body(s))>0.0 && scene.scroll_of(outer())>0.0
+        for j in 0u64..3u64 {
+            tab(mut scene,mut window,mut s,true)
+            assert show(scene,s,2u64-j)
+            check_target(scene,s,2u64-j)
+        }
+    }
+}
+
+fn stage(mut scene:ui.Scene<Msg>,mut shell:ui.FakeShell,s:State,fence:u64)->ui.authority.Submission {
+    let k=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    assert !(k is .Idle)
+    let .Some(stamp)=scene.prepared_stamp() else {assert false;return ui.authority.Submission{stamp:ui.authority.Stamp{window:0u64,rev:0u64},device_gen:1u64,fence}}
+    let receipt=ui.authority.Submission{stamp,device_gen:1u64,fence}
+    assert scene.submit_present(receipt)
+    receipt
+}
+test "a dropped newly mounted focus cannot scroll a different accepted owner" {
+    let s=State{}
+    let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+    defer scene.close();scene.prefer(.Instant);scene.auto_confirm=false
+    let shell=ui.FakeShell{}
+    let old=stage(mut scene,mut shell,s,1u64)
+    assert scene.confirm_present(old,.Displayed)
+    let .Some(add)=scene.control(body(s).child("append")) else {assert false;return}
+    scene.dispatch_pick_with(mut s,add,draw,update)
+    assert s.count==5u64
+    let dropped=stage(mut scene,mut shell,s,2u64)
+    assert scene.focused()!=field(s,4u64) && scene.scroll_of(body(s))==0.0
+    assert scene.confirm_present(dropped,.Dropped)
+    assert scene.focused()!=field(s,4u64) && scene.scroll_of(body(s))==0.0
+    assert scene.control(body(s).child("append"))==.Some(add)
+    assert scene.control(field(s,4u64)).is_none()
+    // Same accepted Add route authorizes another request, not the dropped target.
+    scene.dispatch_pick_with(mut s,add,draw,update)
+    assert s.count==6u64
+    let accepted=stage(mut scene,mut shell,s,3u64)
+    assert scene.confirm_present(accepted,.Displayed)
+    let active=scene.focused()==field(s,5u64)
+    if !active {
+        assert scene.control(field(s,5u64)).is_none() && scene.scroll_of(body(s))==0.0
+        let _=dbg("FULL_CLIP_REQUEST remains unadmitted; no synthetic hit or scroll")
+    }
+    assert active
+    let revealed=stage(mut scene,mut shell,s,4u64)
+    assert scene.confirm_present(revealed,.Displayed)
+    assert show(scene,s,5u64)
+    check_target(scene,s,5u64)
+}
+
+test "a displayed partially visible focus is revealed on its next accepted paint" {
+    let s=State{}
+    let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+    defer scene.close();scene.prefer(.Full);scene.auto_confirm=false
+    let shell=ui.FakeShell{}
+    let old=stage(mut scene,mut shell,s,1u64)
+    assert scene.confirm_present(old,.Displayed)
+    let .Some(add)=scene.control(body(s).child("append")) else {assert false;return}
+    scene.dispatch_pick_with(mut s,add,draw,update)
+    assert s.count==5u64
+    let candidate=stage(mut scene,mut shell,s,2u64)
+    assert scene.focused()!=field(s,4u64) && scene.scroll_of(body(s))==0.0
+    assert scene.confirm_present(candidate,.Displayed) && scene.focused()==field(s,4u64)
+    let painted=stage(mut scene,mut shell,s,3u64)
+    assert scene.confirm_present(painted,.Displayed)
+    assert show(scene,s,4u64)
+    check_target(scene,s,4u64)
+}
+
+test "partially clipped focus reveals nearest and outer scrolls in reduced motion" {
+    provide {ui.WindowHost} {
+        let s=State{nested:true,count:3u64,leading:128.0}
+        let window=ui.Window.open(340.0,300.0,"Partial nested reveal",.Light,.Headless{scale:.Scale1x})
+        defer window.close();assert window.is_open() && window.window_display().is_none()
+        let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+        defer scene.close();scene.prefer(.Reduced)
+        frame(mut scene,mut window,s)
+        for i in 0u64..3u64 {
+            tab(mut scene,mut window,mut s,false)
+            assert show(scene,s,i)
+            check_target(scene,s,i)
+        }
+        assert scene.scroll_of(body(s))==18.0 && scene.scroll_of(outer())==8.0
+        assert field_pixel(window,bounds(scene,field(s,2u64)))
+        // Retire the active owner; do not transfer its reveal to a different key.
+        s.count=2u64;scene.invalidate();frame(mut scene,mut window,s)
+        assert scene.focused()!=field(s,2u64) && scene.control(field(s,2u64)).is_none()
+        assert scene.scroll_of(body(s))==0.0 && scene.scroll_of(outer())==8.0
+        // The scroll viewport uses its actual inward border origins, not
+        // the midpoint of unequal content padding.
+        let inset=State{nested:true,count:3u64,leading:118.0,inner_border:3.0,inner_top:7.0,inner_bottom:11.0}
+        let win2=ui.Window.open(340.0,300.0,"Inset reveal",.Light,.Headless{scale:.Scale1x})
+        defer win2.close();assert win2.is_open()
+        let sc2=ui.Scene.open<Msg>(96,340.0,300.0)
+        defer sc2.close();sc2.prefer(.Reduced)
+        frame(mut sc2,mut win2,inset)
+        for i in 0u64..3u64 {tab(mut sc2,mut win2,mut inset,false)}
+        assert show(sc2,inset,2u64)
+        assert sc2.scroll_of(body(inset))==31.0 && sc2.scroll_of(outer())==0.0
+        let r=bounds(sc2,field(inset,2u64))
+        assert r.bottom()==bounds(sc2,body(inset)).bottom()-3.0
+        check_target(sc2,inset,2u64)
+        assert field_pixel(win2,r)
+        // A projected delta is not a logical delta under non-unit scale.
+        // Keep the existing focus/hit policy, but do not attempt a reveal.
+        let scaled=State{nested:true,count:3u64,leading:128.0,root_scale:0.8}
+        let win3=ui.Window.open(340.0,300.0,"Scaled reveal control",.Light,.Headless{scale:.Scale1x})
+        defer win3.close();assert win3.is_open()
+        let sc3=ui.Scene.open<Msg>(96,340.0,300.0)
+        defer sc3.close();sc3.prefer(.Reduced)
+        frame(mut sc3,mut win3,scaled)
+        for i in 0u64..3u64 {tab(mut sc3,mut win3,mut scaled,false)}
+        let r3=bounds(sc3,field(scaled,2u64))
+        let vp=bounds(sc3,outer())
+        let _=dbg("SCALE_CONTROL field=${r3.y}..${r3.bottom()} viewport=${vp.y}..${vp.bottom()}")
+        assert sc3.focused()==field(scaled,2u64) && !contained(r3,vp)
+        assert sc3.scroll_of(body(scaled))==0.0 && sc3.scroll_of(outer())==0.0
+    }
+}

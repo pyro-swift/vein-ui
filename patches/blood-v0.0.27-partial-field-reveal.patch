@@ -1,0 +1,96 @@
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -211,6 +211,8 @@
+     pending_focus: Option<ui.authority.Target> = .None
+     /// At most one unresolved `Effect.Focus` key queued before a draw (e.g. `Session.next_send`).
+     priv pending_focus_key: ui.Id = ui.Id.none()
++    /// One reveal per newly active field owner; manual scroll never follows a stationary focus.
++    priv revealed_focus_owner: Option<ui.authority.Owner> = .None
+     /// Fingerprint of `members` after the latest live `Membership.sync`.
+     live_routes_hash: u64 = 0
+     /// Tracked reserved capacities for lazily-allocated `Decl` and rotating `Shown` sidecars.
+@@ -1653,6 +1655,68 @@
+     true
+ }
+ 
++/// For a live, already admitted partially visible field, reveal the newly active
++/// owner exactly once using the current projected geometry. Fully clipped fields
++/// are not granted new focus or a synthetic hit by this operation.
++@budget(max_heap_allocs: 0)
++priv fn Scene.reveal_active_field_once<Msg>(mut w: Scene<Msg>) -> bool {
++    let .Some(owner) = w.eph.focus_owner else {
++        w.revealed_focus_owner = .None
++        return false
++    }
++    if w.eph.focus.bits != owner.key || ui.engine.current_field(w, w.eph.focus) is .None {
++        w.revealed_focus_owner = .None
++        return false
++    }
++    if w.revealed_focus_owner == .Some(owner) { return false }
++    w.revealed_focus_owner = .Some(owner)
++    let .Some(right) = w.authority.right(owner.key) else { return false }
++    if !right.enabled || right.target.owner != owner || right.target.window != w.routing.window { return false }
++    // An explicit scroll (or another scroll movement this step) wins over reveal.
++    // Anchored remeasurement has its own bounded pass protocol.
++    if w.scroll_moved || w.slab.shown.moving || w.slab.v.decl.anchors.len() != 0u64 ||
++        !ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, w.eph.focus) { return false }
++    let .Some(node) = w.slab.v.decl.find(w.eph.focus) else { return false }
++    let ni = node.to_u64()
++    // A projected delta is a logical scroll delta only at unit scale and
++    // without rotation/stretch. Check the whole path before changing any pane.
++    let check = node
++    while check != ui.NO_NODE {
++        let i = check.to_u64()
++        if w.slab.shown.scale_at(i) != 1.0 || w.slab.shown.scale_y_at(i) != 1.0 ||
++            w.slab.shown.style[i].rotation != 0.0 { return false }
++        if w.slab.v.decl.kind[i] is .Scroll {
++            let (inner, radii) = ui.engine.inner_clip_box(w.slab.shown.style[i], w.slab.shown.presented[i])
++            if !(inner.w > 0.0 && inner.h > 0.0) || ui.has_clip_radii(radii) { return false }
++        } else if w.slab.v.decl.kind[i] is .List || w.slab.v.decl.clips_children(i) { return false }
++        check = w.slab.v.decl.parent[i]
++    }
++    let target = w.slab.shown.presented[ni]
++    let cur = w.slab.v.decl.parent[ni]
++    let moved = false
++    while cur != ui.NO_NODE {
++        let i = cur.to_u64()
++        if w.slab.v.decl.kind[i] is .Scroll {
++            let (inner, _) = ui.engine.inner_clip_box(w.slab.shown.style[i], w.slab.shown.presented[i])
++            if inner.h > 0.0 && target.h > 0.0 {
++                let top = target.y - inner.y
++                let bottom = target.bottom() - inner.bottom()
++                let dy = if target.h > inner.h || top < 0.0 { top } else if bottom > 0.0 { bottom } else { 0.0 }
++                let laid_h = ui.engine.scroll_viewport_h(w.slab.v.decl, i, w.slab.laid.target[i])
++                let most = ui.nonneg_f32(ui.engine.content_h_laid(w.slab.v.decl, i, w.slab.laid.target) - laid_h)
++                let id = w.slab.v.decl.id[i]
++                let before = w.eph.scroll_at(id, w.now_ns).x
++                if dy != 0.0 && w.eph.scroll_by(id, dy, most, w.now_ns) {
++                    target.y -= w.eph.scroll_at(id, w.now_ns).x - before
++                    moved = true
++                }
++            }
++        }
++        cur = w.slab.v.decl.parent[i]
++    }
++    moved
++}
++
+ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem>(
+     mut w: ui.Scene<Msg>,
+     mut shell: S,
+@@ -1752,6 +1816,15 @@
+                 ui.engine.sync_focus_shown(w.slab.v.decl, w.eph, mut w.slab.shown)
+             }
+             let staged_focus = resolve_pending_focus(mut w)
++            // In deferred mode an unconfirmed staged focus cannot scroll. An
++            // accepted owner is revealed on the next paint; auto mode may do
++            // so here before publishing its newly activated focus.
++            if w.reveal_active_field_once() {
++                ui.engine.commit(w.slab.v.decl, w.slab.laid, w.eph, w.slab.prev,
++                    mut w.motion, .Paint, w.now_ns, mut w.slab.shown)
++                w.scroll_moved = true
++                w.surfaces_dirty = ui.engine.surfaces_differ(w.slab.prev.surfaces.view_of(), w.slab.shown.surfaces.view_of())
++            }
+             let focus_changed = released_occluded || w.eph.focus != focus_before || w.slab.shown.focus_visible != vis_before
+             if w.slab.shown.has_hover_effects && focus_changed {
+                 sync_scene_hover_sidecars(mut w)
