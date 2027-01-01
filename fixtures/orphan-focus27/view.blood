@@ -1,0 +1,59 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Open, Close, Pick, Child, Keep }
+struct Model { open:bool=true, picks:u32=0u32, child_picks:u32=0u32, keeps:u32=0u32, dismissed:u32=0u32 }
+
+fn base() -> ui.Id {ui.key("root").child("base")}
+fn trigger() -> ui.Id {base().child("trigger")}
+fn sibling() -> ui.Id {base().child("keep")}
+fn panel() -> ui.Id {ui.key("root").child("panel")}
+fn action() -> ui.Id {panel().child("act")}
+fn child() -> ui.Id {ui.key("root").child("child").child("act")}
+
+fn place(mut v:ui.View<Msg>,id:ui.Id) {
+    assert v.place_anchor(id,ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:0,offset_cross:0,
+        margin:0,placement:.BottomStart,flip:true,shift:true},false,.Some(ui.OverlayPolicy{}))
+}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let has_anchor=v.width()>=260.0
+    let r=v.open_stack("root",ui.Box.fill())
+    let b=v.open_col("base",ui.Box{w:.Fill,h:.Fill})
+    v.button_box("keep","Keep",.Fixed(100.0),.Fixed(24.0),ui.StyleId.none(),.Keep)
+    if has_anchor {v.button_box("trigger","Open",.Fixed(100.0),.Fixed(24.0),ui.StyleId.none(),.Open)}
+    v.end(move b)
+    if s.open {
+        let style=v.style(ui.Style{overlay:true,blocks_input:true,clip_children:true})
+        let p=v.open_col("panel",ui.Box{w:.Fixed(120.0),h:.Hug,style})
+        v.key(.Escape,ui.Mods{},.Close)
+        v.button_box("act","Action",.Fill,.Fixed(24.0),ui.StyleId.none(),.Pick)
+        v.end(move p)
+        place(mut v,trigger())
+        let c=v.open_col("child",ui.Box{w:.Fixed(120.0),h:.Hug,style})
+        v.key(.Escape,ui.Mods{},.Close)
+        v.button_box("act","Descendant",.Fill,.Fixed(24.0),ui.StyleId.none(),.Child)
+        v.end(move c)
+        place(mut v,action())
+    }
+    v.end(move r)
+}
+
+pub fn on(mut s:Model,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match msg {
+        .Open => {s.open=true;cmds.focus(action())}
+        .Close => {s.open=false;s.dismissed+=1u32;cmds.focus(trigger())}
+        .Pick => {s.picks+=1u32}
+        .Child => {s.child_picks+=1u32}
+        .Keep => {s.keeps+=1u32}
+    }
+    cmds
+}
+
+fn focus_code(id:ui.Id)->u32 {
+    if id==action() {return 1u32}
+    if id==child() {return 2u32}
+    if id==sibling() {return 3u32}
+    if id==trigger() {return 4u32}
+    0u32
+}

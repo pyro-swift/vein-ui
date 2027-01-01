@@ -1,0 +1,86 @@
+namespace preview
+
+fn frame(mut scene:ui.Scene<Msg>,mut win:ui.Window,s:Model) needs {ui.WindowHost} {
+    let k=scene.step_host_with(s,mut win,draw)
+    if !(k is .Idle) {assert win.present_offscreen(mut scene,k,false)>0u64}
+}
+fn resize(mut scene:ui.Scene<Msg>,mut win:ui.Window,mut s:Model,w:u32) needs {ui.WindowHost} {
+    win.set_logical_size(w,240u32)
+    scene.input_with(mut s,.Resize{width:w.to_f32(),height:240.0},draw,on)
+    frame(mut scene,mut win,s)
+}
+
+test "orphaned direct and transitive owners retire only their focused subtree" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(400.0,240.0,"Focus ownership",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open() && win.window_display().is_none()
+        defer win.close()
+        for id in [action(),child(),sibling()] {
+            let scene=ui.Scene.open<Msg>(64,400.0,240.0)
+            defer scene.close()
+            scene.prefer(.Instant)
+            let s=Model{}
+            win.set_logical_size(400u32,240u32)
+            frame(mut scene,mut win,s)
+            scene.input_with(mut s,.Focus{id},draw,on)
+            assert scene.focused()==id
+            let .Some(old)=scene.control(id) else {assert false;return}
+            resize(mut scene,mut win,mut s,200u32)
+            assert scene.control(action()) is .None && scene.control(child()) is .None
+            assert scene.a11y.node(action()) is .None && scene.a11y.node(child()) is .None
+            let hidden=focus_code(scene.focused())
+            if id==sibling() {assert hidden==3u32}
+            else {
+                if historical() {assert hidden==focus_code(id)}
+                else {assert scene.focused().is_none()}
+            }
+            resize(mut scene,mut win,mut s,400u32)
+            let restored=focus_code(scene.focused())
+            if id==sibling() {assert restored==3u32}
+            else {
+                if historical() {assert restored==focus_code(id)}
+                else {assert scene.focused().is_none()}
+                assert scene.control(id)!=.Some(old)
+                scene.dispatch_pick_with(mut s,old,draw,on)
+                assert s.picks==0u32 && s.child_picks==0u32
+            }
+            scene.input_with(mut s,.Key{key:.Enter},draw,on)
+            let _=dbg("owner=${focus_code(id)} hidden=$hidden restored=$restored picks=${s.picks} child=${s.child_picks} keep=${s.keeps}")
+            if id==sibling() {assert s.keeps==1u32 && s.picks==0u32 && s.child_picks==0u32}
+            else {
+                let expected=if historical(){1u32}else{0u32}
+                assert s.picks+s.child_picks==expected && s.keeps==0u32
+                if !historical() {
+                    scene.input_with(mut s,.Focus{id},draw,on)
+                    scene.input_with(mut s,.Key{key:.Enter},draw,on)
+                    assert s.picks+s.child_picks==1u32
+                }
+            }
+        }
+    }
+}
+
+test "Escape and outside request restore the surviving trigger" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(400.0,240.0,"Close owners",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open()
+        defer win.close()
+        let scene=ui.Scene.open<Msg>(64,400.0,240.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let s=Model{}
+        frame(mut scene,mut win,s)
+        scene.input_with(mut s,.Focus{id:child()},draw,on)
+        scene.input_with(mut s,.Key{key:.Escape},draw,on)
+        frame(mut scene,mut win,s)
+        assert !s.open && s.dismissed==1u32 && scene.focused()==trigger()
+        scene.input_with(mut s,.Key{key:.Enter},draw,on)
+        frame(mut scene,mut win,s)
+        assert s.open && scene.focused()==action()
+        assert scene.overlay_outside_pending(390.0,230.0)
+        scene.input_with(mut s,.Cancel,draw,on)
+        assert scene.dismiss_outside_with(mut s,390.0,230.0,draw,on)
+        frame(mut scene,mut win,s)
+        assert !s.open && s.dismissed==2u32 && scene.focused()==trigger()
+    }
+}

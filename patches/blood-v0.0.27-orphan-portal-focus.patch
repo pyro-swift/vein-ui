@@ -1,0 +1,44 @@
+--- a/pkg/ui/routing/authority.blood
++++ b/pkg/ui/routing/authority.blood
+@@ -608,6 +608,33 @@
+     backdrop_covers(d, s, i, cover, test_area, vp, mut span)
+ }
+ 
++/// A hidden anchored subtree loses its owner when a declared anchor is missing.
++/// Follow decreasing preorder indices for nested portals. A merely clipped
++/// or transparent anchor without a missing owner does not retire focus.
++@budget(max_heap_allocs: 0)
++priv fn orphaned_portal_focus(d: Decl, s: Shown, at: u64) -> bool {
++    let node = at
++    for hop in 0u64..32u64 {
++        let owner = ui.NO_NODE
++        let owner_anchor = ui.Id.none()
++        for a in d.anchors {
++            let root = a.node.to_u64()
++            if root > node || node >= d.end[root].to_u64() ||
++                root >= s.alpha.len() || s.alpha[root] != 0.0 { continue }
++            if d.find(a.anchor) is .None { return true }
++            if owner == ui.NO_NODE || owner < a.node {
++                owner = a.node
++                owner_anchor = a.anchor
++            }
++        }
++        if owner == ui.NO_NODE { return false }
++        let .Some(anchor) = d.find(owner_anchor) else { return true }
++        if anchor >= owner { return false }
++        node = anchor.to_u64()
++    }
++    false
++}
++
+ /// Whether `id` is fully covered by an active modal backdrop (`style.overlay` container with
+ /// finite positive alpha and non-empty clipped bounds) strictly in front of it. Offscreen rows
+ /// inside a scroll view with no covering backdrop return `false`.
+@@ -616,6 +643,7 @@
+     if !d.has_overlay || d.len() == 0 || d.len() != s.exiting_from.to_u64() { return false }
+     let .Some(node) = d.find(id) else { return false }
+     let i = node.to_u64()
++    if orphaned_portal_focus(d, s, i) { return true }
+     let vp = backdrop_viewport(s)
+     let span = FrameSpan {}
+     let .Some(test_area) = focus_test_area(d, s, i, vp, mut span) else { return false }
