@@ -1,0 +1,38 @@
+layout	Wide mill	16	64	64.578125	2	16	matched
+layout	Wide mill	16	64.56793	64.578125	2	16	matched
+layout	Wide mill	16	65	64.578125	1	16	matched
+layout	Wide mill	16	256	64.578125	1	16	matched
+layout	110088	16	64	61.875	1	16	matched
+layout	110088	16	64.56793	61.875	1	16	matched
+layout	110088	16	65	61.875	1	16	matched
+layout	110088	16	256	61.875	1	16	matched
+layout	éx	16	64	16.640625	1	16	matched
+layout	éx	16	64.56793	16.640625	1	16	matched
+layout	éx	16	65	16.640625	1	16	matched
+layout	éx	16	256	16.640625	1	16	matched
+caret	16	0	0	0
+caret	16	3	3	8.6875
+caret	16	4	4	16.640625
+layout	A漢	16	64	26.031736	1	16	fallback-or-missing
+layout	A漢	16	64.56793	26.031736	1	16	fallback-or-missing
+layout	A漢	16	65	26.031736	1	16	fallback-or-missing
+layout	A漢	16	256	26.031736	1	16	fallback-or-missing
+layout	Wide mill	20	64	78.39844	2	19	matched
+layout	Wide mill	20	64.56793	78.39844	2	19	matched
+layout	Wide mill	20	65	78.39844	2	19	matched
+layout	Wide mill	20	256	78.39844	1	19	matched
+layout	110088	20	64	77.34375	1	19	matched
+layout	110088	20	64.56793	77.34375	1	19	matched
+layout	110088	20	65	77.34375	1	19	matched
+layout	110088	20	256	77.34375	1	19	matched
+layout	éx	20	64	20.429688	1	19	matched
+layout	éx	20	64.56793	20.429688	1	19	matched
+layout	éx	20	65	20.429688	1	19	matched
+layout	éx	20	256	20.429688	1	19	matched
+caret	20	0	0	0
+caret	20	3	3	10.595703
+caret	20	4	4	20.429688
+layout	A漢	20	64	32.315136	1	19	fallback-or-missing
+layout	A漢	20	64.56793	32.315136	1	19	fallback-or-missing
+layout	A漢	20	65	32.315136	1	19	fallback-or-missing
+layout	A漢	20	256	32.315136	1	19	fallback-or-missing
