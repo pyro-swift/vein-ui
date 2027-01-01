@@ -24,6 +24,8 @@ Run `scripts/web-full-reveal27.sh "$pin27"` for [whole-field focus reveal on the
 
 Run `scripts/action-reveal27.sh "$pin27"` (arm64 Mac) and `scripts/web-full-reveal27.sh "$pin27" --actions` for [partially clipped admitted action reveal](../fixtures/action-reveal27/README.md).
 
+Run `scripts/hidden-action-reveal27.sh "$pin27"` (arm64 Mac) and `scripts/web-full-reveal27.sh "$pin27" --hidden-actions` for [opt-in wholly clipped ordinary action traversal](../fixtures/hidden-action-reveal27/README.md).
+
 Run `scripts/dialog-policy27.sh "$pin27"` for [accepted dialog modality on the grouped Web profiles](../fixtures/dialog-projection27/README.md).
 
 Run `scripts/modal-authority27.sh "$pin27"` for [native-only accepted modal scope authority](../fixtures/modal-authority27/README.md). `--baseline` replays the strict negative on the previous profile.

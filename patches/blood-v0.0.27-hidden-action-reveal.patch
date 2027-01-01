@@ -1,0 +1,279 @@
+--- a/pkg/ui/routing/authority.blood
++++ b/pkg/ui/routing/authority.blood
+@@ -433,5 +433,11 @@
+ @budget(max_heap_allocs: 0)
+ pub fn Membership.projected(m: Membership, hit: Hit) -> Option<ui.authority.Target> {
+-    let i = hit.node.to_u64()
++    m.projected_node(hit.node, hit.id)
++}
++
++/// Membership identity alone is not a hit or a displayed route.
++@budget(max_heap_allocs: 0)
++fn Membership.projected_node(m: Membership, node: u32, id: ui.Id) -> Option<ui.authority.Target> {
++    let i = node.to_u64()
+     if i >= m.flags.len() { return .None }
+     let cx = m.cold_ix[i]
+@@ -440,5 +446,5 @@
+     if tx == NO_SLOT { return .None }
+     let t = m.cold_targets[tx.to_u64()]
+-    if t.owner.key != hit.id.bits { return .None }
++    if t.owner.key != id.bits { return .None }
+     .Some(t)
+ }
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -155,4 +155,12 @@
+ pub struct DisplayedKey { node: u32, overlay: bool, occluded: bool = false }
+ 
++/// One ordered Tab entry. An offscreen ordinary press may nominate a
++/// reveal from an existing focus, but is never an initial or wrapping stop.
++@derive(Copy)
++struct TabEntry {
++    target: ui.authority.Target
++    hidden_press: bool = false
++}
++
+ pub struct FrameData {
+     block: Option<u64> = .None
+@@ -168,5 +176,5 @@
+     dismissals: ui.DismissStack = ui.DismissStack.with_capacity(0)
+     overlay_scopes: Vec<ui.OverlayScope> = []
+-    tabs: Vec<ui.authority.Target>
++    tabs: Vec<TabEntry>
+     scrolls: Vec<ScrollRange>
+     editors: Vec<EditorTarget>
+@@ -384,5 +392,5 @@
+     let lane: ui.authority.Lane = if h.kind is .Scroll { .Scroll } else { .Control }
+     add_region(mut r, h.overlay, ui.authority.Region { lane, target: .Some(target), ..area })
+-    if h.kind is .Button && target.action != Action.Secondary.to_u32() { r.staged.tabs.push(target) }
++    if h.kind is .Button && target.action != Action.Secondary.to_u32() { r.staged.tabs.push(TabEntry { target }) }
+     if h.kind is .Scroll {
+         r.staged.scrolls.push(laid_scroll_range(decl, laid, h.node.to_u64(), h.id))
+@@ -534,4 +542,57 @@
+ }
+ 
++/// The same scroll preflight as editable fields, limited to an ordinary
++/// primary-action button. No synthetic Hit, editor or pointer route exists.
++@budget(max_heap_allocs: 0)
++fn scroll_press_candidate(window: u64, m: Membership, d: Decl, laid: Laid,
++    shown: Shown, node: u32, scrolls: [ScrollAt], cap: u64, now: u64, hidden_only: bool) -> Option<(ui.authority.Target, bool)> {
++    let i = node.to_u64()
++    if d.has_overlay || i >= d.len() || i >= shown.live_row_len() || shown.id[i] != d.id[i]
++        || !(d.kind[i] is .Button) || d.msg[i] is .None
++        || !(shown.alpha[i] > 0.0) || !std.f32.is_finite(shown.alpha[i]) { return .None }
++    let clipped = clip_to(shown.clip[i], shown.presented[i])
++    if hidden_only && clipped.w > 0.0 && clipped.h > 0.0 { return .None }
++    let .Some(target) = m.projected_node(node, d.id[i]) else { return .None }
++    if target.window != window || target.action != Action.Press.to_u32()
++        || node_in_disabled_subtree(d, i) || is_draggable_node(d, i)
++        || is_input_handler_node(d, i) || is_right_click_node(d, i) { return .None }
++    // Specialty composite/adjustable controls and decorative subtrees retain
++    // their own navigation contracts; only the ordinary button is admitted.
++    let mark = mark_lower_bound(d, node)
++    while mark < d.marks.len() && d.marks[mark].node == node {
++        let mk = d.marks[mark]
++        if mk.decorative || mk.is_switch || mk.is_dialog || mk.is_heading
++            || mk.field_label.is_some() || mk.composite.is_some()
++            || mk.extra == MARK_RADIO || mk.extra == MARK_IMAGE || mk.extra == MARK_RANGE
++            || mk.extra == MARK_RANGE_ADJ || mk.extra == MARK_SLIDER { return .None }
++        mark += 1u64
++    }
++    let parent = d.parent[i]
++    while parent != ui.NO_NODE {
++        let at = mark_lower_bound(d, parent)
++        while at < d.marks.len() && d.marks[at].node == parent {
++            if d.marks[at].decorative { return .None }
++            at += 1u64
++        }
++        parent = d.parent[parent.to_u64()]
++    }
++    let .Some(moves) = scroll_reveal_plan(d, laid, shown, node, scrolls, cap, now) else { return .None }
++    if hidden_only && !moves { return .None }
++    .Some((target, moves))
++}
++
++// Merge only gaps inside a live visible Scroll subtree, not another traversal
++// list or a whole declaration scan for scenes without scrolls.
++fn push_hidden_presses(mut r: Routing, m: Membership, d: Decl, laid: Laid, shown: Shown,
++    mut scan: u64, stop: u64, scroll_end: u64, scrolls: [ScrollAt], cap: u64, now: u64) {
++    let end = std.num.min<u64>(stop, scroll_end)
++    while scan < end {
++        if scroll_press_candidate(r.window, m, d, laid, shown, scan.to_u32(), scrolls, cap, now, true) is .Some((t, _)) {
++            r.staged.tabs.push(TabEntry { target:t, hidden_press:true })
++        }
++        scan += 1u64
++    }
++}
++
+ @budget(max_heap_allocs: 0)
+ priv fn focused_offscreen_field(window: u64, m: Membership, d: Decl, shown: Shown,
+@@ -650,12 +711,25 @@
+     for i in 1u64..fields.len { if fields[i - 1u64].node >= fields[i].node { ordered = false } }
+     let field = if ordered && aligned && reveal_cap > 0u64 { 0u64 } else { fields.len }
++    let admit_presses = aligned && reveal_cap > 0u64 && !d.has_overlay && d.anchors.len() == 0u64 && !shown.moving
++    let press_scan = 0u64
++    let scroll_end = 0u64
+     for h in hits {
+         while field < fields.len && fields[field].node <= h.node {
++            let node = fields[field].node.to_u64()
++            push_hidden_presses(mut r, m, d, laid, shown, mut press_scan, node, scroll_end, reveal_scrolls, reveal_cap, reveal_now)
+             if fields[field].node < h.node {
+                 if hidden_scroll_field_target(r.window, m, d, laid, shown, fields[field], reveal_scrolls, reveal_cap, reveal_now) is .Some(t) {
+-                    r.staged.tabs.push(t)
++                    r.staged.tabs.push(TabEntry { target:t })
+                 }
+             }
++            press_scan = std.num.max<u64>(press_scan, node + 1u64)
+             field += 1u64
++        }
++        let node = h.node.to_u64()
++        push_hidden_presses(mut r, m, d, laid, shown, mut press_scan, node, scroll_end, reveal_scrolls, reveal_cap, reveal_now)
++        press_scan = std.num.max<u64>(press_scan, node + 1u64)
++        if admit_presses && h.kind is .Scroll && node < d.len()
++            && m.projected(h) is .Some(t) && t.window == r.window && t.action == Action.Scroll.to_u32() {
++            scroll_end = std.num.max<u64>(scroll_end, d.end[node].to_u64())
+         }
+         let prev_scrolls = r.staged.scrolls.len()
+@@ -680,7 +754,11 @@
+     }
+     while field < fields.len {
+-        if hidden_scroll_field_target(r.window, m, d, laid, shown, fields[field], reveal_scrolls, reveal_cap, reveal_now) is .Some(t) { r.staged.tabs.push(t) }
++        let node = fields[field].node.to_u64()
++        push_hidden_presses(mut r, m, d, laid, shown, mut press_scan, node, scroll_end, reveal_scrolls, reveal_cap, reveal_now)
++        if hidden_scroll_field_target(r.window, m, d, laid, shown, fields[field], reveal_scrolls, reveal_cap, reveal_now) is .Some(t) { r.staged.tabs.push(TabEntry { target:t }) }
++        press_scan = std.num.max<u64>(press_scan, node + 1u64)
+         field += 1u64
+     }
++    push_hidden_presses(mut r, m, d, laid, shown, mut press_scan, scroll_end, scroll_end, reveal_scrolls, reveal_cap, reveal_now)
+     // Reserve the maximum number of hover recipients outside pointer dispatch.
+     r.hover_path.clear()
+@@ -834,5 +912,5 @@
+ @budget(max_heap_allocs: 0)
+ fn Routing.staged_has_tab(r: Routing, target: ui.authority.Target) -> bool {
+-    for t in r.staged.tabs { if t == target { return true } }
++    for t in r.staged.tabs { if t.target == target { return true } }
+     false
+ }
+@@ -840,5 +918,12 @@
+ @budget(max_heap_allocs: 0)
+ fn Routing.displayed_has_tab(r: Routing, target: ui.authority.Target) -> bool {
+-    for t in r.displayed.tabs { if t == target { return true } }
++    for t in r.displayed.tabs { if t.target == target { return true } }
++    false
++}
++
++@budget(max_heap_allocs: 0)
++fn Routing.displayed_has_hidden_press(r: Routing, target: ui.authority.Target) -> bool {
++    if target.action != Action.Press.to_u32() { return false }
++    for t in r.displayed.tabs { if t.hidden_press && t.target == target { return true } }
+     false
+ }
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -824,20 +824,32 @@
+     let replace_tab = queued == .Some(target) && w.routing.displayed_has_tab(target) &&
+         !w.eph.focus.is_none() && w.eph.focus != id
+-    if !ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, id) {
+-        if ui.engine.current_field(w, id) is .Some(f) {
+-            if ui.engine.hidden_scroll_field_target(w.routing.window, w.members, w.slab.v.decl, w.slab.laid, w.slab.shown, f,
+-                w.eph.scroll.view_of(), w.eph.scroll_cap, w.now_ns) == .Some(target) {
+-                if !w.eph.focus.is_none() && w.eph.focus != id && !replace_tab { return .None }
+-                // A new deferred candidate must first be admitted by its own
+-                // Displayed receipt. No speculative scroll on a dropped one.
+-                if !w.auto_confirm && !w.routing.displayed_has_tab(target) { return .Some(target) }
+-                if w.reveal_scroll_geometry(id) {
+-                    ui.engine.commit(w.slab.v.decl, w.slab.laid, w.eph, w.slab.prev,
+-                        mut w.motion, .Paint, w.now_ns, mut w.slab.shown)
+-                    w.scroll_moved = true
+-                    w.surfaces_dirty = ui.engine.surfaces_differ(w.slab.prev.surfaces.view_of(), w.slab.shown.surfaces.view_of())
+-                }
+-            }
+-        }
++    let hidden_press = w.routing.displayed_has_hidden_press(target)
++    // The hidden Press came from the previously displayed Tab sequence. Recheck
++    // identity and all geometry even if the current layout is now partly visible.
++    let press_plan = false
++    if hidden_press && queued == .Some(target) {
++        if !replace_tab || w.scroll_moved { return .None }
++        let .Some(node) = w.slab.v.decl.find(id) else { return .None }
++        let .Some((live, moves)) = ui.engine.scroll_press_candidate(w.routing.window, w.members, w.slab.v.decl, w.slab.laid,
++            w.slab.shown, node, w.eph.scroll.view_of(), w.eph.scroll_cap, w.now_ns, false) else { return .None }
++        if live != target { return .None }
++        press_plan = moves
++    }
++    let reveal = if press_plan { true }
++        else if !ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, id) && ui.engine.current_field(w, id) is .Some(f) {
++            ui.engine.hidden_scroll_field_target(w.routing.window, w.members, w.slab.v.decl, w.slab.laid, w.slab.shown, f,
++                w.eph.scroll.view_of(), w.eph.scroll_cap, w.now_ns) == .Some(target)
++        } else { false }
++    if reveal {
++        if !w.eph.focus.is_none() && w.eph.focus != id && !replace_tab { return .None }
++        // A new deferred candidate must first be admitted by its own
++        // Displayed receipt. No speculative scroll on a dropped one.
++        if !w.auto_confirm && !w.routing.displayed_has_tab(target) { return .Some(target) }
++        if w.reveal_scroll_geometry(id) {
++            ui.engine.commit(w.slab.v.decl, w.slab.laid, w.eph, w.slab.prev,
++                mut w.motion, .Paint, w.now_ns, mut w.slab.shown)
++            w.scroll_moved = true
++            w.surfaces_dirty = ui.engine.surfaces_differ(w.slab.prev.surfaces.view_of(), w.slab.shown.surfaces.view_of())
++        } else if press_plan { return .None }
+     }
+     if ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, id) {
+@@ -4351,10 +4363,11 @@
+     for k in 0..n {
+         let i = if reverse { n - k - 1 } else { k }
+-        let target = w.routing.displayed.tabs[i]
++        let tab = w.routing.displayed.tabs[i]
++        let target = tab.target
+         let p = ui.authority.Pick { stamp: table.stamp, target }
+         if ui.authority.admit(w.authority, p) is .None { continue }
+         let id = ui.Id { bits: target.owner.key }
+-        if first.is_none() { first = id }
+-        if seen { return id }
++        if first.is_none() && !tab.hidden_press { first = id }
++        if seen && (!tab.hidden_press || !w.eph.focus.is_none()) { return id }
+         if id == w.eph.focus { seen = true }
+     }
+@@ -4613,6 +4626,8 @@
+             if !target.is_none() && w.control(target).is_none() {
+                 if w.authority.right(target.bits) is .Some(right) {
+-                    if right.enabled && right.target.action == ui.engine.Action.Field.to_u32() &&
+-                        w.routing.displayed_has_tab(right.target) {
++                    if right.enabled && ((right.target.action == ui.engine.Action.Field.to_u32()
++                        && w.routing.displayed_has_tab(right.target))
++                        || (right.target.action == ui.engine.Action.Press.to_u32()
++                            && w.routing.displayed_has_hidden_press(right.target))) {
+                         w.pending_focus = .Some(right.target)
+                         return (.Paint, .Done)
+@@ -4822,4 +4837,11 @@
+     }
+     true
++}
++
++@budget(max_heap_allocs: 0)
++priv fn Scene.cancel_hidden_press_focus<Msg>(mut w: Scene<Msg>) {
++    if w.pending_focus is .Some(t) && w.routing.displayed_has_hidden_press(t) { w.pending_focus = .None }
++    if w.routing.staged.focus is .Some(t) && w.routing.displayed_has_hidden_press(t) { w.routing.staged.focus = .None }
++    if w.routing.submitted.focus is .Some(t) && w.routing.displayed_has_hidden_press(t) { w.routing.submitted.focus = .None }
+ }
+ 
+@@ -5107,5 +5129,8 @@
+     }
+     finish_fling_wheel(mut w, phase, momentum_phase, w.wheel_time_ns)
+-    if moved { w.scroll_moved = true }
++    if moved {
++        w.scroll_moved = true
++        w.cancel_hidden_press_focus()
++    }
+     paint_if(moved)
+ }
+@@ -5118,5 +5143,8 @@
+     let .Some(s) = w.scroll_range(x, y) else { return .Idle }
+     let moved = w.eph.pan(ui.Id { bits: s.key }, dy, s.most, s.height, w.now_ns, w.motion.spring(.Scroll))
+-    if moved { w.scroll_moved = true }
++    if moved {
++        w.scroll_moved = true
++        w.cancel_hidden_press_focus()
++    }
+     paint_if(moved)
+ }

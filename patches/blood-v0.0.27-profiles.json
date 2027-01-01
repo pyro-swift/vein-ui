@@ -38,7 +38,8 @@
     "anchor-flow-web-cap",
     "action-reveal",
     "passive-group-admission",
-    "modal-scope-authority"
+    "modal-scope-authority",
+    "hidden-action-reveal"
   ],
   "rebases": [
     "layout-environment",
@@ -116,7 +117,8 @@
     "action-reveal": "459851b7e6ecf09a0baa93233d4c3c64ed83af616043e49c02cb06fd280039ff",
     "passive-group-admission": "d5135daaad424c2ba6b213c08d98505655e22effcfee33af8c1c77b4c392248f",
     "mac-hierarchy-group-roles": "02ace8a4b1cb19a40f6189f92ffb902e0be419626c20d50b0f5ef754a0c6c5f9",
-    "modal-scope-authority": "fd681d948558d9b31142bd94060d1016d762697d69f3109f119b57eba1609082"
+    "modal-scope-authority": "fd681d948558d9b31142bd94060d1016d762697d69f3109f119b57eba1609082",
+    "hidden-action-reveal": "d682c0ca8818ce7fdd4c24cc0313a0de6323b174f19ef207c163bf7f03ae6f8b"
   },
   "profiles": {
     "stock": {
@@ -1279,6 +1281,27 @@
         "modal-scope-authority"
       ],
       "sha256": "67fe9865e303d6a7b133d88d927a14a4840803081216e843a094d9417e9ad23d"
+    },
+    "mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal": {
+      "base": "mac-field-focus-roles-input-anchor-flow-action-reveal-groups",
+      "patches": [
+        "hidden-action-reveal"
+      ],
+      "sha256": "e59edd7d65b206788a0fe6b6ddcc4b28a3b29f5c8b17f1887c5effb61babb78b"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal",
+      "patches": [
+        "hidden-action-reveal"
+      ],
+      "sha256": "9e5ecc6cd11f010a5b838a8f50ad171883f5c275841a66795ae2d422c46cbb9b"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal",
+      "patches": [
+        "hidden-action-reveal"
+      ],
+      "sha256": "cac9db8cae015c01f53d1385d190adbd3ba04ebe89b5ecb02865066d9432bd83"
     }
   },
   "rebase_sources": {

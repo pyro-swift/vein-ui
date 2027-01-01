@@ -1,0 +1,58 @@
+namespace preview
+
+enum Msg { Append, Edit(u64,str), Remove(u64), Activate, Name(str) }
+struct Model {
+    entries:Vec<str>=["","","",""]
+    face:u8=ui.FACE_MEDIUM
+    scenario:u32=0u32
+    name:str=""
+    activated:u64=0u64
+}
+fn pane()->ui.Id {ui.key("root").child("pane")}
+fn entry(i:u64)->ui.Id {pane().child("row").index(i).child("controls").child("entry")}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    let scroll=v.open_scroll("pane",ui.Box.fill())
+    let font=ui.Font.sized(13.0,s.face)
+    let field=v.style(ui.Style{font})
+    let green=ui.Color.from_rgb(0x00ff00u32,1.0)
+    let action=v.style(ui.Style{font,bg:.Some(green),hover_bg:.Some(green),pressed_bg:.Some(green)})
+    if s.scenario==0u32 {
+        for i in 0u64..s.entries.len() {
+            let block=v.open_col_at("row",i,ui.Box{w:.Fill,h:.Fixed(72.0)})
+            v.spacer("leading",.Fill,.Fixed(34.0));v.decorative()
+            let controls=v.open_row("controls",ui.Box{w:.Fill,h:.Fixed(32.0)})
+            v.field("entry","Entry $i",s.entries[i],ui.FieldSpec{h:.Fixed(32.0),style:field}){move text=>.Edit(i,move text)}
+            v.button_box("remove","Remove $i",.Fixed(84.0),.Fill,field,.Remove(i))
+            v.end(move controls);v.end(move block)
+        }
+        v.button_box("append","Append",.Fill,.Fixed(32.0),action,.Append)
+    } else {
+        v.field("entry","Name",s.name,ui.FieldSpec{h:.Fixed(32.0),style:field}){move text=>.Name(move text)}
+        v.spacer("gap",.Fill,.Fixed(300.0));v.decorative()
+        v.button_box("action","Apply ${s.activated}",.Fill,.Fixed(32.0),action,.Activate)
+        if s.scenario==2u32 {v.describe(ui.DISABLED,"")}
+        v.spacer("tail",.Fill,.Fixed(100.0));v.decorative()
+    }
+    v.end(move scroll);v.end(move root)
+}
+pub fn on(mut s:Model,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move m {
+        .Append=>{let id=entry(s.entries.len());s.entries.push("");c.focus(id)}
+        .Edit(i,text)=>{if i<s.entries.len(){s.entries[i]=move text}}
+        .Remove(i)=>{if i<s.entries.len(){let _=s.entries.try_remove(i)}}
+        .Activate=>{s.activated+=1u64}
+        .Name(text)=>{s.name=move text}
+    }
+    c
+}
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value>5u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.face=if (value&1u32)!=0u32 {16u8} else {ui.FACE_MEDIUM}
+    s.model.scenario=value>>1u32
+    true
+}
