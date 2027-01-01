@@ -524,6 +524,9 @@ test "strict FreeType same arm and resource flight path, legacy and offscreen co
         let img = rgba_checker(16u64,16u64,240u8,60u8,40u8,30u8,30u8,40u8)
         let .Ok(l) = br.upload_image(mut s,img.view_of(),16u64,16u64) else { assert false; return }
         assert commit_s3(mut s,slice3_nodes(l.slot,"read-only","strict FreeType"))
+        // The Field cannot use the bounded label path. No frame may escape.
+        assert br.step_and_present_measured_with(mut s,[l]) is .Err(.PresentFailed)
+        assert s.pending_receipt() is .None && br.stats().pool.in_flight_count==0u64
         assert br.step_and_present_freetype_with(mut s,[l]) is .Ok(_)
         assert br.stats().pool.in_flight_count == 1u64
         assert br.retire_image(mut s,l) is .Ok(())
@@ -712,6 +715,20 @@ test "Linux resource capacity is checked before submitting a textured frame" {
         assert br.step_and_present_freetype_with(mut s,[first,second]) is .Err(.CapacityExhausted)
         assert s.pending_receipt() is .None && s.encodes_count()==prior
         assert br.stats().pool.in_flight_count==0u64
+        let bridge=vein_host_linux.LinuxA11yBridge.new(s.window_id())
+        for scale in [1.25f32,1.0f32] {
+            assert s.set_environment(vein_ui_engine.Environment {font_scale:scale,..s.environment()})
+            assert br.step_and_present_measured_with(mut s,[first]) is .Ok(_)
+            let .Some(r)=s.logical_rect_of(vein_ui_engine.group_id("wide")) else {assert false;return}
+            assert std.f32.abs(r.w-s.measure_text("WWWW",18.0*scale,ui.FACE_REGULAR,""))<0.1
+            assert br.stats().pool.in_flight_count==1u64
+            assert !s.sync_confirmed_a11y(mut bridge)
+            assert br.poll_and_settle(mut s) is .Ok(.Submitted {receipt}) && receipt.status is .Unknown
+            assert br.stats().pool.in_flight_count==0u64
+            assert s.semantic_snapshot() is .Err(_)
+            assert !s.sync_confirmed_a11y(mut bridge) && bridge.sync_count()==0u64
+        }
+        assert s.set_environment(vein_ui_engine.Environment {font_scale:1.25,..s.environment()})
         assert br.step_and_present_freetype_with(mut s,[first,first]) is .Ok(_)
         assert br.step_and_present_with(mut s,[first]) is .Err(.InFlightBusy)
         assert br.stats().pool.in_flight_count==1u64

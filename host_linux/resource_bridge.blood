@@ -265,7 +265,7 @@ pub fn LinuxResourceBridge.step_and_present_with(
     mut s: LinuxSession,
     leases: [vein_ui_engine.ResourceLease],
 ) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
-    br.step_and_present_using(mut s, leases, false)
+    br.step_and_present_using(mut s, leases, .Outline)
 }
 
 /// Same resource-flight semantics with the native FreeType text encoder.
@@ -274,14 +274,25 @@ pub fn LinuxResourceBridge.step_and_present_freetype_with(
     mut s: LinuxSession,
     leases: [vein_ui_engine.ResourceLease],
 ) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
-    br.step_and_present_using(mut s, leases, true)
+    br.step_and_present_using(mut s, leases, .FreeType)
 }
+
+/// Reflow declared single-line labels while retaining the frame's textures.
+pub fn LinuxResourceBridge.step_and_present_measured_with(
+    mut br: LinuxResourceBridge,
+    mut s: LinuxSession,
+    leases: [vein_ui_engine.ResourceLease],
+) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
+    br.step_and_present_using(mut s, leases, .Measured)
+}
+
+priv enum TextEncoder { Outline, FreeType, Measured }
 
 priv fn LinuxResourceBridge.step_and_present_using(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
     leases: [vein_ui_engine.ResourceLease],
-    freetype: bool,
+    encoder: TextEncoder,
 ) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
     match br.can_present(s) {
         .Ok(()) => ()
@@ -325,7 +336,11 @@ priv fn LinuxResourceBridge.step_and_present_using(
             }
         }
     }
-    let submitted = if freetype { s.step_and_present_freetype() } else { s.step_and_present() }
+    let submitted = match encoder {
+        .Outline => s.step_and_present()
+        .FreeType => s.step_and_present_freetype()
+        .Measured => s.step_and_present_measured()
+    }
     if !submitted {
         return .Err(br.record_err(.PresentFailed))
     }

@@ -118,3 +118,12 @@ missed the measured width of `WWWW` by 40.54 logical points on software
 Vulkan. The measured step checks both 125% and restored 100% within
 0.1 point, rejects overlapping submissions and leaves offscreen receipts
 unconfirmed. This test does not establish physical display timing.
+
+When a frame also uses textures, call
+`LinuxResourceBridge.step_and_present_measured_with` with its leases.
+A pending receipt or unsettled flight returns `InFlightBusy`. Exceeding
+the configured number of distinct textures per submission returns
+`CapacityExhausted` before encoding. Repeated uses of one texture share
+a slot. Settle through `poll_and_settle` before another submission.
+In strict mode a submission alone cannot advance the accessibility
+snapshot. Call `sync_confirmed_a11y` only after confirmed presentation.
