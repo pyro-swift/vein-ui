@@ -68,6 +68,27 @@ fn main() {
                     row.wrap_boundaries.len() + 1,
                     f32::from(baseline)
                 );
+                if matched && text == "Wide mill" && width == 256. {
+                    let run = &full.runs[0];
+                    for scale in [1., 2.] {
+                        let params = gpui::RenderGlyphParams {
+                            font_id: run.font_id,
+                            glyph_id: run.glyphs[0].id,
+                            font_size: px(pt),
+                            scale_factor: scale,
+                            subpixel_variant: Default::default(),
+                            is_emoji: false,
+                            subpixel_rendering: false,
+                            dilation: 0,
+                        };
+                        let bounds = apple.glyph_raster_bounds(&params).unwrap();
+                        let (size, mask) = apple.rasterize_glyph(&params, bounds).unwrap();
+                        let (w, h) = (size.width.0, size.height.0);
+                        assert_eq!(mask.len(), (w * h) as usize);
+                        let ink = mask.iter().filter(|&&a| a != 0).count();
+                        println!("mask\tW\t{pt}\t{scale}\t{w}\t{h}\t{ink}");
+                    }
+                }
                 if text == "e\u{301}x" && width == 256. {
                     for i in [0, 3, 4] {
                         let x = full.x_for_index(i);
