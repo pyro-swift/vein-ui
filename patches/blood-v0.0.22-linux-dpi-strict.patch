@@ -1,0 +1,114 @@
+diff --git a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
+index 685c0cc..5c72657 100644
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -1914,23 +1914,33 @@ static uint64_t present_scene(
+         if (active && !s->animating) s->next_tick_ns = mono_ns() + TICK_NS;
+         s->animating = active;
+     }
+-    if (s->kind == UI_SURFACE_XCB && s->x11_invalid_target) return 0;
++    if (s->kind == UI_SURFACE_XCB && s->x11_invalid_target) {
++        linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0u);
++        return 0;
++    }
+     if (s->kind == UI_SURFACE_WAYLAND) {
+         // A resize that arrived during the wait is queued, and this scene is laid out for the old size.
+         uint32_t w = s->w_pt, h = s->h_pt;
+-<<<<<<< host
+-        if (!wayland_frame_ready(s) || s->w_pt != w || s->h_pt != h) {
+-            linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0u);
+-            return 0;
+-        }
+-=======
+         float density = s->scale;
+         uint64_t backing = s->wl_backing.generation;
+         if (!wayland_frame_ready(s) || s->w_pt != w || s->h_pt != h ||
+-            s->scale != density || !ui_wl_backing_current(&s->wl_backing, backing)) return 0;
+->>>>>>> dpi
+-        wayland_request_frame(s);
++            s->scale != density || !ui_wl_backing_current(&s->wl_backing, backing)) {
++            linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0u);
++            return 0;
++        }
++    }
++    // Reject a strict scene captured before reconfiguration, even after A-B-A.
++    pthread_mutex_lock(&s->mu);
++    bool strict = s->receipt_armed && s->receipt_arm_strict;
++    uint64_t device = s->receipt_arm_dgen, layer = s->receipt_arm_lgen;
++    pthread_mutex_unlock(&s->mu);
++    UiLinuxHostIdentity current = {0};
++    if (strict && (!ui_gpu_identity || !ui_gpu_identity(s->gpu, &current) ||
++                   current.device_lost || current.device_gen != device || current.layer_gen != layer)) {
++        linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0u);
++        return 0;
+     }
++    if (s->kind == UI_SURFACE_WAYLAND) wayland_request_frame(s);
+     uint32_t tn = (uint32_t)(tri_count < UINT32_MAX ? tri_count : UINT32_MAX);
+     uint32_t qn = (uint32_t)(quad_count < UINT32_MAX ? quad_count : UINT32_MAX);
+     uint32_t rn = (uint32_t)(run_count < UINT32_MAX ? run_count : UINT32_MAX);
+@@ -2032,6 +2042,12 @@ uint64_t blood_linux_set_visible(uint64_t host, uint64_t visible) {
+     bool want_visible = visible != 0;
+     if (!s || s->dead || s->kind == UI_SURFACE_HEADLESS || ui_shell_core_is_visible(&s->core) == want_visible) return 0;
+     ui_shell_core_set_visible(&s->core, want_visible);
++    if (!want_visible) {
++        // A remap can reuse both dimensions and swapchain. Retire the old
++        // scene before a new arm can overwrite its outstanding receipt.
++        linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0u);
++        if (s->gpu && ui_gpu_bump_layer_gen) ui_gpu_bump_layer_gen(s->gpu);
++    }
+     if (s->kind == UI_SURFACE_XCB) {
+         x11_set_visible(s);
+         return 1;
+diff --git a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
+index 55d1ba7..6c046aa 100644
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -596,7 +596,6 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+     uint32_t btn_bits = 0u;
+     uint8_t mask_bit = 0u;
+     if (button == 0x110u) {
+-<<<<<<< host
+         btn_bits = UI_BUTTON_LEFT;
+         mask_bit = 1u;
+     } else if (button == 0x111u) {
+@@ -607,15 +606,11 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+         mask_bit = 4u;
+     } else {
+         return;
+-=======
+-        s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+-        push_wayland_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st));
+->>>>>>> dpi
+     }
+     if (pressed) s->ptr_button_mask |= mask_bit;
+     else s->ptr_button_mask &= (uint8_t)~mask_bit;
+     s->ptr_down = s->ptr_button_mask != 0u;
+-    push_point(s, pressed ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st) | btn_bits, s->ptr_x, s->ptr_y);
++    push_wayland_point(s, pressed ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st) | btn_bits);
+ }
+ // Wayland scrolls down/right by positive points; the Mac's deltas run the other way, a wheel notch at 24.
+ static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
+diff --git a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
+index 6d9243d..09eafd9 100644
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -1346,19 +1346,13 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+         } else if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) {
+             if (!s->ignores_mouse && !s->x11_invalid_target) {
+                 const xcb_button_press_event_t *bp = (const xcb_button_press_event_t *)ev;
+-<<<<<<< host
+                 if (bp->detail == 1 || bp->detail == 2 || bp->detail == 3) {
+                     uint32_t btn_bits = bp->detail == 3 ? UI_BUTTON_RIGHT
+                                       : (bp->detail == 2 ? UI_BUTTON_MIDDLE : UI_BUTTON_LEFT);
+                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP,
+                                x11_pointer_mods(s, bp->state) | btn_bits,
+-                               bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+-=======
+-                if (bp->detail == 1) {
+-                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
+                            x11_input_axis(bp->event_x, s->x11_w16, s->x11_pw, effective_scale(s)),
+                            x11_input_axis(bp->event_y, s->x11_h16, s->x11_ph, effective_scale(s)));
+->>>>>>> dpi
+                 } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
+                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = x11_pointer_mods(s, bp->state),
+                                                  .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });

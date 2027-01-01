@@ -124,7 +124,10 @@ int main(void) {
         check(s, 1.75f, true);
         xcb_button_press_event_t click = { .response_type=XCB_BUTTON_PRESS, .detail=1,
             .event=s->xwin, .root=root, .event_x=299, .event_y=201, .same_screen=1 };
-        xcb_send_event(c, 0, s->xwin, XCB_EVENT_MASK_BUTTON_PRESS, (const char *)&click);
+#ifdef UI_LINUX_RECEIPT_SUBMITTED
+        for (click.detail = 1; click.detail <= 3; ++click.detail)
+#endif
+            xcb_send_event(c, 0, s->xwin, XCB_EVENT_MASK_BUTTON_PRESS, (const char *)&click);
         sync_server(c);
         sync_server(s->xcb);
         pump_x11(s);
@@ -138,7 +141,13 @@ int main(void) {
             assert(events[i].b != lround(201.0*16/1.75));
             ++down;
         }
+#ifdef UI_LINUX_RECEIPT_SUBMITTED
+        assert(down == 3);
+        uint64_t serial = blood_linux_receipt_arm_strict(handle, 7, 8);
+        assert(serial);
+#else
         assert(down == 1);
+#endif
         assert(blood_ui_set_ui_scale(handle, 1250));
         check(s, 1.75f, true);
         assert(s->x11_pw == 303 && s->x11_ph == 205 && effective_scale(s) == 2.1875f);
@@ -146,6 +155,21 @@ int main(void) {
         check(s, 1.75f, false);
         assert(blood_ui_set_ui_scale(handle, 1000));
         check(s, 1.75f, true);
+#ifdef UI_LINUX_RECEIPT_SUBMITTED
+        for (unsigned fresh = 0; fresh <= 1; ++fresh) {
+            if (fresh) serial = blood_linux_receipt_arm_strict(handle, 7, 9);
+            assert(serial);
+            uint64_t us = present_scene(NULL, 0, NULL, 0, handle, NULL, 0, NULL, 0,
+                                        NULL, 0, NULL, 0, NULL, 0, NULL, 0, 0, 0);
+            assert((us > 0) == fresh);
+            UiLinuxReceipt r;
+            assert(blood_linux_receipt_poll(handle, &r, 1) == 1);
+            assert(r.submit_serial == serial && r.stamp_rev == 8 + fresh && !r.presented_ns);
+            assert(r.status == (fresh ? UI_LINUX_RECEIPT_SUBMITTED : UI_LINUX_RECEIPT_DROPPED));
+            assert(!blood_linux_receipt_poll(handle, &r, 1));
+        }
+        puts("PASS strict A-B-A stale dropped before render, fresh submitted only");
+#endif
         xcb_delete_property(c, root, XCB_ATOM_RESOURCE_MANAGER);
         sync_server(c);
         check(s, 1, true);

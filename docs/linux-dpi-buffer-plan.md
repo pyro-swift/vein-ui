@@ -38,11 +38,30 @@ Run `scripts/linux-dpi-plan.sh <pin> --x11` to add an isolated Xvfb
 session after the GPU gate. It requires xvfb-run, xauth and the XCB RandR
 development files. See [X11 results](../evidence/linux-x11-77/README.md).
 
+## Strict submission and resize (#77 and #125)
+
+Run `scripts/linux-dpi-plan.sh <0.0.22-pin>` with one option below.
+The script composes the optional DPI patch with the pinned Linux host and
+IME adapter, checks both sides of the merge against digests and tests the
+receipt reducer before building. Run on Linux with clang-23, wgpu-native
+v29 headers and library, and the chosen disposable display server.
+
+| Option | Observed behavior |
+|---|---|
+| `--strict-x11` | Xvfb rejected the scene armed before zoom changed and returned to its original value. The next scene produced one submission with no display timestamp. |
+| `--weston` | A 303 × 205 surface at integer scale 2 used 606 × 410 pixels. Hiding dropped the armed scene and remapping created a new layer. |
+| `--sway` | Eight transitions across fractional scales and two virtual outputs dropped eight stale scenes. Idle observations preserved layer identity. Left, right and middle clicks at a stationary point matched the viewport at 100%, 75%, 125%, 160% and back to 100%. Hide and remap also passed. |
+
+The offline amd64 replay staged sources on macOS and ran the compiler
+and display steps under Linux with llvmpipe. The Xvfb and Weston image
+lacked Sway. The Sway run used a separate offline image. Wayland pointer
+tests invoke listener callbacks directly. Frame callbacks establish
+readiness for another frame only. Strict submissions carry no display time.
+
 ## What remains before #77 can close
 
-- The optional native bindings use unmodified Debian scanner output (wayland-scanner 1.23.1, wayland-protocols 1.44). Initial advertised globals create both objects, and teardown destroys both before the surface. Actual server dispatch, global removal/re-advertisement, object lifetime, viewport/buffer commit and remap require a real compositor. Do not assume registry global removal necessarily destroys a bound object. The planner's detach case describes availability inputs, not server behavior.
-- Validate exact-extent targets on a real compositor and compose the optional patch with the strict Linux receipt lane. Validate layer/HUD separately, including anchored geometry, zero configure axes and receiving compositor preference. The top-level planner does not claim the protocol defines subsurface rounding.
-- Tie native resize transitions to #76's frame-owned scale observation, prevent stale input/receipt, and qualify actual configure/buffer commits, monitor changes, fallback, text/cache invalidations and hidden/reopen. Current native fixture intercepts actual generated client requests before commit, and cannot prove real wire event or rendering behavior.
-- Compose X11 with strict receipt and retirement tracking. Qualify real desktop settings changes, font cache behavior and window manager size policies on a physical display.
+- Verify physical monitor transitions, desktop settings changes and window manager size policies. Check text and cache invalidation, the retained Tree's input mapping and presentation evidence separately.
+- Exercise removal and re-advertisement of Wayland globals. A removed global may still have a live bound object. The planner's detach test covers availability inputs only.
+- Validate layer and HUD geometry, zero configure axes, subsurface rounding and compositor preferences independently of top-level surfaces.
 
-This preserves one native backend and shared Tree authority. No new required runtime dependency, no second renderer, no compositor or physical display claim.
+The adapter remains opt-in. The default host and release requirements are unchanged.
