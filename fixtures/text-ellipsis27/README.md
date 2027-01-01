@@ -29,3 +29,41 @@ Mac arm64, Blood 0.0.27: scoped actual offscreen Metal submission, accepted run 
 Chromium 159, Canvas2D and WebGPU, ordinary and Figtree registered-font hosts: 4/4 actual journeys passed with the same 358→700→358 CSS-pixel resize, complete names in the raw logical name plane and real button AX, keyboard Enter and pointer activation. Actual `fillText` receives the measured fitting prefix and ellipsis; the original default clipping control still receives its full string. The narrow ordinary Fill draw measured 235.067 in 237.824 CSS pixels and the next complete cluster would require 243.017. Registered-font values were 233.717 in 239.937, next 240.429. Both backend paths agree, and wide/restored geometry and text satisfy the assertions. The centered 84-point inner button box receives a fitting label in both faces. The single grapheme and no-token cases also pass.
 
 Shared measured Wasm SHA-256: `9c9dbf19d5260918b8567ba7749f0f9982904c36a8b3c8c70162111c35293211`. Both exact host ABI and render checks passed. No host patch, additional Web text import, or separate renderer was introduced.
+
+## Shared native declaration alignment
+
+The original ellipsis profile family qualifies the ordinary Mac field
+renderer and both Web hosts. To use the same public
+`Style.text_ellipsis` declaration under the other preferred-fit native
+profiles, select their `-declared-text-ellipsis` successors. Each
+extends its original exact predecessor with the **same** patch as
+above; no renderer, trace, outline or Windows root is replaced. The old
+profiles remain available unchanged.
+
+```sh
+scripts/text-ellipsis-native-alignment27.sh "$pin" "$d3d11_renderer_repo" "$new_evidence"
+```
+
+The gate requires the local public D3D11 renderer repository pinned in
+`patches/blood-v0.0.27-win-d3d11.lock.json`. It stages and verifies that
+existing root before applying the Windows lineage. No D3D11 runtime
+or Vein receipt adapter is asserted by this source check.
+
+Each entry in `native_alignment_profiles.txt` was independently staged
+at its original digest and extended with the existing verified
+`declared-text-ellipsis` patch. The ten exact successor UI digests are
+in the profile manifest.
+
+The portable predecessor refused the public declaration at compile
+time (`extra_struct_field: text_ellipsis`, 0/1 executed). Its successor
+passed 2/2: the default is false, an explicit true declaration is
+available, and the same public View fixture with OutlineText and the
+ordinary command encoder produces fitting complete-grapheme ellipses
+at 358→700→358 points while retaining original semantic names, legacy
+clipping, and keyboard action routing. All 49 stock controls passed.
+
+The other nine native successor checks are exact source staging, not
+separate runtime qualifications. Their Mac/Windows renderer behavior,
+instrumented trace execution, and physical display/accessibility are
+not asserted here. The original offscreen Mac and Web ellipsis
+qualification above is unaffected.
