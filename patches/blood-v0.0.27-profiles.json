@@ -26,7 +26,11 @@
     "partial-field-reveal",
     "web-font-select-only-semantics",
     "web-font-field-semantics",
-    "full-field-reveal"
+    "full-field-reveal",
+    "editable-list-semantics",
+    "web-editable-list-semantics",
+    "web-empty-backspace",
+    "web-composition-events"
   ],
   "rebases": [
     "layout-environment",
@@ -90,7 +94,11 @@
     "partial-field-reveal": "350f31db05d0e43fbfad98c475cb194f482efb7bf3cf9edfa4e210a5dcb05e11",
     "web-font-select-only-semantics": "776699b12f619224cebf1a0aa1360797d5003c9311ab79b6f3e16fa254191668",
     "web-font-field-semantics": "79ce01644bccc0a2aa959ba29b015caffe4dc384dd0fd6854ca6197e3b5e46ac",
-    "full-field-reveal": "6fa59ee465be6e37fe7d8808af081c0b522072a2927508bb9e1527be03040024"
+    "full-field-reveal": "6fa59ee465be6e37fe7d8808af081c0b522072a2927508bb9e1527be03040024",
+    "editable-list-semantics": "a3a35614b5a82ad85255ee8bc4ce8f85ecb5fa0743193833b0cfa0d2ce518cbf",
+    "web-editable-list-semantics": "39a28906ab91e5fd9a588c63d2e064a9db51bc4c9995192785085b0709f823fa",
+    "web-empty-backspace": "2d3a46284cd39bcc9b332f2d1cfc33686e678b316442bcd3a76f879f6ed274b6",
+    "web-composition-events": "9aa8babc12bf30ff8e2c120d99d80ad87407cbdfc36e5c89c685905f93b11adb"
   },
   "profiles": {
     "stock": {
@@ -820,6 +828,26 @@
         "full-field-reveal"
       ],
       "sha256": "17c50f7e9fc8371dea1dbd7deff93d722ee873f922f85badd5f995b59974cc40"
+    },
+    "web-common-roles-editable": {
+      "base": "web-common-roles",
+      "patches": [
+        "editable-list-semantics",
+        "web-editable-list-semantics",
+        "web-empty-backspace",
+        "web-composition-events"
+      ],
+      "sha256": "b041f0a4f3732e886d825deeba0c8335555b5259ea35c4bf3f8b8c382c3d7265"
+    },
+    "web-font-common-roles-editable": {
+      "base": "web-font-common-roles",
+      "patches": [
+        "editable-list-semantics",
+        "web-editable-list-semantics",
+        "web-empty-backspace",
+        "web-composition-events"
+      ],
+      "sha256": "800856c92da8372cc10a62cb3f4e9e9630a246a47ce42ef24ddd5c6ff2ae584c"
     }
   },
   "rebase_sources": {

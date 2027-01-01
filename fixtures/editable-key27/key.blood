@@ -1,0 +1,49 @@
+namespace preview
+
+fn entry()->ui.Id {ui.key("root").child("entry")}
+
+fn draw_key(s:Model,mut v:ui.View<Msg>) {
+    let r=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    v.field(if s.key_swapped {"replacement"} else {"entry"},"Entry",s.key_value,ui.FieldSpec{h:.Fixed(32.0)}){move t=>.Change(move t)}
+    let empty=s.key_value==""
+    if s.key_owned {
+        if empty {v.on_key(.Backspace,ui.Mods{},.EmptyKey)}
+    } else {
+        v.on_input_masked(ui.InputMask.of(.Key)){move e=>
+            if e.kind is .Key { key, repeat } && (e.mods == ui.Mods {}) {
+                if key == .Backspace && empty && !repeat {return .Send(.EmptyKey)}
+            }
+            .Pass
+        }
+    }
+    v.text_field("readonly","Read only",ui.TextField{read_only:true},ui.FieldSpec{h:.Fixed(32.0)}){move _c=>.Keep}
+    v.on_key(.Backspace,ui.Mods{},.EmptyKey)
+    v.field("disabled","Disabled","",ui.FieldSpec{h:.Fixed(32.0)}){move _t=>.Keep}
+    v.describe(ui.DISABLED,"")
+    v.on_key(.Backspace,ui.Mods{},.EmptyKey)
+    v.button_box("other","Other",.Fixed(100.0),.Fixed(24.0),ui.StyleId.none(),.KeyReplace)
+    let face=ui.Font.sized(13.0,s.key_face)
+    let style=v.style(ui.Style{font:face,pad:ui.Insets.xy(12.0,0.0)})
+    v.button_box("draw","Overview",.Fixed(v.measure_text("Overview",face)+24.0),.Fixed(24.0),style,.Keep)
+    v.button_box("hug","Overview",.Hug,.Fixed(24.0),style,.Keep)
+    v.end(move r)
+}
+
+
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value>4u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.key_probe=value!=0u32
+    s.model.key_owned=value==2u32 || value==4u32
+    s.model.key_face=if value>=3u32 {16u8} else {ui.FACE_MEDIUM}
+    true
+}
+
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.keys*100u32+s.model.edits
+}

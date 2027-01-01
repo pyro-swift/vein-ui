@@ -1,0 +1,88 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -438,6 +438,11 @@
+                         }
+                 }
+             }
++            // Bit 15 is independent of the current list relation. The editor
++            // remains identifiable when no visible options witness a list.
++            if sem.role is .TextField && sem.composite is .Some(entry) && entry.role is .TextEntry && entry.list_autocomplete {
++                node.reserved |= 32768u16
++            }
+             // Bits 8 through 11 of the reserved word: only advertise
+             // explicit, currently admitted plain navigation for a focused button.
+             if sem.id == s.win.eph.focus && sem.role is .Button && (sem.flags & ui.DISABLED) == 0u8 {
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -251,6 +251,7 @@
+         parent: d.getBigUint64(A11Y.parent, true),
+         choice: reserved & 255,
+         ownedNav: (reserved >>> 8) & 63,
++        listAutocomplete: plane === planes.controls && !!(reserved & 32768),
+         list: d.getUint32(A11Y.pad, true),
+         flags,
+         overlay: !!(flags & CTRL_OVERLAY),
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -312,6 +312,7 @@
+       mix(Number(c.id & 0xffffffffn)); mix(Number((c.id >> 32n) & 0xffffffffn))
+       if (c.choice) { mix(c.choice); mix(c.list) }
+       if (c.ownedNav) { mix(0x4e4156); mix(c.ownedNav) }
++      if (c.listAutocomplete) mix(0x4155544f)
+       if (c.field) {
+         mix(0x464c44); mix(+c.field.required); mix(+c.field.invalid)
+         mixStr(c.field.hint); mixStr(c.field.feedback)
+@@ -626,7 +627,7 @@
+   const parkNode = b => {
+     syncField(b)
+     if (b.role === 'combobox') {
+-      for (const attr of ['role', 'aria-expanded', 'aria-controls', 'aria-activedescendant']) b.removeAttribute(attr)
++      for (const attr of ['role', 'aria-expanded', 'aria-controls', 'aria-activedescendant', 'aria-autocomplete']) b.removeAttribute(attr)
+     }
+     if (b.dataset.selectOnly) {
+       b.removeAttribute('id')
+@@ -999,7 +1000,11 @@
+         if (b.ariaLabel !== c.name) b.ariaLabel = c.name
+         if (input) b.syncEditor(c, frame)
+         const candidate = lists?.get(c.list)
+-        const list = candidate?.passive && (c.choice & OPTION) && (!(c.choice & PASSIVE) || candidate.owner !== c.parent) ? null : candidate
++        const autocomplete = input && c.listAutocomplete
++        // An explicit list capability is distinct from the accepted relation.
++        // No option witness: no actual popup or active descendant.
++        const list = autocomplete && (c.choice !== EDITOR || !candidate?.children.length)
++          ? null : candidate?.passive && (c.choice & OPTION) && (!(c.choice & PASSIVE) || candidate.owner !== c.parent) ? null : candidate
+         const selectOnly = triggers?.get(c.id)
+         const isPlainButton = !input && c.role !== ROLE.switch && !list && !selectOnly
+         if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
+@@ -1007,12 +1012,14 @@
+         // Only emit aria-expanded="true" on plain buttons: the 6-bit A11Y_FLAG ABI has no EXPANDABLE
+         // bit, and ARIA 1.2 disallows aria-expanded on textbox/switch (and aria-posinset/aria-setsize
+         // on button/switch/checkbox/textbox; posInSet/setSize stay decoded for Phase 1 set roles).
+-        if ((list && c.choice === EDITOR) || (isPlainButton && (c.flags & A11Y_FLAG.expanded))) b.setAttribute('aria-expanded', 'true')
++        if (autocomplete) setChoiceAttribute(b, 'aria-expanded', String(!!list))
++        else if ((list && c.choice === EDITOR) || (isPlainButton && (c.flags & A11Y_FLAG.expanded))) b.setAttribute('aria-expanded', 'true')
+         else b.removeAttribute('aria-expanded')
+         b.removeAttribute('aria-posinset')
+         b.removeAttribute('aria-setsize')
+         const isMixedSwitch = c.role === ROLE.switch && c.value === 'mixed'
+-        const role = selectOnly ? 'combobox' : !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
++        if (input) setChoiceAttribute(b, 'aria-autocomplete', autocomplete ? 'list' : null)
++        const role = selectOnly || autocomplete ? 'combobox' : !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
+         if (!selectOnly && b.dataset.selectOnly) {
+           b.removeAttribute('id')
+           delete b.dataset.selectOnly
+@@ -1030,10 +1037,10 @@
+             setChoiceAttribute(b,'aria-controls',selectOnly.list?.id ?? null)
+             b.removeAttribute('aria-activedescendant')
+           } else if (role === 'combobox') {
+-            if (list.passive && c.name && !list.explicitLabel && !list.triggerLabel) list.label = c.name
+-            setChoiceAttribute(b, 'aria-controls', list.id)
+-            setChoiceAttribute(b, 'aria-activedescendant', list.active)
+-            if (lastFocus === c.id && !list.disabled) suggestionOwner = b
++            if (list?.passive && c.name && !list.explicitLabel && !list.triggerLabel) list.label = c.name
++            setChoiceAttribute(b, 'aria-controls', list?.id ?? null)
++            setChoiceAttribute(b, 'aria-activedescendant', list?.active ?? null)
++            if (list && lastFocus === c.id && !list.disabled) suggestionOwner = b
+           } else if (role === 'listbox') {
+             setChoiceAttribute(b, 'id', list.id)
+             setChoiceAttribute(b, 'aria-multiselectable', String(c.choice === MULTIPLE))

@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Editable key observation</title>
+<style>body{margin:0}#surface{position:relative;height:200px}#surface canvas,#access{position:absolute;inset:0;width:100%;height:100%}</style>
+<div id="surface" data-auto-start="false"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
+<div id="status"></div><div id="counter"></div><div id="error" hidden></div>
+<script type="module">
+import {start} from './host.js'
+window.states=[]
+window.ready=start({initialState:new URLSearchParams(location.search).has("owned")?1:0,onState(value){states.push(value)}})
+</script>

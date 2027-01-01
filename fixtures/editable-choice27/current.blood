@@ -1,0 +1,9 @@
+namespace preview
+fn describe(mut v:ui.View<Msg>,requested:bool,list:ui.Id,active:ui.Id,text:str) {
+    v.describe_composite(ui.CompositeSem{
+        role:.TextEntry, list_autocomplete:true, expanded:requested,controls:if requested{list}else{ui.Id.none()},
+        active:if requested{active}else{ui.Id.none()},
+        description:ui.key("root").child("hint"),required:true,
+        invalid:text=="ax",error:ui.key("root").child("error")
+    })
+}

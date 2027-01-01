@@ -1,0 +1,40 @@
+namespace preview
+enum Msg { Query(str), Plain(str), Dismiss, Pick, Replace, Toggle }
+struct Model { text:str="", plain:str="", dismissed:bool=false, swapped:bool=false, select:bool=false }
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    let choices=v.scope_id().child("choices")
+    let requested=!s.dismissed && (s.text=="a" || s.text=="ax")
+    let visible=requested && s.text=="a"
+    v.field(if s.swapped {"replacement"} else {"query"},"Department",s.text,ui.FieldSpec{h:.Fixed(32.0)}){move t=>.Query(move t)}
+    v.on_key(.Escape,ui.Mods{},.Dismiss)
+    describe(mut v,requested,choices,choices.child("first"),s.text)
+    v.text("hint","Choose a department",ui.StyleId.none())
+    if s.text=="ax"{v.text("error","No matches",ui.StyleId.none())}
+    if requested {
+        let list=v.open_col("choices",ui.Box{w:.Fill,h:.Fixed(40.0)})
+        if visible{
+            v.button_box("first","Accounting",.Fill,.Fixed(30.0),ui.StyleId.none(),.Pick)
+            v.describe_composite(ui.CompositeSem{role:.Option})
+        }else{v.text("empty","No departments",ui.StyleId.none())}
+        v.end(move list)
+        v.describe_composite(ui.CompositeSem{role:.ListBox,active:if visible{choices.child("first")}else{ui.Id.none()}})
+    }
+    v.field("plain","Notes",s.plain,ui.FieldSpec{h:.Fixed(32.0)}){move t=>.Plain(move t)}
+    v.describe_composite(ui.CompositeSem{role:.TextEntry})
+    v.button_box("select","Choose region",.Fill,.Fixed(30.0),ui.StyleId.none(),.Toggle)
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox})
+    v.button_box("replace","Replace editor",.Fill,.Fixed(30.0),ui.StyleId.none(),.Replace)
+    v.end(move root)
+}
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Query(t)=>{s.text=move t;s.dismissed=false}
+        .Plain(t)=>s.plain=move t
+        .Dismiss=>s.dismissed=true
+        .Pick=>{s.text="Accounting";s.dismissed=true;c.focus(ui.key("root").child(if s.swapped {"replacement"}else{"query"}))}
+        .Replace=>{s.swapped=!s.swapped;s.text="";s.dismissed=false;c.focus(ui.key("root").child(if s.swapped {"replacement"}else{"query"}))}
+        .Toggle=>s.select=!s.select
+    }
+    c
+}

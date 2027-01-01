@@ -1,0 +1,19 @@
+--- a/pkg/ui/sem.blood
++++ b/pkg/ui/sem.blood
+@@ -22,6 +22,8 @@
+     /// TextEntry state belongs to the editor, independently of any visible message.
+     required: bool = false
+     invalid: bool = false
++    /// TextEntry offers a list of suggestions even while no popup is admitted.
++    list_autocomplete: bool = false
+     /// An advisory message in addition to the description, not an error.
+     status: ui.Id = ui.Id.none()
+     checked: ui.CheckState = .Unset
+@@ -35,6 +37,7 @@
+     if s.multiple { h = h | 4096u64 }
+     if s.required { h = h | 8192u64 }
+     if s.invalid { h = h | 16384u64 }
++    if s.list_autocomplete { h = h | 32768u64 }
+     if !s.status.is_none() { h = (h ^ s.status.bits).wrapping_mul(std.hash.FNV_PRIME) }
+     for x in [s.label.bits, s.description.bits, s.error.bits, s.controls.bits, s.active.bits] { h = (h ^ x).wrapping_mul(std.hash.FNV_PRIME) }
+     if s.range is .Some(r) {
