@@ -80,6 +80,11 @@ zero presentation timestamp and settles the API-flight lease without promoting
 the displayed snapshot. An absent mailbox receipt expires fail-closed; foreign,
 duplicate, injected and contradictory records cannot create display authority.
 `presentation_witness()` reports `Unsupported` even on a physical Vulkan adapter.
+The native completion path starts with submission for both targets. Only
+the legacy arm samples local time for compatibility promotion. Run
+`bash fixtures/linux-presentation/check-staged-receipt.sh <staged-root>`
+after staging linux-host or linux-ime-atspi to check the actual C reducer
+with a counting clock. This portable test excludes the compositor and GPU.
 Other legacy sessions remain independent. Strict mode is opt-in, not a replacement
 for current interactive compatibility. The standalone #128 wl_shm fixture
 proves exact protocol feedback only for its own direct surface commits, not
