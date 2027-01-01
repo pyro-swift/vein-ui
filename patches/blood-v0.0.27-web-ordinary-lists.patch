@@ -1,0 +1,246 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -103,13 +103,14 @@
+     composite: Option<ui.CompositeSem> = .None
+     passive_named_group: bool = false
+     passive_unnamed_group: bool = false
++    passive_named_list_node: bool = false
+ }
+ 
+ @budget(max_heap_allocs: 0)
+ priv fn same_sem(a: ui.engine.Sem, b: ui.engine.Sem) -> bool {
+     a.parent == b.parent && a.role == b.role && a.label == b.label && a.value == b.value && a.flags == b.flags
+         && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite && a.passive_named_group == b.passive_named_group
+-        && a.passive_unnamed_group == b.passive_unnamed_group
++        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node
+ }
+ 
+ /// FNV-1a over `len` bytes of `bytes` from `at`: what the diff compares labels and values by.
+@@ -1118,6 +1119,20 @@
+         current = node.parent
+     }
+     .None
++}
++
++// Existing accepted named passive ordinary list/row pair, never an option.
++pub fn SemTree.ordinary_list_row(t: ui.engine.SemTree, parent: ui.Id) -> Option<(ui.engine.Sem, ui.engine.Sem, u64, u64)> {
++    if t.index.duplicates || parent.is_none() {return .None}
++    let ri=t.find(parent)?
++    let row=t.nodes[ri]
++    if !(row.role is .ListItem) || !row.passive_named_list_node || row.label_len==0u32 || row.value_len!=0u32 || (row.flags & (255u8 ^ ui.DISABLED))!=0u8
++        || row.pos_in_set==0u64 || row.pos_in_set>row.set_size || row.set_size>4294967295u64 {return .None}
++    let li=t.find(row.parent)?
++    let list=t.nodes[li]
++    if !(list.role is .List) || !list.passive_named_list_node || list.label_len==0u32 || list.value_len!=0u32 || (list.flags & (255u8 ^ ui.DISABLED))!=0u8 {return .None}
++    if t.find(list.parent) is .Some(pi) && (t.nodes[pi].role is .ListItem | .List) {return .None}
++    .Some((row,list,ri,li))
+ }
+ 
+ priv fn option_in_list(t: ui.engine.SemTree, row: ui.engine.Sem, list: ui.Id) -> bool {
+@@ -1445,6 +1460,8 @@
+                 passive_named_group: final_role is .Group && explicit_label.is_some() && !is_interactive && !has_range && !is_right_click && composite.is_none()
+                 passive_unnamed_group: final_role is .Group && (k is .Row(_) | .Col(_) | .Stack) && explicit_label.is_none() && llen == 0u32
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
++                passive_named_list_node: (final_role is .List | .ListItem) && explicit_label.is_some()
++                    && !is_interactive && !has_range && !is_right_click && composite.is_none()
+                 bounds: ui.Rect {
+                     x: a11y_rel_offset(r.x, o.x),
+                     y: a11y_rel_offset(r.y, o.y),
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -339,7 +339,9 @@
+       mix(Number(c.id & 0xffffffffn)); mix(Number(c.id >> 32n))
+       mix(Number(c.parent & 0xffffffffn)); mix(Number(c.parent >> 32n))
+       mix(c.choice); mix(c.list); mix(c.flags); mixStr(c.name)
+-      if (c.choice === SEM_ORDINARY_GROUP_MEMBER || c.choice === SEM_DIALOG_TRIGGER) { mix(c.posInSet); mix(c.setSize) }
++      if (c.choice === SEM_ORDINARY_GROUP_MEMBER || c.choice === SEM_DIALOG_TRIGGER || c.choice === SEM_ORDINARY_LIST_ITEM) {
++        mix(c.posInSet); mix(c.setSize)
++      }
+     }
+   }
+   mix(frame.modal ? 1 : 0)
+@@ -423,6 +425,7 @@
+ const SEM_ORDINARY_GROUP_MEMBER = 5
+ const SEM_DIALOG_OWNER = 6
+ const SEM_DIALOG_TRIGGER = 7
++const SEM_ORDINARY_LIST = 8, SEM_ORDINARY_LIST_ITEM = 9
+ function prepareDialogs(frame,idFor,real,groups) {
+   const fail=()=>{throw Error('Invalid dialog owner relation')}
+   let dialog=null
+@@ -462,6 +465,59 @@
+     triggers.set(m.id,{expanded,controls:expanded?dialog.id:null})
+   }
+   return {dialog,dialogTriggers:triggers,dialogMembers:members}
++}
++// Non-actionable List/ListItem nodes have only witnessed, current ordinary
++// row controls. Keep real DOM button order and routes unchanged; nesting is
++// accessibility-only ownership. Unlike listboxes, no option aliases exist.
++function prepareOrdinaryLists(frame,idFor,real,groups,members,semanticRecords,dialogPlan) {
++  const fail=()=>{throw Error('Invalid ordinary list relation')}
++  let owners
++  for (const m of frame.groupOwners) {
++    if (m.choice!==SEM_ORDINARY_LIST && m.choice!==SEM_ORDINARY_LIST_ITEM) continue
++    const item=m.choice===SEM_ORDINARY_LIST_ITEM
++    const overlay=!!(m.flags&CTRL_OVERLAY)
++    owners ??= new Map()
++    if (owners.has(m.id) || real.has(m.id) || groups.has(m.id) || dialogPlan.dialog?.record.id===m.id ||
++        !m.name || m.value || m.list || m.id===m.parent || m.role!==(item?ROLE.listItem:ROLE.list) ||
++        (m.flags&~(A11Y_FLAG.disabled|CTRL_OVERLAY)) || (frame.modal&&!overlay) ||
++        !m.rect.every(Number.isFinite) || !(m.rect[2]>0 && m.rect[3]>0) ||
++        (item ? !m.posInSet || !m.setSize || m.posInSet>m.setSize : m.posInSet || m.setSize)) fail()
++    owners.set(m.id,{id:idFor(m),record:m,role:item?'listitem':'list',children:[],overlay})
++  }
++  if (!owners) return null
++  for (const owner of owners.values()) {
++    const parent=owners.get(owner.record.parent)
++    if (owner.role==='list') {
++      if (parent) fail()
++      continue
++    }
++    if (parent?.role!=='list' || parent.overlay!==owner.overlay ||
++        ((parent.record.flags&A11Y_FLAG.disabled) && !(owner.record.flags&A11Y_FLAG.disabled)) ||
++        (parent.size!==undefined && parent.size!==owner.record.setSize) ||
++        owner.record.posInSet<=(parent.lastPos??0)) fail()
++    parent.size=owner.record.setSize
++    parent.lastPos=owner.record.posInSet
++    parent.children.push(owner.id)
++  }
++  const typed=new Set((semanticRecords??[]).map(m=>m.id))
++  for (const c of frame.controls) {
++    const row=owners.get(c.parent)
++    if (!row) continue
++    if (row.role==='list') {
++      if (c.choice || c.list || c.listAutocomplete) fail()
++      continue
++    }
++    if (c.role!==ROLE.button || c.choice || c.list || c.listAutocomplete || (c.flags&A11Y_FLAG.selectable) ||
++        row.overlay!==!!(c.flags&CTRL_OVERLAY) ||
++        ((row.record.flags&A11Y_FLAG.disabled) && !(c.flags&A11Y_FLAG.disabled)) || members.has(c.id) || typed.has(c.id) ||
++        dialogPlan.dialogMembers.has(c.id) || dialogPlan.dialogTriggers.has(c.id)) fail()
++    row.children.push(idFor(c))
++    members.set(c.id,row)
++  }
++  for (const owner of owners.values()) {
++    if (!owner.children.length || typed.has(owner.record.id)) fail()
++  }
++  return owners
+ }
+ function prepareGroups(frame,idFor) {
+   if (!frame.groupOwners?.length) return {controls:frame.controls,records:frame.semanticOwners}
+@@ -477,7 +533,8 @@
+     } else if (m.choice <= SEM_PASSIVE_LIST_NAME && m.choice > 0) records.push(m)
+   }
+   for (const m of frame.groupOwners) {
+-    if (m.choice <= SEM_PASSIVE_GROUP || m.choice===SEM_DIALOG_OWNER || m.choice===SEM_DIALOG_TRIGGER) continue
++    if (m.choice <= SEM_PASSIVE_GROUP || m.choice===SEM_DIALOG_OWNER || m.choice===SEM_DIALOG_TRIGGER ||
++        m.choice===SEM_ORDINARY_LIST || m.choice===SEM_ORDINARY_LIST_ITEM) continue
+     const c=real.get(m.id), group=groups.get(m.parent)
+     if (m.choice === SEM_ORDINARY_GROUP_MEMBER) {
+       const sourceParent = BigInt(m.posInSet) | (BigInt(m.setSize) << 32n)
+@@ -511,16 +568,17 @@
+     members.set(c.id,group)
+   }
+   const dialogPlan=prepareDialogs(frame,idFor,real,groups)
+-  // The extended plane copies legacy semantic records only when a group
+-  // projection exists. A dialog-only extension leaves the original plane
+-  // authoritative, including select-only relations on the same page.
+-  if (!groups.size && (records.length || (!dialogPlan.dialog && !dialogPlan.dialogTriggers.size))) fail()
++  // Only a legacy group projection duplicates v1 records. Other typed
++  // owners leave the original plane authoritative (including select-only).
+   const semanticRecords=groups.size ? records : frame.semanticOwners
++  const ordinaryLists=prepareOrdinaryLists(frame,idFor,real,groups,members,semanticRecords,dialogPlan)
++  if (!groups.size && (records.length || (!dialogPlan.dialog && !dialogPlan.dialogTriggers.size && !ordinaryLists))) fail()
+   if (semanticRecords?.some(m=>groups.has(m.id)||aliases.has(m.id) ||
+       dialogPlan.dialogTriggers.has(m.id)||dialogPlan.dialog?.record.id===m.id)) fail()
+   for (const group of groups.values()) {
+     if (!group.children.length || groups.has(group.record.parent)) fail()
+   }
++  for (const [id,owner] of ordinaryLists??[]) groups.set(id,owner)
+   return {controls:frame.controls.map(c=>aliases.get(c.id)??c),records:semanticRecords,groups,aliases,members,...dialogPlan}
+ }
+ function prepareChoices(frame, idFor) {
+@@ -648,12 +706,16 @@
+       if (!node) {
+         node=document.createElement('div')
+         node.id=g.id
+-        node.role='group'
+         applySrOnlyStyle(node)
+         passiveGroups.set(id,node)
+       }
++      setChoiceAttribute(node,'role',g.role??'group')
+       setChoiceAttribute(node,'aria-label',g.record.name)
+       setChoiceAttribute(node,'aria-owns',g.children.join(' '))
++      const row=g.role==='listitem'
++      setChoiceAttribute(node,'aria-posinset',row?String(g.record.posInSet):null)
++      setChoiceAttribute(node,'aria-setsize',row?String(g.record.setSize):null)
++      setChoiceAttribute(node,'aria-disabled',g.role&&(g.record.flags&A11Y_FLAG.disabled)?'true':null)
+       const host=accessOverlay && g.overlay ? accessOverlay : access
+       if (node.parentNode !== host) host.appendChild(node)
+     }
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -438,6 +438,56 @@
+ // Extend the existing strict owner records. Old readers refuse these tags.
+ pub const SEM_DIALOG_OWNER: u16 = 6u16
+ pub const SEM_DIALOG_TRIGGER: u16 = 7u16
++pub const SEM_ORDINARY_LIST: u16 = 8u16
++pub const SEM_ORDINARY_LIST_ITEM: u16 = 9u16
++
++priv fn ordinary_list_layer<Msg>(win: ui.Scene<Msg>, id: ui.Id, overlay: bool) -> bool {
++    let .Some(node)=win.slab.v.decl.find(id) else {return false}
++    let i=node.to_u64()
++    i<win.slab.shown.style.len() && win.slab.shown.style[i].overlay==overlay
++}
++
++priv fn ordinary_list_action<Msg>(win: ui.Scene<Msg>, c: ui.engine.A11yNode, row: ui.engine.Sem, list: ui.engine.Sem) -> bool {
++    if c.role!=ui.engine.Role.Button.raw() || (c.flags & ui.SELECTABLE)!=0u8
++        || (c.reserved & (255u16 | 32768u16))!=0u16 || c.pad!=0u32 {return false}
++    let .Some(action)=win.a11y.node(ui.Id{bits:c.id}) else {return false}
++    if action.composite.is_some() || action.parent!=row.id {return false}
++    let overlay=(c.flags & CTRL_OVERLAY)!=0u8
++    ordinary_list_layer(win,row.id,overlay) && ordinary_list_layer(win,list.id,overlay)
++}
++
++// Keep disabled visible controls in their accepted row; a control grant is not
++// the criterion for semantics. Reject a mixed/composite row instead of claiming
++// only a misleading subset of its direct controls. Scratch indices are current
++// SemTree indices, not persistent identity or a new hit surface.
++priv fn collect_ordinary_list_owners<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, mut owners: Vec<ui.engine.A11yNode>, mut seen: Vec<u8>) {
++    if win.slab.v.decl.lists.len()==0u64 {return}
++    seen.clear()
++    for c in controls {
++        let .Some((row,list,ri,_li))=win.a11y.curr.ordinary_list_row(ui.Id{bits:c.parent}) else {continue}
++        while seen.len()<=ri {seen.push(0u8)}
++        if !ordinary_list_action(win,c,row,list) {seen[ri] |= 2u8}
++        else {seen[ri] |= 1u8}
++    }
++    if seen.len()==0u64 {return}
++    let modal=has_active_modal_dialog(win)
++    for c in controls {
++        let .Some((row,list,ri,li))=win.a11y.curr.ordinary_list_row(ui.Id{bits:c.parent}) else {continue}
++        if ri>=seen.len() || seen[ri]!=1u8 || (modal && (c.flags&CTRL_OVERLAY)==0u8) {continue}
++        seen[ri] |= 4u8
++        let layer=c.flags & CTRL_OVERLAY
++        // The existing group/selector plane is independent; append only
++        // ordinary passive structures, preserving all original real controls.
++        if li>=seen.len() {while seen.len()<=li {seen.push(0u8)}}
++        if (seen[li] & 4u8)==0u8 {
++            seen[li] |= 4u8
++            let l=list.to_abi(list.label_at,list.value_at)
++            owners.push(ui.engine.A11yNode{reserved:SEM_ORDINARY_LIST,pad:0u32,flags:l.flags|layer,..l})
++        }
++        let r=row.to_abi(row.label_at,row.value_at)
++        owners.push(ui.engine.A11yNode{reserved:SEM_ORDINARY_LIST_ITEM,pad:0u32,flags:r.flags|layer,..r})
++    }
++}
+ 
+ // One explicit, confirmed anchor scope. Nested/multiple or inferred modal
+ // dialogs need separate title/ownership evidence and keep their prior path.
+@@ -675,6 +725,7 @@
+     collect_semantic_owners(s.win,s.controls,mut s.semantic_owners,mut s.named_lists)
+     collect_group_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen,mut s.grouped_controls,mut s.grouped_choices,mut s.named_lists)
+     collect_dialog_owners(s.win,s.controls,mut s.group_owners)
++    collect_ordinary_list_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen)
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+     // field survives control projection (and omits declared label placeholders on empty fields).

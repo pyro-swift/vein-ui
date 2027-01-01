@@ -7,14 +7,16 @@ hover_native=false
 text_group=false
 ordinary_groups=false
 named_row_lists=false
+ordinary_lists=false
 text_group_native=true
 if [[ ${1:-} == --hover ]]; then hover=true; hover_native=true; shift;
 elif [[ ${1:-} == --hover-web ]]; then hover=true; shift;
 elif [[ ${1:-} == --text-group ]]; then text_group=true; shift;
 elif [[ ${1:-} == --ordinary-groups ]]; then text_group=true; ordinary_groups=true; shift;
 elif [[ ${1:-} == --ordinary-groups-web ]]; then text_group=true; ordinary_groups=true; text_group_native=false; shift;
-elif [[ ${1:-} == --named-row-lists ]]; then named_row_lists=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+elif [[ ${1:-} == --named-row-lists ]]; then named_row_lists=true; shift;
+elif [[ ${1:-} == --ordinary-lists ]]; then named_row_lists=true; ordinary_lists=true; shift; fi
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -42,7 +44,7 @@ if $hover; then fixture="$repo/fixtures/web-hover-flow27"; fi
 if $text_group; then fixture="$repo/fixtures/web-text-group27"; fi
 if $named_row_lists; then fixture="$repo/fixtures/named-row-lists27"; fi
 owners="$repo/fixtures/option-groups27"
-if { $hover_native || $named_row_lists || { $text_group && $text_group_native; }; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
+if { $hover_native || { $named_row_lists && ! $ordinary_lists; } || { $text_group && $text_group_native; }; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
     native_name=hover-native
     native_profile=mac-field-focus-roles-input-anchor-flow
     if $text_group; then native_name=text-group-native; native_profile=mac-field-focus-roles-input-anchor-flow-action-reveal-groups; fi
@@ -94,6 +96,14 @@ for kind in ordinary font; do
         fi
         profile="$parent-ordinary-groups"
         python3 -B "$repo/scripts/stage-blood27.py" "$build" "$profile" --from "$parent"
+    elif $ordinary_lists; then
+        profile="$profile-dialog-trigger"
+        blood27_workspace "$build" "$profile"
+        mkdir -p "$out/previous-host"
+        cp "$build/pkg/ui/web/js/host.js" "$out/previous-host/$kind.js"
+        next="$profile-ordinary-lists"
+        python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+        profile="$next"
     else
         blood27_workspace "$build" "$profile"
     fi
@@ -196,11 +206,15 @@ if [[ -n $artifacts ]]; then
     cp "$out/"{ordinary,font}.sha256 "$out/"{pin.txt,pristine.log} "$artifacts/"
     cp -R "$out/ordinary" "$out/font" "$artifacts/"
     if $ordinary_groups; then cp -R "$out/legacy" "$out/legacy.sha256" "$artifacts/"; fi
+    if $ordinary_lists; then cp -R "$out/previous-host" "$artifacts/"; fi
 fi
 log="$out/browser.log"
 if [[ -n $artifacts ]]; then log="$artifacts/browser.log"; fi
 if $ordinary_groups; then
     node "$fixture/browser.cjs" "$out" --ordinary-groups 2>&1 | tee "$log"
+elif $ordinary_lists; then
+    node "$fixture/browser.cjs" "$out" --ordinary-lists 2>&1 | tee "$log"
+    node "$fixture/compat.cjs" "$out" "${LEGACY_NAMED_ROW_LISTS_PROOF:-}" 2>&1 | tee -a "$log"
 else
     node "$fixture/browser.cjs" "$out" 2>&1 | tee "$log"
 fi

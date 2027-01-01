@@ -1,17 +1,24 @@
 namespace preview
 
 @derive(Copy)
-enum Msg { Advance, Activate(u64), Cover, Close }
+enum Msg { Advance, Activate(u64), Cover, Close, OpenChoice, CloseChoice, PickChoice, Mark }
 @derive(Copy)
 struct Model {
     phase:u64=0u64
     pressed:u64=0u64
     last:u64=0u64
     covered:bool=false
+    mixed:bool=false
+    mixed_row:bool=false
+    marked:bool=false
+    choice_open:bool=false
+    choice_picked:bool=false
     face:u8=ui.FACE_MEDIUM
 }
 
 fn list_id(windowed:bool)->ui.Id { ui.key("root").child("base").child(if windowed {"window"} else {"short"}) }
+fn trigger_id()->ui.Id {ui.key("root").child("base").child("choice-trigger")}
+fn panel_id()->ui.Id {ui.key("root").child("choices")}
 fn row_id(windowed:bool,key:u64)->ui.Id { list_id(windowed).child("item-${key}") }
 fn action_id(windowed:bool,key:u64)->ui.Id { row_id(windowed,key).child("action") }
 
@@ -21,12 +28,17 @@ fn short_key(phase:u64,i:u64)->u64 {
     else {if i==0u64 {3u64} else {1u64}}
 }
 
-fn row(key:u64,style:ui.StyleId,mut v:ui.View<Msg>) {
+fn row(key:u64,style:ui.StyleId,s:Model,mut v:ui.View<Msg>) {
     let item=v.open_row("item-${key}",ui.Box{w:.Fill,h:.Fixed(32.0),align:.Center,gap:8.0})
     v.text_box("label","Item ${key}",.Fill,.Fixed(20.0),style)
     v.decorative()
     v.button_box("action","Inspect ${key}",.Hug,.Fixed(28.0),style,.Activate(key))
     if key==2u64 {v.describe(ui.DISABLED,"")}
+    if s.mixed_row && key==1u64 {
+        v.button_box("mark","Mark 1",.Hug,.Fixed(28.0),style,.Mark)
+        v.describe(ui.SELECTABLE | (if s.marked {ui.SELECTED} else {0u8}),"")
+    }
+    if s.mixed_row && key==14u64 {v.button_box("extra","Extra 14",.Hug,.Fixed(28.0),style,.Activate(key))}
     v.end(move item)
     v.describe_label("Item ${key}")
 }
@@ -39,15 +51,34 @@ pub fn draw(s:Model,mut v:ui.View<Msg>) {
     let n=if s.phase==1u64 {3u64} else {2u64}
     let short=v.open_list("short",ui.Box{w:.Fill,h:.Fixed(96.0)},
         ui.ListAt{first:0u64,end:n,anchor:0u64,top:0.0,sticky:.None,count:n})
-    for i in 0u64..n { row(short_key(s.phase,i),style,mut v) }
+    for i in 0u64..n { row(short_key(s.phase,i),style,s,mut v) }
     v.end(move short);v.describe_label("Nearby items")
     let first=4u64+s.phase
     let window=v.open_list("window",ui.Box{w:.Fill,h:.Fixed(64.0)},
         ui.ListAt{first,end:first+2u64,anchor:first,top:0.0,sticky:.None,count:100u64})
-    for i in first..first+2u64 { row(i+10u64,style,mut v) }
+    for i in first..first+2u64 { row(i+10u64,style,s,mut v) }
     v.end(move window);v.describe_label("More items")
     v.button_box("cover","Cover",.Fill,.Fixed(32.0),style,.Cover)
+    if s.mixed {
+        v.button_box("choice-trigger",if s.choice_picked {"Selected"} else {"Choose"},.Fixed(100.0),.Fixed(32.0),style,.OpenChoice)
+        v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:s.choice_open,
+            controls:if s.choice_open {panel_id()} else {ui.Id.none()}})
+        if !s.choice_open {v.on_key(.Down,ui.Mods{},.OpenChoice)}
+    }
     v.end(move base)
+    if s.mixed && s.choice_open {
+        let panel_style=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xe0e0e0u32,1.0))})
+        let panel=v.open_col("choices",ui.Box{w:.Fixed(120.0),h:.Fixed(32.0),style:panel_style})
+        v.button_box("choice","Choice",.Fill,.Fill,style,.PickChoice)
+        v.describe_composite(ui.CompositeSem{role:.Option,selected:s.choice_picked})
+        v.on_key(.Escape,ui.Mods{},.CloseChoice)
+        v.end(move panel)
+        v.describe_label("Choices")
+        v.describe_composite(ui.CompositeSem{role:.ListBox})
+        assert v.place_anchor(trigger_id(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,
+            offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false,
+            .Some(ui.OverlayPolicy{dismiss_on_escape:true,dismiss_on_outside:true}))
+    }
     if s.covered {
         let opaque=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xeeeeeeu32,1.0))})
         let cover=v.open_stack("cover-layer",ui.Box{w:.Fill,h:.Fill,style:opaque})
@@ -66,6 +97,10 @@ pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
         .Activate(key)=>{s.last=key;s.pressed+=1u64}
         .Cover=>{s.covered=true;c.focus(ui.key("root").child("sheet").child("close"))}
         .Close=>{s.covered=false;c.focus(ui.key("root").child("base").child("cover"))}
+        .OpenChoice=>{s.choice_open=true;c.focus(panel_id().child("choice"))}
+        .CloseChoice=>{s.choice_open=false;c.focus(trigger_id())}
+        .PickChoice=>{s.choice_open=false;s.choice_picked=true;c.focus(trigger_id())}
+        .Mark=>s.marked=!s.marked
     }
     c
 }

@@ -12,8 +12,8 @@
 <div id="status"></div><div id="counter"></div><div id="error" hidden></div>
 <script type="module">
 import {start} from './host.js'
-const registered=new URLSearchParams(location.search).has('font')
-const opts={initialState:registered?1:0,onState:state=>{window.accepted=state}}
+const params=new URLSearchParams(location.search),registered=params.has('font')
+const opts={initialState:(registered?1:0)+(params.has('mixed')?2:0),onState:state=>{window.accepted=state}}
 if(registered)opts.fonts=[{face:16,url:'Figtree.ttf',weight:500,range:[300,900]}]
 window.ready=start(opts)
 </script>

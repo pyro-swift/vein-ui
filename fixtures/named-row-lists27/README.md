@@ -56,3 +56,61 @@ controls, stale ownership, or extra Tab stops. Named Group projection
 does not supply list semantics. An extension needs independent
 validation and a declared compatible profile; this fixture does not
 implement or claim one.
+
+## Opt-in ordinary list projection
+
+```sh
+CHROME="$chrome" PLAYWRIGHT_MODULE="$playwright" \
+LEGACY_NAMED_ROW_LISTS_PROOF="$previous_proof" \
+  scripts/web-anchor-flow27.sh --ordinary-lists "$pin" "$new_evidence_directory"
+```
+
+Use the original `--named-row-lists` gate's retained output for
+`LEGACY_NAMED_ROW_LISTS_PROOF`. The optional cross-version Wasm check
+does not rebuild that predecessor.
+
+The ordinary-list Web successors of the typed-dialog profiles use the
+existing owner plane and 64-byte records: kind 8 is a named passive
+List; kind 9 is its named passive ListItem. The latter carries real
+one-based set position and complete set size, not the number of visible
+children. Each row has at least one current ordinary button in the
+unchanged control plane. The row and list have no new hit, route or
+focus authority. The host validates the actual direct parent IDs and
+layer before projecting passive ARIA ownership. Legacy group,
+select-only and dialog owner records retain their existing partitions
+and semantics.
+
+This scope is intentionally the admitted, direct row-action case.
+Rows with mixed selectable/composite or cross-layer child controls do
+not receive a partial ordinary-list claim. Empty, text-only,
+unlabelled, non-passive or unsupported nested lists are not newly
+projected; neither are positions/counts that cannot be represented
+truthfully in the existing 32-bit words.
+
+Qualified Blood 0.0.27 Web profile digests:
+
+| Lane | UI SHA-256 |
+|---|---|
+| Ordinary | `eef173e875dffd562f861940758736378d2b80c942d303489a12be29cb3a3db8` |
+| Registered font | `605346073e7805901c0f17653212afb005d8d46d440e93a71b356bca316c746e` |
+
+The two binders share linked Wasm SHA-256
+`cab46c089b1c74b741b8d6b5c29ccf52d0b2ab3b5c39899aba02957d2029bd51`.
+Stock controls 49/49 and both ABI checks passed. Mac arm64 Chromium
+passed five journeys: both binders on Canvas 2D and WebGPU with an
+independent select-only choice in the same frame, plus one list-only
+control. All 66 strict list membership observations passed (137
+actual action-to-row-to-list AX ancestry observations). Reorder,
+removal, re-insertion, disabled rows, cover/dismiss, exact DOM
+position/count, real keyboard/pointer actions and selector
+open/pick/focus restoration were asserted. Direct writer/reader
+checks refused the mixed selectable row and retained both actual
+ordinary actions in a multi-action row; 74 malformed owner plans
+were rejected before DOM changes.
+
+Both previous hosts refused the new typed records before first
+publication. Both new hosts accepted the earlier Wasm without
+inventing list ownership, and retained real Tab/Enter actions. The
+earlier native logical proof remains applicable; the new profiles
+change Web projection only. There is no native OS accessibility or
+physical screen-reader qualification in this result.

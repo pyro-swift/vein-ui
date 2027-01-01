@@ -51,7 +51,8 @@
     "direct-outside-web",
     "composed-action-reveal",
     "dialog-trigger",
-    "web-dialog-trigger"
+    "web-dialog-trigger",
+    "web-ordinary-lists"
   ],
   "rebases": [
     "layout-environment",
@@ -143,7 +144,8 @@
     "direct-outside-web": "20202fe828b47b99367a4650e3735ee7af9fc56f4f905e72663214a4173acff1",
     "composed-action-reveal": "867c9856e5e02fd3c71d1a7c3ca8fd8140606f83496ac0d3e8cfa12e6141d1eb",
     "dialog-trigger": "40bc52df4637833daa6ec255e33d0769a550051f312b202c4247f97c2bc49fd3",
-    "web-dialog-trigger": "fab48c5d2e13853dcec2b2afaf47cef7b136de8ae7373ddb69ea334c95ac0011"
+    "web-dialog-trigger": "fab48c5d2e13853dcec2b2afaf47cef7b136de8ae7373ddb69ea334c95ac0011",
+    "web-ordinary-lists": "9487e689900b7be4cc3d084d8fe265e8757818876f51d710fc9723a4922b140c"
   },
   "profiles": {
     "stock": {
@@ -1542,6 +1544,20 @@
         "web-dialog-trigger"
       ],
       "sha256": "46af10dbde3f2e5270deaba80acd25fa1caed637a820ed1ef205ad94c543872a"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger",
+      "patches": [
+        "web-ordinary-lists"
+      ],
+      "sha256": "eef173e875dffd562f861940758736378d2b80c942d303489a12be29cb3a3db8"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger",
+      "patches": [
+        "web-ordinary-lists"
+      ],
+      "sha256": "605346073e7805901c0f17653212afb005d8d46d440e93a71b356bca316c746e"
     }
   },
   "rebase_sources": {
