@@ -1,0 +1,69 @@
+namespace layout321
+
+@derive(Copy)
+priv enum Msg { Tap }
+
+@derive(Copy)
+priv struct Panel {
+    width: f32
+    kind: u64
+    three: bool
+}
+
+priv fn draw(s: Panel, mut v: ui.View<Msg>) {
+    let root = v.open_col("root", ui.Box.fill())
+    let width = if s.kind == 3u64 { s.width + 18.0 } else { s.width }
+    let wrapper = v.open_col("wrapper", ui.Box { w: .Fixed(width) })
+    let b = ui.Box { w: .Fill, gap: 4.0 }
+    if s.kind == 3u64 {
+        b.pad = ui.Insets { left: 7.0, right: 11.0, top: 0.0, bottom: 0.0 }
+    }
+    let t = ui.GridTrack.fixed(80.0)
+    let row = if s.kind == 1u64 || s.kind == 3u64 || s.kind == 4u64 {
+        if s.three || s.kind == 4u64 { v.open_grid("row", b, [t, t, t]) }
+        else { v.open_grid("row", b, [t, t, t, t]) }
+    } else { v.open_row("row", b) }
+    let color = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x224466u32, 1.0)) })
+    for key in ["a", "b", "c", "d"] {
+        if s.kind == 2u64 && (key == "c" || key == "d") { continue }
+        let basis: f32 = if s.kind == 2u64 { 164.0 } else { 80.0 }
+        v.rect(key, ui.Box { style: color, w: .Fixed(basis), min_w: 80.0, h: .Fixed(20.0) })
+        if s.kind == 2u64 { v.flex(1.0, 1.0) }
+        v.on_click(.Tap)
+    }
+    v.end(move row)
+    v.end(move wrapper)
+    v.end(move root)
+}
+
+test "fixed tracks change the fourth control's line and retain its pick identity on return" {
+    provide { std.sys.SystemStdio } {
+        for kind in [0u64, 1u64, 2u64, 3u64, 4u64] {
+            let w = ui.Scene.open<Msg>(16, 800.0, 100.0)
+            let sh = ui.FakeShell {}
+            w.prefer(.Instant)
+            let row = ui.key("root").child("wrapper").child("row")
+            let step = 0u64
+            for (width, three) in [(331.75f32, true), (332.0f32, false), (332.25f32, false), (331.75f32, true)] {
+                w.invalidate()
+                let _ = w.step_with(Panel { width, kind, three }, mut sh, ui.OutlineText {}, draw)
+                for key in ["row", "a", "b", "c", "d"] {
+                    if kind == 2u64 && (key == "c" || key == "d") { continue }
+                    let id = if key == "row" { row } else { row.child(key) }
+                    let .Some(r) = w.rect_of(id) else { assert false; continue }
+                    std.sys.Stdio.eprintln("BOX321 $kind $step $key ${r.x} ${r.y} ${r.w} ${r.h}")
+                    if key == "d" {
+                        let wrapped = kind == 4u64 || ((kind == 1u64 || kind == 3u64) && three)
+                        let left: f32 = if kind == 3u64 { 7.0 } else { 0.0 }
+                        let x: f32 = if wrapped { 40.0 } else { 292.0 }
+                        let y: f32 = if wrapped { 34.0 } else { 10.0 }
+                        let .Some(hit) = w.pick(.Control, left + x, y) else { assert false; continue }
+                        assert hit.target.owner.key == id.bits
+                        assert w.pick(.Control, left + 332.0 - x, 44.0 - y) is .None
+                    }
+                }
+                step += 1u64
+            }
+        }
+    }
+}
