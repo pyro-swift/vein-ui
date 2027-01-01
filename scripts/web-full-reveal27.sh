@@ -2,8 +2,13 @@
 # Measured Web full-reveal evidence; both exact host profiles share one Wasm.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && $2 == --groups ) ]] || { echo "usage: $0 <Blood-0.0.27-pin> [--groups]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && $2 == --groups ) || ( ( $# == 2 || $# == 3 ) && $2 == --actions ) ]] || { echo "usage: $0 <Blood-0.0.27-pin> [--groups|--actions [new evidence directory]]" >&2; exit 2; }
 groups=${2:-}
+artifacts=
+if [[ $# == 3 ]]; then
+    artifacts="$(cd "$(dirname "$3")" && pwd -P)/$(basename "$3")"
+    mkdir "$artifacts"
+fi
 scratch_parent=$(cd "${TMPDIR:-/tmp}" && pwd -P)
 scratch=$(mktemp -d "$scratch_parent/vein-web-full-reveal.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
@@ -23,12 +28,17 @@ shasum -a 256 "$clang" "$ld"
 git --no-replace-objects -C "$pin/source" archive "$source" std tools/ui-preview | tar -xf - -C "$out/stock"
 fixture="$repo/fixtures/web-full-reveal27"
 if [[ $groups == --groups ]]; then fixture="$repo/fixtures/option-groups27"; fi
+if [[ $groups == --actions ]]; then fixture="$repo/fixtures/web-action-reveal27"; fi
 for kind in ordinary font; do
     profile=web-common-roles-editable-full-reveal
     [[ $kind != font ]] || profile=web-font-common-roles-editable-full-reveal
     if [[ $groups == --groups ]]; then
         profile=web-common-roles-groups
         [[ $kind != font ]] || profile=web-font-common-roles-groups
+    fi
+    if [[ $groups == --actions ]]; then
+        profile=web-common-roles-groups-anchor-flow-action-reveal
+        [[ $kind != font ]] || profile=web-font-common-roles-groups-anchor-flow-action-reveal
     fi
     build="$out/$kind-build"
     site="$out/$kind"
@@ -39,6 +49,9 @@ for kind in ordinary font; do
     if [[ $groups == --groups ]]; then
         cp "$fixture/export.blood" "$fixture/candidate/"*.blood "$build/pkg/preview/"
         cp "$fixture/candidate/index.html" "$site/"
+    elif [[ $groups == --actions ]]; then
+        cp "$repo/fixtures/option-groups27/"export.blood "$repo/fixtures/option-groups27/candidate/group_export.blood" "$repo/fixtures/web-anchor-flow27/field_export.blood" "$build/pkg/preview/"
+        cp "$fixture/index.html" "$site/"
     else
         cp "$fixture/index.html" "$site/"
     fi
@@ -102,7 +115,7 @@ const m=new WebAssembly.Module(fs.readFileSync(process.argv[2]))
 assert.deepEqual(WebAssembly.Module.imports(m).map(i=>[i.module,i.kind,i.name]).sort(),[
  ['env','function','blood_web_font_metrics_v1'],['env','function','blood_web_measure_text_v1']])
 const required=['read_surface_semantic_owners','read_surface_field_owners']
-if(process.argv[3]==='--groups')required.push('read_surface_group_owners')
+if(['--groups','--actions'].includes(process.argv[3]))required.push('read_surface_group_owners')
 for(const name of required)
  assert(WebAssembly.Module.exports(m).some(e=>e.name===name&&e.kind==='function'))
 console.log('Verified two original imports and owner exports')
@@ -115,8 +128,14 @@ cp "$fonts/Figtree.ttf" "$out/font/"
 for kind in ordinary font; do
     (cd "$out/$kind" && shasum -a 256 *) | tee "$out/$kind.sha256"
 done
+if [[ -n $artifacts ]]; then
+    cp "$out/"{ordinary,font}.sha256 "$out/"{pin.txt,pristine.log} "$artifacts/"
+    cp -R "$out/ordinary" "$out/font" "$artifacts/"
+fi
 if [[ $groups == --groups ]]; then
     node "$fixture/candidate/browser.cjs" "$out" ordinary,font --combined
 else
-    node "$fixture/browser.cjs" "$out"
+    log="$out/browser.log"
+    [[ -z $artifacts ]] || log="$artifacts/browser.log"
+    node "$fixture/browser.cjs" "$out" 2>&1 | tee "$log"
 fi

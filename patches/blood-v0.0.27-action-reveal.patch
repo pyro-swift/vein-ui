@@ -1,0 +1,91 @@
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -211,7 +211,7 @@
+     pending_focus: Option<ui.authority.Target> = .None
+     /// At most one unresolved `Effect.Focus` key queued before a draw (e.g. `Session.next_send`).
+     priv pending_focus_key: ui.Id = ui.Id.none()
+-    /// One reveal per newly active field owner; manual scroll never follows a stationary focus.
++    /// One reveal per newly active focus owner; manual scroll never follows a stationary focus.
+     priv revealed_focus_owner: Option<ui.authority.Owner> = .None
+     /// Fingerprint of `members` after the latest live `Membership.sync`.
+     live_routes_hash: u64 = 0
+@@ -831,7 +831,7 @@
+                 // A new deferred candidate must first be admitted by its own
+                 // Displayed receipt. No speculative scroll on a dropped one.
+                 if !w.auto_confirm && !w.routing.displayed_has_tab(target) { return .Some(target) }
+-                if w.reveal_field_geometry(id) {
++                if w.reveal_scroll_geometry(id) {
+                     ui.engine.commit(w.slab.v.decl, w.slab.laid, w.eph, w.slab.prev,
+                         mut w.motion, .Paint, w.now_ns, mut w.slab.shown)
+                     w.scroll_moved = true
+@@ -1696,7 +1696,7 @@
+ /// Preflight every ancestor and scroll slot before writing; the second walk
+ /// uses the same local calculation and has no allocation or fixed depth cap.
+ @budget(max_heap_allocs: 0)
+-priv fn Scene.reveal_field_geometry<Msg>(mut w: Scene<Msg>, id: ui.Id) -> bool {
++priv fn Scene.reveal_scroll_geometry<Msg>(mut w: Scene<Msg>, id: ui.Id) -> bool {
+     if w.scroll_moved { return false }
+     let .Some(node) = w.slab.v.decl.find(id) else { return false }
+     if ui.engine.scroll_reveal_plan(w.slab.v.decl, w.slab.laid, w.slab.shown, node,
+@@ -1717,15 +1717,19 @@
+     moved
+ }
+ 
+-/// For a live, already admitted partially visible field, reveal a newly active
+-/// owner once. Stationary focus does not follow manual scrolling.
+-@budget(max_heap_allocs: 0)
+-priv fn Scene.reveal_active_field_once<Msg>(mut w: Scene<Msg>) -> bool {
++/// Reveal a newly active field or an already admitted ordinary action once.
++/// Stationary focus does not follow manual scrolling. Press visibility still
++/// comes from the confirmed tab sequence, not a new hidden route.
++@budget(max_heap_allocs: 0)
++priv fn Scene.reveal_active_focus_once<Msg>(mut w: Scene<Msg>) -> bool {
+     let .Some(owner) = w.eph.focus_owner else {
+-        w.revealed_focus_owner = .None
++        // Pointer focus can predate a live-owner refresh. Mark its current
++        // confirmed Press as observed, without authorizing a reveal.
++        w.revealed_focus_owner = if !w.eph.focus.is_none() && w.control(w.eph.focus) is .Some(p)
++            && p.target.action == ui.engine.Action.Press.to_u32() { .Some(p.target.owner) } else { .None }
+         return false
+     }
+-    if w.eph.focus.bits != owner.key || ui.engine.current_field(w, w.eph.focus) is .None {
++    if w.eph.focus.bits != owner.key {
+         w.revealed_focus_owner = .None
+         return false
+     }
+@@ -1733,8 +1737,14 @@
+     w.revealed_focus_owner = .Some(owner)
+     let .Some(right) = w.authority.right(owner.key) else { return false }
+     if !right.enabled || right.target.owner != owner || right.target.window != w.routing.window { return false }
++    if ui.engine.current_field(w, w.eph.focus) is .None {
++        if w.eph.pointer_focus || right.target.action != ui.engine.Action.Press.to_u32()
++            || !w.routing.displayed_has_tab(right.target) { return false }
++        let .Some(p) = w.control(w.eph.focus) else { return false }
++        if p.target != right.target { return false }
++    }
+     if !ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, w.eph.focus) { return false }
+-    w.reveal_field_geometry(w.eph.focus)
++    w.reveal_scroll_geometry(w.eph.focus)
+ }
+ 
+ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem>(
+@@ -1839,7 +1849,7 @@
+             // In deferred mode an unconfirmed staged focus cannot scroll. An
+             // accepted owner is revealed on the next paint; auto mode may do
+             // so here before publishing its newly activated focus.
+-            if w.reveal_active_field_once() {
++            if w.reveal_active_focus_once() {
+                 ui.engine.commit(w.slab.v.decl, w.slab.laid, w.eph, w.slab.prev,
+                     mut w.motion, .Paint, w.now_ns, mut w.slab.shown)
+                 w.scroll_moved = true
+@@ -4611,6 +4621,10 @@
+                 return (.Idle, .Done)
+             }
+             let moved = focus_button(mut w.eph, target)
++            if moved && w.control(target) is .Some(p) && p.target.action == ui.engine.Action.Press.to_u32()
++                && w.routing.displayed_has_tab(p.target) {
++                w.eph.focus_owner = .Some(p.target.owner)
++            }
+             let field_moved = ui.engine.place_field_focus(mut w, target)
+             (paint_if(moved || field_moved), .Done)
+         }

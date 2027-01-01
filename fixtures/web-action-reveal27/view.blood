@@ -1,0 +1,34 @@
+namespace preview
+
+enum Msg { Activate, Edit(str) }
+struct Model { gap:f32=256.0, face:u8=ui.FACE_MEDIUM, value:str="", activated:u64=0u64 }
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    let pane=v.open_scroll("pane",ui.Box.fill())
+    let font=ui.Font.sized(13.0,s.face)
+    let field=v.style(ui.Style{font})
+    v.field("entry","Name",s.value,ui.FieldSpec{h:.Fixed(32.0),style:field}){move text=>.Edit(move text)}
+    v.spacer("gap",.Fill,.Fixed(s.gap));v.decorative()
+    let green=ui.Color.from_rgb(0x00ff00u32,1.0)
+    let style=v.style(ui.Style{font,bg:.Some(green),hover_bg:.Some(green),pressed_bg:.Some(green)})
+    v.button_box("action","Apply ${s.activated}",.Fill,.Fixed(32.0),style,.Activate)
+    v.spacer("tail",.Fill,.Fixed(100.0));v.decorative()
+    v.end(move pane);v.end(move root)
+}
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Activate=>{s.activated+=1u64}
+        .Edit(value)=>{s.value=move value}
+    }
+    c
+}
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value>5u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.face=if (value&1u32)!=0u32 {16u8} else {ui.FACE_MEDIUM}
+    s.model.gap=if (value&2u32)!=0u32 {200.0} else if (value&4u32)!=0u32 {300.0} else {256.0}
+    true
+}
