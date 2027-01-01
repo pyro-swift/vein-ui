@@ -35,7 +35,8 @@
     "web-passive-groups",
     "anchor-flow",
     "web-dialog-policy",
-    "anchor-flow-web-cap"
+    "anchor-flow-web-cap",
+    "action-reveal"
   ],
   "rebases": [
     "layout-environment",
@@ -108,7 +109,8 @@
     "web-passive-groups": "b92f2a74c276a1045b8b571ffe5d4a626fa5b7c7822471829229ff3f209e5ba9",
     "anchor-flow": "4adc99be98cf3414054c2c78ce0fd383ecbc463e5de08a666a25a49e9fdff12e",
     "web-dialog-policy": "26635211431b8f6cdc8747bdd87f458d054a2a1079885d69dfdbdd0960e123e2",
-    "anchor-flow-web-cap": "9dc18b4740389d05eeb243ce7e8215ebe30229b062dd242a7fba6300ec990952"
+    "anchor-flow-web-cap": "9dc18b4740389d05eeb243ce7e8215ebe30229b062dd242a7fba6300ec990952",
+    "action-reveal": "459851b7e6ecf09a0baa93233d4c3c64ed83af616043e49c02cb06fd280039ff"
   },
   "profiles": {
     "stock": {
@@ -1160,6 +1162,27 @@
         "mac-accepted-frame"
       ],
       "sha256": "15d26532e458e785ac88b5b5c9514c314225d0d5ebd4b33f4b117e80a1503b91"
+    },
+    "mac-field-focus-roles-input-anchor-flow-action-reveal": {
+      "base": "mac-field-focus-roles-input-anchor-flow",
+      "patches": [
+        "action-reveal"
+      ],
+      "sha256": "23132bfec86e972bda4061c052c9a18667135377ebb86ff0d44134adc6856aa6"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal": {
+      "base": "web-common-roles-groups-anchor-flow",
+      "patches": [
+        "action-reveal"
+      ],
+      "sha256": "cd3fc3578afe8a365104c4b826f41a25a87d458c88aa380945de6cc91bf13d45"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal": {
+      "base": "web-font-common-roles-groups-anchor-flow",
+      "patches": [
+        "action-reveal"
+      ],
+      "sha256": "6bce6ef59da5053127f23b5472e36f9085349668bde1fc06e9759fa37fc7fbb8"
     }
   },
   "rebase_sources": {

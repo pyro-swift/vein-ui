@@ -1,7 +1,7 @@
 namespace action_reveal27
 
-enum Msg { Activate, Edit(str) }
-struct State { gap:f32=256.0, value:str="", activated:u64=0u64 }
+enum Msg { Activate, Edit(str), Dismiss, Restore }
+struct State { gap:f32=256.0, value:str="", activated:u64=0u64, visible:bool=true }
 fn pane()->ui.Id {ui.key("root").child("pane")}
 fn entry()->ui.Id {pane().child("entry")}
 fn action()->ui.Id {pane().child("action")}
@@ -10,7 +10,11 @@ fn draw(s:State,mut v:ui.View<Msg>) {
     let scroll=v.open_scroll("pane",ui.Box.fill())
     v.field("entry","Name",s.value,ui.FieldSpec{h:.Fixed(32.0)}){move value=>.Edit(move value)}
     v.spacer("gap",.Fill,.Fixed(s.gap));v.decorative()
-    v.button_box("action","Apply",.Fill,.Fixed(32.0),ui.StyleId.none(),.Activate)
+    if s.visible {
+        let green=ui.Color.from_rgb(0x00ff00u32,1.0)
+        let style=v.style(ui.Style{bg:.Some(green),hover_bg:.Some(green),pressed_bg:.Some(green)})
+        v.button_box("action","Apply",.Fill,.Fixed(32.0),style,.Activate)
+    }
     v.spacer("tail",.Fill,.Fixed(100.0));v.decorative()
     v.end(move scroll);v.end(move root)
 }
@@ -18,6 +22,8 @@ fn update(mut s:State,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
     match move m {
         .Activate=>{s.activated+=1u64}
         .Edit(value)=>{s.value=move value}
+        .Dismiss=>{s.visible=false}
+        .Restore=>{s.visible=true}
     }
     c
 }
@@ -34,6 +40,29 @@ fn tab(mut scene:ui.Scene<Msg>,mut window:ui.Window,mut s:State,reverse:bool=fal
     frame(mut scene,mut window,s)
 }
 fn inside(r:ui.Rect,clip:ui.Rect)->bool {r.x>=clip.x && r.y>=clip.y && r.right()<=clip.right() && r.bottom()<=clip.bottom()}
+
+fn check_accepted(scene:ui.Scene<Msg>,r:ui.Rect) {
+    let .Some(p)=scene.control(action()) else {assert false;return}
+    assert scene.pick(.Control,r.x+r.w/2.0,r.y+r.h/2.0)==.Some(p)
+    let .Some(n)=scene.a11y.node(action()) else {assert false;return}
+    let global=n.bounds;let parent=n.parent
+    for _ in 0u64..32u64 {
+        if parent.is_none() {break}
+        let .Some(pn)=scene.a11y.node(parent) else {assert false;return}
+        global.x+=pn.bounds.x;global.y+=pn.bounds.y;parent=pn.parent
+    }
+    assert parent.is_none() && global==r
+}
+
+fn action_pixel(window:ui.Window,r:ui.Rect)->bool needs {ui.WindowHost} {
+    let px=window.pixel_size()
+    let bytes=Vec.filled<u8>(px.byte_len(),0u8)
+    assert window.read_pixels(mut bytes)==px.byte_len()
+    let x=(r.x+r.w*0.8).to_u64();let y=(r.y+r.h/2.0).to_u64()
+    assert x<px.w.to_u64() && y<px.h.to_u64()
+    let i=4u64*(y*px.w.to_u64()+x)
+    bytes[i]<35u8 && bytes[i+1u64]>220u8 && bytes[i+2u64]<35u8 && bytes[i+3u64]>220u8
+}
 
 test "Tab reveals an already admitted partially clipped action" {
     provide {ui.WindowHost} {
@@ -58,8 +87,8 @@ test "Tab reveals an already admitted partially clipped action" {
         let _=dbg("ACTION_FOCUS offset=${scene.scroll_of(pane())} before=${before.y}..${before.bottom()} after=${after.y}..${after.bottom()} clip=${clip.y}..${clip.bottom()}")
         assert inside(after,clip)
         assert scene.scroll_of(pane())==before.bottom()-clip.bottom()
-        let .Some(accepted)=scene.control(action()) else {assert false;return}
-        assert scene.pick(.Control,after.x+after.w/2.0,after.y+after.h/2.0)==.Some(accepted)
+        check_accepted(scene,after)
+        assert action_pixel(window,after)
         scene.input_with(mut s,.Key{key:.Enter},draw,update)
         frame(mut scene,mut window,s)
         assert s.activated==1u64
@@ -69,6 +98,7 @@ test "Tab reveals an already admitted partially clipped action" {
         scene.invalidate()
         frame(mut scene,mut window,s)
         assert scene.focused()==action() && scene.scroll_of(pane())==0.0 && bounds(scene,action())==before
+        assert !action_pixel(window,after)
         tab(mut scene,mut window,mut s,true)
         assert scene.focused()==entry() && inside(bounds(scene,entry()),clip)
     }
@@ -93,5 +123,45 @@ test "An already visible action does not scroll and a wholly hidden action stays
             tab(mut scene,mut window,mut s)
             assert (scene.focused()==action())==visible && scene.scroll_of(pane())==0.0 && s.activated==0u64
         }
+    }
+}
+
+test "Pointer focus remains stationary and dismissal cancels a new action reveal" {
+    provide {ui.WindowHost} {
+        let s=State{}
+        let window=ui.Window.open(340.0,300.0,"Action focus authority",.Light,.Headless{scale:.Scale1x})
+        defer window.close();assert window.is_open()
+        let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+        defer scene.close();scene.prefer(.Instant)
+        frame(mut scene,mut window,s)
+        let clip=bounds(scene,pane())
+        let r=bounds(scene,action())
+        let x=r.x+r.w/2.0
+        let y=clip.bottom()-2.0
+        scene.input_with(mut s,.Down{x,y},draw,update)
+        frame(mut scene,mut window,s)
+        assert scene.focused()==action() && scene.scroll_of(pane())==0.0
+        scene.input_with(mut s,.Up{x,y},draw,update)
+        frame(mut scene,mut window,s)
+        assert s.activated==1u64 && scene.scroll_of(pane())==0.0
+        scene.invalidate();frame(mut scene,mut window,s)
+        assert scene.focused()==action() && scene.scroll_of(pane())==0.0
+        // A modality change on the same owner is not another focus transfer.
+        scene.input_with(mut s,.Key{key:.Enter},draw,update)
+        frame(mut scene,mut window,s)
+        assert s.activated==2u64 && scene.scroll_of(pane())==0.0
+        tab(mut scene,mut window,mut s,true)
+        assert scene.focused()==entry()
+        scene.input_with(mut s,.Key{key:.Tab},draw,update)
+        assert scene.focused()==action()
+        // Retire the target before its focus paint. A fresh incarnation must not
+        // inherit a reveal or pointer admission from the dismissed owner.
+        ui.dispatch_with(mut scene,mut s,.Dismiss,draw,update)
+        frame(mut scene,mut window,s)
+        assert scene.focused()!=action() && scene.control(action()).is_none() && scene.scroll_of(pane())==0.0
+        ui.dispatch_with(mut scene,mut s,.Restore,draw,update)
+        frame(mut scene,mut window,s)
+        assert scene.focused()!=action() && scene.scroll_of(pane())==0.0 && bounds(scene,action())==r
+        assert s.activated==2u64
     }
 }
