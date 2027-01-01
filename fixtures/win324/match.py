@@ -89,7 +89,7 @@ def compare(root):
             series.append(list(map(int, row[2:])))
         samples[path.name] = series
     cohort(records)
-    return {name: {"idle": phase(s[1], s[2]), "live": phase(s[2], s[8])}
+    return {name: {"idle": phase(s[1], s[2]), "live": phase(s[3], s[8])}
             for name, s in samples.items()}
 
 
