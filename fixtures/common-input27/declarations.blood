@@ -1,0 +1,11 @@
+namespace common_roles_probe
+
+test "explicit list autocomplete is a compatible typed declaration" {
+    let normal=ui.CompositeSem{role:.TextEntry,required:true}
+    let suggest=ui.CompositeSem{role:.TextEntry,required:true,list_autocomplete:true}
+    let legacy=10u64 | 8192u64
+    for _ in 0..5 {legacy=legacy.wrapping_mul(std.hash.FNV_PRIME)}
+    assert normal.role==suggest.role && !normal.list_autocomplete && suggest.list_autocomplete
+    assert normal.signature()==legacy && suggest.signature()!=legacy
+    assert ui.CompositeSem{role:.SelectOnlyComboBox}.list_autocomplete==false
+}

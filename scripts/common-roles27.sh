@@ -2,10 +2,15 @@
 # Qualify the shared declaration source without launching a native window.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 <Blood-0.0.27-pin> [verified-win-d3d11-workspace]" >&2; exit 2; }
+usage() { echo "usage: $0 <Blood-0.0.27-pin> [--input] [verified-win-d3d11-workspace]" >&2; exit 2; }
+[[ $# -ge 1 && $# -le 3 ]] || usage
 pin=$(cd "$1" && pwd -P)
+shift
+suffix=
+if [[ ${1:-} == --input ]]; then suffix=-input; shift; fi
+[[ $# -le 1 ]] || usage
 win_root=
-if [[ $# == 2 ]]; then win_root=$(cd "$2" && pwd -P); fi
+if [[ $# == 1 ]]; then win_root=$(cd "$1" && pwd -P); fi
 scratch_parent=$(cd "${TMPDIR:-/tmp}" && pwd -P)
 scratch=$(mktemp -d "$scratch_parent/vein-common-roles.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
@@ -16,12 +21,17 @@ source "$repo/scripts/prepare-blood27.sh" "$pin"
 members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
 profiles=(portable-focus-roles mac-focus-roles mac-image-focus-roles mac-font-focus-roles
     mac-outline-focus-roles mac-outline-field-focus-roles mac-trace-focus-roles
-    mac-active-trace-focus-roles mac-outline-trace-focus-roles
-    mac-orphan-portal-focus-multiple-lists-inline-anchor-hug-select-only-fields)
+    mac-active-trace-focus-roles mac-outline-trace-focus-roles)
+if [[ -n "$suffix" ]]; then
+    profiles+=(mac-field-focus-roles)
+else
+    profiles+=(mac-orphan-portal-focus-multiple-lists-inline-anchor-hug-select-only-fields)
+fi
 if [[ -n "$win_root" ]]; then profiles+=(win-d3d11-focus-roles); fi
-for profile in "${profiles[@]}"; do
+for base in "${profiles[@]}"; do
+    profile="$base$suffix"
     ws="$out/$profile"
-    if [[ $profile == win-d3d11-focus-roles ]]; then
+    if [[ $base == win-d3d11-focus-roles ]]; then
         mkdir "$ws"
         mkdir -p "$ws/pkg"
         cp -R "$out/stock/pkg/"{abi,color,gpu,motion,verify} "$ws/pkg/"
@@ -29,7 +39,7 @@ for profile in "${profiles[@]}"; do
         python3 -B "$repo/scripts/stage-blood27.py" "$ws" "$profile" --from win-d3d11
     else
         # Prove the trace/field upgrade paths using the exact staged parents.
-        case "$profile" in
+        case "$base" in
             mac-trace-focus-roles|mac-outline-focus-roles) parent=mac-focus-roles ;;
             mac-active-trace-focus-roles) parent=mac-trace-focus-roles ;;
             mac-outline-field-focus-roles|mac-outline-trace-focus-roles) parent=mac-outline-focus-roles ;;
@@ -40,17 +50,22 @@ for profile in "${profiles[@]}"; do
         else
             mkdir -p "$ws/pkg"
             cp -R "$out/stock/pkg/"{abi,color,gpu,motion,verify} "$ws/pkg/"
-            cp -R "$out/$parent/pkg/ui" "$ws/pkg/"
-            python3 -B "$repo/scripts/stage-blood27.py" "$ws" "$profile" --from "$parent"
+            cp -R "$out/$parent$suffix/pkg/ui" "$ws/pkg/"
+            python3 -B "$repo/scripts/stage-blood27.py" "$ws" "$profile" --from "$parent$suffix"
         fi
     fi
     (
         cd "$ws"
         cp -R "$repo/fixtures/common-roles27" probe
+        if [[ -n "$suffix" ]]; then
+            cp "$repo/fixtures/common-input27/"{declarations,direct}.blood probe/
+        fi
         echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
         "$blood" --db "$out/$profile-db" test probe/declarations.blood --engine vm | tee "$out/$profile.log"
         grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/$profile.log"
-        if [[ $profile == portable-focus-roles || ( $profile == mac-outline-trace-focus-roles && $(uname -sm) == 'Darwin arm64' ) ]]; then
+        mac_probe=mac-outline-trace-focus-roles
+        if [[ -n "$suffix" ]]; then mac_probe=mac-field-focus-roles; fi
+        if [[ $base == portable-focus-roles || ( $base == "$mac_probe" && $(uname -sm) == 'Darwin arm64' ) ]]; then
             "$blood" --db "$out/$profile-db" test probe/direct.blood --engine native | tee "$out/$profile.direct.log"
             grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/$profile.direct.log"
         fi
