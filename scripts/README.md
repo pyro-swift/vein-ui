@@ -78,3 +78,12 @@ python3 fixtures/blood27-mac-navigation/test_navigation.py
 
 These validate the trace checkers. They do not qualify a live E01 run or
 prove keyboard traversal during refresh.
+
+Run `scripts/run-mac-onscreen-gates.sh "$pin22" --live-resource22` alone
+on an active Apple silicon desktop. The first cold-window trial failed to
+confirm a frame. The regression now requires initial presentation before
+checking resource admission and the 125% and 100% font transitions. Each
+transition must display on its first submission with a positive timestamp.
+The test uses `MacResourceBridge.step_and_present_measured_with` and
+checks duplicate uses, rejection before encoding and release after settlement.
+It does not qualify cold-start latency.

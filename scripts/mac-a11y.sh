@@ -2,7 +2,7 @@
 # A local, network-free semantic tree & Mac accessibility actions gate against Blood v0.0.22.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# != 1 && ( $# != 2 || $2 != --headless-text22 && $2 != --live-text22 && $2 != --live-scale22 ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--headless-text22|--live-text22|--live-scale22]" >&2; exit 2; fi
+if [[ $# != 1 && ( $# != 2 || $2 != --headless-text22 && $2 != --live-text22 && $2 != --live-resource22 && $2 != --live-scale22 ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--headless-text22|--live-text22|--live-resource22|--live-scale22]" >&2; exit 2; fi
 pin=$(cd "$1" && pwd)
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'BLOCKED: mac-a11y requires an arm64 Mac' >&2; exit 2; }
 archive=blood-0.0.22-macos-arm64.tar.gz
@@ -64,6 +64,7 @@ if [[ $# == 2 ]]; then
     cp "$repo/fixtures/mac-a11y/"{package,native_main}.blood "$out/ws/fixtures/mac-a11y/"
     if [[ $2 == --live-* ]]; then
         live=live_text_tests
+        if [[ $2 == --live-resource22 ]]; then live=live_resource_tests; fi
         if [[ $2 == --live-scale22 ]]; then live=live_scale_tests; fi
         cat "$repo/fixtures/mac-a11y/live_promotion.blood.inc" "$repo/fixtures/mac-a11y/$live.blood.in" > "$out/ws/fixtures/mac-a11y/$live.blood"
     else

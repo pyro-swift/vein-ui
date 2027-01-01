@@ -505,17 +505,44 @@ pub fn MacResourceBridge.step_and_present_with(
     mut s: MacSession,
     leases: [vein_ui_engine.ResourceLease],
 ) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    br.submit_labels(mut s,leases,false)
+}
+
+/// Reflow bounded single-line labels with the same window that paints them.
+pub fn MacResourceBridge.step_and_present_measured_with(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+    leases: [vein_ui_engine.ResourceLease],
+) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    br.submit_labels(mut s,leases,true)
+}
+
+priv fn MacResourceBridge.submit_labels(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+    leases: [vein_ui_engine.ResourceLease],
+    measured: bool,
+) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
     match br.can_present(s) {
         .Ok(()) => ()
         .Err(e) => return .Err(e)
     }
+    let limits=br.pool.stats()
+    if s.pending_receipt() is .Some(_) || limits.in_flight_count!=0u64 {
+        return .Err(br.record_err(.InFlightBusy))
+    }
+    if limits.max_flights==0u64 {return .Err(br.record_err(.CapacityExhausted))}
     for i in 0u64..leases.len {
         match br.pool.validate_lease(leases[i]) {
             .Ok(()) => ()
             .Err(e) => return .Err(br.record_err(e))
         }
     }
-    if !s.step_and_present() {
+    if !texture_uses_fit(leases,limits.max_uses) {
+        return .Err(br.record_err(.CapacityExhausted))
+    }
+    let submitted=if measured {s.step_and_present_measured()} else {s.step_and_present()}
+    if !submitted {
         return .Err(br.record_err(.PresentFailed))
     }
     let .Some(pending) = s.pending_receipt() else {
@@ -896,4 +923,21 @@ pub fn MacResourceBridge.teardown(
     }
     br.transient_leases.clear()
     br.lifecycle.mark_closed()
+}
+
+// Blood records each distinct texture once per flight. Check before flush.
+priv fn texture_uses_fit(leases: [vein_ui_engine.ResourceLease], limit: u64) -> bool {
+    if leases.len<=limit {return true}
+    let uses=0u64
+    for i in 0u64..leases.len {
+        let seen=false
+        for j in 0u64..i {
+            if leases[j].texture==leases[i].texture {seen=true;break}
+        }
+        if !seen {
+            uses+=1u64
+            if uses>limit {return false}
+        }
+    }
+    true
 }
