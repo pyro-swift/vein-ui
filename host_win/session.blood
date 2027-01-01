@@ -218,6 +218,9 @@ pub fn WinSession.set_logical_size(mut s: WinSession, w_pt: u32, h_pt: u32) need
 }
 
 pub fn WinSession.set_ui_scale(mut s: WinSession, scale_milli: u64) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {
+    // A layer change retires the pending receipt before its resource
+    // bridge can settle. Retry application zoom after polling instead.
+    if s.pending is .Some(_) { return false }
     if s.closed || !s.window.is_open() { return false }
     let ok = ui.WindowHost.set_ui_scale(s.host_handle, scale_milli) == 1u64
     s.sync_identity()

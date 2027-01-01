@@ -407,6 +407,13 @@ priv fn run_windowed() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, std.sys.S
         }
         if code == 0u8 && br.stats().pool.retired_pending_count != 1u64 { code = 27u8 }
         if code == 0u8 {
+            let pending = s.pending_receipt()
+            let layer = s.layer_gen()
+            let scale = s.window_scale()
+            if pending is .None || s.set_ui_scale(1250u64) || s.pending_receipt() != pending
+                || s.layer_gen() != layer || s.window_scale() != scale { code = 100u8 }
+        }
+        if code == 0u8 {
             let held = br.stats()
             if !(br.suspend(mut s) is .Err(.InFlightBusy)) || !(br.resume(mut s) is .Err(.InFlightBusy))
                 || br.stats().pool != held.pool || br.stats().suspends != held.suspends

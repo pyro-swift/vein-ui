@@ -79,3 +79,14 @@ releasing textures. Pump and settle the frame, then retry the transition.
 The pinned 0.0.22 portable check exercises the busy predicate through a dropped
 frame and type-checks the windowed fixture. The Windows run must still verify
 both refusals, presentation and exactly one subsequent texture release.
+
+### Application zoom during submission
+
+While a receipt is pending, `WinSession.set_ui_scale` returns false before
+calling the native host. Settle the submission and retry the requested
+zoom. WM_DPICHANGED and WM_SIZE handling are unchanged.
+
+The windowed fixture checks the full receipt, layer and scale before
+pumping the frame, then verifies one texture release and a later 125%
+zoom. The 0.0.22 portable run passed 13 tests and type-checked this
+fixture. The HWND sequence still requires a connected Windows desktop.
