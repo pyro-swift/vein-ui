@@ -1,0 +1,13 @@
+--- a/blood-v0.0.27-modal-scope-authority-after-hidden-action.patch
++++ b/blood-v0.0.27-modal-scope-authority-after-hidden-action.patch
+@@ -124,8 +124,8 @@
+ +    if policy_modal is .Some(ix) { r.staged.policy_modal_id = d.id[ix.to_u64()] }
+      let span = FrameSpan {}
+      let check_scroll_modal = r.backdrops.len() > 0 || (!aligned && d.has_overlay)
+-@@ -659,4 +695,5 @@
+-             field += 1u64
++@@ -733,4 +769,5 @@
++             scroll_end = std.num.max<u64>(scroll_end, d.end[node].to_u64())
+          }
+ +        if layer_behind_modal(policy_modal, h.node, h.overlay) { continue }
+          let prev_scrolls = r.staged.scrolls.len()

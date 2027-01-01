@@ -74,7 +74,8 @@ and partial rows, synthetic input and logical semantic bounds. The
 explicit 200-point legacy track minimum, 220-point fixed child,
 120-point opt-in hard column minimum and 120-point explicit child bound
 continued to overflow where required. Invalid preferred declarations
-were rejected. Only the native field and portable successor profiles are
-selectable. Compatibility of the same patch with other current profile
-sources is not a claim of Web, Windows, Linux or physical-display
-qualification.
+were rejected. The native field and portable successors are qualified by
+these receipts. The same shared declaration's later
+[paired browser replay](../web-preferred-fit27/README.md) qualifies the
+explicit combined Web profiles separately. No Windows, Linux or
+physical-display result is inferred from source compatibility.

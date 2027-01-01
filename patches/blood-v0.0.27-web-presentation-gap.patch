@@ -1,0 +1,134 @@
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -1362,6 +1362,15 @@
+     emptyBackspaceOwner = null
+     suggestionOwner = null
+   }
++  sync.quiesceEditors = () => {
++    // Prevent an unaccepted native DOM edit or IME preedit from committing
++    // after recovery. The next accepted sync restores declared readOnly.
++    for (const b of nodes.values()) {
++      if (!isInputElement(b)) continue
++      b.readOnly = true
++      b.cancelComposition?.(false)
++    }
++  }
+   sync.prepare = frame => prepareChoices(frame,idFor)
+   sync.noteTab = noteTab
+   sync.focusEl = focusEl
+@@ -1476,6 +1485,7 @@
+   let lastInputWasPointer = false, bloodPointerMode = false
+   let blurredSinceInput = false, syncKeyModeOnFocus = false
+   let lastFrame = null, lastStepNow = 0
++  let rejectedPresentation = false, recoveryInFlight = false, cancelRejectedPointer = false
+   let showShapes = el('back-toggle')?.checked !== false, showLabels = el('labels-toggle')?.checked !== false, lastInterleaved = false
+   function applyShapesVis() {
+     const vis = showShapes ? 'visible' : 'hidden'
+@@ -1563,13 +1573,29 @@
+     try { ui?.close() } catch {}
+   }
+ 
+-  function failRuntime(err, forceTeardown = false) {
++  function failRuntime(err, forceTeardown = false, postStep = false) {
+     settle('rejected')
+     sync?.invalidateNavigation()
+     lastFrame = null
+     lastInterleaved = false
+     if (forceTeardown || ui?.dead) teardown()
+-    else clearSchedule()
++    else {
++      if (postStep) {
++        // Wasm may already have committed routes which no accepted browser
++        // frame represents. Do not send another user action until recovery.
++        rejectedPresentation = true
++        cancelRejectedPointer ||= pointer !== null
++        const wasRecovering = recoveryInFlight
++        recoveryInFlight = true
++        try {
++          sync?.quiesceEditors()
++          releasePointer()
++        } finally {
++          recoveryInFlight = wasRecovering
++        }
++      }
++      clearSchedule()
++    }
+     fail(err)
+   }
+ 
+@@ -1577,12 +1603,24 @@
+     const syncFocusKeyMode = syncKeyModeOnFocus
+     syncKeyModeOnFocus = false
+     if (tornDown || ui.dead || !width || !height || (!serial && document.hidden)) return null
++    const recovering = rejectedPresentation
++    if (recovering && recoveryInFlight) return null
++    const dropInput = recovering && type !== 0 && type !== ev.resize
++    if (dropInput) { type = 0; mods = 0; a = 0; b = 0 }
++    if (recovering) recoveryInFlight = true
+     const mySeq = ++sendSeq
+     let frame, candidate
+     lastFrame = null
+     lastInterleaved = false
+     try {
+       let preQuit = false
++      // A released host capture cannot later deliver its old Up. Clear its
++      // engine gesture through the existing Cancel path before repainting.
++      if (recovering && cancelRejectedPointer) {
++        cancelRejectedPointer = false
++        frame = ui.step(now, ev.cancel, 0, 0, 0)
++        preQuit = !!frame.quit
++      }
+       if (type === ev.down) {
+         bloodPointerMode = true
+         blurredSinceInput = false
+@@ -1613,11 +1651,19 @@
+       paint(frame)
+       sync(frame, type === ev.down, prepared)
+     } catch (err) {
+-      failRuntime(err, serial === 0)
++      failRuntime(err, serial === 0, true)
+       return null
++    } finally {
++      if (recovering) recoveryInFlight = false
+     }
+     if (tornDown || ui.dead) return null
+     if (sendSeq !== mySeq) return lastFrame
++    if (recovering) {
++      rejectedPresentation = false
++      setText('status', `Blood / Wasm / ${kind}`)
++      const error = el('error')
++      if (error) { error.hidden = true; error.textContent = '' }
++    }
+     const state = frame.wakeup.kind === 'now' ? 'moving' : frame.wakeup.kind === 'at' ? 'waiting' : 'at rest'
+     setText('counter', `${++serial} · ${state}`)
+     setText('stats', `${frame.count} shapes · ${frame.runs.length} labels · ${frame.controls.length} HTML controls`)
+@@ -1633,7 +1679,9 @@
+       accepted = candidate
+       try { onState(candidate) } catch (err) { console.error('State observer failed', err) }
+     }
+-    return frame
++    // A request from an unavailable surface only asks for recovery. Never
++    // report its original interaction as routed, even if repaint succeeded.
++    return dropInput ? null : frame
+   }
+ 
+   function repaintIfInterleaved() {
+@@ -1760,6 +1808,7 @@
+     }
+     sync = semantics(access, accessOverlay, send, (id, op, anchor, caret, text, basis) => {
+       if (tornDown || ui.dead) return false
++      if (rejectedPresentation) { send(); return false }
+       lastFrame = null
+       lastInterleaved = false
+       try {
+@@ -1792,6 +1841,10 @@
+     }, { capture: true })
+     listen(surface, 'pointerdown', e => {
+       if (tornDown) return
++      if (rejectedPresentation) {
++        if (e.button === 0 && e.isPrimary) { e.preventDefault(); send() }
++        return
++      }
+       lastInputWasPointer = true
+       blurredSinceInput = false
+       sync?.noteTab(false)

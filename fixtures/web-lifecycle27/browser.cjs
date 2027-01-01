@@ -4,7 +4,9 @@ const path = require('node:path')
 const http = require('node:http')
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
 const root = path.resolve(process.argv[2])
-const profiles = ['ordinary', 'fonts', 'ordinary-control', 'fonts-control']
+const laterOnly = process.argv.includes('--later-only')
+const ordinaryUnsupported = process.argv.includes('--ordinary-unsupported')
+const profiles = ordinaryUnsupported ? ['ordinary'] : laterOnly ? ['ordinary', 'fonts'] : ['ordinary', 'fonts', 'ordinary-control', 'fonts-control']
 const types = {js:'text/javascript', wasm:'application/wasm', ttf:'font/ttf', wgsl:'text/plain'}
 let held = null
 const server = http.createServer((req,res) => {
@@ -39,7 +41,7 @@ async function check(browser, profile, port, mode, gpu = false) {
     }
     await page.coverage.startJSCoverage({useBlockCoverage:true})
     await page.goto(`http://127.0.0.1:${port}/${profile}/`)
-    const running = page.evaluate(async ({mode, profile, gpu}) => {
+    const running = page.evaluate(async ({mode, profile, gpu, systemFace}) => {
       if (!gpu && navigator.gpu) navigator.gpu.requestAdapter = async () => null
       const proto = CanvasRenderingContext2D.prototype
       const fill = proto.fillText
@@ -84,7 +86,7 @@ async function check(browser, profile, port, mode, gpu = false) {
       const controller = new AbortController()
       opts.signal = controller.signal
       window.abortStartup = () => controller.abort()
-      window.restart = async value => { window.stopHost = await start({...opts,initialState:value}) }
+      window.restart = async value => { window.stopHost = await start({...opts,initialState:systemFace?value+1024:value}) }
       try {
         if (mode.includes('early')) {
           const fetch0 = window.fetch
@@ -110,7 +112,7 @@ async function check(browser, profile, port, mode, gpu = false) {
         stopHost.ready.then(value => { window.phase = value })
         return 'resolved'
       } catch (err) { return String(err) }
-    }, {mode, profile, gpu})
+    }, {mode, profile, gpu,systemFace:laterOnly&&profile==='ordinary'})
     const bound = (promise,description) => {
       let timeout
       return Promise.race([promise,new Promise((_,reject) => {
@@ -169,7 +171,13 @@ async function check(browser, profile, port, mode, gpu = false) {
       assert.deepEqual((await snapshot()).events,[])
     } else {
       assert.equal(result,'resolved')
-      if (mode === 'first') {
+      if (mode === 'unsupported-face') {
+        await page.waitForFunction(()=>phase==='rejected')
+        assert.match(await page.locator('#error').textContent(),/Unsupported web font/)
+        assert.deepEqual((await snapshot()).events,[])
+        console.log('UNSUPPORTED FACE',await page.locator('#status').textContent(),await page.locator('#error').textContent())
+        await clean()
+      } else if (mode === 'first') {
         assert.equal((await snapshot()).phase,'rejected')
         assert.ok((await snapshot()).refused > 0)
         assert.deepEqual((await snapshot()).events,[])
@@ -185,7 +193,11 @@ async function check(browser, profile, port, mode, gpu = false) {
           assert.deepEqual([s.draws,s.events],[[],[]])
           await page.locator('#surface').evaluate(el => { el.style.width = '360px' })
         }
-        await page.waitForFunction(() => phase === 'accepted')
+        try { await page.waitForFunction(() => phase === 'accepted') }
+        catch (err) {
+          console.error('Startup trace',JSON.stringify(await snapshot()),await page.locator('#status').textContent(),await page.locator('#error').textContent())
+          throw err
+        }
         const s = await snapshot()
         assert.equal(s.draws[0][0],'Count 7')
         if (profile === 'fonts') {
@@ -223,12 +235,12 @@ async function check(browser, profile, port, mode, gpu = false) {
         const close = loader.functions.filter(f => f.functionName === 'close' &&
           loader.source.slice(f.ranges[0].startOffset,f.ranges[0].endOffset).includes(marker))
         assert.equal(close.length,1)
-        assert.equal(close[0].ranges[0].count,['first','cancel'].includes(mode) ? 1 : 2)
+        assert.equal(close[0].ranges[0].count,['first','cancel','unsupported-face'].includes(mode) ? 1 : 2)
       }
       checkReleases('e.close_surface(handle)')
       if (profile === 'fonts') checkReleases('document.fonts.delete(font)')
     }
-    if (!['invalid','cancel','missing','early','early-signal','early-font','abort-fetch','abort-font-fetch','auto-font-missing'].includes(mode)) {
+    if (!['invalid','cancel','missing','early','early-signal','early-font','abort-fetch','abort-font-fetch','auto-font-missing','unsupported-face'].includes(mode)) {
       assert.equal(await page.evaluate(() => backend), 'Blood / Wasm / '+(gpu?'WebGPU':'Canvas 2D'))
     }
     assert.deepEqual(errors,[])
@@ -255,7 +267,7 @@ async function main() {
   try {
     console.log(browser.version())
     for (const gpu of [false,true]) for (const profile of profiles) {
-      const modes=profile.endsWith('-control')?['legacy','legacy-early']:['invalid','first','cancel','explicit','observer','zero','later','early','early-persisted','early-signal','abort-fetch',...(profile==='fonts'?['missing','early-font','abort-font-fetch','auto-font-missing']:['auto'])]
+      const modes=ordinaryUnsupported?['unsupported-face']:laterOnly?['later']:profile.endsWith('-control')?['legacy','legacy-early']:['invalid','first','cancel','explicit','observer','zero','later','early','early-persisted','early-signal','abort-fetch',...(profile==='fonts'?['missing','early-font','abort-font-fetch','auto-font-missing']:['auto'])]
       for (const mode of modes) await check(browser,profile,server.address().port,mode,gpu)
     }
   } finally { await browser.close() }

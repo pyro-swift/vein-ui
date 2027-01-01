@@ -1,0 +1,12 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -363,4 +363,9 @@
+ /// finite positive alpha, and non-empty clipped bounds).
+ priv fn has_active_modal_dialog<Msg>(win: ui.Scene<Msg>) -> bool {
++    // A confirmed explicit modal now owns the Scene route floor, even
++    // without geometric input coverage. Do not infer it from paint style.
++    for i in 0..win.overlay_scope_count() {
++        if win.overlay_scope(i) is .Some(scope) && scope.modal { return true }
++    }
+     let decl = win.slab.v.decl
+     if !decl.has_overlay { return false }

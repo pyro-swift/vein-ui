@@ -40,7 +40,10 @@
     "passive-group-admission",
     "modal-scope-authority",
     "hidden-action-reveal",
-    "preferred-fit"
+    "preferred-fit",
+    "modal-scope-authority-after-hidden-action",
+    "web-modal-authority",
+    "web-presentation-gap"
   ],
   "rebases": [
     "layout-environment",
@@ -54,7 +57,8 @@
     "mac-hierarchy-roles",
     "web-font-select-only-semantics",
     "web-font-field-semantics",
-    "mac-hierarchy-group-roles"
+    "mac-hierarchy-group-roles",
+    "modal-scope-authority-after-hidden-action"
   ],
   "patches": {
     "composite": "b1c8cd35f099735cfe20b9bf06422cd2bcdc5288c703a94bb1defc704d80db97",
@@ -120,7 +124,10 @@
     "mac-hierarchy-group-roles": "02ace8a4b1cb19a40f6189f92ffb902e0be419626c20d50b0f5ef754a0c6c5f9",
     "modal-scope-authority": "fd681d948558d9b31142bd94060d1016d762697d69f3109f119b57eba1609082",
     "hidden-action-reveal": "d682c0ca8818ce7fdd4c24cc0313a0de6323b174f19ef207c163bf7f03ae6f8b",
-    "preferred-fit": "1b0f30a210765bdde409209e9ec74ab2f99cc1d46ebdd6ca90022839a847caee"
+    "preferred-fit": "1b0f30a210765bdde409209e9ec74ab2f99cc1d46ebdd6ca90022839a847caee",
+    "modal-scope-authority-after-hidden-action": "7f3b0f39a1d73a59006635642b8b03be84124e03a484a9a8a6f09e1e41c1dbba",
+    "web-modal-authority": "8bf3171f5bfeea014bc7bdac58610f95e8949ae81acb80360231b5017b00db76",
+    "web-presentation-gap": "31db7ab242511947d1f90583d57666ebf086638b85536651c110ff3a89502c56"
   },
   "profiles": {
     "stock": {
@@ -1394,13 +1401,36 @@
         "preferred-fit"
       ],
       "sha256": "37c163fc956dbe291d40db10de104af9c37d78b94b19fabc75e280358f7e74f0"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal",
+      "patches": [
+        "modal-scope-authority-after-hidden-action",
+        "web-dialog-policy",
+        "web-modal-authority",
+        "web-presentation-gap",
+        "preferred-fit"
+      ],
+      "sha256": "42345067903784363b3854380537a7edca47ca487980383ad9fd7a073a6a08ed"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal",
+      "patches": [
+        "modal-scope-authority-after-hidden-action",
+        "web-dialog-policy",
+        "web-modal-authority",
+        "web-presentation-gap",
+        "preferred-fit"
+      ],
+      "sha256": "bcc08e5106ef3139361384cb01000c9e8905d44c8371f24ae6299c8169dd29c7"
     }
   },
   "rebase_sources": {
     "mac-hierarchy-roles": "mac-hierarchy",
     "web-font-select-only-semantics": "web-select-only-semantics",
     "web-font-field-semantics": "web-field-semantics",
-    "mac-hierarchy-group-roles": "mac-hierarchy"
+    "mac-hierarchy-group-roles": "mac-hierarchy",
+    "modal-scope-authority-after-hidden-action": "modal-scope-authority"
   },
   "patch_fragments": {
     "passive-group-admission": {
