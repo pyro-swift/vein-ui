@@ -1,0 +1,37 @@
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -3327,6 +3327,7 @@
+ pub const MARK_RADIO: u8 = 1u8
+ pub const MARK_IMAGE: u8 = 2u8
+ pub const MARK_LIVE_POLITE: u8 = 3u8
++pub const MARK_POLITE_NOTICE: u8 = 14u8
+ pub const MARK_CLICK_LABEL: u8 = 4u8
+ pub const MARK_RANGE: u8 = 5u8
+ pub const MARK_RANGE_ADJ: u8 = 6u8
+@@ -3429,6 +3430,26 @@
+     v.memo_edit(node.to_u64())
+ }
+ 
++/// Declare the latest polite event on an actual semantic owner, independently
++/// of that owner's accessible name and value. Use sequence 0 and empty text
++/// as a silent initial baseline; positive sequences are monotonically
++/// increasing for the stable owner lifetime and carry a nonblank message.
++/// Declare once per owner. The Web transport admits only currently projected
++/// Button or TextField controls; it does not add a control or promise speech.
++pub fn View.describe_polite_notice<Msg>(mut v: ui.View<Msg>, sequence: u64, text: str) -> bool {
++    let .Some(node) = last_scoped_node(v) else { return false }
++    if (sequence == 0u64 && text != "") || (sequence != 0u64 && std.text.trim_view(text) == "") { return false }
++    if text.len() > std.u32.MAX.to_u64() || v.decl.bytes.len() > std.u32.MAX.to_u64() - text.len() { return false }
++    let at = v.decl.bytes.len().to_u32()
++    if text != "" { std.buf.push_str(mut v.decl.bytes.items, text) }
++    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark {
++        node, extra: ui.engine.MARK_POLITE_NOTICE, flags: 0u8, value_at: at, value_len: text.len().to_u32(),
++        aux0: (sequence & 0xffffffffu64).to_u32(), aux1: (sequence >> 32u64).to_u32()
++    })
++    v.memo_edit(node.to_u64())
++    true
++}
++
+ /// Set a custom screen-reader label for the target node's click action.
+ pub fn View.describe_click_label<Msg>(mut v: ui.View<Msg>, label: str) {
+     push_text_mark(mut v, ui.engine.MARK_CLICK_LABEL, label)
