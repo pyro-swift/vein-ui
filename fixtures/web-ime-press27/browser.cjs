@@ -6,6 +6,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
 const sites=path.resolve(process.argv[2]);
 const negative=process.argv.includes('--negative');
 const diagnose=process.argv.includes('--diagnose');
+const revalidate=process.argv.includes('--revalidate');
 const result=[];
 function verify(site,lane) {
   const rows=fs.readFileSync(path.join(sites,lane+'.sha256'),'utf8').trim().split('\n');
@@ -48,7 +49,8 @@ async function replay(browser,backend,lane,mode) {
       await cdp.send('Debugger.enable');
       await cdp.send('Debugger.setBreakpointByUrl',{url:'http://127.0.0.1/host.js',lineNumber:edit,condition:'(globalThis.edits.push({id:String(id),op,anchor,caret,text,basis:String(basis),ok}),false)'});
     }
-    await page.goto('http://127.0.0.1/?composed=1'+(lane==='font'?'&font=1':''));
+    const scenario=['shifted','renamed'].includes(mode)?mode:'composed';
+    await page.goto('http://127.0.0.1/?'+scenario+'=1'+(lane==='font'?'&font=1':''));
     await page.locator('#status').filter({hasText:backend}).waitFor({state:'attached'});
     const field=i=>page.getByRole('textbox',{name:'Entry '+i,exact:true});
     const button=name=>page.getByRole('button',{name,exact:true});
@@ -69,6 +71,18 @@ async function replay(browser,backend,lane,mode) {
     await cdp.send('Input.imeSetComposition',{text:'三',selectionStart:1,selectionEnd:1});
     assert.equal(await editor.inputValue(),'三');
     assert(await editor.evaluate(e=>e.isComposing()));
+    if(mode==='shifted'||mode==='renamed'){
+      const prior=await button('Append').boundingBox();
+      await click(button('Append'));
+      assert.equal(await field(4).count(),0,'stale press appended a record');
+      assert.equal(await editor.inputValue(),'三');
+      const next=button(mode==='renamed'?'Confirm':'Append'),changed=await next.boundingBox();
+      if(mode==='shifted')assert(changed.y!==prior.y,'fixture did not move action');
+      else assert.equal(await button('Append').count(),0,'fixture did not rename target');
+      await click(next);
+      assert.equal(await field(4).inputValue(),'');
+      assert(await field(4).evaluate(e=>e===document.activeElement));
+    }
     if(mode==='append')await click(button('Append'));
     if(mode==='editor')await click(field(2));
     if(mode==='blur')await click(page.locator('#after'),false);
@@ -122,7 +136,7 @@ async function replay(browser,backend,lane,mode) {
   try{
     let failed=0;
     for(const backend of ['Canvas 2D','WebGPU'])for(const lane of negative||diagnose?['ordinary']:['ordinary','font'])
-      for(const mode of diagnose?['append','cancel','retire']:['append','editor','blur','commit','cancel','same','other-action','retire']){
+      for(const mode of diagnose?['append','cancel','retire']:revalidate?['append','editor','blur','commit','cancel','same','other-action','retire','shifted','renamed']:['append','editor','blur','commit','cancel','same','other-action','retire']){
         try{await replay(browser,backend,lane,mode)}
         catch(e){console.error('FAIL',backend,lane,mode,e.message);failed++}
       }

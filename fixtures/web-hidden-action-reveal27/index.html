@@ -13,9 +13,9 @@
 <script type="module">
 import {start} from './host.js'
 const query=new URLSearchParams(location.search)
-if(query.has('composed')||query.has('leaf'))document.getElementById('surface').style.height='340px'
+if(query.has('composed')||query.has('leaf')||query.has('shifted')||query.has('renamed'))document.getElementById('surface').style.height='340px'
 const registered=query.has('font')
-const opts={initialState:(registered?1:0)+(query.has('field')?2:0)+(query.has('disabled')?4:0)+(query.has('nested')?6:0)+(query.has('nested-impossible')?8:0)+(query.has('nested-disabled')?10:0)+(query.has('composed')?12:0)+(query.has('leaf')?14:0)}
+const opts={initialState:(registered?1:0)+(query.has('field')?2:0)+(query.has('disabled')?4:0)+(query.has('nested')?6:0)+(query.has('nested-impossible')?8:0)+(query.has('nested-disabled')?10:0)+(query.has('composed')?12:0)+(query.has('leaf')?14:0)+(query.has('shifted')?16:0)+(query.has('renamed')?18:0)}
 if(registered)opts.fonts=[{face:16,url:'Figtree.ttf',weight:500,range:[300,900]}]
 window.ready=start(opts)
 </script>
