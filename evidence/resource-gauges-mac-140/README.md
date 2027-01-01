@@ -1,6 +1,8 @@
 # Mac owner sizes, not Metal residency
 
-Reproduce with `scripts/resource-gauges.sh <Blood-v0.0.22-pin> --confirm-owned-window`.
+[Current commands and Metal completion counts](flights22/README.md) use separate portable and native pins.
+
+The historical run below used `scripts/resource-gauges.sh <Blood-v0.0.22-pin> --confirm-owned-window`.
 This run used Vein `031f404173909b586ce5aebad60045476b34cc57`, Blood source
 `0d07ddcf89721ce27cff19f8a346029fc0f28937`, macOS 26.5.2 arm64, Apple clang 21.
 Portable tests: 10/10 freshly executed; six portable trials, no additional observer heap allocations.

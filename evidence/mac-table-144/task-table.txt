@@ -1,0 +1,16 @@
+TABLE_NO_PROMOTION submits=1 drops=1 status=2 flags=0
+TABLE_DROP_VERIFIED attempt=0 serial=1
+TABLE_NO_PROMOTION submits=2 drops=2 status=2 flags=0
+TABLE_DROP_VERIFIED attempt=1 serial=2
+TABLE_ENVELOPE realized=15 cell_slots=75 semantic=102 quads=14 runs=62 spoken_bytes=1346 dpi_scale=2.0
+TABLE_LEDGER own_process_rss_bytes=129892352 other_domains=unmeasured
+TABLE_NO_PROMOTION submits=17 drops=3 status=2 flags=0
+TABLE_DROP_VERIFIED attempt=0 serial=17
+TABLE_NO_PROMOTION submits=18 drops=4 status=2 flags=0
+TABLE_DROP_VERIFIED attempt=1 serial=18
+TABLE_NO_PROMOTION submits=19 drops=5 status=2 flags=0
+TABLE_DROP_VERIFIED attempt=2 serial=19
+TABLE_TICK tick=1 elapsed_ns=1002368250 replace_ns=12316875 visible_commit_to_receipt_ns=50605333
+TABLE_TICK tick=2 elapsed_ns=2002298917 replace_ns=12894625 visible_commit_to_receipt_ns=25321541
+TABLE_TICK tick=3 elapsed_ns=3002351625 replace_ns=5476000 visible_commit_to_receipt_ns=25652167
+TABLE_144_OK records=100000 columns=5 narrow_columns=3 selected_birth_key=17179869189 source_ns=3290583 reorder_ns=4327542 visible_commit_to_receipt_ns=23682500 realized=13 presented_nodes=62 semantic_nodes=62 native_receipts=17

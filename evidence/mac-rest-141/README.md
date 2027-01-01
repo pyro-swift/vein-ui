@@ -47,3 +47,19 @@ savings, deadline handling or the safety of longer idle polling.
 Full trim comparisons require at least three matched pairs with both
 5% and 1 MiB savings in every pair, observed reclamation and a maximum
 restore of 100 ms. A candidate still needs separate release qualification.
+
+## Visibility with a pending image
+
+Both visibility calls return `InFlightBusy` before touching the window,
+IME cursor, residency clock or pool if the bridge observes an unsettled
+submission, receipt or GPU fence. Pump events, settle through the bridge
+and retry the desired visibility once the owner is idle. Recovery and
+teardown remain separate.
+
+The [old behavior](visibility/before.txt) failed the new replacement check
+at code 38. Run the serial launcher with `--receipts22` for the
+[replacement and teardown](visibility/native_run.txt) on the resource
+fixture with its capacity backport. The [six routing trials](visibility/routes.txt)
+use the scheduler overlay with clipboard traps. All retained the field
+state. The existing wait reached 128.952 ms and the short arm reached
+91.251 ms. This change leaves waiting and trimming defaults intact.

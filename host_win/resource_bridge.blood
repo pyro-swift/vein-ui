@@ -724,12 +724,12 @@ pub fn WinResourceBridge.suspend_at(
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.WinReceiptHost } {
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
+    if br.is_gpu_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
     s.window.set_visible(false)
     let env = vein_ui_engine.Environment { visible: false, ..s.tree.environment() }
     if !s.tree.set_environment(env) {
         return .Err(br.record_err(.SurfaceUnavailable))
     }
-    retire_pending_for_bridge(mut s)
     let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
     for dead in dead_list {
         s.window.release_image(ui.ImageId { raw: dead.slot })
@@ -757,6 +757,7 @@ pub fn WinResourceBridge.resume_at(
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
+    if br.is_gpu_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
     s.window.set_visible(true)
     s.sync_identity()
     if br.backing_ledger.is_enabled() {

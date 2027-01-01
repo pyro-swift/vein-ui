@@ -73,13 +73,27 @@ priv fn task_roots(w:f32,name_w:f32,desc:bool,collapsed:bool)->Vec<vein_ui_engin
 }
 priv fn table_frame(mut s:MacInspectorHost,mut l:vein_ui_engine.KeyedList,w:f32,name_w:f32,desc:bool,collapsed:bool)->bool
     needs {ui.WindowHost,ui.MacReceiptHost,std.sys.Stdio} fails {vein_ui_engine.KeyError} {
-    let ct=vein_host_mac.MacCoreTextSystem.capture(s.window,s.tree)
-    l.commit_cells(mut s.tree,task_roots(w,name_w,desc,collapsed),["table","scope"],
-        |r,width,sel,sticky|task_cells(r,width,sel,name_w,desc,collapsed,sticky),mut s.window,ct)?
+    // Retry only a matched, terminal drop. Rebuild the visible window
+    // without replaying the input, sort, selection or source replacement.
+    let prior=s.tree.presented_stamp()
+    let anchor=l.anchor()
+    let selected=l.selection()
     let ev=[ui.engine.HostEvent {kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64};32]
-    if !s.step_and_present_coretext() {log_out("TABLE_NO_SUBMIT submits=${s.cmd_submits} drops=${s.dropped_count}");return false}
-    if pump_until_promoted(mut s,mut ev).is_some() {return true}
-    log_out("TABLE_NO_PROMOTION submits=${s.cmd_submits} drops=${s.dropped_count} status=${s.last_status} flags=${s.last_flags}")
+    for attempt in 0u64..4u64 {
+        let drops=s.dropped_count
+        let serial=s.last_finalized_serial
+        let ct=vein_host_mac.MacCoreTextSystem.capture(s.window,s.tree)
+        l.commit_cells(mut s.tree,task_roots(w,name_w,desc,collapsed),["table","scope"],
+            |r,width,sel,sticky|task_cells(r,width,sel,name_w,desc,collapsed,sticky),mut s.window,ct)?
+        if !s.step_and_present_coretext() {log_out("TABLE_NO_SUBMIT submits=${s.cmd_submits} drops=${s.dropped_count}");return false}
+        let .Some(submitted)=s.pending else {return false}
+        if pump_until_promoted(mut s,mut ev).is_some() {return s.last_finalized_serial==submitted.submit_serial}
+        log_out("TABLE_NO_PROMOTION submits=${s.cmd_submits} drops=${s.dropped_count} status=${s.last_status} flags=${s.last_flags}")
+        if s.pending.is_some() || s.dropped_count!=drops+1u64 || s.last_finalized_serial<=serial ||
+           s.last_finalized_serial!=submitted.submit_serial || s.last_status!=ui.MAC_RECEIPT_DROPPED || s.tree.presented_stamp()!=prior ||
+           l.anchor()!=anchor || l.selection()!=selected {return false}
+        log_out("TABLE_DROP_VERIFIED attempt=$attempt serial=${s.last_finalized_serial}")
+    }
     false
 }
 // Synthetic events target this fixture's own host inbox only. No OS input
@@ -137,11 +151,7 @@ pub fn task_trace()->u8 needs {ui.WindowHost,ui.MacReceiptHost,std.sys.Stdio} fa
     let _=s.sync_backing()
     let name_w=180.0
     let first=task_key(4u64).bits()
-    let primed=false
-    for _ in 0u64..10u64 {
-        if table_frame(mut s,mut l,700.0,name_w,false,false)? {primed=true;break}
-    }
-    if !primed {return 11u8}
+    if !table_frame(mut s,mut l,700.0,name_w,false,false)? {return 11u8}
     if task_click(mut s,l.mounted_action(first))!=.Some(first) || !l.select(first) {return 12u8}
     // Post a wheel tick to this window's own inbox, then consume its decoded
     // delta against the displayed list geometry. Not a physical mouse test.

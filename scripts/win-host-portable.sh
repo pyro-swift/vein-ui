@@ -39,11 +39,14 @@ cat "$repo/fixtures/win-host/retirement_lease.blood.inc" >> "$ws/host_win/strict
 cat "$repo/fixtures/win-host/resource_capacity.blood.inc" >> "$ws/host_win/resource_bridge.blood"
 mkdir -p "$ws/fixtures"
 cp -R "$repo/fixtures/win-strict-session" "$ws/fixtures/"
+mkdir "$ws/fixtures/win-host-native"
+cp "$repo/fixtures/win-host/native_main.blood.txt" "$ws/fixtures/win-host-native/native_main.blood"
+sed -n '/^[$]NativePkg = /,/^.@$/p'  "$repo/scripts/win-host.ps1" | sed '1d;$d' > "$ws/fixtures/win-host-native/package.blood"
 cd "$ws"
 cat > workspace.blood <<'WORKSPACE'
-Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/abi", "pkg/verify", "engine", "host_win", "fixtures/win-strict-session"] }
+Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/abi", "pkg/verify", "engine", "host_win", "fixtures/win-strict-session", "fixtures/win-host-native"] }
 WORKSPACE
-shasum -a 256 host_win/*.blood engine/*.blood fixtures/win-strict-session/*.blood > "$out/sources.sha256"
-"$blood" --db "$vein_build_root/db" check host_win/input_bridge.blood fixtures/win-strict-session/main.blood
+shasum -a 256 host_win/*.blood engine/*.blood fixtures/win-strict-session/*.blood fixtures/win-host-native/*.blood > "$out/sources.sha256"
+"$blood" --db "$vein_build_root/db" check host_win/input_bridge.blood fixtures/win-strict-session/main.blood fixtures/win-host-native/native_main.blood
 "$blood" --db "$vein_build_root/db" test host_win/resource_bridge.blood host_win/strict_session.blood host_win/resize_order.blood host_win/frame_text.blood | tee "$out/tests.txt"
-grep -Fq 'picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0' "$out/tests.txt"
+grep -Fq 'picked=13 executed=13 passed=13 failed=0 skipped=0 refused=0' "$out/tests.txt"

@@ -280,6 +280,12 @@ priv fn run_linux_host_probe(lane: str) -> u8 needs { ui.WindowHost, ui.LinuxHos
         vein_host_linux.LinuxSession.close(move s0)
         return 20u8
     }
+    let held_pool = br.stats().pool
+    if !(br.suspend(mut s0) is .Err(.InFlightBusy)) || !(br.resume(mut s0) is .Err(.InFlightBusy))
+        || !s0.environment().visible || br.stats().pool != held_pool || s0.pending_receipt() is .None {
+        vein_host_linux.LinuxSession.close(move s0)
+        return 20u8
+    }
     if pump_until_promoted(mut br, mut s0, mut ev) is .None {
         vein_host_linux.LinuxSession.close(move s0)
         return 21u8
@@ -288,6 +294,7 @@ priv fn run_linux_host_probe(lane: str) -> u8 needs { ui.WindowHost, ui.LinuxHos
         vein_host_linux.LinuxSession.close(move s0)
         return 22u8
     }
+    log_line("VISIBILITY_BUSY lane=$lane retired_before=${held_pool.retired_pending_count} reclaimed_after=${br.stats().reclaimed_gpu_textures}")
     if !(br.begin_resize(mut s0, 520u32, 340u32) is .Ok(_)) {
         vein_host_linux.LinuxSession.close(move s0)
         return 23u8

@@ -56,3 +56,27 @@ Observed on `arm64` macOS (`MTLDrawable` `presentedTime` receipts + `MacCoreText
 - Native Mac Metal (`arm64 macOS`) and portable `FakeShell`/`ui.Scene` are verified; Windows D3D12 (`#3`) and Linux Vulkan (`#4`) remain explicitly `BLOCKED` on this host.
 - Full 100-cycle window open/close and 2-hour soak ceilings belong to `#20`.
 - Live VoiceOver / host `a11y_mac` inspection belongs to `#13`, and recoverable external resource/surface lease stress belongs to `#17`.
+
+## Independent task table (#144)
+
+Run `scripts/run-mac-onscreen-gates.sh "$pin22" --task-table`.
+The fixture owns its synthetic data, five columns, keyboard navigation,
+sort order and selection. The host receives events only in its own inbox.
+
+The [original trace](../evidence/mac-table-144/first-drop.txt) stopped on
+a native drop during source replacement. A logical frame now allows up
+to four submissions. Only a final drop for the exact submitted serial
+with no pending frame can retry. The last displayed stamp, list anchor
+and selection must remain unchanged. Retry rebuilds visible cells without
+reapplying the source update or input. Reorder rejects the previous
+control and keyboard stamp.
+
+The [integrated run](../evidence/mac-table-144/task-table.txt) recorded five
+drops and 17 confirmed displays. At 2×, 15 of 100,000 rows occupied 75
+cell slots with 102 semantic nodes, 14 quads, 62 runs and 1,346 spoken
+bytes. The narrower layout uses three columns. Each 1 Hz update reports
+linear source replacement separately from visible commit through display.
+The first integration attempt [failed verification](../evidence/mac-table-144/failed-check.txt)
+because the helper was scoped to a subprocess. The rerun checked staged
+and checkout hashes. Physical input, speech and memory domains beyond
+process RSS remain unmeasured.

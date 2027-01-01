@@ -183,6 +183,14 @@ priv fn run_native_resource_lifetime() -> u8 needs { ui.WindowHost, ui.MacReceip
         // l1 is retired-pending while its flight is in progress; must NOT be reclaimed yet!
         if code == 0u8 && br.stats().pool.retired_pending_count != 1u64 { code = 23u8 }
         if code == 0u8 && !(br.pool.validate_lease(l1) is .Err(.StaleHandle)) { code = 24u8 }
+        // Visibility must wait for this frame, including the retired image.
+        if code == 0u8 {
+            let before = br.stats()
+            if !(br.suspend(mut s) is .Err(.InFlightBusy)) || !(br.resume(mut s) is .Err(.InFlightBusy))
+                || before.pool != br.stats().pool || before.suspends != br.stats().suspends
+                || !s.environment().visible || s.pending_receipt() is .None
+                || br.stats().reclaimed_gpu_textures != 0u64 { code = 38u8 }
+        }
         // Settle the in-flight frame -> l1 is now reclaimed and its Metal image released.
         if code == 0u8 {
             if pump_until_confirmed(mut br, mut s, mut ev) is .None { code = 25u8 }

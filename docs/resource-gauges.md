@@ -6,7 +6,7 @@
 | --- | --- |
 | Bounded ownership and lifecycle | Portable ledger tests cover stale, duplicate, overflow and multiple owners. Mac CPU window tracks acquire/retire through five phases; Linux mapping and scratch have native owner counts. |
 | Size by resource | Mac headless Metal reads actual atlas, staging, instance buffers, uploaded image and target allocations; text-key capacity and retained references are counted. An [owned chart fixture](../evidence/chart-owner-gauge-140/README.md) measures selected retained vectors and CPU encoded frame capacity. Complete retained-scene and opaque text-cache bytes remain unmeasured. |
-| In-flight ownership | Logical flights are counted. The Mac probe samples busy command groups at one checkpoint; that is not peak residency or a production flight history. |
+| In-flight ownership | The [Mac offscreen probe](../evidence/resource-gauges-mac-140/flights22/README.md) counts submissions and Metal completions before slot release. Peak in-flight count is independent of GPU residency. |
 | Reproducibility and cost | Three portable enabled/disabled pairs and three Mac Metal pairs. Exact fixture timing, own-process RSS/footprint, backing dimensions and scale are recorded. The chart fixture also compares three enabled/disabled pairs with matching cumulative heap allocations. This does not benchmark a paced Aortask session. |
 | Other backends | [Linux maps and scratch](../evidence/resource-gauges-native-140/README.md) and [Windows fixture results](../evidence/m1-124-142/README.md) are narrower than a cross-platform production attribution claim. GPU residency and physical presentation are not inferred on any backend. |
 
@@ -82,7 +82,7 @@ separate allocation/retirement receipts before full #140 qualification.
 
 ## Reproduce the bounded baseline
 
-`scripts/resource-gauges.sh <Blood-v0.0.22-pin>` verifies release checksums,
+`scripts/resource-gauges.sh <Blood-v0.0.26-pin>` verifies release checksums,
 stages exact source, runs portable tests, and builds a synthetic lease/surface
 fixture. No window, GPU context, UI interaction, scanout, process census or
 unrelated-process sampling. The fixture uses three small logical leases,

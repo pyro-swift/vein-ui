@@ -70,3 +70,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\win-host.ps1 -Pin <p
 ```
 
 `win-host.ps1` stages a clean disposable build directory (leaving `<pin>\source` unmodified), compiles `smoke_win.exe`, `smoke_shell_win.exe`, `smoke_uia_win.exe`, runs `blood.exe test fixtures/win-host/host_tests.blood` under both HW and WARP, builds `vein_win_host_native.exe`, verifies headless D3D12 execution on both HW and WARP, and (when running from Session 0) dispatches Session 1 interactive Win32/DirectComposition probes (`smoke_shell_win.exe` + `vein_win_host_native.exe` on HW and WARP + PNG screenshot checks) via temporary `schtasks /IT` with guaranteed deletion in `finally`.
+
+### Visibility during submission
+
+While a receipt, resource flight, pending submit or GPU fence is outstanding,
+`suspend` and `resume` return `InFlightBusy` before changing visibility or
+releasing textures. Pump and settle the frame, then retry the transition.
+The pinned 0.0.22 portable check exercises the busy predicate through a dropped
+frame and type-checks the windowed fixture. The Windows run must still verify
+both refusals, presentation and exactly one subsequent texture release.

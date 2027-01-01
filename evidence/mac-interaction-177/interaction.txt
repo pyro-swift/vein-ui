@@ -1,0 +1,6 @@
+INTERACTION_FRAME serial=3 ns=2180954212967292 hover=false ring=false
+INTERACTION_FRAME serial=4 ns=2180954237967209 hover=true ring=false
+INTERACTION_FRAME serial=5 ns=2180954262967209 hover=true ring=true
+INTERACTION_FRAME serial=6 ns=2180954287967167 hover=false ring=true
+INTERACTION_FRAME serial=7 ns=2180954312972000 hover=false ring=false
+INTERACTION_OK receipts=5 drops=2
