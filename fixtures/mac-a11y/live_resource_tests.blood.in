@@ -3,6 +3,7 @@ test "textured labels preserve measured widths and receipt ownership" {
         let .Some(peer)=vein_host_mac.MacSession.open(240.0,160.0,"Peer",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {},32u64) else {assert false;return}
         defer vein_host_mac.MacSession.close(move peer)
         let foreign=vein_host_mac.MacResourceBridge.open_for(peer,4u64,2u64,1u64)
+        let peer_ax=vein_host_mac.MacA11yBridge.new(peer.window_id())
         for cold in [true,false] {
             let .Some(s)=vein_host_mac.MacSession.open(360.0,260.0,"Image labels",ui.tokens.Theme.Dark,ui.SurfaceMode.Standard {},64u64) else {assert false;return}
             defer vein_host_mac.MacSession.close(move s)
@@ -15,6 +16,7 @@ test "textured labels preserve measured widths and receipt ownership" {
                 }
                 assert s.has_presented()
             }
+            let ax=vein_host_mac.MacA11yBridge.new(s.window_id())
             let initial=s.stats()
             let br=vein_host_mac.MacResourceBridge.open_for(s,4u64,2u64,1u64)
             let img=Vec.filled<u8>(1024u64,255u8)
@@ -66,6 +68,13 @@ test "textured labels preserve measured widths and receipt ownership" {
                     for i in 0u64..n {assert s.route_host_event(ev[i])}
                 }
                 assert displayed && br.stats().pool.in_flight_count==0u64
+                assert !s.sync_confirmed_a11y(mut peer_ax)
+                assert peer_ax.last_synced_stamp().window==peer.window_id()
+                assert peer_ax.sync_count()==0u64 && peer_ax.last_snapshot() is .None
+                assert s.sync_confirmed_a11y(mut ax)
+                assert ax.last_synced_stamp()==s.presented_stamp()
+                let syncs=ax.sync_count()
+                assert s.sync_confirmed_a11y(mut ax) && ax.sync_count()==syncs
                 let .Some(r)=s.presented_rect_of(vein_ui_engine.group_id("wide")) else {assert false;return}
                 assert std.f32.abs(r.w-s.measure_text("WWWW",18.0*scale,ui.FACE_REGULAR,""))<0.1
             }

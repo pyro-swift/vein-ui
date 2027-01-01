@@ -16,6 +16,7 @@ pub fn native_composite_supported() -> bool { true }
 
 /// Tracks the last `#27`-confirmed `SemanticSnapshot` pushed to `UiWinA11y` (`uia_win.c`).
 pub struct WinA11yBridge {
+    priv last_host: u64 = 0u64
     priv last_stamp: ui.authority.Stamp
     priv last_snapshot: Option<vein_ui_engine.SemanticSnapshot> = .None
     priv sync_count: u64 = 0u64
@@ -272,6 +273,9 @@ pub fn WinSession.sync_confirmed_a11y(
     s: WinSession,
     mut bridge: WinA11yBridge,
 ) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {
+    // The logical owner survives recreation. A new native host needs a
+    // full projection even when the last confirmed semantic stamp matches.
+    if bridge.last_stamp.window != s.window_id { return false }
     if s.closed || !s.window.is_open() || s.host_handle == 0u64 { return false }
     if !s.window.has_cap(ui.CAP_A11Y) { return false }
     if s.input_generation == 0u64 || ui.WinReceiptHost.input_current(s.host_handle) != s.input_generation { return false }
@@ -279,7 +283,7 @@ pub fn WinSession.sync_confirmed_a11y(
 
     let removed: Vec<u64> = []
     let focus_changed = true
-    if bridge.last_snapshot is .Some(prev) {
+    if bridge.last_host == s.host_handle && bridge.last_snapshot is .Some(prev) {
         let diff = vein_ui_engine.semantic_diff(prev, snap)
         if diff.is_empty() && bridge.last_stamp == snap.stamp && bridge.last_token == s.input_generation {
             return true
@@ -338,6 +342,7 @@ pub fn WinSession.sync_confirmed_a11y(
         ui.engine.shell_flag(focus_changed),
     ) == 1u64
     if ok {
+        bridge.last_host = s.host_handle
         bridge.last_stamp = snap.stamp
         bridge.last_token = s.input_generation
         bridge.last_snapshot = .Some(move snap)
