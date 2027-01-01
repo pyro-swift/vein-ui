@@ -1,0 +1,128 @@
+namespace select_only_probe
+
+priv fn expect_closed(scene:ui.Scene<Msg>) {
+    let .Some(n)=scene.a11y.node(trigger_id()) else {assert false;return}
+    let .Some(c)=n.composite else {assert false;return}
+    assert n.role is .Button && c.role is .SelectOnlyComboBox && !c.expanded && c.controls.is_none()
+    assert scene.control(trigger_id()).is_some() && scene.a11y.curr.choice_owners().len()==0u64
+    let .Some(field)=scene.a11y.node(ui.key("root").child("base").child("notes")) else {assert false;return}
+    assert field.role is .TextField && field.composite.is_none()
+}
+priv fn name_matches(tree:ui.engine.SemTree,n:ui.engine.Sem,want:str)->bool {
+    if n.label_len.to_u64()!=want.len() {return false}
+    let bytes=tree.name_bytes()
+    for i in 0u64..want.len() {if bytes[n.label_at.to_u64()+i]!=want.byte(i) {return false}}
+    true
+}
+priv fn expect_covered(scene:ui.Scene<Msg>,s:Model,want:str) {
+    assert scene.a11y.node(trigger_id()).is_none()
+    assert scene.control(trigger_id()).is_none()
+    let owners=scene.a11y.curr.choice_owners()
+    assert owners.len()==1u64
+    let n=owners[0]
+    let .Some(c)=n.composite else {assert false;return}
+    assert n.id==trigger_id() && n.bounds.w==0.0 && n.bounds.h==0.0
+    assert c.role is .SelectOnlyComboBox && c.expanded && c.controls==popup_id(s)
+    assert name_matches(scene.a11y.curr,n,want)
+    let .Some(list)=scene.a11y.node(popup_id(s)) else {assert false;return}
+    let .Some(list_role)=list.composite else {assert false;return}
+    assert list_role.role is .ListBox && list_role.multiple
+    let count=0u64
+    let nodes:Vec<ui.engine.A11yNode>=[]
+    let removed:Vec<u64>=[]
+    let names:Vec<u8>=[]
+    let _=scene.a11y.pack_full(mut nodes,mut removed,mut names)
+    for node in nodes {if node.id==trigger_id().bits {count+=1u64}}
+    assert count==0u64
+    assert scene.a11y.node(ui.key("root").child("base").child("before")).is_none()
+    assert scene.a11y.node(ui.key("root").child("base").child("after")).is_none()
+}
+
+test "accepted nonmodal relation preserves only the real covered owner without an action route" {
+    let scene=ui.Scene.open<Msg>(48,360.0,400.0)
+    defer scene.close()
+    let model=Model{unrelated:true}
+    let shell=ui.FakeShell{}
+    scene.prefer(.Instant)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    expect_closed(scene)
+    scene.input_with(mut model,.Focus{id:trigger_id()},draw,on)
+    scene.input_with(mut model,.Key{key:.Down},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert model.open && model.opens==1u32 && scene.focused()==first_id(model)
+    expect_covered(scene,model,"Choose")
+    let hash=scene.a11y.curr.choice_owners()[0].label
+    model.renamed=true
+    scene.invalidate()
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    expect_covered(scene,model,"Colors")
+    assert scene.a11y.curr.choice_owners()[0].label!=hash
+    scene.input_with(mut model,.Activate{id:trigger_id()},draw,on)
+    scene.input_with(mut model,.Focus{id:trigger_id()},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert model.open && model.opens==1u32 && model.picks==0u32
+    assert scene.focused()==first_id(model)
+    scene.input_with(mut model,.Key{key:.Down},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert scene.focused()==last_id(model)
+    scene.input_with(mut model,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert model.picks==1u32
+    scene.input_with(mut model,.Key{key:.Escape},draw,on)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert !model.open && scene.focused()==trigger_id()
+    expect_closed(scene)
+}
+
+test "visible relation and covered rename follow the exact accepted list replacement" {
+    let scene=ui.Scene.open<Msg>(48,360.0,400.0)
+    defer scene.close()
+    let model=Model{cover:false,open:true}
+    let shell=ui.FakeShell{}
+    scene.prefer(.Instant)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    let .Some(n)=scene.a11y.node(trigger_id()) else {assert false;return}
+    let .Some(c)=n.composite else {assert false;return}
+    assert c.role is .SelectOnlyComboBox && c.expanded && c.controls==popup_id(model)
+    assert scene.control(trigger_id()).is_some() && scene.a11y.curr.choice_owners().len()==0u64
+    let old=popup_id(model)
+    model.cover=true
+    scene.invalidate()
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    expect_covered(scene,model,"Choose")
+    model.replaced=true
+    scene.invalidate()
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert scene.a11y.node(old).is_none()
+    expect_covered(scene,model,"Choose")
+    model.wrong_list=true
+    scene.invalidate()
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    assert scene.a11y.curr.choice_owners().len()==0u64
+    assert scene.a11y.node(trigger_id()).is_none() && scene.control(trigger_id()).is_none()
+}
+
+test "modal, missing, disabled and empty relations fail closed; disabled rows can witness a visible list" {
+    for mode in 0u32..7u32 {
+        let scene=ui.Scene.open<Msg>(48,360.0,400.0)
+        defer scene.close()
+        let model=Model{open:true,dialog:mode==0u32,modal_policy:mode==1u32,wrong_list:mode==2u32,
+            omit_trigger:mode==3u32,disabled:mode==4u32,empty:mode==5u32,disabled_rows:mode==6u32}
+        let shell=ui.FakeShell{}
+        scene.prefer(.Instant)
+        let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+        if mode==6u32 { expect_covered(scene,model,"Choose") }
+        else { assert scene.a11y.curr.choice_owners().len()==0u64 }
+        // The modal and wrong-relation negatives must still have a real list
+        // and an option witness, not pass just because the popup disappeared.
+        if mode==0u32 || mode==1u32 || mode==2u32 {
+            assert scene.a11y.node(popup_id(model)).is_some()
+            assert scene.a11y.node(first_id(model)).is_some()
+        }
+        if mode==5u32 {
+            assert scene.a11y.node(popup_id(model)).is_some()
+            assert scene.a11y.node(first_id(model)).is_none()
+        }
+        assert scene.control(trigger_id()).is_none()
+    }
+}
