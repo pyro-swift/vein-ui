@@ -302,22 +302,25 @@ pub fn Tree.environment_a11y(t: Tree) -> EnvironmentA11y {
     }
 }
 
-priv fn semantic_role_for(base: ui.engine.Role, comp: Option<ui.CompositeSem>) -> SemanticRole {
-    if comp is .Some(c) {
-        return match c.role {
-            .ListBox => .ListBox
-            .Option => .Option
-            .TabList => .TabList
-            .Tab => .Tab
-            .TabPanel => .TabPanel
-            .Range => .Range
-            .Checkbox => .Checkbox
-            .Radio => .Radio
-            .Alert => .Alert
-            .TextEntry => .TextEntry
-        }
-    }
-    match base {
+// Blood profiles can add direct roles without extending this package's
+// validated contract. Keep one typed allowlist for admission and projection.
+priv fn composite_role_for(role: ui.CompositeRole) -> Option<SemanticRole> {
+    if role is .ListBox { return .Some(.ListBox) }
+    if role is .Option { return .Some(.Option) }
+    if role is .TabList { return .Some(.TabList) }
+    if role is .Tab { return .Some(.Tab) }
+    if role is .TabPanel { return .Some(.TabPanel) }
+    if role is .Range { return .Some(.Range) }
+    if role is .Checkbox { return .Some(.Checkbox) }
+    if role is .Radio { return .Some(.Radio) }
+    if role is .Alert { return .Some(.Alert) }
+    if role is .TextEntry { return .Some(.TextEntry) }
+    .None
+}
+
+priv fn semantic_role_for(base: ui.engine.Role, comp: Option<ui.CompositeSem>) -> Option<SemanticRole> {
+    if comp is .Some(c) { return composite_role_for(c.role) }
+    let role: SemanticRole = match base {
         .Group => .Group
         .Grid => .Grid
         .ScrollView => .ScrollView
@@ -333,6 +336,7 @@ priv fn semantic_role_for(base: ui.engine.Role, comp: Option<ui.CompositeSem>) -
         .Image => .Image
         .RadioButton => .Radio
     }
+    .Some(role)
 }
 
 priv fn slice_utf8(bytes: [u8], at: u32, len: u32) -> str {
@@ -406,6 +410,7 @@ priv fn build_semantic_node(
     }
     let pixel_rect = snapshot_pixel_rect(snap, n.rect) ?? PixelRect { left: 0i64, top: 0i64, right: 0i64, bottom: 0i64 }
     let .Some(info)=n.speech else {return .None}
+    let .Some(role) = semantic_role_for(info.role, n.composite) else { return .None }
     if i>=snap.labels.len() {return .None}
     let spoken=snap.labels[i].clone()
     let label=spoken[0u64..info.label_len].clone()
@@ -414,7 +419,6 @@ priv fn build_semantic_node(
     let flags=info.flags
     let pos_in_set=info.pos_in_set
     let set_size=info.set_size
-    let role = semantic_role_for(base_role, n.composite)
     let checked: ui.CheckState = if n.composite is .Some(c) {
         c.checked
     } else if base_role == .Switch {

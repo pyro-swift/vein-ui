@@ -1,0 +1,48 @@
+namespace vein_choice_consumer_replay
+
+fn button(key: str, label: str, action: u64, semantics: Option<ui.CompositeSem> = .None) -> vein_ui_engine.Node {
+    vein_ui_engine.Node {
+        key: key.clone(), kind: .Button { label: label.clone(), action },
+        layout: ui.Box.fixed(120.0, 30.0), semantics
+    }
+}
+
+test "unsupported composite rejects before replacing the accepted owner or granting new authority" {
+    let tree = vein_ui_engine.Tree.open(16, 240.0, 160.0)
+    defer vein_ui_engine.Tree.close(move tree)
+    let shell = ui.FakeShell{}
+    let kept = vein_ui_engine.group_id("keep")
+    let unborn = vein_ui_engine.group_id("new")
+    tree.commit_nodes(0u64, [button("keep", "Original", 11u64)], mut shell, ui.OutlineText {})?
+    let .Some(stamp) = tree.prepared_stamp() else { assert false; return }
+    let submission = ui.authority.Submission{stamp, device_gen: 1u64, fence: 1u64}
+    assert tree.submit_present(submission) && tree.confirm_present(submission, .Displayed)
+    let .Ok(previous) = tree.semantic_node(kept) else { assert false; return }
+    let route = tree.control(kept)
+    assert previous.role == .Button && previous.label == "Original" && route.is_some()
+    let prepared = tree.prepared_stamp()
+    let new_sem = ui.CompositeSem{role:.SelectOnlyComboBox, expanded:false}
+    for key in ["keep","new"] {
+        let refused = try {
+            tree.commit_nodes(1u64,[button(key, "Unsupported", 22u64, .Some(new_sem))], mut shell, ui.OutlineText {})?
+            false
+        } catch { vein_ui_engine.KeyError.Invalid => true, _ => false }
+        assert refused
+        assert tree.revision() == 1u64 && tree.prepared_stamp() == prepared
+        assert tree.presented_stamp() == stamp && tree.control(kept) == route
+        assert tree.control(unborn).is_none()
+        assert tree.semantic_node(unborn) is .Err(.NotMounted)
+        let .Ok(current) = tree.semantic_node(kept) else { assert false; return }
+        assert current.role == .Button && current.label == "Original"
+        assert !current.state.expanded && current.controls_ref.is_none()
+        let .Ok(snapshot) = tree.semantic_snapshot() else { assert false; return }
+        assert snapshot.stamp == stamp && snapshot.node(unborn).is_none()
+        let .Some(indexed) = snapshot.node(kept) else { assert false; return }
+        assert indexed.id == current.id && indexed.role == current.role && indexed.label == current.label
+        assert tree.take_action().is_none()
+    }
+    assert tree.invoke_semantic_action(stamp, unborn, .None, .Press) is .Err(.NotMounted)
+    assert tree.take_action().is_none()
+    let .Ok(action) = tree.invoke_semantic_action(stamp, kept, .None, .Press) else { assert false; return }
+    assert action.action == .Some(11u64) && tree.take_action().is_none()
+}
