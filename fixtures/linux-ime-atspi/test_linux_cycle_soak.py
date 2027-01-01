@@ -38,6 +38,43 @@ class TranscriptTests(unittest.TestCase):
         self.assertEqual(t.summary["adapter"], "llvmpipe (LLVM 20.1.2, 256 bits)")
         self.assertEqual(gate.histogram_p95(t.sync_hist, t.frames, t.sync_max), 20000)
 
+    def test_first_sync_is_not_an_interval(self):
+        lines = stream()
+        lines.insert(5, "GATE_SOAK_FRAME idx=1 sync_dt_ns=500 present_dt_ns=1000 presented_ns=2000011012")
+        lines[6] = lines[6].replace("frames=1", "frames=2")
+        t = self.parse(lines)
+        self.assertEqual(sum(t.present_hist.values()), 1)
+        self.assertEqual(t.present_max, 1000)
+        self.assertEqual(t.sync_max, 10001)
+        self.assertEqual(t.max_progress_gap_ns, 999988999)
+
+    def test_idle_tail_cannot_qualify_two_hours(self):
+        with self.assertRaisesRegex(ValueError, "frame stall"):
+            self.parse(stream(7200), 7200)
+
+    def test_missing_initial_or_middle_progress(self):
+        lines = stream(31)
+        lines[4] = lines[4].replace("presented_ns=2000010012", "presented_ns=33000000011")
+        with self.assertRaisesRegex(ValueError, "frame stall"):
+            self.parse(lines, 31)
+        lines = stream(31)
+        lines.insert(5, "GATE_SOAK_FRAME idx=1 sync_dt_ns=10001 present_dt_ns=30999989999 presented_ns=33000000011")
+        lines[6] = lines[6].replace("frames=1", "frames=2")
+        with self.assertRaisesRegex(ValueError, "frame stall"):
+            self.parse(lines, 31)
+
+    def test_serial_frame_work_cannot_exceed_elapsed(self):
+        lines = stream()
+        lines.insert(5, "GATE_SOAK_FRAME idx=1 sync_dt_ns=1000000000 present_dt_ns=999989999 presented_ns=3000000011")
+        lines[6] = lines[6].replace("frames=1", "frames=2")
+        with self.assertRaisesRegex(ValueError, "serial frame"):
+            self.parse(lines)
+
+    def test_exact_watchdog_boundary(self):
+        lines = stream(60)
+        lines[4] = lines[4].replace("presented_ns=2000010012", "presented_ns=32000000011")
+        self.parse(lines, 60)
+
     def test_requested_2h_does_not_prove_elapsed(self):
         with self.assertRaisesRegex(ValueError, "ended early"):
             self.parse(stream(), 7200)
@@ -191,6 +228,20 @@ class X11HandshakeTests(unittest.TestCase):
                 self.assertFalse(errors)
 
 
+class IdleTests(unittest.TestCase):
+    def test_cpu_boundary_keeps_fractional_overrun(self):
+        exact = gate.idle_measurement(7, 9, 100, 2.0)
+        self.assertEqual(exact["idle_cpu_pct"], gate.CEILINGS["max_idle_cpu_pct"])
+        over = gate.idle_measurement(7, 9, 100, 1.999)
+        self.assertEqual(round(over["idle_cpu_pct"], 2), 1.0)
+        self.assertGreater(over["idle_cpu_pct"], gate.CEILINGS["max_idle_cpu_pct"])
+
+    def test_invalid_counters_and_short_interval(self):
+        for args in ((None, 2, 100, 2), (5, 4, 100, 2), (2, 2, 0, 2), (2, 2, 100, 1.89)):
+            with self.assertRaises(RuntimeError):
+                gate.idle_measurement(*args)
+
+
 class ProcessTests(unittest.TestCase):
     def bin(self, folder, script):
         target = Path(folder, "owned-child")
@@ -217,6 +268,17 @@ class ProcessTests(unittest.TestCase):
             """)
             with patch.object(gate, "start_weston"):
                 r = gate.run_lane("wayland", child, td, 1, 1)
+            self.assertGreaterEqual(r["idle_wall_seconds"], 1.9)
+            self.assertEqual(r["idle_cpu_pct"], r["idle_cpu_ticks"] / r["ticks_per_second"]
+                             / r["idle_wall_seconds"] * 100)
+            self.assertFalse(r["compositor_display_confirmed"])
+            self.assertEqual(r["timestamp_source"], "legacy_local_submission")
+            self.assertEqual(r["sync_total_ns"], 10001)
+            self.assertEqual(r["max_progress_gap_ns"], r["soak_native_ns"] - 10001)
+            self.assertNotIn("present_dt_p95_ns", r)
+            self.assertEqual(r["local_interval_count"], 0)
+            self.assertIsNone(r["local_interval_p95_ns"])
+            self.assertIsNone(r["local_interval_max_ns"])
             self.assertGreaterEqual(r["soak_native_ns"], 1_000_000_000)
             self.assertGreaterEqual(r["soak_wall_seconds"], 0.9)
             self.assertEqual(Path(td, "wayland.stderr.log").stat().st_size, 150000)

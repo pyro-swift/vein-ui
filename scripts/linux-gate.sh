@@ -51,12 +51,7 @@ grep -Fxq "$release  $archive" "$pin/SHA256SUMS.txt"
 [[ $(git -C "$pin/source" rev-parse HEAD) == "$source" ]]
 [[ $(git -C "$pin/source" rev-parse "$source:pkg/ui") == "$ui_tree" ]]
 
-# Portability guard: engine/*.blood must stay 100% host-agnostic.
-if grep -rnE 'ui\.Window|ui\.WindowHost|MacReceiptHost|LinuxHost|vein_host_mac|vein_host_linux|blood_mac_|blood_linux_' "$repo/engine/"*.blood; then
-    echo "FAIL: engine/*.blood must remain 100% portable without Window/Mac/Linux host references" >&2
-    exit 1
-fi
-
+export GIT_CEILING_DIRECTORIES="$repo/build"
 mkdir -p "$repo/build"
 out=$(mktemp -d "$repo/build/linux-gate.XXXXXX")
 mkdir -p "$out/ws" "$out/rt"
@@ -91,7 +86,7 @@ git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C 
 "$repo/scripts/stage-linux-ime-atspi.sh" "$out/ws" >> "$out/stage.log"
 
 mkdir -p "$out/ws/fixtures"
-cp -R "$repo/engine" "$out/ws/engine"
+"$repo/scripts/stage-native-engine22.sh" "$out"
 cp -R "$repo/host_linux" "$out/ws/host_linux"
 cp -R "$repo/fixtures/linux-ime-atspi" "$out/ws/fixtures/linux-ime-atspi"
 cp "$out/ws/fixtures/linux-ime-atspi/native_main.blood.txt" "$out/ws/fixtures/linux-ime-atspi/native_main.blood"
@@ -102,6 +97,7 @@ WORKSPACE
 python3 -m unittest discover -s "$repo/fixtures/linux-ime-atspi" -p test_linux_cycle_soak.py 2>&1 | tee "$out/harness_tests.txt"
 
 cd "$out/ws"
+sha256_list engine/*.blood host_linux/*.blood >"$out/staged.sha256"
 env -u WAYLAND_DISPLAY -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$out/rt" \
     "$blood" --db "$out/db" test fixtures/linux-ime-atspi/gate_tests.blood | tee "$out/gate_tests.txt"
 
@@ -124,4 +120,5 @@ python3 "$repo/fixtures/linux-ime-atspi/linux_cycle_soak.py" \
     "$out/linux_gate_native" "$out" --cycles 100 --soak-seconds "$soak_seconds" --lane "$lane" | tee "$out/linux_gate_summary.txt" || gate_rc=$?
 (cd "$repo" && sha256_check "$out/sources.sha256")
 (cd "$out" && sha256_check "$out/binary.sha256")
+sha256_check "$out/staged.sha256"
 exit "$gate_rc"

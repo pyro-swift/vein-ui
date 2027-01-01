@@ -1,0 +1,6 @@
+898cfbf45263b5c4cc7133947928ce322482e6a44191460a1911de867ca5cfe2  fixtures/linux-ime-atspi/gate_tests.blood
+b0ccb7e8f5b884c69af654c5987ddbe308713fe07b932dd977f5255f17d49b33  fixtures/linux-ime-atspi/native_main.blood.txt
+4d0b699196602d3d6abb8fded2b135540ffc545aa783724453466024e94789d8  fixtures/linux-ime-atspi/linux_cycle_soak.py
+0b78dda8f773d12f1946c21a91d0361d4d00d3bb05fa67cb4da65d4c3cd5786a  fixtures/linux-ime-atspi/test_linux_cycle_soak.py
+2ce939d145cc1bdf203eccd3755aac3d98fa95dc29e243ce1fcdc623c57e7b52  scripts/linux-gate.sh
+ade2d0a7f454f8e3f8e17e0f27b618ad235a9f471dd5ea00bb68a8373c1e146c  patches/blood-v0.0.22-linux-ime-atspi.patch

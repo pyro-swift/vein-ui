@@ -204,6 +204,7 @@ MAX_FRAME_COUNT = 10_000_000
 MAX_STDOUT_BYTES = 2 * 1024**3
 MAX_STDERR_BYTES = 16 * 1024**2
 MAX_STALL_SECONDS = 30
+MAX_STALL_NS = MAX_STALL_SECONDS * 1_000_000_000
 
 
 IDENTITY_FIELDS = {"backend", "adapter", "classification", "adapter_type", "vendor_id", "device_id", "is_llvmpipe"}
@@ -267,7 +268,17 @@ class Transcript:
         self.idle_start_ns = self.idle_end_ns = self.idle_elapsed_ns = None
         self.soak_start_ns = self.soak_elapsed_ns = None
         self.prev_present_ns = None
+        self.max_progress_gap_ns = self.sync_total_ns = 0
         self.summary = None
+
+    def check_progress(self, stamp_ns):
+        # Legacy local submission timestamps share the native phase clock.
+        # Apply the live reader's watchdog even when stdout arrives in bursts.
+        prior = self.prev_present_ns if self.prev_present_ns is not None else self.soak_start_ns
+        gap = stamp_ns - prior
+        if gap > MAX_STALL_NS:
+            raise ValueError("native frame stall exceeds watchdog")
+        self.max_progress_gap_ns = max(self.max_progress_gap_ns, gap)
 
     def check_identity(self, kv: dict):
         identity = dict((key, kv[key]) for key in IDENTITY_FIELDS)
@@ -334,12 +345,17 @@ class Transcript:
                 raise ValueError("invalid native presented timestamp or delta")
             if self.prev_present_ns is None and present != sync:
                 raise ValueError("invalid first presented interval")
+            self.check_progress(presented)
+            self.sync_total_ns += sync
             self.prev_present_ns = presented
             self.frames += 1
-            for v, h in [(sync, self.sync_hist), (present, self.present_hist)]:
-                h[min(MAX_FRAME_DT_BIN, (v + FRAME_BIN_NS - 1) // FRAME_BIN_NS)] += 1
+            self.sync_hist[min(MAX_FRAME_DT_BIN, (sync + FRAME_BIN_NS - 1) // FRAME_BIN_NS)] += 1
             self.sync_max = max(self.sync_max, sync)
-            self.present_max = max(self.present_max, present)
+            # Frame zero repeats sync_dt_ns in the legacy stream. There
+            # is no preceding submission from which to form an interval.
+            if self.frames > 1:
+                self.present_hist[min(MAX_FRAME_DT_BIN, (present + FRAME_BIN_NS - 1) // FRAME_BIN_NS)] += 1
+                self.present_max = max(self.present_max, present)
         elif kind == "GATE_SOAK_END":
             if self.soak_start_ns is None or self.soak_elapsed_ns is not None:
                 raise ValueError("unexpected soak end")
@@ -350,6 +366,9 @@ class Transcript:
                     or self.soak_elapsed_ns != end_ns - self.soak_start_ns
                     or self.soak_elapsed_ns < self.soak_seconds * 1_000_000_000):
                 raise ValueError("soak failed, ended early, or lacked exact frame count")
+            self.check_progress(end_ns)
+            if self.sync_total_ns > self.soak_elapsed_ns:
+                raise ValueError("serial frame work exceeds soak duration")
         elif kind == "GATE_SUMMARY":
             if len(self.cold_ns) != self.cycles or nat(kv, "cycles") != self.cycles:
                 raise ValueError("incomplete cycle receipts")
@@ -367,6 +386,20 @@ class Transcript:
     def finish(self):
         if not self.summary:
             raise ValueError("missing native summary")
+
+
+def idle_measurement(start, stop, ticks_per_second, seconds):
+    if start is None or stop is None or stop < start or ticks_per_second <= 0:
+        raise RuntimeError("unavailable idle CPU witness")
+    if seconds < 1.9:
+        raise RuntimeError("idle timing witness shorter than 1.9s")
+    # Compare unrounded CPU. Persist counts and duration for independent replay.
+    return {
+        "idle_cpu_pct": (stop - start) / ticks_per_second / seconds * 100,
+        "idle_cpu_ticks": stop - start,
+        "ticks_per_second": ticks_per_second,
+        "idle_wall_seconds": seconds,
+    }
 
 
 def run_lane(backend: str, native_bin: str, out_dir: str, cycles: int, soak_seconds: int) -> dict:
@@ -390,7 +423,7 @@ def run_lane(backend: str, native_bin: str, out_dir: str, cycles: int, soak_seco
         procs.append(p)
         transcript = Transcript(cycles, soak_seconds, backend)
         peak_rss = peak_hwm = peak_vmsize = last_ticks = 0
-        idle_ticks_start = idle_wall_start = idle_cpu_pct = None
+        idle_ticks_start = idle_wall_start = idle = None
         soak_ticks_start = soak_wall_start = soak_wall = soak_cpu_pct = None
         sample_at = last_progress = t0
         deadline = t0 + soak_seconds + cycles * 10 + 90
@@ -457,12 +490,7 @@ def run_lane(backend: str, native_bin: str, out_dir: str, cycles: int, soak_seco
                             idle_wall_start = last_progress
                         elif phase == "GATE_IDLE_END":
                             stop = read_proc_cpu_ticks(p.pid)
-                            if idle_ticks_start is None or stop is None or stop < idle_ticks_start:
-                                raise RuntimeError("unavailable idle CPU witness")
-                            observed = last_progress - idle_wall_start
-                            if observed < 1.9:
-                                raise RuntimeError("idle timing witness shorter than 1.9s")
-                            idle_cpu_pct = (stop - idle_ticks_start) / clk_tck / observed * 100
+                            idle = idle_measurement(idle_ticks_start, stop, clk_tck, last_progress - idle_wall_start)
                         elif phase == "GATE_SOAK_BEGIN":
                             soak_ticks_start = read_proc_cpu_ticks(p.pid)
                             soak_wall_start = last_progress
@@ -479,7 +507,7 @@ def run_lane(backend: str, native_bin: str, out_dir: str, cycles: int, soak_seco
             raise RuntimeError(f"{backend} failed rc={rc}, partial_line={bool(buf)} tail={list(tail)!r}")
         transcript.finish()
         summary = transcript.summary
-        if soak_seconds and (soak_wall is None or idle_cpu_pct is None):
+        if soak_wall is None or idle is None:
             raise RuntimeError("missing external phase witness")
         if peak_rss <= 0:
             raise RuntimeError("missing process RSS witness")
@@ -505,19 +533,28 @@ def run_lane(backend: str, native_bin: str, out_dir: str, cycles: int, soak_seco
             "input_max_ns": max(transcript.input_ns),
             "soak_frames": transcript.frames,
             "sync_dt_p95_ns": histogram_p95(transcript.sync_hist, transcript.frames, transcript.sync_max) if transcript.frames else 0,
-            "present_dt_p95_ns": histogram_p95(transcript.present_hist, transcript.frames, transcript.present_max) if transcript.frames else 0,
+            # The legacy v0.0.22 bridge stamps mono_ns() on successful
+            # submission. These intervals carry no compositor authority.
+            "timestamp_source": "legacy_local_submission",
+            "compositor_display_confirmed": False,
+            "max_progress_gap_ns": transcript.max_progress_gap_ns,
+            "sync_total_ns": transcript.sync_total_ns,
+            "local_interval_count": transcript.frames - 1,
+            "local_interval_p95_ns": histogram_p95(
+                transcript.present_hist, transcript.frames - 1, transcript.present_max
+            ) if transcript.frames > 1 else None,
             "frame_quantization_ns": FRAME_BIN_NS,
             "sync_dt_max_ns": transcript.sync_max,
-            "present_dt_max_ns": transcript.present_max,
+            "local_interval_max_ns": transcript.present_max if transcript.frames > 1 else None,
             "peak_rss_bytes": max(peak_rss, peak_hwm),
             "peak_vm_size_bytes": peak_vmsize,
             "wall_seconds": round(elapsed, 3),
-            "idle_cpu_pct": round(idle_cpu_pct, 2) if idle_cpu_pct is not None else None,
+            **idle,
             "avg_cpu_pct": round(last_ticks / clk_tck / elapsed * 100, 2),
             "soak_cpu_pct": round(soak_cpu_pct, 2) if soak_cpu_pct is not None else None,
             "soak_seconds_requested": soak_seconds,
             "soak_native_ns": transcript.soak_elapsed_ns,
-            "soak_wall_seconds": round(soak_wall, 3) if soak_wall is not None else None,
+            "soak_wall_seconds": soak_wall,
         }
     finally:
         kill_procs(procs)
@@ -603,6 +640,7 @@ def main() -> int:
             f"cycles={r['cycles_ok']}/{r['cycles']} leaks={r['alloc'] - r['reclaim']}+{r['gpu_up'] - r['gpu_rel']} "
             f"cold_p95_ms={r['cold_p95_ns'] / 1e6:.2f} input_p95_ms={r['input_p95_ns'] / 1e6:.2f} "
             f"soak_frames={r['soak_frames']} sync_p95_ms={r['sync_dt_p95_ns'] / 1e6:.2f} "
+            f"timestamp_source={r['timestamp_source']} max_progress_gap_ms={r['max_progress_gap_ns'] / 1e6:.2f} "
             f"rss_mib={r['peak_rss_bytes'] / (1024 * 1024):.1f} vmsize_mib={r['peak_vm_size_bytes'] / (1024 * 1024):.1f} "
             f"idle_cpu_pct={r['idle_cpu_pct']} avg_cpu_pct={r['avg_cpu_pct']}"
         )
