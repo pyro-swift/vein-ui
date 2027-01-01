@@ -25,6 +25,28 @@ Offscreen tests cannot establish physical display timing.
 Prioritize desktop behavior and fixes before exploratory work. Record
 upstream rendering limitations privately and continue independent gates.
 
+## Desktop handoff after #302
+
+Resume review on `integrate/161-desktop` from base `fd57f59`. The last
+workload change was [panel replay](../evidence/panel-302/) at `bb38b17`.
+The [headless checks](../scripts/README.md#desktop-regression-checks)
+follow in `265f8c7` and `279c388`. The integration branch collects review
+topics. Check each topic against main before opening or merging a PR.
+
+```sh
+git fetch origin
+git worktree list --porcelain
+git rev-list --left-right --count origin/main...origin/integrate/161-desktop
+git log --oneline --reverse origin/main..origin/integrate/161-desktop
+```
+
+In the integration checkout, verify `git status -sb` and compare `HEAD`
+with the remote tip before resuming. Keep the earlier measurement branch
+separate. Start review with pending texture ownership across resize and
+visibility changes, then IME restoration. Preserve separate native
+acceptance for foreground Windows #324, physical displays, long runs and
+rollback.
+
 ## Desktop integration evidence
 
 - [Standalone verification](independent-verification.md) keeps application
