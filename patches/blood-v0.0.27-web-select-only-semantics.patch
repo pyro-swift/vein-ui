@@ -1,0 +1,449 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -98,6 +98,8 @@
+     focus_value_at: u32 = 0u32
+     focus_value_len: u32 = 0u32
+     has_modal: bool = false
++    /// Optional, separate semantic-owner records. Not controls or hits.
++    semantic_owners: u32 = 0u32
+ }
+ 
+ /// Retained window, headless frame buffers, and reusable projection scratch slices.
+@@ -123,6 +125,8 @@
+     priv focus_value_at: u32 = 0u32
+     priv focus_value_len: u32 = 0u32
+     priv field_control_nodes: Vec<u32> = []
++    priv semantic_owners: Vec<ui.engine.A11yNode> = []
++    priv named_lists: Vec<u8> = []
+ }
+ 
+ /// Opens a browser surface with `DEFAULT_CAPACITY` reserved slots.
+@@ -182,6 +186,61 @@
+     try { .Some(std.text.from_utf8_slice(bytes[at..at + len])?) } catch { std.Malformed => .None }
+ }
+ 
++// The optional semantic-owner plane reuses A11yNode's layout. Its kind is
++// separate from the choice/navigation words of real controls.
++pub const SEM_SELECT_ONLY: u16 = 1u16
++pub const SEM_COVERED_SELECT_ONLY: u16 = 2u16
++pub const SEM_PASSIVE_LIST_NAME: u16 = 3u16
++
++// Typed semantic admission has already validated the declared relation. The
++// Web list must still have an admitted, projected option witness in this frame.
++priv fn choice_list_index<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, list: ui.Id) -> u32 {
++    let .Some(ix) = win.a11y.curr.find(list) else { return 0u32 }
++    let slot = clamp_u32(ix + 1u64)
++    for row in controls {
++        if row.pad == slot && row.parent == list.bits && (row.reserved & 4u16) != 0u16 { return slot }
++    }
++    0u32
++}
++
++priv fn add_select_only<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, mut owners: Vec<ui.engine.A11yNode>, node: ui.engine.A11yNode, c: ui.CompositeSem, kind: u16) {
++    if node.label_len == 0u32 { return }
++    let slot = if c.expanded { choice_list_index(win,controls,c.controls) } else { 0u32 }
++    if c.expanded && slot == 0u32 { return }
++    let flags = (node.flags & (255u8 ^ ui.EXPANDED)) | (if c.expanded {ui.EXPANDED} else {0u8})
++    owners.push(ui.engine.A11yNode { reserved:kind, pad:slot, flags, ..node })
++}
++
++priv fn collect_semantic_owners<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, mut owners: Vec<ui.engine.A11yNode>, mut named_lists: Vec<u8>) {
++    owners.clear()
++    named_lists.clear()
++    // List-name records are only for existing passive option owners. Indexing
++    // the scratch by their already assigned frame index avoids repeated scans
++    // of all previously seen names; no allocation/copy for unlabelled lists.
++    for i in 0..controls.len() {
++        let control = controls[i]
++        if control.id != 0u64 && win.a11y.node(ui.Id {bits:control.id}) is .Some(sem)
++            && sem.composite is .Some(c) && c.role is .SelectOnlyComboBox {
++            add_select_only(win,controls,mut owners,control,c,SEM_SELECT_ONLY)
++        }
++        if control.pad == 0u32 || (control.reserved & 36u16) != 36u16 { continue }
++        if win.a11y.node(ui.Id {bits:control.parent}) is .Some(parent) && parent.label_len > 0u32 {
++            let index = control.pad.to_u64()
++            while named_lists.len() <= index { named_lists.push(0u8) }
++            if named_lists[index] != 0u8 { continue }
++            named_lists[index] = 1u8
++            let node = parent.to_abi(parent.label_at,parent.value_at)
++            owners.push(ui.engine.A11yNode { reserved:SEM_PASSIVE_LIST_NAME, pad:control.pad, ..node })
++        }
++    }
++    for i in 0..win.a11y.curr.choice_owners().len() {
++        let owner = win.a11y.curr.choice_owners()[i]
++        if owner.composite is .Some(c) {
++            add_select_only(win,controls,mut owners,owner.to_abi(owner.label_at,owner.value_at),c,SEM_COVERED_SELECT_ONLY)
++        }
++    }
++}
++
+ /// Returns the next wakeup schedule derived from `s`'s window state.
+ pub fn Surface.wakeup<Msg>(s: Surface<Msg>) -> ui.Wakeup {
+     if s.win.quit {
+@@ -377,6 +436,7 @@
+             s.controls.push(node)
+         }
+     }
++    collect_semantic_owners(s.win,s.controls,mut s.semantic_owners,mut s.named_lists)
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+     // field survives control projection (and omits declared label placeholders on empty fields).
+@@ -466,6 +526,7 @@
+         focus_value_at
+         focus_value_len
+         has_modal: has_active_modal_dialog(s.win)
++        semantic_owners: clamp_u32(s.semantic_owners.len())
+     }
+ }
+ 
+@@ -703,7 +764,8 @@
+     let fv_len = if has_fv { h.focus_value_len } else { 0u32 }
+     out[24u64] = fv_at
+     out[25u64] = fv_len
+-    for i in 26u64..HEADER_WORDS { out[i] = 0u32 }
++    out[26u64] = if h.quit {0u32} else {h.semantic_owners}
++    for i in 27u64..HEADER_WORDS { out[i] = 0u32 }
+     1u32
+ }
+ 
+@@ -1086,6 +1148,13 @@
+ 
+ pub fn Surface.copy_controls<Msg>(s: Surface<Msg>, mut out: [ui.engine.A11yNode]) -> u32 {
+     copy_all(s.controls.view_of(), mut out)
++}
++
++/// Optional non-actionable semantic owner projection. Like the other planes,
++/// the call writes only if the supplied capacity covers the entire record set.
++pub fn Surface.copy_semantic_owners<Msg>(s: Surface<Msg>, mut out: [ui.engine.A11yNode]) -> u32 {
++    if s.win.quit {return 0u32}
++    copy_all(s.semantic_owners.view_of(), mut out)
+ }
+ 
+ pub fn Surface.copy_names<Msg>(s: Surface<Msg>, mut out: [u8]) -> u32 {
+--- a/pkg/ui/web/js/abi.js
++++ b/pkg/ui/web/js/abi.js
+@@ -89,6 +89,7 @@
+   focusRev: 88,
+   focusValueAt: 96,
+   focusValueLen: 100,
++  semanticOwners: 104,
+ })
+ 
+ export const STRIDE = Object.freeze({
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -209,6 +209,7 @@
+     clips: makePlane(STRIDE.clip, e.read_surface_clips),
+     text: makePlane(1, e.read_surface_text),
+     controls: makePlane(STRIDE.control, e.read_surface_controls),
++    semanticOwners: makePlane(STRIDE.control, e.read_surface_semantic_owners),
+     names: makePlane(1, e.read_surface_names),
+     surfaces: makePlane(STRIDE.surface, e.read_surface_surfaces),
+     input: makePlane(1, null),
+@@ -222,16 +223,19 @@
+     return new Uint8Array(e.memory.buffer, plane.ptr, count * plane.stride)
+   }
+ 
+-  function readControls(buffer, count, nameBytes) {
++  const semanticDecoder = new TextDecoder('utf-8', {fatal:true,ignoreBOM:true})
++  function readControls(buffer, count, nameBytes, plane = planes.controls) {
+     const controls = []
++    const decode = plane === planes.semanticOwners ? semanticDecoder : decoder
+     for (let i = 0; i < count; i++) {
+-      const p = planes.controls.ptr + i * STRIDE.control
++      const p = plane.ptr + i * STRIDE.control
+       const d = new DataView(buffer, p, STRIDE.control)
+       const at = d.getUint32(A11Y.labelAt, true), len = d.getUint32(A11Y.labelLen, true)
+       const vat = d.getUint32(A11Y.valueAt, true), vlen = d.getUint32(A11Y.valueLen, true)
+       if (at + len > nameBytes || vat + vlen > nameBytes) throw Error('Invalid name range')
+       const flags = d.getUint8(A11Y.flags)
+       const reserved = d.getUint16(A11Y.reserved, true)
++      if (plane === planes.semanticOwners && reserved > 3) throw Error('Invalid semantic owner kind')
+       controls.push({
+         id: d.getBigUint64(A11Y.id, true),
+         role: d.getUint8(A11Y.role),
+@@ -243,8 +247,8 @@
+         overlay: !!(flags & CTRL_OVERLAY),
+         posInSet: d.getUint32(A11Y.posInSet, true),
+         setSize: d.getUint32(A11Y.setSize, true),
+-        value: decoder.decode(new Uint8Array(buffer, planes.names.ptr + vat, vlen)),
+-        name: decoder.decode(new Uint8Array(buffer, planes.names.ptr + at, len)),
++        value: decode.decode(new Uint8Array(buffer, planes.names.ptr + vat, vlen)),
++        name: decode.decode(new Uint8Array(buffer, planes.names.ptr + at, len)),
+         rect: new Float32Array(buffer, p + A11Y.x, 4).slice(),
+       })
+     }
+@@ -329,6 +333,7 @@
+         const wantCtrl = hv.getUint32(HEADER.controls, true)
+         const wantNames = hv.getUint32(HEADER.nameBytes, true)
+         const wantSurf = hv.getUint32(HEADER.surfaces, true)
++        const wantSemantic = hv.getUint32(HEADER.semanticOwners, true)
+         const focus = hv.getBigUint64(HEADER.focus, true)
+         const deadlineNs = hv.getBigUint64(HEADER.deadlineNs, true)
+         const anchor = hv.getUint32(HEADER.selectionAnchor, true)
+@@ -352,11 +357,23 @@
+         const nctrl = pull(planes.controls, wantCtrl)
+         const nnames = pull(planes.names, wantNames)
+         const nsurf = pull(planes.surfaces, wantSurf)
++        // No copy/export requirement for old Wasm or for ordinary frames.
++        // Every named list has a projected option witness; covered triggers
++        // are bounded by the 32 admitted anchors.
++        if (wantSemantic > nctrl + 32 || ((flags & FLAG_QUIT) && wantSemantic)) throw Error('Invalid semantic owner count')
++        if (wantSemantic) {
++          const plane = planes.semanticOwners
++          if (typeof plane.readFn !== 'function') throw Error('Missing semantic owner export')
++          ensurePlane(plane,wantSemantic)
++          const got = callExport(() => plane.readFn(handle,plane.ptr,plane.cap)) >>> 0
++          if (got !== wantSemantic) throw Error('Incomplete semantic owner plane')
++        }
+ 
+         // Refresh memory.buffer after any blood_alloc that may have called memory.grow.
+         const buffer = e.memory.buffer
+         const clips = viewBytes(planes.clips, nc)
+         const controls = readControls(buffer, nctrl, nnames)
++        const semanticOwners = readControls(buffer, wantSemantic, nnames, planes.semanticOwners)
+         const surfaces = readSurfaces(buffer, nsurf)
+         const runs = readRuns(buffer, planes.runs.ptr, nr, planes.text.ptr, ntext, clips, nc)
+         let focusValue = null
+@@ -373,6 +390,7 @@
+           quit: !!(flags & FLAG_QUIT),
+           selection: [anchor, caret],
+           controls,
++          semanticOwners,
+           surfaces,
+           ring: !!(flags & FLAG_RING),
+           modal: !(flags & FLAG_QUIT) && !!(flags & FLAG_MODAL),
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -318,6 +318,13 @@
+       mix(c.role); mix(c.flags); mix(c.posInSet || 0); mix(c.setSize || 0)
+       mixF32(c.rect[0]); mixF32(c.rect[1]); mixF32(c.rect[2]); mixF32(c.rect[3])
+       mixStr(c.name); mixStr(c.value)
++    }
++  }
++  if (frame.semanticOwners?.length) {
++    mix(0x53454d); mix(frame.semanticOwners.length)
++    for (const c of frame.semanticOwners) {
++      mix(Number(c.id & 0xffffffffn)); mix(Number((c.id >> 32n) & 0xffffffffn))
++      mix(c.choice); mix(c.list); mix(c.flags); mixStr(c.name)
+     }
+   }
+   mix(frame.modal ? 1 : 0)
+@@ -360,7 +367,7 @@
+   for (const c of controls) {
+     if (!c.list || (c.choice !== LIST && c.choice !== MULTIPLE)) continue
+     lists ??= new Map()
+-    lists.set(c.list, { id: idFor(c), owner: c.id, children: [], active: null, disabled: c.flags & A11Y_FLAG.disabled })
++    lists.set(c.list, { id: idFor(c), owner: c.id, children: [], active: null, disabled: c.flags & A11Y_FLAG.disabled, overlay: !!(c.flags & CTRL_OVERLAY) })
+   }
+   // No synthetic controls are put on the wire. A passive owner exists only
+   // while an admitted option witnesses it. Inconsistent ownership fails shut.
+@@ -392,6 +399,65 @@
+   return lists
+ }
+ 
++// Optional semantic records are never controls. Validate the complete
++// relation plan before changing the accepted DOM or painting a candidate.
++const SEM_SELECT_ONLY = 1, SEM_COVERED_SELECT_ONLY = 2, SEM_PASSIVE_LIST_NAME = 3
++function prepareChoices(frame, idFor) {
++  const lists = choiceLists(frame.controls, idFor)
++  if (lists && frame.modal) for (const [index, list] of lists) {
++    if (list.passive && !list.overlay) lists.delete(index)
++  }
++  const records = frame.semanticOwners
++  if (!records?.length) return {lists, triggers:null, covered:null}
++  const fail = () => { throw Error('Invalid semantic owner relation') }
++  const controls = new Map()
++  for (const control of frame.controls) {
++    if (!control.id || controls.has(control.id)) fail()
++    controls.set(control.id,control)
++  }
++  const seen = new Set(), triggers = new Map(), covered = new Map()
++  for (const m of records) {
++    if (!m.id || !m.name || m.ownedNav || seen.has(m.id)) fail()
++    seen.add(m.id)
++    if (m.choice !== SEM_PASSIVE_LIST_NAME) continue
++    const list = lists?.get(m.list)
++    if (!list?.passive || list.owner !== m.id || !list.children.length || controls.has(m.id) ||
++        ![ROLE.group,ROLE.grid,ROLE.list,ROLE.scrollView].includes(m.role) ||
++        !!(m.flags & A11Y_FLAG.disabled) !== !!list.disabled) fail()
++    list.label = m.name
++    list.explicitLabel = true
++  }
++  for (const m of records) {
++    if (m.choice === SEM_PASSIVE_LIST_NAME) continue
++    const control = controls.get(m.id)
++    const expanded = !!(m.flags & A11Y_FLAG.expanded)
++    const list = lists?.get(m.list)
++    if (m.role !== ROLE.button || (expanded ? !list?.children.length || list.owner === m.id : m.list !== 0)) fail()
++    if (m.choice === SEM_SELECT_ONLY) {
++      if (!control || control.role !== ROLE.button || control.name !== m.name ||
++          control.parent !== m.parent || (control.flags & ~A11Y_FLAG.expanded) !== (m.flags & ~A11Y_FLAG.expanded) ||
++          !m.rect.every((v,i)=>v===control.rect[i]) ||
++          (frame.modal && (!(control.flags & CTRL_OVERLAY) || (list && !list.overlay)))) fail()
++      triggers.set(m.id, {record:m,list})
++    } else if (m.choice === SEM_COVERED_SELECT_ONLY) {
++      if (control || frame.modal || !expanded || m.parent !== 0n ||
++          (m.flags & A11Y_FLAG.disabled) || !m.rect.every(v=>v===0)) fail()
++      covered.set(m.id, {record:m,list})
++    } else fail()
++    if (list) {
++      // A current anchored list has one select-only owner, even if a malformed
++      // semantic plane tries to assign different owners to the same index.
++      if (list.selectOnlyOwner !== undefined && list.selectOnlyOwner !== m.id) fail()
++      list.selectOnlyOwner = m.id
++      if (list.passive && !list.explicitLabel) {
++        list.label = m.name
++        list.triggerLabel = true
++      }
++    }
++  }
++  return {lists,triggers,covered}
++}
++
+ // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
+ // (`#access-overlay`) containers. Pointer hits are resolved inside Window.input, even when
+ // controls cross in the middle of a spring.
+@@ -406,6 +472,32 @@
+   let suggestionOwner = null, ownedNavigation = null
+   let navigationAccepted = false
+   const passiveLists = new Map()
++  const coveredOwners = new Map()
++  function removeStaleCovered(covered) {
++    for (const [id,node] of coveredOwners) if (!covered?.has(id)) {
++      node.remove()
++      coveredOwners.delete(id)
++    }
++  }
++  function syncCoveredOwners(covered) {
++    removeStaleCovered(covered)
++    for (const [id,{record,list}] of covered ?? []) {
++      let node = coveredOwners.get(id)
++      if (!node) {
++        node = document.createElement('div')
++        node.id = idFor({id})
++        node.role = 'combobox'
++        // This is the accepted semantic owner, not an extra control or action.
++        applySrOnlyStyle(node)
++        coveredOwners.set(id,node)
++      }
++      setChoiceAttribute(node,'aria-label',record.name)
++      setChoiceAttribute(node,'aria-expanded','true')
++      setChoiceAttribute(node,'aria-controls',list.id)
++      const host = accessOverlay && list.overlay ? accessOverlay : access
++      if (node.parentNode !== host) host.appendChild(node)
++    }
++  }
+   function syncPassiveLists(lists, modal) {
+     if (!passiveLists.size && !lists) return
+     const live = new Set()
+@@ -504,6 +596,10 @@
+     if (b.role === 'combobox') {
+       for (const attr of ['role', 'aria-expanded', 'aria-controls', 'aria-activedescendant']) b.removeAttribute(attr)
+     }
++    if (b.dataset.selectOnly) {
++      b.removeAttribute('id')
++      delete b.dataset.selectOnly
++    }
+     b.dataset.offscreen = '1'
+     b.style.position = 'fixed'
+     b.style.left = '-9999px'
+@@ -799,7 +895,8 @@
+     c.onkeydown = onKeyDown
+   }
+ 
+-  const sync = (frame, pointerDown) => {
++  const sync = (frame, pointerDown, prepared = null) => {
++    const {lists,triggers,covered} = prepared ?? prepareChoices(frame,idFor)
+     const prevSyncing = syncing
+     syncing = true
+     navigationAccepted = false
+@@ -831,10 +928,7 @@
+       else if (getPointerMode || frame.pointerFocus === false || frame.ring || !frame.focus) setClass('pointer-focus', false)
+       const live = new Set()
+       suggestionOwner = null
+-      const lists = choiceLists(frame.controls, idFor)
+-      if (lists && frame.modal) for (const [index, list] of lists) {
+-        if (list.passive && !list.overlay) lists.delete(index)
+-      }
++      removeStaleCovered(covered)
+       let baseIx = 0, ovIx = 0
+       for (const c of frame.controls) {
+         live.add(c.id)
+@@ -872,7 +966,8 @@
+         if (input) b.syncEditor(c, frame)
+         const candidate = lists?.get(c.list)
+         const list = candidate?.passive && (c.choice & OPTION) && (!(c.choice & PASSIVE) || candidate.owner !== c.parent) ? null : candidate
+-        const isPlainButton = !input && c.role !== ROLE.switch && !list
++        const selectOnly = triggers?.get(c.id)
++        const isPlainButton = !input && c.role !== ROLE.switch && !list && !selectOnly
+         if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
+         else b.removeAttribute('aria-pressed')
+         // Only emit aria-expanded="true" on plain buttons: the 6-bit A11Y_FLAG ABI has no EXPANDABLE
+@@ -883,15 +978,25 @@
+         b.removeAttribute('aria-posinset')
+         b.removeAttribute('aria-setsize')
+         const isMixedSwitch = c.role === ROLE.switch && c.value === 'mixed'
+-        const role = !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
++        const role = selectOnly ? 'combobox' : !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
++        if (!selectOnly && b.dataset.selectOnly) {
++          b.removeAttribute('id')
++          delete b.dataset.selectOnly
++        }
+         if (b.role && b.role !== role && (role || ['combobox', 'listbox', 'option'].includes(b.role))) {
+           for (const attr of ['role', 'aria-controls', 'aria-activedescendant', 'aria-owns',
+             'aria-multiselectable', 'aria-selected', 'aria-checked', 'id']) b.removeAttribute(attr)
+         }
+         if (role) {
+           if (b.role !== role) b.role = role
+-          if (role === 'combobox') {
+-            if (list.passive && c.name) list.label = c.name
++          if (selectOnly) {
++            b.dataset.selectOnly = '1'
++            setChoiceAttribute(b,'id',idFor(c))
++            setChoiceAttribute(b,'aria-expanded',String(!!(selectOnly.record.flags & A11Y_FLAG.expanded)))
++            setChoiceAttribute(b,'aria-controls',selectOnly.list?.id ?? null)
++            b.removeAttribute('aria-activedescendant')
++          } else if (role === 'combobox') {
++            if (list.passive && c.name && !list.explicitLabel && !list.triggerLabel) list.label = c.name
+             setChoiceAttribute(b, 'aria-controls', list.id)
+             setChoiceAttribute(b, 'aria-activedescendant', list.active)
+             if (lastFocus === c.id && !list.disabled) suggestionOwner = b
+@@ -960,6 +1065,7 @@
+         dropNode(id, b)
+       }
+       syncPassiveLists(lists, frame.modal)
++      syncCoveredOwners(covered)
+       const activeStillComposing = !!(activeWasInAccess && active.isComposing?.())
+       const wantModal = !!(frame.modal && accessOverlay)
+       let modalJustOpened = false
+@@ -1084,6 +1190,7 @@
+     ownedNavigation = null
+     suggestionOwner = null
+   }
++  sync.prepare = frame => prepareChoices(frame,idFor)
+   sync.noteTab = noteTab
+   sync.focusEl = focusEl
+   sync.destroy = () => {
+@@ -1103,6 +1210,7 @@
+     for (const id of [...parked]) nodes.get(id)?.remove()
+     parked.clear()
+     syncPassiveLists(null, false)
++    removeStaleCovered(null)
+     pendingMoves.clear()
+     nodes.clear()
+   }
+@@ -1323,11 +1431,12 @@
+         teardown()
+         return null
+       }
++      const prepared = frame.semanticOwners?.length ? sync.prepare(frame) : null
+       if (onState) candidate = ui.state()
+       lastFrame = frame
+       frame.pointerFocus = lastInputWasPointer
+       paint(frame)
+-      sync(frame, type === ev.down)
++      sync(frame, type === ev.down, prepared)
+     } catch (err) {
+       failRuntime(err, serial === 0)
+       return null

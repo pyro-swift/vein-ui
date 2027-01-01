@@ -1,0 +1,6 @@
+namespace preview
+
+fn choice_trigger(mut v:ui.View<Msg>,s:Model) {
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:s.open,
+        controls:if s.open {panel_id(s)} else {ui.Id.none()}})
+}
