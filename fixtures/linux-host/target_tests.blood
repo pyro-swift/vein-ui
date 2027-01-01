@@ -1,0 +1,20 @@
+namespace vein_linux_host
+
+test "strict submission and tagged failures belong to the armed target" {
+    let rec = ui.LinuxReceiptRecord { status: ui.LINUX_RECEIPT_SUBMITTED, flags: ui.LINUX_RECEIPT_FLAG_SWAPCHAIN, ..ui.LinuxReceiptRecord.default() }
+    assert vein_host_linux.strict_wsi_receipt_matches_target(rec, false)
+    assert !vein_host_linux.strict_wsi_receipt_matches_target(rec, true)
+    rec.flags = ui.LINUX_RECEIPT_FLAG_OFFSCREEN
+    assert vein_host_linux.strict_wsi_receipt_matches_target(rec, true)
+    assert !vein_host_linux.strict_wsi_receipt_matches_target(rec, false)
+    rec.status = ui.LINUX_RECEIPT_UNKNOWN
+    assert !vein_host_linux.strict_wsi_receipt_matches_target(rec, false)
+    assert vein_host_linux.strict_wsi_receipt_matches_target(rec, true)
+    rec.flags = 0u32
+    assert vein_host_linux.strict_wsi_receipt_matches_target(rec, false)
+    assert vein_host_linux.strict_wsi_receipt_matches_target(rec, true)
+    rec.status = ui.LINUX_RECEIPT_SUBMITTED
+    assert !vein_host_linux.strict_wsi_receipt_matches_target(rec, true)
+    rec.flags = ui.LINUX_RECEIPT_FLAG_OFFSCREEN | ui.LINUX_RECEIPT_FLAG_INJECTED
+    assert !vein_host_linux.strict_wsi_receipt_matches_target(rec, true)
+}

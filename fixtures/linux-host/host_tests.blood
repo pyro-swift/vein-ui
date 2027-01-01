@@ -464,6 +464,7 @@ test "strict native headless submit retires without display and compatibility wi
         let other_stamp = other.presented_stamp()
         assert s.step_and_present()
         let .Some(p) = s.pending_receipt() else { assert false; return }
+        assert p.offscreen_target
         assert ui.LinuxHost.receipt_test_inject(s.host_handle(), s.host_handle()+99u64, p.device_gen,p.layer_gen,p.window_id,p.stamp.rev,p.submit_serial,ui.LINUX_RECEIPT_DISPLAYED,999u64)==1u64
         let out = s.poll_receipts()
         assert out is .Submitted { receipt } && receipt.status is .Unknown

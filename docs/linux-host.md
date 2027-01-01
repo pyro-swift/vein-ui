@@ -71,6 +71,13 @@ Verified evidence (clean pass):
 
 ## Exact-display capability (Linux #125)
 
+For the current adapter candidate, `scripts/linux-host.sh` stages the
+qualified engine from `d9ca396dce89a8abe72f283d24856e9f27085314` with
+the working tree's Linux host and fixtures. That commit must be available
+locally. The evidence directory records the engine revision and hashes
+separately from the adapter. This gate does not qualify the newer portable
+engine against Blood 0.0.22.
+
 The default Linux host remains legacy submit-based interaction compatibility;
 its positive local timestamps are not compositor observations. It is not
 qualified for exact displayed-frame input authority. Explicitly use
@@ -79,6 +86,9 @@ Wayland/X11/headless paths. Successful native rendering emits `Submitted` with a
 zero presentation timestamp and settles the API-flight lease without promoting
 the displayed snapshot. An absent mailbox receipt expires fail-closed; foreign,
 duplicate, injected and contradictory records cannot create display authority.
+Each arm records the requested target, including implicit headless rendering.
+A tagged receipt for another target leaves the arm pending. Untagged failures
+may settle an arm when rendering failed before target selection.
 `presentation_witness()` reports `Unsupported` even on a physical Vulkan adapter.
 The native completion path starts with submission for both targets. Only
 the legacy arm samples local time for compatibility promotion. Run

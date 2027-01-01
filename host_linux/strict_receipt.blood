@@ -18,3 +18,12 @@ pub fn strict_wsi_receipt_expired(armed_ns: u64, now_ns: u64) -> bool {
     if armed_ns == 0u64 || now_ns < armed_ns { return true }
     now_ns - armed_ns >= 250000000u64
 }
+
+/// Bind target-bearing records to the actual flush. An untagged failure
+/// can still retire the arm when the renderer failed before selecting a target.
+pub fn strict_wsi_receipt_matches_target(rec: ui.LinuxReceiptRecord, offscreen: bool) -> bool {
+    if !strict_wsi_receipt_admissible(rec) { return false }
+    if rec.flags == 0u32 { return true }
+    if offscreen { rec.flags == ui.LINUX_RECEIPT_FLAG_OFFSCREEN }
+    else { rec.flags == ui.LINUX_RECEIPT_FLAG_SWAPCHAIN }
+}

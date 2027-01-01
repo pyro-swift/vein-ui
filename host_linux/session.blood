@@ -37,6 +37,7 @@ pub struct PendingReceipt {
     submit_serial: u64
     /// Strict native completion is synchronous; deadline is only an absent-receipt guard.
     armed_ns: u64 = 0u64
+    offscreen_target: bool = false
 }
 
 @derive(Copy, Eq, Show)
@@ -421,7 +422,7 @@ fn LinuxSession.sync_identity(mut s: LinuxSession) needs { ui.LinuxHost } {
 
 /// Shared receipt arm for OutlineText and FreeType; strict selection cannot
 /// be bypassed by a different text encoder or offscreen variant.
-fn LinuxSession.arm_pending_submission(mut s: LinuxSession, stamp: ui.authority.Stamp) -> bool needs { ui.WindowHost, ui.LinuxHost } {
+fn LinuxSession.arm_pending_submission(mut s: LinuxSession, stamp: ui.authority.Stamp, offscreen: bool) -> bool needs { ui.WindowHost, ui.LinuxHost } {
     let serial = if s.strict_receipts {
         ui.LinuxHost.receipt_arm_strict(s.host_handle, stamp.window, stamp.rev)
     } else {
@@ -450,6 +451,7 @@ fn LinuxSession.arm_pending_submission(mut s: LinuxSession, stamp: ui.authority.
         window_id: stamp.window
         stamp
         submit_serial: serial
+        offscreen_target: offscreen || s.surface_kind == ui.LINUX_SURFACE_HEADLESS
         armed_ns: if s.strict_receipts { ui.WindowHost.now_ns() } else { 0u64 }
     })
     s.stats.armed += 1u64
@@ -484,7 +486,7 @@ priv fn LinuxSession.step_and_present_with(mut s: LinuxSession, offscreen: bool)
         s.last_outcome = .Unknown { receipt: rec }
         return false
     }
-    if !s.arm_pending_submission(stamp) { return false }
+    if !s.arm_pending_submission(stamp, offscreen) { return false }
     let _ = if offscreen {
         s.window.flush_offscreen(s.frame_text.view_of(), kind, false)
     } else {
@@ -547,7 +549,7 @@ priv fn LinuxSession.validate_record(mut s: LinuxSession, rec: ui.LinuxReceiptRe
     }
     // In strict WSI mode no DISPLAYED receipt is valid yet. Reject injected,
     // fabricated or contradictory receipts without consuming a pending submit.
-    if s.strict_receipts && !strict_wsi_receipt_admissible(rec) {
+    if s.strict_receipts && !strict_wsi_receipt_matches_target(rec, p.offscreen_target) {
         s.stats.rejected_stale += 1u64
         s.last_outcome = .RejectedStale
         return s.last_outcome
