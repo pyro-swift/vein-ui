@@ -1,0 +1,172 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -1119,6 +1119,17 @@
+         current = node.parent
+     }
+     .None
++}
++
++// The Web live status transport is passive, and an ambiguous semantic tree
++// cannot supply an announcement owner. The declaration's explicit live mark
++// is checked separately by the surface; never infer one from a value change.
++pub fn SemTree.live_status(t: ui.engine.SemTree, id: ui.Id) -> Option<ui.engine.Sem> {
++    if t.index.duplicates || id.is_none() {return .None}
++    let i=t.find(id)?
++    let s=t.nodes[i]
++    if !(s.role is .Button | .Label) || s.composite.is_some() {return .None}
++    .Some(s)
+ }
+ 
+ // Existing accepted named passive ordinary list/row pair, never an option.
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -440,6 +440,34 @@
+ pub const SEM_DIALOG_TRIGGER: u16 = 7u16
+ pub const SEM_ORDINARY_LIST: u16 = 8u16
+ pub const SEM_ORDINARY_LIST_ITEM: u16 = 9u16
++// Passive live-status payload, not a route or a DOM control.
++pub const SEM_LIVE_STATUS: u16 = 10u16
++
++priv fn collect_live_status<Msg>(win: ui.Scene<Msg>, mut owners: Vec<ui.engine.A11yNode>) {
++    let decl=win.slab.v.decl
++    let shown=win.slab.shown
++    let previous=ui.NO_NODE
++    let modal=Option<bool>.None
++    // Marks are sorted by declaration index. Repeated mark calls on the
++    // same leaf still describe one live status, not multiple messages.
++    for mark in decl.marks {
++        if mark.extra!=ui.engine.MARK_LIVE_POLITE || mark.node==previous {continue}
++        previous=mark.node
++        let n=mark.node.to_u64()
++        if n>=decl.len() || n>=shown.live_row_len() || n>=shown.style.len() || decl.id[n]!=shown.id[n] {continue}
++        let .Some(sem)=win.a11y.curr.live_status(decl.id[n]) else {continue}
++        if sem.role is .Button && (sem.flags & ui.DISABLED)==0u8 && win.control(sem.id).is_none() {continue}
++        if modal.is_none() {modal=.Some(has_active_modal_dialog(win))}
++        let overlay=shown.style[n].overlay
++        if modal==.Some(true) && !overlay {continue}
++        // Preserve the explicit semantic value including empty. An empty
++        // accepted value is a silent reset, not the label or a removal.
++        let node=sem.to_abi(sem.label_at,sem.value_at)
++        owners.push(ui.engine.A11yNode{reserved:SEM_LIVE_STATUS,pad:0u32,pos_in_set:0u32,set_size:0u32,
++            flags:node.flags | (if overlay {CTRL_OVERLAY} else {0u8}),..node})
++    }
++}
++
+ 
+ priv fn ordinary_list_layer<Msg>(win: ui.Scene<Msg>, id: ui.Id, overlay: bool) -> bool {
+     let .Some(node)=win.slab.v.decl.find(id) else {return false}
+@@ -726,6 +754,7 @@
+     collect_group_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen,mut s.grouped_controls,mut s.grouped_choices,mut s.named_lists)
+     collect_dialog_owners(s.win,s.controls,mut s.group_owners)
+     collect_ordinary_list_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen)
++    collect_live_status(s.win,mut s.group_owners)
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+     // field survives control projection (and omits declared label placeholders on empty fields).
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -426,6 +426,37 @@
+ const SEM_DIALOG_OWNER = 6
+ const SEM_DIALOG_TRIGGER = 7
+ const SEM_ORDINARY_LIST = 8, SEM_ORDINARY_LIST_ITEM = 9
++const SEM_LIVE_STATUS = 10
++// The existing semantic extension plane carries non-actionable status
++// records. Validate them before any paint or DOM reconciliation; remove
++// only this known tag from structural ownership, retaining strict checks
++// for every other record and the original selector plane.
++function prepareLiveStatus(frame) {
++  if (!frame.groupOwners?.some(m=>m.choice===SEM_LIVE_STATUS)) return null
++  const fail=()=>{throw Error('Invalid live status owner')}
++  const real=new Map(frame.controls.map(c=>[c.id,c]))
++  if (real.size!==frame.controls.length || real.has(0n)) fail()
++  const values=new Map()
++  for (const m of frame.groupOwners) {
++    if (m.choice!==SEM_LIVE_STATUS) continue
++    const c=real.get(m.id)
++    if (!m.id || m.id===m.parent || values.has(m.id) || m.list || m.ownedNav ||
++        m.posInSet || m.setSize || ![ROLE.button,ROLE.label].includes(m.role) ||
++        (m.flags & ~0xbf) || (frame.modal && !(m.flags&CTRL_OVERLAY)) ||
++        typeof m.name!=='string' || typeof m.value!=='string' ||
++        !m.rect.every(Number.isFinite) || !(m.rect[2]>0 && m.rect[3]>0) ||
++        (m.role===ROLE.label && c) ||
++        (m.role===ROLE.button && !c && !(m.flags&A11Y_FLAG.disabled)) ||
++        (c && (c.role!==m.role || c.parent!==m.parent || c.flags!==m.flags || c.name!==m.name || c.value!==m.value))) fail()
++    values.set(m.id,m.value)
++  }
++  if (frame.semanticOwners?.some(m=>values.has(m.id))) fail()
++  // A plain action may belong to an ordinary Group, but a live record
++  // cannot masquerade as any composite or independent structural owner.
++  if (frame.groupOwners.some(m=>m.choice!==SEM_LIVE_STATUS && m.choice!==SEM_ORDINARY_GROUP_MEMBER && values.has(m.id))) fail()
++  return values
++}
++
+ function prepareDialogs(frame,idFor,real,groups) {
+   const fail=()=>{throw Error('Invalid dialog owner relation')}
+   let dialog=null
+@@ -582,6 +613,9 @@
+   return {controls:frame.controls.map(c=>aliases.get(c.id)??c),records:semanticRecords,groups,aliases,members,...dialogPlan}
+ }
+ function prepareChoices(frame, idFor) {
++  const liveValues=prepareLiveStatus(frame)
++  if (liveValues) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_LIVE_STATUS)}
++
+   const {controls:semanticControls,records,groups,aliases,members,dialog,dialogTriggers,dialogMembers}=prepareGroups(frame,idFor)
+   const lists = choiceLists(semanticControls, idFor)
+   if (lists && frame.modal) for (const [index, list] of lists) {
+@@ -603,7 +637,7 @@
+     for (const [list,plan] of plans)
+       list.groupedChildren=[...new Set(list.children.map(id=>plan.owners.get(id)??id))]
+   }
+-  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers}
++  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues}
+   const fail = () => { throw Error('Invalid semantic owner relation') }
+   const controls = new Map()
+   for (const control of semanticControls) {
+@@ -650,7 +684,7 @@
+       }
+     }
+   }
+-  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers}
++  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues}
+ }
+ 
+ // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
+@@ -1611,6 +1645,7 @@
+   let releaseHostStyle = () => {}
+   let createdLiveIds = []
+   let announcer = createAnnouncer(null, null)
++  let announcedValues = null
+   const removeCreatedOverlays = () => {
+     detachCancellation()
+     announcer.destroy()
+@@ -1780,7 +1815,7 @@
+     if (dropInput) { type = 0; mods = 0; a = 0; b = 0 }
+     if (recovering) recoveryInFlight = true
+     const mySeq = ++sendSeq
+-    let frame, candidate
++    let frame, candidate, liveValues
+     lastFrame = null
+     lastInterleaved = false
+     try {
+@@ -1816,6 +1851,7 @@
+         return null
+       }
+       const prepared = frame.semanticOwners?.length || frame.groupOwners?.length ? sync.prepare(frame) : null
++      liveValues = prepared?.liveValues ?? null
+       if (onState) candidate = ui.state()
+       lastFrame = frame
+       frame.pointerFocus = lastInputWasPointer
+@@ -1846,6 +1882,13 @@
+       timer = setTimeout(() => { timer = 0; send() }, waitMs)
+     }
+     settle('accepted')
++    // Commit only the accepted frame (after paint, sync and the send-seq
++    // check). First admission, removal and an empty value are silent; a
++    // later change from an accepted empty value is not a duplicate.
++    if (announcedValues && liveValues) for (const [id,value] of liveValues) {
++      if (announcedValues.has(id) && announcedValues.get(id)!==value && value.trim()) announcer.announce(value,true)
++    }
++    announcedValues=liveValues
+     if (onState && candidate !== accepted) {
+       accepted = candidate
+       try { onState(candidate) } catch (err) { console.error('State observer failed', err) }

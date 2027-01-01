@@ -53,7 +53,8 @@
     "dialog-trigger",
     "web-dialog-trigger",
     "web-ordinary-lists",
-    "web-ime-pointer-order"
+    "web-ime-pointer-order",
+    "web-live-status"
   ],
   "rebases": [
     "layout-environment",
@@ -147,7 +148,8 @@
     "dialog-trigger": "40bc52df4637833daa6ec255e33d0769a550051f312b202c4247f97c2bc49fd3",
     "web-dialog-trigger": "fab48c5d2e13853dcec2b2afaf47cef7b136de8ae7373ddb69ea334c95ac0011",
     "web-ordinary-lists": "9487e689900b7be4cc3d084d8fe265e8757818876f51d710fc9723a4922b140c",
-    "web-ime-pointer-order": "49226cbe4318c528aaeb6aac71237b21cfbe2fd0e455c6de308c92ff6d1ae7ea"
+    "web-ime-pointer-order": "49226cbe4318c528aaeb6aac71237b21cfbe2fd0e455c6de308c92ff6d1ae7ea",
+    "web-live-status": "427003304d28bc6c12e468542d5dae45518173f4dd5235b1945851044adab7f6"
   },
   "profiles": {
     "stock": {
@@ -1574,6 +1576,20 @@
         "web-ime-pointer-order"
       ],
       "sha256": "f44098584edcb6555e77bd0e2aa55cabf3cfb21f6faabac5c3e8e86d220cba7f"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order-live-status": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order",
+      "patches": [
+        "web-live-status"
+      ],
+      "sha256": "ce4d15375852a78ef1135ebd04143adf667d6c8feac276d7e859968d36cf61cd"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order-live-status": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order",
+      "patches": [
+        "web-live-status"
+      ],
+      "sha256": "e6a92ab8e8c8b4aa2c19bc869de44cd88d73c4c08eb85324349720c4be0022bb"
     }
   },
   "rebase_sources": {
