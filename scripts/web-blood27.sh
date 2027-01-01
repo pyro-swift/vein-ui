@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 if [[ ${2:-} != --orphan-focus-mac ]]; then
     clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
@@ -64,6 +64,14 @@ PY
                 cp "$fixture/native_probe.blood" pkg/preview/
             fi
             node pkg/ui/web/js/window_render_test.js
+        elif [[ $2 == choice-owners27 ]]; then
+            python3 "$repo/scripts/stage-blood27.py" . "$4"
+            if [[ $1 == parent ]]; then
+                cp "$fixture/legacy-role.blood" pkg/preview/
+            else
+                cp "$fixture/"{choice-role,semantic-export,native_probe}.blood pkg/preview/
+            fi
+            node pkg/ui/web/js/window_render_test.js
         elif [[ $2 == multi-list27 ]]; then
             python3 "$repo/scripts/stage-blood27.py" . "$4"
             cp "$fixture/native_probe.blood" pkg/preview/
@@ -89,7 +97,7 @@ PY
     fi
     export BLOOD_STD_STORE=0
     "$blood" --db "$build/db" load .
-    if [[ $1 != fonts && $1 != legacy && $2 != web-lifecycle27 && $2 != draw-measure27 && $2 != orphan-focus27 ]]; then
+    if [[ $1 != fonts && $1 != legacy && ! ( $1 == parent && $2 == choice-owners27 ) && $2 != web-lifecycle27 && $2 != draw-measure27 && $2 != orphan-focus27 ]]; then
         if [[ $2 == web-popup-nav27 && $1 != parent ]]; then
             "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/preview/wire_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
             grep -Fq 'executed=28 passed=28 failed=0 skipped=0 refused=0' native.log
@@ -116,6 +124,18 @@ console.log('Verified preview imports', expected)
 JS
     copy_host . "$out/$1"
 )
+
+if [[ ${2:-} == --choice-owners-parent || ${2:-} == --choice-owners ]]; then
+    parent=web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus-tab-exit
+    if [[ $2 == --choice-owners-parent ]]; then
+        build_preview parent choice-owners27 500 "$parent"
+    else
+        build_preview parent choice-owners27 500 "$parent"
+        build_preview candidate choice-owners27 500 "$parent-select-only"
+    fi
+    echo "Choice owner previews: $out"
+    exit
+fi
 
 if [[ ${2:-} == --multi-list ]]; then
     parent=web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus

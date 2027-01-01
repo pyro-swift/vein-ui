@@ -1,0 +1,110 @@
+namespace preview
+
+enum Msg { Open, Close, Backdrop, Modal, PickFirst, PickLast, First, Last, Rename, Replace, Fault(u32), Query(str), Keep }
+struct Model {
+    open: bool = false
+    backdrop: bool = false
+    modal: bool = false
+    renamed: bool = false
+    replaced: bool = false
+    first: bool = false
+    last: bool = false
+    query: str = ""
+    fault: u32 = 0u32
+}
+fn trigger_id()->ui.Id {ui.key("root").child("base").child("trigger")}
+fn panel_id(s:Model)->ui.Id {ui.key("root").child(if s.replaced {"replacement"} else {"choices"})}
+fn first_id(s:Model)->ui.Id {panel_id(s).child("alpha")}
+fn last_id(s:Model)->ui.Id {panel_id(s).child("gamma")}
+
+fn option_keys(s:Model,mut v:ui.View<Msg>) {
+    v.on_key(.Home,ui.Mods{},.First)
+    v.on_key(.End,ui.Mods{},.Last)
+    v.on_key(.Escape,ui.Mods{},.Close)
+    if s.backdrop && !s.modal {
+        v.on_key(.Tab,ui.Mods{},.Close)
+        v.on_key(.Tab,ui.Mods{shift:true},.Close)
+    }
+    v.on_key(.Char{ch:114u32},ui.Mods{},.Rename) // r
+    v.on_key(.Char{ch:120u32},ui.Mods{},.Replace) // x
+    v.on_key(.Char{ch:98u32},ui.Mods{},.Fault(1u32)) // b
+    v.on_key(.Char{ch:105u32},ui.Mods{},.Fault(2u32)) // i
+    v.on_key(.Char{ch:110u32},ui.Mods{},.Fault(3u32)) // n
+    v.on_key(.Char{ch:100u32},ui.Mods{},.Fault(4u32)) // d
+}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let root=v.open_stack("root",ui.Box.fill())
+    let base=v.open_col("base",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    v.button_box("before","Before",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+    v.button_box("trigger","Choose",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),if s.open {.Close} else {.Open})
+    v.describe_label(if s.renamed {"Select"} else {"Choose"})
+    v.describe(if s.open {ui.EXPANDED} else {0u8},"")
+    if !s.open {v.on_key(.Down,ui.Mods{},.Open)}
+    choice_trigger(mut v,s)
+    v.button_box("after","After",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+    v.button_box("cover","Use backdrop",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),.Backdrop)
+    v.button_box("modal","Use modal",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),.Modal)
+    let standalone=v.open_col("standalone",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    v.button_box("one","Cat",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+    v.describe_composite(ui.CompositeSem{role:.Option,checked:.Off})
+    v.button_box("two","Dog",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+    v.describe_composite(ui.CompositeSem{role:.Option,checked:.On})
+    v.end(move standalone)
+    v.describe_label("Animals")
+    v.describe_composite(ui.CompositeSem{role:.ListBox,multiple:true})
+    let suggestions=v.scope_id().child("suggestions")
+    v.field("query","Query",s.query,ui.FieldSpec{h:.Fixed(32.0)}){move text=>.Query(move text)}
+    v.describe_composite(ui.CompositeSem{role:.TextEntry,expanded:s.query!="",controls:if s.query!="" {suggestions} else {ui.Id.none()}})
+    if s.query!="" {
+        let list=v.open_col("suggestions",ui.Box{w:.Fill,h:.Hug})
+        v.button_box("amber","Amber",.Fixed(140.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+        v.describe_composite(ui.CompositeSem{role:.Option})
+        v.end(move list)
+        if s.query=="b" {v.describe_label("Matches")}
+        v.describe_composite(ui.CompositeSem{role:.ListBox})
+    }
+    v.end(move base)
+    if s.open {
+        if s.backdrop {
+            let bg=v.style(ui.Style{overlay:true,blocks_input:true})
+            let cover=v.open_stack("backdrop",ui.Box{w:.Fill,h:.Fill,style:bg})
+            if s.modal {v.describe_dialog()} else {v.on_click(.Close)}
+            v.end(move cover)
+        }
+        let ov=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xdadddf,1.0))})
+        let popup=v.open_col(if s.replaced {"replacement"} else {"choices"},ui.Box{w:.Fixed(130.0),h:.Fixed(80.0),style:ov,gap:4.0})
+        v.button_box("alpha","Alpha",.Fill,.Fixed(34.0),ui.StyleId.none(),.PickFirst)
+        v.describe_composite(ui.CompositeSem{role:.Option,checked:if s.first {.On} else {.Off}})
+        v.on_key(.Down,ui.Mods{},.Last); option_keys(s,mut v)
+        v.button_box("gamma","Gamma",.Fill,.Fixed(34.0),ui.StyleId.none(),.PickLast)
+        v.describe_composite(ui.CompositeSem{role:.Option,checked:if s.last {.On} else {.Off}})
+        v.on_key(.Up,ui.Mods{},.First); option_keys(s,mut v)
+        v.end(move popup)
+        v.describe_label(if s.renamed {"Shapes"} else {"Colors"})
+        v.describe_composite(ui.CompositeSem{role:.ListBox,multiple:true})
+        let _=v.place_anchor(trigger_id(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,
+            offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false,
+            .Some(ui.OverlayPolicy{dismiss_on_escape:true,dismiss_on_outside:true}))
+    }
+    v.end(move root)
+}
+
+pub fn on(mut s:Model,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move m {
+        .Open=>{s.open=true;c.focus(first_id(s))}
+        .Close=>{s.open=false;c.focus(trigger_id())}
+        .Backdrop=>{s.backdrop=true;s.modal=false}
+        .Modal=>{s.backdrop=true;s.modal=true}
+        .PickFirst=>s.first=!s.first
+        .PickLast=>s.last=!s.last
+        .First=>c.focus(first_id(s))
+        .Last=>c.focus(last_id(s))
+        .Rename=>s.renamed=!s.renamed
+        .Replace=>{s.replaced=!s.replaced;c.focus(first_id(s))}
+        .Fault(kind)=>{s.fault=kind;s.renamed=!s.renamed}
+        .Query(text)=>s.query=move text
+        .Keep=>()
+    }
+    c
+}

@@ -1,0 +1,4 @@
+namespace preview
+
+// Same application, old profile: no select-only declaration exists.
+fn choice_trigger(mut _v:ui.View<Msg>,_s:Model) {}

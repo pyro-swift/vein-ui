@@ -1,0 +1,20 @@
+namespace preview
+
+// The public forwarder normally consists only of taking the State and
+// copy_semantic_owners. The fault switches are this independent fixture's
+// explicit counterexamples, not part of the engine or a consumer workaround.
+@export("read_surface_semantic_owners")
+pub fn read_surface_semantic_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    let n=s.surface.copy_semantic_owners(mut out)
+    let fault=s.model.fault
+    s.model.fault=0u32
+    if n>0u32 && out.len()>=n.to_u64() {
+        if fault==1u32 {return n-1u32}
+        if fault==2u32 {out[0].pad=4294967295u32}
+        if fault==3u32 {out[0].label_at=4294967295u32}
+        if fault==4u32 && n>1u32 {out[1].id=out[0].id}
+    }
+    n
+}
