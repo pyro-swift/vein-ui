@@ -1919,7 +1919,21 @@ priv fn rest_warmup_secondary(
     .None
 }
 
-priv fn run_rest_trial(idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Stdio, std.sys.Clock } fails { vein_ui_engine.KeyError } {
+priv fn rest_routes_closed(mut s: vein_host_mac.MacSession, stamp: ui.authority.Stamp, field: ui.Id) -> bool needs { ui.WindowHost, ui.MacReceiptHost } {
+    if s.field_route(field) is .Some(_) || s.ime_cursor_rect() is .Some(_) { return false }
+    if s.presented_ime_cursor_rect() is .Ok(_) { return false }
+    if !(s.apply_preedit(stamp, "late", 0u32, 0u32) is .Rejected { .. }) { return false }
+    if !(s.apply_commit(stamp, "late", true) is .Rejected { .. }) { return false }
+    if !(s.route_input(stamp, .PointerMove { x: 10.0, y: 10.0, mods: ui.Mods {} }) is .Rejected { .. }) { return false }
+    let copy = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1u32, a: 99, b: 0, t_ns: 0u64 }
+    for key in [99i32, 120i32, 118i32] {
+        let event = ui.engine.HostEvent { a: key, ..copy }
+        if !(s.route_ime_host_event(event) is .Some(.Rejected { reason: .Unconfirmed })) { return false }
+    }
+    true
+}
+
+priv fn run_rest_trial(check_routes: bool, idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Stdio, std.sys.Clock } fails { vein_ui_engine.KeyError } {
     let base = seeded_records(RECORD_COUNT)
     let chart0 = compute_chart(base, .None)
     let l = vein_ui_engine.KeyedList.open(to_list_records(base), LIST_WIDTH, LIST_VIEW_H, LIST_OVERSCAN)?
@@ -2011,10 +2025,12 @@ priv fn run_rest_trial(idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs 
     let b1 = inspector_before_nodes(field0 ?? "", .KeyAsc, .All, ch1, sel0, 2u64, LIST_WIDTH, .Some(pinned_1.slot))
     if !s1.commit_keyed_list(mut l, move b1, []) { rc = 9u8 }
 
+    // Force eligibility only during preflight. Never advance the clock past the trial.
+    br1.set_residency_config(vein_ui_engine.ResidencyConfig { soft_trim_ns: 1u64, ..cfg })
     // 1. Busy Metal command buffer fence safety check: in-flight submission defers trim.
     if rc == 0u8 && !(br1.step_and_present_with(mut s1, [pinned_1]) is .Ok(_)) { rc = 10u8 }
     if rc == 0u8 {
-        let busy_act = br1.tick_residency(mut s1, t_start + 35_000_000_000u64)
+        let busy_act = br1.tick_residency(mut s1, std.perf.now_ns())
         if !(busy_act is .DeferredBusy) || br1.stats().transient_active != 4u64 { rc = 11u8 }
     }
     if rc == 0u8 && rest_pump_confirmed_two(mut br1, mut s1, mut s2, mut ev) is .None {
@@ -2026,7 +2042,7 @@ priv fn run_rest_trial(idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs 
     // 2. Resize/DPI transition safety check: BlockedOnResize defers trim, finish_resize re-arms.
     if rc == 0u8 && !(br1.begin_resize(mut s1, 520u32, 480u32) is .Ok(_)) { rc = 13u8 }
     if rc == 0u8 {
-        let resize_act = br1.tick_residency(mut s1, t_start + 35_000_000_000u64)
+        let resize_act = br1.tick_residency(mut s1, std.perf.now_ns())
         if !(resize_act is .DeferredBusy) { rc = 14u8 }
     }
     if rc == 0u8 {
@@ -2043,6 +2059,7 @@ priv fn run_rest_trial(idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs 
 
     let restore_ns: u64 = 0u64
     if rc == 0u8 {
+        br1.set_residency_config(cfg)
         // Drain any stray events and mark active baseline.
         let now0 = std.perf.now_ns()
         br1.note_activity(now0)
@@ -2074,6 +2091,12 @@ priv fn run_rest_trial(idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs 
         }
     }
 
+    let old_stamp = s1.presented_stamp()
+    if check_routes && rc == 0u8 {
+        if focus0 != field_id || field0 != .Some("rest_keep") || s1.field_route(field_id) is .None { rc = 31u8 }
+        else if s1.ime_cursor_rect() is .None || !s1.sync_ime_cursor() { rc = 38u8 }
+        else if !(s1.apply_preedit(old_stamp, "test", 0u32, 0u32) is .Delivered { .. }) || !s1.is_composing() { rc = 32u8 }
+    }
     // 4. Hidden phase: bring W2 front first so the app retains an active key window, then suspend W1.
     if rc == 0u8 {
         s2.bring_to_front()
@@ -2082,6 +2105,8 @@ priv fn run_rest_trial(idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs 
         let enc_w1_before = s1.encodes_count()
         if !(br1.suspend_at(mut s1, std.perf.now_ns()) is .Ok(_)) {
             rc = 18u8
+        } else if check_routes && (s1.is_composing() || !rest_routes_closed(mut s1, old_stamp, field_id)) {
+            rc = 33u8
         } else {
             let _ = s2.poll_events(16u64, mut ev)
             let _ = s1.poll_events(0u64, mut ev)
@@ -2115,6 +2140,8 @@ priv fn run_rest_trial(idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs 
         let t_res0 = std.perf.now_ns()
         if !(br1.resume_at(mut s1, t_res0) is .Ok(_)) {
             rc = 21u8
+        } else if check_routes && !rest_routes_closed(mut s1, old_stamp, field_id) {
+            rc = 34u8
         } else if rest_warmup_session_two(mut br1, mut s1, mut s2, mut l, field0 ?? "", ch1, 200u64, [pinned_1], pinned_1.slot, mut ev) is .None {
             rc = 22u8
         } else {
@@ -2134,6 +2161,15 @@ priv fn run_rest_trial(idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs 
         }
     }
 
+    if check_routes && rc == 0u8 {
+        let fresh = s1.presented_stamp()
+        if fresh == old_stamp || !(s1.apply_commit(old_stamp, "stale", true) is .Rejected { .. }) { rc = 35u8 }
+        else if !(s1.presented_ime_cursor_rect() is .Ok(cursor) && cursor.field == field_id && cursor.stamp == fresh) || !s1.sync_ime_cursor() { rc = 39u8 }
+        else if s1.value_of(field_id) != field0 || !(s1.apply_preedit(fresh, "ok", 0u32, 0u32) is .Delivered { .. }) { rc = 36u8 }
+        else if !(s1.apply_commit(fresh, "ok", true) is .Delivered { .. }) || s1.value_of(field_id) == field0 || s1.is_composing() { rc = 37u8 }
+        else { log_out("REST_ROUTES_OK hidden=closed pending=closed stale=refused fresh=committed cursor=current") }
+    }
+    if check_routes && rc != 0u8 { log_out("REST_ROUTES_FAIL rc=$rc") }
     // 6. Teardown & zero-leak check.
     br1.teardown(mut s1)
     br2.teardown(mut s2)
@@ -2172,7 +2208,9 @@ pub fn main() -> u8 {
             } else if mode == "soak" {
                 run_soak(soak_s)?
             } else if mode == "rest_trial" {
-                run_rest_trial(rest_idle_ms, rest_dwell_ms, rest_hidden_ms)?
+                run_rest_trial(false, rest_idle_ms, rest_dwell_ms, rest_hidden_ms)?
+            } else if mode == "rest_routes" {
+                run_rest_trial(true, 0u64, 0u64, 0u64)?
             } else {
                 run_100_window_cycles()?
             }

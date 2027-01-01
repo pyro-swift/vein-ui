@@ -23,6 +23,7 @@ For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [quali
 | [stage-blood26-mac-host.sh](stage-blood26-mac-host.sh), [mac-accepted-frame.sh](mac-accepted-frame.sh) | Optional Metal receipt stage and native tracer |
 | [stage-blood26-mac-image-retirement.sh](stage-blood26-mac-image-retirement.sh), [mac-image-retirement.sh](mac-image-retirement.sh) | Optional ordinary Mac accepted image retirement stage and native gate |
 | [Mac text](../evidence/mac-text-161/README.md) | `mac-a11y.sh <pin> --headless-text22` and `run-mac-onscreen-gates.sh <pin> --live-text22` on 0.0.22 |
+| [Mac hide and restore](../evidence/mac-rest-141/README.md) | `scripts/run-mac-onscreen-gates.sh <0.0.22-pin> --rest-routes22` checks input and resource ownership |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --live-scale22` | [Window zoom and input recovery](../evidence/mac-scale-76/README.md) on Blood 0.0.22 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --visibility` | [Ordinary window visibility](../docs/mac-visibility26.md) and [one-shot restore wake](../docs/mac-restore26.md) by lifetime on Blood 0.0.26 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --cover` | [Covered windows](../docs/mac-cover26.md) on stock, receipts and a test-only probe for Blood 0.0.26 |

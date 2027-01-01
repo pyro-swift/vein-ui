@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-  echo "Usage: $0 <path-to-blood-v0.0.22-pin> [--live-scale22|--live-text22]" >&2
+  echo "Usage: $0 <path-to-blood-v0.0.22-pin> [--live-scale22|--live-text22|--rest-routes22]" >&2
   echo "       $0 <list320-build-directory> --list320" >&2
   echo "       $0 <pin> --metal-activity (standalone Metal, no Blood build)" >&2
   echo "       $0 <path-to-blood-v0.0.25-pin> --cpu-invalidation|--cpu-damage" >&2
@@ -65,6 +65,8 @@ elif [[ ${2:-} == --blood27 ]]; then
   GATES=(scripts/mac-accepted-frame.sh scripts/mac-image-retirement.sh scripts/mac-outline-posts26.sh scripts/mac-visibility26.sh)
 elif [[ ${2:-} == --live-text22 || ${2:-} == --live-scale22 ]]; then
   GATES=(scripts/mac-a11y.sh)
+elif [[ ${2:-} == --rest-routes22 ]]; then
+  GATES=(scripts/desktop-gate.sh)
 elif [[ $# -gt 1 ]]; then
   echo "Unknown gate: $2" >&2
   exit 2
@@ -72,7 +74,7 @@ fi
 
 for gate in "${GATES[@]}"; do
   echo "=== [SERIAL MAC ONSCREEN GATE] $gate ==="
-  if [[ ${2:-} == --live-text22 || ${2:-} == --live-scale22 || ${2:-} == --blood27 ]]; then
+  if [[ ${2:-} == --live-text22 || ${2:-} == --live-scale22 || ${2:-} == --rest-routes22 || ${2:-} == --blood27 ]]; then
     "$gate" "$PIN" "$2"
   else
     "$gate" "$PIN"

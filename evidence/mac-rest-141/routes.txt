@@ -1,0 +1,6 @@
+REST_PHASE phase=active idle_ms=0 transient_active=4 transient_reclaimed=0 deferred_busy=2 rss_bytes=105627648
+REST_PHASE phase=visible_idle idle_ms=0 visible_idle_trims=0 soft_trims=0 transient_active=4 transient_reclaimed=0 preserved=1 rss_bytes=105627648
+REST_PHASE phase=hidden idle_ms=0 hidden_reclaims=1 transient_active=0 transient_reclaimed=4 rss_bytes=101990400
+REST_PHASE phase=restored idle_ms=0 restore_ns=123600000 restores=1 preserved=1 rss_bytes=102055936
+REST_ROUTES_OK hidden=closed pending=closed stale=refused fresh=committed cursor=current
+REST_TRIAL_OK idle_ms=0 restore_ns=123600000 leaked=0 warm_delta=0
