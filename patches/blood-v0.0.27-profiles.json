@@ -15,7 +15,8 @@
     "web-draw-measure",
     "web-popup-nav",
     "orphan-portal-focus",
-    "multiple-list-semantics"
+    "multiple-list-semantics",
+    "web-tab-exit"
   ],
   "rebases": [
     "layout-environment",
@@ -64,7 +65,8 @@
     "web-draw-measure": "bd9f725d85e1c5ec71cbd6e919b82c167bd80a067dfd7676bb194da95dcd010e",
     "web-popup-nav": "71fd59ec50b186613b3c724962298e126ac5691dbe015d11c0aeaa22ffb1c5ce",
     "orphan-portal-focus": "bed0db04d162308dedbb3f733dde05b1eea9d086a7396f0a42d4f5ebfeed05c6",
-    "multiple-list-semantics": "76f2bb61ca232fe949dc339efbbc747dfa4161cf44e6cfa7a918b2f79b0d01eb"
+    "multiple-list-semantics": "76f2bb61ca232fe949dc339efbbc747dfa4161cf44e6cfa7a918b2f79b0d01eb",
+    "web-tab-exit": "cff2fd5466dc010eb3b206f1d2fc9d93156041c8aeeb8ff90eff92536ba815ee"
   },
   "profiles": {
     "stock": {
@@ -616,6 +618,13 @@
         "multiple-list-semantics"
       ],
       "sha256": "f693ac6f81e36bf3f0b0c39e562cfc15fe0207d0f052377252710a2e9879126b"
+    },
+    "web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus-tab-exit": {
+      "base": "web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus",
+      "patches": [
+        "web-tab-exit"
+      ],
+      "sha256": "83dddcec3284fee9e46b84a5eee07f86384ad7ec5a460d70296007547dab6892"
     }
   }
 }

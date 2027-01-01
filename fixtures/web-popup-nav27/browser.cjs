@@ -28,7 +28,7 @@ async function replay(browser,backend,profile) {
     const text=CanvasRenderingContext2D.prototype.fillText
     window.counters={};window.refuse=false;window.refused=0
     CanvasRenderingContext2D.prototype.fillText=function(value,...args){
-      if(refuse&&value==='Alpha'){refused++;throw Error('controlled popup paint refusal')}
+      if((refuse===true&&value==='Alpha')||value===refuse){refused++;throw Error('controlled popup paint refusal')}
       const match=/^(Opens|Moves|Picks|Ordinary|Selected): (\d+)$/.exec(value)
       if(match)counters[match[1]]=Number(match[2])
       return text.call(this,value,...args)
@@ -61,8 +61,8 @@ async function replay(browser,backend,profile) {
     await page.waitForFunction(l=>document.getElementById('status').textContent==='Blood / Wasm / '+l,backend)
     await focus('Choose')
     // Preserve ordinary native focus traversal and unbound key defaults.
-    await press('Tab');await at('Ordinary')
-    for(const key of ['ArrowUp','ArrowDown','Home','End'])assert.equal(await synthetic(ctl('Ordinary'),key),false)
+    await press('Tab');await at('After')
+    for(const key of ['ArrowUp','ArrowDown','Home','End'])assert.equal(await synthetic(ctl('After'),key),false)
     await press('Enter');await count('Ordinary',1)
     await focus('Notes');await page.keyboard.insertText('abcd')
     // Home/End have platform-specific native caret behavior; the host must
@@ -79,7 +79,7 @@ async function replay(browser,backend,profile) {
     for(const mod of ['isComposing','shiftKey','metaKey','ctrlKey','altKey','legacyIme'])
       assert.equal(await synthetic(ctl('Choose'),'ArrowDown',{[mod]:true}),false)
     await press('ArrowDown')
-    if(profile!=='candidate'){
+    if(!['candidate','baseline','exit'].includes(profile)){
       await settle();assert.equal(await ctl('Alpha').count(),0);await count('Opens',0)
       await click('Choose');await at('Alpha');await count('Opens',1)
       await press('End');await settle();await at('Alpha');await count('Moves',0)
@@ -124,6 +124,90 @@ async function replay(browser,backend,profile) {
       await press('Escape');await absent();await at('Choose')
       await count('Picks',1)
       console.log('PASS',backend,profile,'accepted owner navigation, boundary, replace, reject, recover')
+    }
+    if(profile==='baseline'||profile==='exit'){
+      // With no explicit Tab bindings, an overlay still uses native traversal.
+      await press('ArrowDown');await at('Alpha')
+      await press('Tab');await at('Gamma')
+      await press('Shift+Tab');await at('Alpha')
+      await press('Escape');await absent();await at('Choose')
+      await click('Use backdrop')
+      await focus('Before');await press('Tab');await at('Choose')
+      await press('ArrowDown');await at('Alpha')
+      await press('ArrowDown');await at('Gamma')
+      await press('Escape');await absent();await at('Choose')
+      await page.evaluate(()=>{
+        window.trail=[]
+        document.addEventListener('focusin',e=>trail.push(e.target.ariaLabel||e.target.id||e.target.tagName))
+      })
+      for(const [key,from,to] of [['Tab','Alpha','After'],['Shift+Tab','Gamma','Before']]){
+        await press('ArrowDown');await at('Alpha')
+        if(from==='Gamma'){await press('End');await at('Gamma')}
+        assert.equal(await synthetic(ctl('Beta'),'Tab'),false)
+        for(const mod of ['isComposing','metaKey','ctrlKey','altKey','legacyIme'])
+          assert.equal(await synthetic(ctl(from),'Tab',{[mod]:true}),false)
+        if(profile==='exit')assert.equal(await synthetic(ctl(from),'Tab',{repeat:true}),true)
+        await page.evaluate(()=>trail.length=0)
+        await press(key);await settle()
+        const path=await page.evaluate(()=>trail)
+        console.log(backend,profile,key,path)
+        if(profile==='baseline'){
+          await at(from==='Gamma'?'Alpha':'Gamma')
+          await press('Escape');await absent();await at('Choose')
+        }else{
+          await absent();await at(to)
+          assert.deepEqual(path,['Choose',to])
+          await press(key==='Tab'?'Shift+Tab':'Tab');await at('Choose')
+        }
+        await count('Picks',1);await count('Selected',2);await count('Ordinary',1)
+      }
+      if(profile==='exit'){
+        // Refuse the dismissal frame, then recover. A failed dispatch must not
+        // leak the original Tab into the still-present DOM or replay it later.
+        await press('ArrowDown');await at('Alpha')
+        await page.evaluate(()=>{trail.length=0;window.refused=0;window.refuse='Choose'})
+        await press('Tab');await page.waitForFunction(()=>refused>0)
+        await at('Alpha');assert.deepEqual(await page.evaluate(()=>trail),[])
+        await page.evaluate(()=>{window.refuse=false})
+        await page.setViewportSize({width:358,height:600})
+        await absent();await at('Choose');await settle()
+        assert.deepEqual(await page.evaluate(()=>trail),['Choose'])
+        // Removing the anchor retires the old key owner. Resizing it back
+        // cannot revive a detached option or commit a selection.
+        await press('ArrowDown');await at('Alpha')
+        const old=await ctl('Alpha').elementHandle()
+        await page.setViewportSize({width:290,height:600});await absent()
+        assert.equal(await synthetic(old,'Tab'),false)
+        await page.setViewportSize({width:358,height:600});await ctl('Alpha').waitFor()
+        await press('Enter');await settle();await count('Picks',1)
+        await focus('Alpha');await press('Escape');await absent();await at('Choose')
+        // A declared but disabled trigger is not a traversal origin.
+        await press('ArrowDown');await at('Alpha')
+        await page.setViewportSize({width:335,height:600});await settle()
+        await page.evaluate(()=>trail.length=0)
+        await press('Tab');await absent();await settle()
+        assert.equal(await ctl('Choose').isDisabled(),true)
+        assert.equal(await page.evaluate(()=>trail.some(n=>['Choose','Before','After'].includes(n))),false)
+        await page.setViewportSize({width:358,height:600});await settle()
+        await count('Picks',1);await count('Ordinary',1)
+      }
+      // The second dialog also declares both exit bindings on its options.
+      for(const mode of (profile==='exit'?['modal','modal with exit']:['modal'])){
+        await click('Use '+mode)
+        await focus('Choose');await press('ArrowDown');await at('Alpha')
+        assert.equal(await page.locator('#access-overlay').getAttribute('aria-modal'),'true')
+        await page.evaluate(()=>trail.length=0)
+        await press('Shift+Tab');await settle()
+        if(profile==='exit'){
+          await at('Gamma');await press('Tab');await at('Alpha')
+          assert.deepEqual(await page.evaluate(()=>trail),['Gamma','Alpha'])
+          await press('Escape');await absent();await at('Choose')
+          await count('Picks',1)
+        }else{
+          assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BODY')
+        }
+        console.log('PASS',backend,profile,mode)
+      }
     }
     assert.deepEqual(errors,[])
   }finally{await page.close()}

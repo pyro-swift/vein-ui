@@ -1,9 +1,12 @@
 namespace preview
 
-enum Msg { Open, Close, Move(u32), Pick(u32), Replace, Plain, Edit(str), Query(str), SuggestionMove, SuggestionPick, Keep }
+enum Msg { Open, Close, Backdrop, Modal, Move(u32), Pick(u32), Replace, Plain, Edit(str), Query(str), SuggestionMove, SuggestionPick, Keep }
 
 struct Model {
     open: bool = false
+    backdrop: bool = false
+    modal: bool = false
+    bind_modal: bool = false
     replaced: bool = false
     current: u32 = 0u32
     selected: u32 = 0u32
@@ -20,13 +23,26 @@ fn trigger_id() -> ui.Id { ui.key("root").child("content").child("trigger") }
 fn panel_id(s: Model) -> ui.Id { ui.key("root").child(if s.replaced {"replacement"} else {"popup"}) }
 fn row_id(s: Model, index: u32) -> ui.Id { panel_id(s).child(if index == 0u32 {"alpha"} else {"gamma"}) }
 
+fn bind_exit(mut v: ui.View<Msg>, exit_on_tab: bool) {
+    v.on_key(.Escape,ui.Mods{},.Close)
+    if exit_on_tab {
+        v.on_key(.Tab,ui.Mods{},.Close)
+        v.on_key(.Tab,ui.Mods{shift:true},.Close)
+    }
+}
+
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let root = v.open_stack("root",ui.Box.fill())
     let content = v.open_col("content",ui.Box{w:.Fill,h:.Fill,gap:4.0})
-    v.button_box("trigger","Choose",.Fixed(140.0),.Fixed(34.0),ui.StyleId.none(),if s.open {.Close} else {.Open})
-    if !s.open { v.on_key(.Down,ui.Mods{},.Open) }
-    v.describe(if s.open {ui.EXPANDED} else {0u8},"")
-    v.button_box("plain","Ordinary",.Fixed(140.0),.Fixed(34.0),ui.StyleId.none(),.Plain)
+    v.button_box("before","Before",.Fixed(140.0),.Fixed(34.0),ui.StyleId.none(),.Plain)
+    if v.width()>=300.0 {
+        v.button_box("trigger","Choose",.Fixed(140.0),.Fixed(34.0),ui.StyleId.none(),if s.open {.Close} else {.Open})
+        if !s.open { v.on_key(.Down,ui.Mods{},.Open) }
+        v.describe(if v.width()<320.0 {ui.DISABLED} else if s.open {ui.EXPANDED} else {0u8},"")
+    }
+    v.button_box("skip","Skip",.Fixed(140.0),.Fixed(26.0),ui.StyleId.none(),.Plain)
+    v.describe(ui.DISABLED,"")
+    v.button_box("plain","After",.Fixed(140.0),.Fixed(34.0),ui.StyleId.none(),.Plain)
     v.field("field","Notes",s.text,ui.FieldSpec{h:.Fixed(34.0)}){move value=>.Edit(move value)}
     let choices=v.scope_id().child("suggestions")
     let expanded=s.query!="" && s.query!="Amber"
@@ -48,6 +64,8 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         v.describe_composite(ui.CompositeSem{role:.ListBox,active})
     }
     v.button_box("replace","Replace popup",.Fixed(140.0),.Fixed(34.0),ui.StyleId.none(),.Replace)
+    v.button("backdrop","Use backdrop",.Backdrop)
+    v.button("modal",if s.modal {"Use modal with exit"} else {"Use modal"},.Modal)
     v.text("opens","Opens: ${s.opens}",ui.StyleId.none())
     v.text("moves","Moves: ${s.moves}",ui.StyleId.none())
     v.text("picks","Picks: ${s.picks}",ui.StyleId.none())
@@ -56,6 +74,13 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
     v.end(move content)
     if s.open {
         let ov=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xdadddf,1.0))})
+        if s.backdrop {
+            let cover=v.style(ui.Style{overlay:true,blocks_input:true})
+            let layer=v.open_stack("cover",ui.Box{w:.Fill,h:.Fill,style:cover})
+            if s.modal {v.describe_dialog()}
+            else {v.on_click(.Close)}
+            v.end(move layer)
+        }
         let popup=v.open_col(if s.replaced {"replacement"} else {"popup"},ui.Box{w:.Fixed(140.0),h:.Fixed(108.0),style:ov,gap:2.0})
         v.button_box("alpha","Alpha",.Fill,.Fixed(34.0),ui.StyleId.none(),.Pick(0u32))
         v.describe_composite(ui.CompositeSem{role:.Option,selected:s.selected==0u32})
@@ -63,7 +88,7 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         v.on_key(.Down,ui.Mods{},.Move(2u32))
         v.on_key(.Home,ui.Mods{},.Move(0u32))
         v.on_key(.End,ui.Mods{},.Move(2u32))
-        v.on_key(.Escape,ui.Mods{},.Close)
+        bind_exit(mut v,s.backdrop && (!s.modal || s.bind_modal))
         v.button_box("beta","Beta",.Fill,.Fixed(34.0),ui.StyleId.none(),.Keep)
         v.describe(ui.DISABLED,"")
         v.describe_composite(ui.CompositeSem{role:.Option})
@@ -74,7 +99,7 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         v.on_key(.Down,ui.Mods{},.Move(2u32))
         v.on_key(.Home,ui.Mods{},.Move(0u32))
         v.on_key(.End,ui.Mods{},.Move(2u32))
-        v.on_key(.Escape,ui.Mods{},.Close)
+        bind_exit(mut v,s.backdrop && (!s.modal || s.bind_modal))
         v.end(move popup)
         v.describe_composite(ui.CompositeSem{role:.ListBox,active:row_id(s,s.current)})
         let _=v.place_anchor(trigger_id(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,
@@ -85,6 +110,8 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
 
 pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
+        .Backdrop => {s.backdrop=true}
+        .Modal => {s.bind_modal=s.modal;s.backdrop=true;s.modal=true}
         .Open => {if !s.open {s.open=true;s.opens+=1u32;s.current=0u32;cmds.focus(row_id(s,0u32))}}
         .Close => {s.open=false;cmds.focus(trigger_id())}
         .Move(index) => {if s.open {s.moves+=1u32;s.current=index;cmds.focus(row_id(s,index))}}
