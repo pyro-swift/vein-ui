@@ -36,3 +36,18 @@ adapter stores surface coordinates and projects on delivery. Both left
 button transitions now match the new 1293 × 1318 logical endpoints.
 The offline clang-23 replay also passed all seven llvmpipe readbacks.
 This exercises protocol callbacks directly, without physical mouse input.
+
+### Text cache across scale changes
+
+The offscreen test in `scripts/linux-dpi-plan.sh <pin> --strict-x11`
+draws “Wi 42” at 13 pt. Each of ten transitions compares visible ink
+and every RGBA byte across an existing renderer, a repeat draw and a new
+renderer. Three changes hold the backing at 126 × 129 pixels and vary
+only application zoom. Ink counts at zoom 75%, 160% and 125% were 94,
+443 and 242. Returning to the original density restored 170 ink pixels.
+
+On the merged Linux adapter the offline llvmpipe replay passed all ten
+comparisons. Removing only `ui_text_set_scale(g->text, next_sc);` from
+a disposable staged wgpu_linux.c made the fresh-renderer assertion in
+`compare_text` fail. This covers cache reuse for this short Latin sample.
+Font fallback, registration and physical display profiles remain separate.
