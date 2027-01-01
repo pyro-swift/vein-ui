@@ -10,7 +10,7 @@ portable=portable-focus-roles-input-inline-hug-anchor-flow-groups
 fixture="$repo/fixtures/autofit-preferred27"
 probe() {
     mkdir "$1/probe"
-    cp "$fixture/"{package,view}.blood "$1/probe/"
+    cp "$fixture/"{package,model,view}.blood "$1/probe/"
     cp "$fixture/$2" "$1/probe/plan.blood"
     echo "Workspace { members:[$members,\"probe\"] }" > "$1/workspace.blood"
 }

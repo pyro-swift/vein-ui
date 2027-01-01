@@ -105,32 +105,3 @@ pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
     }
     c
 }
-fn frame(mut scene:ui.Scene<Msg>,s:Model) {
-    let shell=ui.FakeShell{}
-    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
-}
-fn submitted(mut scene:ui.Scene<Msg>,s:Model,serial:u64)->ui.authority.Submission {
-    frame(mut scene,s)
-    let stamp=scene.prepared_stamp() ?? ui.authority.Stamp{window:0u64,rev:0u64}
-    let receipt=ui.authority.Submission{stamp,device_gen:1u64,fence:serial}
-    assert scene.submit_present(receipt)
-    receipt
-}
-fn point(scene:ui.Scene<Msg>,id:ui.Id)->(f32,f32) {
-    let r=scene.rect_of(id) ?? ui.Rect.zero()
-    assert r.w>0.0 && r.h>0.0
-    (r.x+r.w*0.5,r.y+r.h*0.5)
-}
-fn click(mut scene:ui.Scene<Msg>,mut s:Model,x:f32,y:f32) {
-    scene.input_with(mut s,.Down{x,y},draw,on)
-    scene.input_with(mut s,.Up{x,y},draw,on)
-}
-
-// The retained native runner publishes a11y only from its displayed
-// declaration/shown pair, never from a submitted or dropped candidate.
-fn sync_displayed_access(mut scene:ui.Scene<Msg>) {
-    let _=scene.a11y.swap_defer_sync(false)
-    scene.a11y.begin()
-    scene.a11y.sync(scene.slab.v.decl,scene.slab.shown,scene.eph,true)
-    let _=scene.a11y.swap_defer_sync(true)
-}
