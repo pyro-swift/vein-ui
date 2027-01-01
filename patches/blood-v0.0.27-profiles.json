@@ -32,7 +32,8 @@
     "web-measured-text",
     "web-backing-scale",
     "web-composition",
-    "web-composite-keys"
+    "web-composite-keys",
+    "mac-hierarchy-roles"
   ],
   "patches": {
     "composite": "b1c8cd35f099735cfe20b9bf06422cd2bcdc5288c703a94bb1defc704d80db97",
@@ -78,7 +79,8 @@
     "web-select-only-semantics": "93390b675f111016883cfd4f239c7ad0c0576b8934c96d0e57440dff3eeca18f",
     "field-semantics": "f0e3a66d2ce01dd06752ae7e63483ee3a849f498740bd932c0590fa9727d7bec",
     "web-field-semantics": "488a1996a8d1a0228ec60766a66c048c0f033a409b813b73be48d715cf3c428d",
-    "quiescent-inline-anchor-cap": "9eaf4257aef71d7d92ece6690c5a934ae2c442a85d2d5cd5c923e79414e19f31"
+    "quiescent-inline-anchor-cap": "9eaf4257aef71d7d92ece6690c5a934ae2c442a85d2d5cd5c923e79414e19f31",
+    "mac-hierarchy-roles": "b083a36d82764b0b0b98fcfbcb5f04e8d8bcb5529cc3cf724ac6c8427e7ff67b"
   },
   "profiles": {
     "stock": {
@@ -683,6 +685,95 @@
         "quiescent-inline-anchor-cap"
       ],
       "sha256": "da1c981e429202f3f9a10072ff604e998c430ce1b40a023b86d469f327a70e4d"
+    },
+    "portable-focus-roles": {
+      "base": "portable-focus",
+      "patches": [
+        "multiple-list-semantics",
+        "select-only-semantics",
+        "field-semantics"
+      ],
+      "sha256": "80b259abdc57a6e6b7d0c047f9b6d0ff7f012ea250cfb44604f6d8a0966faaef"
+    },
+    "mac-focus-roles": {
+      "base": "mac-focus",
+      "patches": [
+        "multiple-list-semantics",
+        "select-only-semantics",
+        "field-semantics"
+      ],
+      "sha256": "58f07455510ced966a3bc154085e317ab48e1bde5c24bfd1392e8223375b3975"
+    },
+    "mac-image-focus-roles": {
+      "base": "mac-image-focus",
+      "patches": [
+        "multiple-list-semantics",
+        "select-only-semantics",
+        "field-semantics"
+      ],
+      "sha256": "dd59fb135a82661d27373cba42f58aaa3cc3762a3d37a777ee7afb3777f446d5"
+    },
+    "mac-font-focus-roles": {
+      "base": "mac-font-focus",
+      "patches": [
+        "multiple-list-semantics",
+        "select-only-semantics",
+        "field-semantics"
+      ],
+      "sha256": "50cd524deaa9b04c1d222e22de9abb16e947427f87e2b80131bf0e0b36b8dfd8"
+    },
+    "win-d3d11-focus-roles": {
+      "base": "win-d3d11-focus",
+      "patches": [
+        "multiple-list-semantics",
+        "select-only-semantics",
+        "field-semantics"
+      ],
+      "sha256": "e1acc66d61a88cca94f39d951770fdcc4f499e414519ddadd9fac1b61641465c"
+    },
+    "mac-outline-focus-roles": {
+      "base": "mac-focus-roles",
+      "patches": [
+        "mac-hierarchy-roles",
+        "mac-active",
+        "mac-outline-posts"
+      ],
+      "sha256": "c0900fcb0a462abe936779d38dee027070e78b626022a74b748757ef0d925f97"
+    },
+    "mac-outline-field-focus-roles": {
+      "base": "mac-outline-focus-roles",
+      "patches": [
+        "mac-field-unmark-accept",
+        "mac-field-range",
+        "mac-field-ordered",
+        "mac-field-unmark-bind"
+      ],
+      "sha256": "81fffbbff1f8f11c4aed9f843bc3e0b4121afa5ab7d5f9bfefcf877787db327d"
+    },
+    "mac-trace-focus-roles": {
+      "base": "mac-focus-roles",
+      "patches": [
+        "mac-accepted-frame"
+      ],
+      "sha256": "230e6de1b9dd1c717c0d84ba10735e33bf0f4235ee07fbb4a7c028087087753f"
+    },
+    "mac-active-trace-focus-roles": {
+      "base": "mac-trace-focus-roles",
+      "patches": [
+        "mac-hierarchy-roles",
+        "mac-active"
+      ],
+      "sha256": "36b428d627e141d1ba58b4f1be5bbbf9b5fd7f996de7cb7eedc51e5c8f2a2ea1"
+    },
+    "mac-outline-trace-focus-roles": {
+      "base": "mac-outline-focus-roles",
+      "patches": [
+        "mac-accepted-frame"
+      ],
+      "sha256": "637f0a913785617f519c155cd555f0ed87f8c9c651387917137c1b5b5dc2279d"
     }
+  },
+  "rebase_sources": {
+    "mac-hierarchy-roles": "mac-hierarchy"
   }
 }

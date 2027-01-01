@@ -1,0 +1,42 @@
+namespace common_roles_probe
+
+enum Msg { Keep, Change(str) }
+fn draw(_:u8,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    v.button_box("choose","Choose",.Fill,.Fixed(30.0),ui.StyleId.none(),.Keep)
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox})
+    let list=v.open_col("choices",ui.Box{w:.Fill,h:.Hug})
+    v.button_box("item","Item",.Fill,.Fixed(30.0),ui.StyleId.none(),.Keep)
+    v.describe_composite(ui.CompositeSem{role:.Option,checked:.On})
+    v.end(move list)
+    v.describe_composite(ui.CompositeSem{role:.ListBox,multiple:true})
+    v.field("entry","Name","",ui.FieldSpec{h:.Fixed(30.0)}){move t=>.Change(move t)}
+    v.describe_composite(ui.CompositeSem{role:.TextEntry,required:true,invalid:true,description:ui.key("root").child("hint")})
+    v.text("hint","Full name",ui.StyleId.none())
+    v.button_box("legacy","Legacy",.Fill,.Fixed(30.0),ui.StyleId.none(),.Keep)
+    v.describe_composite(ui.CompositeSem{role:.Checkbox,checked:.On})
+    v.end(move root)
+}
+
+test "mixed declarations retain one accepted role per control" {
+    let scene=ui.Scene.open<Msg>(32,358.0,340.0)
+    defer scene.close()
+    let shell=ui.FakeShell{}
+    scene.prefer(.Instant)
+    let _=scene.step_with(0u8,mut shell,ui.OutlineText{},draw)
+    let root=ui.key("root")
+    let .Some(trigger)=scene.a11y.node(root.child("choose")) else {assert false;return}
+    let .Some(select)=trigger.composite else {assert false;return}
+    assert trigger.role is .Button && select.role is .SelectOnlyComboBox && !select.expanded
+    let .Some(list)=scene.a11y.node(root.child("choices")) else {assert false;return}
+    let .Some(many)=list.composite else {assert false;return}
+    assert many.role is .ListBox && many.multiple
+    let .Some(field)=scene.a11y.node(root.child("entry")) else {assert false;return}
+    let .Some(text)=field.composite else {assert false;return}
+    assert field.role is .TextField && text.role is .TextEntry
+    assert text.required && text.invalid && text.description==root.child("hint")
+    let .Some(legacy)=scene.a11y.node(root.child("legacy")) else {assert false;return}
+    let .Some(check)=legacy.composite else {assert false;return}
+    assert check.role is .Checkbox && check.checked is .On
+    assert !check.required && !check.invalid && !check.multiple && check.status.is_none()
+}

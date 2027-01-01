@@ -1,0 +1,18 @@
+namespace common_roles_probe
+
+test "new role and metadata coexist with ordinary declarations" {
+    // An unchanged caller keeps its literal and role ordinal.
+    let old=ui.CompositeSem{role:.TextEntry,expanded:true}
+    assert !old.multiple && !old.required && !old.invalid && old.status.is_none()
+    let legacy=10u64 | 2048u64
+    for _ in 0..5 { legacy=legacy.wrapping_mul(std.hash.FNV_PRIME) }
+    assert old.signature()==legacy
+    assert ui.CompositeSem{role:.TextEntry,expanded:true,required:true}.signature()!=legacy
+    assert ui.CompositeSem{role:.TextEntry,expanded:true,invalid:true}.signature()!=legacy
+    assert ui.CompositeSem{role:.TextEntry,expanded:true,status:ui.key("notice")}.signature()!=legacy
+    let single=ui.CompositeSem{role:.ListBox}
+    let multi=ui.CompositeSem{role:.ListBox,multiple:true}
+    assert single.role==multi.role && single.signature()!=multi.signature()
+    let select=ui.CompositeSem{role:.SelectOnlyComboBox}
+    assert select.role is .SelectOnlyComboBox
+}

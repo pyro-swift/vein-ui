@@ -27,7 +27,10 @@ def stage(root, profile, start, lock, manifest_sha):
             for patch in profiles[name]["patches"]:
                 version = "0.0.27" if patch in lock["native"] else "0.0.26"
                 filename = f"blood-v{version}-{patch}.patch"
-                data = (PATCHES / filename).read_bytes()
+                source = lock.get("rebase_sources", {}).get(patch, patch)
+                data = (PATCHES / f"blood-v{version}-{source}.patch").read_bytes()
+                if source != patch and (patch not in lock["rebases"] or sha(data) != lock["patches"][source]):
+                    raise ValueError(f"{source} rebase source mismatch")
                 if patch in lock["rebases"]:
                     (work / filename).write_bytes(data)
                     apply(work, (PATCHES / f"blood-v0.0.27-{patch}.rebase.patch").read_bytes())

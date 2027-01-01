@@ -1,0 +1,15 @@
+--- a/blood-v0.0.26-mac-hierarchy-roles.patch
++++ b/blood-v0.0.26-mac-hierarchy-roles.patch
+@@ -76,9 +76,9 @@
+                  }
+                  flags = flags | mk.flags
+ +                if mk.extra == MARK_OUTLINE { outline = mk.aux0.to_u16() }
+-                 if mk.composite is .Some(_) { composite = mk.composite; has_composite = true }
+-                 if mk.extra == 0u8 && mk.value_len > 0u32 {
+-                     vat = mk.value_at
++                 if mk.composite is .Some(c) {
++                     composite = mk.composite
++                     has_composite = true
+ @@ -1211,6 +1215,7 @@
+                  pos_in_set: pos
+                  set_size: of
