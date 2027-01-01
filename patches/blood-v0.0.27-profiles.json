@@ -52,7 +52,7 @@
     "mac-srgb-blend": "f226f6698a8bb3e742653f1ddfd55a45b78d6cbe16fd63fa1574a32644951de6",
     "shadow-layers": "d6f37071f93b6eb50d1aa14d2fe30d5d3670b6549c9dab30867c570d290a5a41",
     "mac-shadow-layers": "7d523a49bfd65b668a3de776fa26d080af5e0d8d2064ebfe5ccc0351cb50b707",
-    "web-choices": "6c4d3dd7f0df1e285728aa66ea3c9d25898121929f7075fee10457fa214a2a56"
+    "web-choices": "0087fc6fd726230458ee843738b5a0647cb1832b25dddc7b709b61b6b112bcad"
   },
   "profiles": {
     "stock": {
@@ -547,14 +547,14 @@
       "patches": [
         "web-choices"
       ],
-      "sha256": "fbfdcb67ddf769cedfe21beab2fe164d9b3470685e0ab6716925436757769e2c"
+      "sha256": "bd12d6e42a1777dbb8278ad10ba3913ab06d4d0aa5aa1dce6c665184b10b164d"
     },
     "web-font-hover-focus-choices": {
       "base": "web-font-hover-focus",
       "patches": [
         "web-choices"
       ],
-      "sha256": "fdf26f12b38d1e0caba04385732eca5b3be709636b19a34c5c3178184fcc851e"
+      "sha256": "7fee0f8a2ee151c5ce91d9e27f5713f5e9e61c3cc653578f360a69a3c764432d"
     }
   }
 }

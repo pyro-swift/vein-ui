@@ -18,7 +18,7 @@
          h = (h ^ 1u64).wrapping_mul(std.hash.FNV_PRIME)
 --- a/pkg/ui/web/surface.blood
 +++ b/pkg/ui/web/surface.blood
-@@ -329,6 +329,26 @@
+@@ -329,6 +329,32 @@
              }
              if sem.role is .TextField { s.field_control_nodes.push(hit.node) }
              let node = sem.to_abi(sem.label_at, sem.value_at)
@@ -38,7 +38,13 @@
 +                        else if c.role is .ListBox { if list.multiple { 3u16 } else { 2u16 } }
 +                        else {
 +                            let state = if c.checked is .On | .Off { 8u16 } else { 0u16 }
-+                            4u16 | state | (if list.active == sem.id { 16u16 } else { 0u16 })
++                            // The existing option is the transport for passive list
++                            // ownership. Never add a hit or control for the container.
++                            let passive: u16 = if parent.role is .Group | .Grid | .List | .ScrollView {
++                                32u16 | (if list.multiple { 64u16 } else { 0u16 })
++                                    | (if (parent.flags & ui.DISABLED) != 0u8 { 128u16 } else { 0u16 })
++                            } else { 0u16 }
++                            4u16 | state | passive | (if list.active == sem.id { 16u16 } else { 0u16 })
 +                        }
 +                }
 +            }
@@ -47,10 +53,11 @@
              node.w = hit.at.w
 --- a/pkg/ui/web/js/window.js
 +++ b/pkg/ui/web/js/window.js
-@@ -287,6 +287,8 @@
+@@ -287,6 +287,9 @@
        controls.push({
          id: d.getBigUint64(A11Y.id, true),
          role: d.getUint8(A11Y.role),
++        parent: d.getBigUint64(A11Y.parent, true),
 +        choice: d.getUint16(A11Y.reserved, true),
 +        list: d.getUint32(A11Y.pad, true),
          flags,
@@ -58,15 +65,18 @@
          posInSet: d.getUint32(A11Y.posInSet, true),
 --- a/pkg/ui/web/js/host.js
 +++ b/pkg/ui/web/js/host.js
-@@ -310,6 +310,7 @@
+@@ -310,6 +310,10 @@
      for (let i = 0; i < ctrls.length; i++) {
        const c = ctrls[i]
        mix(Number(c.id & 0xffffffffn)); mix(Number((c.id >> 32n) & 0xffffffffn))
 +      if (c.choice) { mix(c.choice); mix(c.list) }
++      if (c.choice & PASSIVE) {
++        mix(Number(c.parent & 0xffffffffn)); mix(Number((c.parent >> 32n) & 0xffffffffn))
++      }
        mix(c.role); mix(c.flags); mix(c.posInSet || 0); mix(c.setSize || 0)
        mixF32(c.rect[0]); mixF32(c.rect[1]); mixF32(c.rect[2]); mixF32(c.rect[3])
        mixStr(c.name); mixStr(c.value)
-@@ -339,6 +340,33 @@
+@@ -339,6 +343,54 @@
    : typeof key === 'string' && key.length === 1 ? key.codePointAt(0)
    : 0
  
@@ -74,6 +84,7 @@
 +// Never bind an editor to a list omitted from the accepted control plane.
 +let nextScope = 0
 +const EDITOR = 1, LIST = 2, MULTIPLE = 3, OPTION = 4, CHECKABLE = 8, ACTIVE = 16
++const PASSIVE = 32, PASSIVE_MULTIPLE = 64, PASSIVE_DISABLED = 128
 +function setChoiceAttribute(b, key, value) {
 +  if (b.getAttribute(key) === value) return
 +  if (value === null) b.removeAttribute(key)
@@ -85,12 +96,32 @@
 +  for (const c of controls) {
 +    if (!c.list || (c.choice !== LIST && c.choice !== MULTIPLE)) continue
 +    lists ??= new Map()
-+    lists.set(c.list, { id: idFor(c), children: [], active: null, disabled: c.flags & A11Y_FLAG.disabled })
++    lists.set(c.list, { id: idFor(c), owner: c.id, children: [], active: null, disabled: c.flags & A11Y_FLAG.disabled })
 +  }
++  // No synthetic controls are put on the wire. A passive owner exists only
++  // while an admitted option witnesses it. Inconsistent ownership fails shut.
++  let conflicts
++  for (const c of controls) {
++    if (!(c.choice & OPTION) || !(c.choice & PASSIVE) || !c.list || !c.parent) continue
++    lists ??= new Map()
++    const old = lists.get(c.list)
++    const multiple = !!(c.choice & PASSIVE_MULTIPLE)
++    const disabled = !!(c.choice & PASSIVE_DISABLED)
++    const overlay = !!(c.flags & CTRL_OVERLAY)
++    if (!old) {
++      lists.set(c.list, { id: idFor({ id: c.parent }), owner: c.parent, children: [], active: null,
++        passive: true, multiple, disabled, overlay })
++    } else if (!old.passive || old.owner !== c.parent || old.multiple !== multiple
++      || old.disabled !== disabled || old.overlay !== overlay) {
++      conflicts ??= new Set()
++      conflicts.add(c.list)
++    }
++  }
++  if (conflicts) for (const key of conflicts) lists.delete(key)
 +  if (lists) for (const c of controls) {
 +    if (!(c.choice & OPTION)) continue
 +    const list = lists.get(c.list)
-+    if (!list) continue
++    if (!list || (list.passive && (!(c.choice & PASSIVE) || list.owner !== c.parent))) continue
 +    list.children.push(idFor(c))
 +    if ((c.choice & ACTIVE) && !(c.flags & A11Y_FLAG.disabled)) list.active = idFor(c)
 +  }
@@ -100,17 +131,55 @@
  // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
  // (`#access-overlay`) containers. Pointer hits are resolved inside Window.input, even when
  // controls cross in the middle of a spring.
-@@ -348,6 +376,9 @@
+@@ -348,6 +400,37 @@
    const containers = accessOverlay ? [access, accessOverlay] : [access]
    const nodes = new Map()
    const compositeNavigation = new WeakSet()
 +  const scope = ++nextScope
 +  const idFor = c => 'blood-choice-' + scope + '-' + c.id.toString(16)
 +  let suggestionOwner = null
++  const passiveLists = new Map()
++  function syncPassiveLists(lists, modal) {
++    if (!passiveLists.size && !lists) return
++    const live = new Set()
++    for (const list of lists?.values() ?? []) {
++      if (!list.passive || !list.children.length || (modal && !list.overlay)) continue
++      live.add(list.id)
++      let node = passiveLists.get(list.id)
++      if (!node) {
++        node = document.createElement('div')
++        node.id = list.id
++        node.role = 'listbox'
++        node.dataset.passiveList = '1'
++        applySrOnlyStyle(node)
++        passiveLists.set(list.id, node)
++      }
++      setChoiceAttribute(node, 'aria-owns', list.children.join(' '))
++      setChoiceAttribute(node, 'aria-multiselectable', String(list.multiple))
++      setChoiceAttribute(node, 'aria-disabled', list.disabled ? 'true' : null)
++      setChoiceAttribute(node, 'aria-label', list.label ?? null)
++      const host = accessOverlay && list.overlay ? accessOverlay : access
++      if (node.parentNode !== host) host.appendChild(node)
++    }
++    for (const [id, node] of passiveLists) if (!live.has(id)) {
++      node.remove()
++      passiveLists.delete(id)
++    }
++  }
    const pendingMoves = new Map()
    const pendingBlurDrops = new Map()
    const parked = new Set()
-@@ -627,7 +658,11 @@
+@@ -416,6 +499,9 @@
+   const inAccess = target => !!target && containers.some(c => c.contains(target))
+   const setClass = (name, on) => { for (const c of containers) c.classList.toggle(name, on) }
+   const parkNode = b => {
++    if (b.role === 'combobox') {
++      for (const attr of ['role', 'aria-expanded', 'aria-controls', 'aria-activedescendant']) b.removeAttribute(attr)
++    }
+     b.dataset.offscreen = '1'
+     b.style.position = 'fixed'
+     b.style.left = '-9999px'
+@@ -627,7 +713,11 @@
          noteTab(false)
          return
        }
@@ -123,7 +192,7 @@
          (e.key === 'Escape' && isEditableTarget(e.target)) ||
          (e.key === 'Enter' && isInputElement(e.target))
        )
-@@ -635,7 +670,7 @@
+@@ -635,7 +725,7 @@
          noteTab(false)
          e.preventDefault()
          setClass('pointer-focus', false)
@@ -132,21 +201,25 @@
          else if (wasPointer) send(ev.key, 0, 0)
          return
        }
-@@ -708,6 +743,8 @@
+@@ -708,6 +798,11 @@
        if (pointerFocus) setClass('pointer-focus', true)
        else if (getPointerMode || frame.pointerFocus === false || frame.ring || !frame.focus) setClass('pointer-focus', false)
        const live = new Set()
 +      suggestionOwner = null
 +      const lists = choiceLists(frame.controls, idFor)
++      if (lists && frame.modal) for (const [index, list] of lists) {
++        if (list.passive && !list.overlay) lists.delete(index)
++      }
        let baseIx = 0, ovIx = 0
        for (const c of frame.controls) {
          live.add(c.id)
-@@ -740,18 +777,40 @@
+@@ -740,18 +835,42 @@
          else compositeNavigation.delete(b)
          if (b.ariaLabel !== c.name) b.ariaLabel = c.name
          if (input) b.syncEditor(c, frame)
 -        const isPlainButton = !input && c.role !== ROLE.switch
-+        const list = lists?.get(c.list)
++        const candidate = lists?.get(c.list)
++        const list = candidate?.passive && (c.choice & OPTION) && (!(c.choice & PASSIVE) || candidate.owner !== c.parent) ? null : candidate
 +        const isPlainButton = !input && c.role !== ROLE.switch && !list
          if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
          else b.removeAttribute('aria-pressed')
@@ -168,6 +241,7 @@
 +        if (role) {
 +          if (b.role !== role) b.role = role
 +          if (role === 'combobox') {
++            if (list.passive && c.name) list.label = c.name
 +            setChoiceAttribute(b, 'aria-controls', list.id)
 +            setChoiceAttribute(b, 'aria-activedescendant', list.active)
 +            if (lastFocus === c.id && !list.disabled) suggestionOwner = b
@@ -185,3 +259,28 @@
            const wantRole = isMixedSwitch ? 'checkbox' : 'switch'
            const checked = isMixedSwitch ? 'mixed' : String(!!(c.flags & A11Y_FLAG.checked))
            if (b.role !== wantRole) b.role = wantRole
+@@ -805,6 +924,7 @@
+         }
+         dropNode(id, b)
+       }
++      syncPassiveLists(lists, frame.modal)
+       const activeStillComposing = !!(activeWasInAccess && active.isComposing?.())
+       const wantModal = !!(frame.modal && accessOverlay)
+       let modalJustOpened = false
+@@ -874,7 +994,7 @@
+       }
+       const focusOverlayFallback = () => {
+         if (!accessOverlay) return
+-        const firstOv = [...(accessOverlay.children ?? [])].find(ch => !ch.disabled && !ch.dataset?.offscreen && typeof ch.focus === 'function')
++        const firstOv = [...(accessOverlay.children ?? [])].find(ch => !ch.disabled && !ch.dataset?.offscreen && !ch.dataset?.passiveList && typeof ch.focus === 'function')
+         if (firstOv) {
+           if (document.activeElement !== firstOv) focusDom(firstOv)
+           for (const [id, b] of nodes) {
+@@ -941,6 +1061,7 @@
+     for (const b of [...pendingBlurDrops.keys()]) clearBlurDrop(b)
+     for (const id of [...parked]) nodes.get(id)?.remove()
+     parked.clear()
++    syncPassiveLists(null, false)
+     pendingMoves.clear()
+     nodes.clear()
+   }
