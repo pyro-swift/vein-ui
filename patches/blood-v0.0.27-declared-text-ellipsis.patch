@@ -1,0 +1,278 @@
+--- a/pkg/ui/gpu/encode.blood
++++ b/pkg/ui/gpu/encode.blood
+@@ -338,8 +338,12 @@
+         let base_runs = std.u64.saturating_add(std.u64.saturating_add(decl.len(), decl.paint_texts.len()), ghost_runs)
+         ui.engine.grow_vec(mut fb.runs, std.u64.saturating_add(base_runs, locale_marks))
+     }
+-    if shown.field_text.len() > 0 || ghost_bytes > 0 {
+-        ui.engine.grow_vec(mut fb.text, std.u64.saturating_add(std.u64.saturating_add(decl.bytes.len(), shown.field_text.len()), ghost_bytes))
++    let ellipsis_bytes: u64 = 0u64
++    for cut in shown.ellipsis {
++        if cut.draw && cut.keep < cut.len { ellipsis_bytes += cut.keep.to_u64() + 3u64 }
++    }
++    if shown.field_text.len() > 0 || ghost_bytes > 0 || ellipsis_bytes > 0 {
++        ui.engine.grow_vec(mut fb.text, std.u64.saturating_add(std.u64.saturating_add(std.u64.saturating_add(decl.bytes.len(), shown.field_text.len()), ghost_bytes), ellipsis_bytes))
+     }
+     ui.engine.grow_vec(mut fb.icons, decl.icons.len() + ghost_icons)
+     ui.engine.grow_vec(mut fb.tris, std.num.max<u64>(decl.tris.len(), shown.tris.len()))
+@@ -581,6 +585,7 @@
+     focus_end: u64 = 0u64
+     focus_fade_end: u64 = 0u64
+     mark_cur: u64 = 0u64
++    ellipsis_cur: u64 = 0u64
+ }
+ 
+ /// Magic tag in `TextRun.clip` lane 0 of a zero-size, transparent locale marker run
+@@ -1729,6 +1734,28 @@
+                 if has_preedit { shown.field_text.len().to_u32() } else { decl.text_len[i] }
+             } else {
+                 ghost_ft.byte_len
++            }
++            if shown.ellipsis.len() > 0u64 {
++                while bands.ellipsis_cur < shown.ellipsis.len() && shown.ellipsis[bands.ellipsis_cur].node.to_u64() < i {
++                    bands.ellipsis_cur += 1u64
++                }
++                if bands.ellipsis_cur < shown.ellipsis.len() && shown.ellipsis[bands.ellipsis_cur].node.to_u64() == i {
++                    let cut = shown.ellipsis[bands.ellipsis_cur]
++                    if !cut.draw { continue }
++                    run_tr = single_line_field_text_band(run_tr, size_pt, zoom, zoom_y)
++                    if cut.keep < cut.len {
++                        // Full source, field preedit and ghost offsets stay stable; append only paint text.
++                        if fb.text.len() == 0u64 { fb.text.push_bytes(decl.bytes.view_of()) }
++                        let off = fb.text.len()
++                        let len = cut.keep.to_u64()
++                        if off + len + 3u64 > std.u32.MAX.to_u64() { continue }
++                        let from = cut.at.to_u64()
++                        fb.text.push_bytes(shown.ellipsis_source[from..from + len])
++                        fb.text.push_bytes(ELLIPSIS_BYTES)
++                        run_at = off.to_u32()
++                        run_len = (len + 3u64).to_u32()
++                    }
++                }
+             }
+             let run = ui.engine.text_run(run_tr, run_clip, run_at, run_len, size_pt, face, align, rgba[0u64], rgba[1u64], rgba[2u64], rgba[3u64])
+             if live {
+@@ -1788,7 +1815,7 @@
+                                 button_text_rect_in(rest_at, rest_pad, shown.cell_medium)
+                             }
+                         } else { inset_rect(rest_at, rest_pad) }
+-                        if has_field && !is_ml_field {
++                        if (has_field && !is_ml_field) || (bands.ellipsis_cur < shown.ellipsis.len() && shown.ellipsis[bands.ellipsis_cur].node.to_u64() == i) {
+                             rest_tr = single_line_field_text_band(rest_tr, size_pt, 1.0, 1.0)
+                         }
+                         let sx = run_tr.x - rest_tr.x + sh[0u64]
+@@ -2275,3 +2302,131 @@
+     ui.engine.encode_gpu_traced(decl, shown, theme, none, 0, mut fb, mut trace)
+     trace
+ }
++
++namespace ui.engine
++
++// A cached whole-grapheme prefix, measured together with the ellipsis. The retained text
++// remains the semantic source; at/len name its exact copy only for next-frame reuse.
++@derive(Copy)
++struct EllipsisCut {
++    node: u32
++    font: ui.Font
++    width: f32
++    at: u32
++    len: u32
++    keep: u32
++    draw: bool
++}
++priv const ELLIPSIS_BYTES: [u8; 3] = [0xe2u8, 0x80u8, 0xa6u8]
++
++priv fn ellipsis_cut<T: TextSystem>(t: T, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, width: f32) -> (u32, bool) needs { HostTextOps } {
++    if !(width > 0.0) { return (0u32, false) }
++    if text_line(t, font, bytes, at, len).w <= width { return (len, true) }
++    let src = bytes[at.to_u64()..at.to_u64() + len.to_u64()]
++    let probe: Vec<u8> = []
++    probe.push_bytes(ELLIPSIS_BYTES)
++    let dot_w = text_line(t, font, probe, 0u32, 3u32).w
++    if !(dot_w <= width) { return (0u32, false) }
++    // Search grapheme boundaries without building a per-character index. Measure the actual
++    // combined string on each probe; never assume summed advances or cut inside a cluster.
++    let lo = 0u64
++    let hi = src.len()
++    while hi > lo + 1u64 {
++        let mid = lo + (hi - lo) / 2u64
++        let cut = ui.snap_utf8_cluster(src, lo, hi, mid)
++        if cut == lo { cut = std.text.next_grapheme_bytes(src, lo) }
++        if cut >= hi { break }
++        probe.clear()
++        probe.push_bytes(src[0u64..cut])
++        probe.push_bytes(ELLIPSIS_BYTES)
++        let prev = std.text.prev_grapheme_bytes(src, cut)
++        let separate = std.text.next_grapheme_bytes(probe.view_of(), prev) == cut
++        if separate && text_line(t, font, probe, 0u32, (cut + 3u64).to_u32()).w <= width { lo = cut }
++        else { hi = cut }
++    }
++    (lo.to_u32(), true)
++}
++
++/// Uses the same padded presented box that the encoder will submit. The snapped uniform
++/// scale path restores default button padding in resting coordinates before drawing.
++priv fn ellipsis_width(decl: Decl, shown: Shown, i: u64, live: bool, is_btn: bool) -> f32 {
++    let at = shown.presented[i]
++    let pad = shown.style[i].pad
++    let zoom = shown.scale_at(i)
++    if shown.snap_scaled_text_origin && live && is_btn && !pad.specified && zoom == shown.scale_y_at(i)
++        && zoom != 1.0 && unscaled_origin(decl, shown, i) is .Some(_) {
++        return button_text_rect_in(ui.Rect.new(0.0, 0.0, at.w / zoom, at.h / zoom), pad, shown.cell_medium).w
++    }
++    let tr = if is_btn { button_text_rect_in(at, pad, shown.cell_medium) } else { inset_rect(at, pad) }
++    ui.nonneg_f32(tr.w / zoom)
++}
++
++priv fn collect_ellipsis<T: TextSystem>(t: T, node: u64, raw: ui.Font, width: f32, bytes: Vec<u8>, source_at: u32, len: u32,
++    prev: Shown, mut prev_ix: u64, reuse: bool, mut cuts: Vec<EllipsisCut>, mut source: Vec<u8>) needs { HostTextOps } {
++    let from = source_at.to_u64()
++    let n = len.to_u64()
++    if n == 0u64 || from > bytes.len() || n > bytes.len() - from || n > std.u32.MAX.to_u64() - 3u64 { return }
++    let src = bytes[from..from + n]
++    // A multiline declaration is not a single-line ellipsis request.
++    for b in src { if b == 10u8 || b == 13u8 { return } }
++    let pt = raw.effective_pt()
++    if !(pt > 0.0) || !std.f32.is_finite(pt) || !std.f32.is_finite(width) { return }
++    let size_pt = size_pt_to_milli(pt).to_f32() / RUN_SIZE_UNITS_PER_PT
++    let face = effective_face(raw, ui.Style{})
++    let font = ui.Font { size_pt, scale: size_pt / 13.0, face, ..raw }
++    let dst = source.len()
++    if dst + n > std.u32.MAX.to_u64() { return }
++    let prior: Option<(u32, bool)> = .None
++    while prev_ix < prev.ellipsis.len() && prev.ellipsis[prev_ix].node.to_u64() < node { prev_ix += 1u64 }
++    if reuse && prev_ix < prev.ellipsis.len() {
++        let old = prev.ellipsis[prev_ix]
++        let lo = old.at.to_u64()
++        if old.node.to_u64() == node && old.width == width && old.font == font && old.len == len
++            && lo + n <= prev.ellipsis_source.len()
++            && std.slice.eq(src, prev.ellipsis_source[lo..lo + n]) {
++            prior = .Some((old.keep, old.draw))
++        }
++    }
++    let (keep, draw) = if prior is .Some(hit) { hit } else {
++        ellipsis_cut(t, font, bytes, source_at, len, width)
++    }
++    source.push_bytes(src)
++    cuts.push(EllipsisCut { node: node.to_u32(), font, width, at: dst.to_u32(), len, keep, draw })
++}
++
++/// Measure only explicitly opted ordinary labels. Preserve prior exact results on unchanged
++/// paint frames; layout/rebuild invalidates them (the host's font resolution may have changed).
++fn prepare_ellipsis<T: TextSystem>(decl: Decl, prev: Shown, t: T, mut shown: Shown, reuse: bool) needs { HostTextOps } {
++    shown.ellipsis.clear()
++    shown.ellipsis_source.clear()
++    let enabled = false
++    for style in decl.styles { if style.text_ellipsis { enabled = true; break } }
++    if !enabled {
++        for i in decl.len()..shown.style.len() { if shown.style[i].text_ellipsis { enabled = true; break } }
++    }
++    if !enabled { return }
++    let prev_ix = 0u64
++    for i in 0u64..shown.kind.len() {
++        if !shown.style[i].text_ellipsis { continue }
++        let k = shown.kind[i]
++        let btn = k is .Button
++        if !(btn || k is .Text) { continue }
++        let live = i < decl.len()
++        if live {
++            if btn && field_flags(decl, i).1 { continue }
++            let width = ellipsis_width(decl, shown, i, true, btn)
++            collect_ellipsis(t, i, decl.font[i], width, decl.bytes, decl.text_at[i], decl.text_len[i],
++                prev, mut prev_ix, reuse, mut shown.ellipsis, mut shown.ellipsis_source)
++        } else if i >= shown.exiting_from.to_u64() {
++            let slot = i - shown.exiting_from.to_u64()
++            if slot >= shown.ghost_payload.len() { continue }
++            let p = shown.ghost_payload[slot].to_u64()
++            if p >= shown.fade_texts.len() { continue }
++            let ft = shown.fade_texts[p]
++            if ft.node.to_u64() != i || (ft.flags & (FADE_TEXT_FIELD | FADE_TEXT_MULTILINE)) != 0u8 { continue }
++            let width = ellipsis_width(decl, shown, i, false, btn)
++            collect_ellipsis(t, i, ft.font, width, shown.fade_bytes, ft.byte_off, ft.byte_len,
++                prev, mut prev_ix, reuse, mut shown.ellipsis, mut shown.ellipsis_source)
++        }
++    }
++}
+--- a/pkg/ui/slab/layout.blood
++++ b/pkg/ui/slab/layout.blood
+@@ -123,6 +123,7 @@
+         let single = (is_field && !is_ml)
+             || (size_pt > 0.0 && tr.h <= size_pt * ui.engine.RUN_WRAP_HEIGHT_RATIO)
+             || (text_trim == .Cap && !is_field)
++            || (decl.styles[decl.style[j].to_u64()].text_ellipsis && !is_field && !span_has_newline(decl, j))
+         return if single { laid.base[j] + (tr.h - lh) * 0.5 } else { laid.base[j] }
+     }
+     let end = decl.end[j].to_u64()
+@@ -1006,7 +1007,9 @@
+         (o.intrinsic_w == .MinContent || o.bounds.max_w != ui.LAYOUT_UNBOUNDED)
+             && assigned_w < laid.line[i] + padding
+     } else { false }
+-    decl.styles[decl.style[i].to_u64()].text_trim != ui.TextTrim.Cap
++    let style = decl.styles[decl.style[i].to_u64()]
++    !(style.text_ellipsis && !span_has_newline(decl, i))
++        && style.text_trim != ui.TextTrim.Cap
+         && (reduced || !unnarrowed_w(width, assigned_w, laid.nat[i].w, max_w))
+         && ui.nonneg_f32(assigned_w - padding) < laid.line[i]
+ }
+--- a/pkg/ui/slab/slab.blood
++++ b/pkg/ui/slab/slab.blood
+@@ -746,6 +746,9 @@
+     field_slides: Vec<ui.engine.TextSlide> = []
+     field_paints: Vec<ui.engine.PaintAt> = []
+     field_text: Vec<u8> = []
++    /// Paint-only cuts, sorted by row, with exact source bytes for next-frame measurement reuse.
++    ellipsis: Vec<ui.engine.EllipsisCut> = []
++    ellipsis_source: Vec<u8> = []
+     field_preedit_node: u32 = ui.NO_NODE
+     ime_cursor: ui.ImeCursor = ui.ImeCursor.inactive()
+     /// Lazy snapshots of `fade_exit` text/button payloads: `0..ghost_texts_from` for live rows,
+@@ -947,6 +950,8 @@
+     s.field_slides.clear()
+     s.field_paints.clear()
+     s.field_text.clear()
++    s.ellipsis.clear()
++    s.ellipsis_source.clear()
+     s.fade_texts.clear()
+     s.fade_icons.clear()
+     s.fade_images.clear()
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -1965,6 +1965,7 @@
+             }
+         }
+         w.slab.ran.push(ui.engine.Phase.Paint)
++        if !fast_hover { ui.engine.prepare_ellipsis(w.slab.v.decl, w.slab.prev, text, mut w.slab.shown, !layout) }
+         ui.engine.Backend.present(mut shell, w.slab.v.decl, w.slab.shown, w.slab.out, kind)
+         w.eph.cancel_ime = false
+         if w.auto_confirm {
+--- a/pkg/ui/style.blood
++++ b/pkg/ui/style.blood
+@@ -368,6 +368,9 @@
+     text_align: Option<ui.TextAlign> = Option.None
+     /// Optical vertical centering metric for single-line text (`Cap` = cap-height to baseline).
+     text_trim: ui.TextTrim = ui.TextTrim.None
++    /// End ellipsis for ordinary single-line Text and Button labels, at their final assigned width.
++    /// Leaves the full logical string and accessibility name unchanged. Editable fields ignore it.
++    text_ellipsis: bool = false
+     /// Skip host text-width and wrap probing on `Fixed x Fixed` `Kind.Text` nodes (for pre-measured grids such as terminals).
+     skip_text_measure: bool = false
+     shadow_blur: f32 = 0.0
+--- a/pkg/ui/window/reserve.blood
++++ b/pkg/ui/window/reserve.blood
+@@ -635,6 +635,16 @@
+         trim_shown_pair(mut shown.surfaces, mut prev.surfaces, need_surfaces, SURFACE_FLOOR, base.surfaces, mut caps.surfaces)
+     }
+ 
++    let cut_need = shown.ellipsis.len()
++    let byte_need = shown.ellipsis_source.len()
++    if shown.ellipsis.cap() > cut_need || prev.ellipsis.cap() > cut_need {
++        shrink_copy_vec(mut shown.ellipsis, cut_need)
++        reset_vec(mut prev.ellipsis, cut_need)
++    }
++    if shown.ellipsis_source.cap() > byte_need || prev.ellipsis_source.cap() > byte_need {
++        shrink_copy_vec(mut shown.ellipsis_source, byte_need)
++        reset_vec(mut prev.ellipsis_source, byte_need)
++    }
+     let need_ft = shown.fade_texts.len()
+     let target_ft = if need_ft == 0u64 { 0u64 } else { next_pow2_from(FADE_TEXT_FLOOR, need_ft) }
+     if shown.fade_texts_cap > target_ft || prev.fade_texts_cap > target_ft {

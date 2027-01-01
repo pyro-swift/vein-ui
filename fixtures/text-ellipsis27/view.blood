@@ -1,0 +1,42 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Apply, Open }
+@derive(Copy)
+struct Model {
+    applied:u32=0u32
+    opened:u32=0u32
+    face:u8=ui.FACE_MEDIUM
+}
+const DETAIL:str="The complete instructions remain available when this line has limited room."
+const BUTTON:str="Open the complete instructions"
+const MIXED:str="Café 👩🏽‍💻 日本語 שלום 123 Café 👩🏽‍💻 日本語 שלום 123 Café 👩🏽‍💻 日本語 שלום 123"
+const LEGACY:str="Legacy clipping keeps the whole original draw string regardless of its narrow box."
+const TINY:str="Tiny text"
+const CLUSTER:str="👩‍🚀‍👩‍🚀‍👩‍🚀"
+fn id(key:str)->ui.Id {ui.key("root").child(key)}
+fn line_id(key:str)->ui.Id {id("line").child(key)}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let font=ui.Font.sized(13.0,s.face)
+    let plain=v.style(ui.Style{font})
+    let ellipsis=v.style(ui.Style{font,text_ellipsis:true})
+    let centered=v.style(ui.Style{font,text_ellipsis:true,text_align:.Some(.Center)})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Hug,pad:ui.Insets.all(8.0),gap:8.0})
+    let row=v.open_row("line",ui.Box{w:.Fill,h:.Hug,align:.Center,gap:8.0})
+    v.text_box("name","Notes",.Hug,.Fixed(20.0),plain)
+    v.text_box("detail",DETAIL,.Fill,.Hug,ellipsis)
+    v.button_box("apply","Apply",.Hug,.Fixed(32.0),plain,.Apply)
+    v.end(move row)
+    v.button_box("button",BUTTON,.Fixed(100.0),.Fixed(32.0),centered,.Open)
+    v.text_box("mixed",MIXED,.Fill,.Fixed(20.0),ellipsis)
+    v.text_box("tiny",TINY,.Fixed(4.0),.Fixed(20.0),ellipsis)
+    v.text_box("cluster",CLUSTER,.Fixed(20.0),.Fixed(20.0),ellipsis)
+    v.text_box("legacy",LEGACY,.Fixed(100.0),.Fixed(20.0),plain)
+    v.end(move root)
+}
+
+pub fn on(mut s:Model,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move m {.Apply=>s.applied+=1u32,.Open=>s.opened+=1u32}
+    c
+}
