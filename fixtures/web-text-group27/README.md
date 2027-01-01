@@ -76,3 +76,21 @@ logical checks pass 3/3 (including mixed-layer and structural bound
 controls); the mixed-layer parent control passes 1/1 and the pristine
 suite passes 49/49. This is not native operating-system accessibility
 qualification and does not require enabling text ellipsis.
+
+For a short lifecycle replay against that retained evidence directory
+(no compiler or replacement host):
+
+```sh
+CHROME="$chrome" PLAYWRIGHT_MODULE="$playwright" node fixtures/web-text-group27/browser.cjs "$evidence_directory" --ordinary-groups-lifecycle
+```
+
+All four ordinary/registered-font and Canvas 2D/WebGPU contexts pass
+at 358 CSS px. Opening the real nonmodal popup removes the prior
+ordinary Group DOM node and its AX group in the same live document.
+Escape recreates the exact ordered membership with the same logical
+ID. After a real name/state change, the public stop function removes
+the accepted controls and group. A new start in the same document
+publishes the initial state and one newly scoped Group; one real
+Confirm click increments the counter exactly once. This specifically
+tests live occlusion/removal and restoration, not an arbitrary
+declaration edit or a synthesized frame.
