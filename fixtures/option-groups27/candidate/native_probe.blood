@@ -1,0 +1,49 @@
+namespace preview
+
+test "group extension supplements real controls and preserves old readers" {
+    for mode in [0u32,1u32,2u32] {
+        let s=ui.web.Surface.open<Msg>(358.0,340.0,true)
+        let model=Model{open:true,grouped:mode!=0u32,mixed:mode==2u32,selected:2u32}
+        let h=s.step_with(mut model,1000u64,0u32,0u32,0,0,draw,on)
+        assert h.controls==2u32
+        assert h.semantic_owners==(if mode==1u32{0u32}else{2u32})
+        assert h.group_owners==(if mode==1u32{6u32}else if mode==2u32{4u32}else{0u32})
+        assert s.win.a11y.curr.choice_owners().len()==1u64
+        let seed=s.controls[0]
+        let short:[ui.engine.A11yNode;1]=[seed]
+        assert s.copy_group_owners(mut short)==h.group_owners && short[0]==seed
+        let all:[ui.engine.A11yNode;6]=[seed;6]
+        assert s.copy_group_owners(mut all)==h.group_owners
+        let groups=0u32;let options=0u32;let owners=0u32
+        for i in 0u64..h.group_owners.to_u64() {
+            let row=all[i]
+            if row.reserved==ui.web.SEM_PASSIVE_GROUP {
+                assert row.parent==panel_id().bits && row.pad!=0u32 && row.label_len>0u32
+                groups+=1u32
+            } else if (row.reserved & 36u16)==36u16 {
+                assert row.id==option_id(model,row.parent==group_id(true).bits).bits
+                assert row.pad!=0u32
+                options+=1u32
+            } else if row.reserved==ui.web.SEM_COVERED_SELECT_ONLY || row.reserved==ui.web.SEM_PASSIVE_LIST_NAME {
+                owners+=1u32
+            }
+        }
+        if mode!=0u32 {
+            assert groups==options && groups==(if mode==1u32{2u32}else{1u32}) && owners==2u32
+        }
+    }
+}
+
+test "ordinary selectable group is a passive owner, not another control" {
+    let s=ui.web.Surface.open<Msg>(358.0,340.0,true)
+    let model=Model{}
+    let h=s.step_with(mut model,1000u64,0u32,0u32,0,0,draw,on)
+    assert h.semantic_owners==1u32 && h.group_owners==2u32
+    let seed=s.controls[0]
+    let rows:[ui.engine.A11yNode;2]=[seed,seed]
+    assert s.copy_group_owners(mut rows)==2u32
+    assert rows[0].reserved==ui.web.SEM_PASSIVE_GROUP && rows[0].pad==0u32
+    let id=ui.key("root").child("base").child("plain_group")
+    assert rows[0].id==id.bits && rows[0].label_len>0u32
+    for row in s.controls {assert row.id!=id.bits}
+}

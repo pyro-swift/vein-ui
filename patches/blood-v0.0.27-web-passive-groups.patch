@@ -1,0 +1,391 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -102,4 +102,5 @@
+     bounds: ui.Rect
+     composite: Option<ui.CompositeSem> = .None
++    passive_named_group: bool = false
+ }
+ 
+@@ -107,5 +108,5 @@
+ priv fn same_sem(a: ui.engine.Sem, b: ui.engine.Sem) -> bool {
+     a.parent == b.parent && a.role == b.role && a.label == b.label && a.value == b.value && a.flags == b.flags
+-        && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite
++        && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite && a.passive_named_group == b.passive_named_group
+ }
+ 
+@@ -1060,6 +1061,23 @@
+ }
+ 
++// A named passive group is a single structural level, never another
++// action owner. Both logical admission and Web transport use this relation.
++pub fn SemTree.named_group(t: ui.engine.SemTree, id: ui.Id) -> Option<ui.engine.Sem> {
++    if t.index.duplicates {return .None}
++    let ix = t.find(id)?
++    let g = t.nodes[ix]
++    if g.passive_named_group && g.label_len > 0u32 { .Some(g) } else { .None }
++}
++
++priv fn option_in_list(t: ui.engine.SemTree, row: ui.engine.Sem, list: ui.Id) -> bool {
++    if row.composite is .Some(item) && item.role is .Option {
++        if row.parent == list { return true }
++        if t.named_group(row.parent) is .Some(group) { return group.parent == list }
++    }
++    false
++}
++
+ // A selectable popup is a current accepted ListBox anchored to this exact
+-// trigger, with a visible direct Option witness. Disabled options still witness
++// trigger, with a visible direct or named-group Option witness. Disabled options still witness
+ // a real list. No arbitrary list, empty list, or stale owner qualifies.
+ priv fn accepted_choice_list(decl: ui.engine.Decl, t: ui.engine.SemTree, trigger: ui.Id, list: ui.Id) -> bool {
+@@ -1071,5 +1089,5 @@
+         if t.find(decl.id[k]) is .Some(row) {
+             let node = t.nodes[row]
+-            if node.parent == list && node.composite is .Some(item) && item.role is .Option { return true }
++            if option_in_list(t,node,list) { return true }
+         }
+     }
+@@ -1122,5 +1140,5 @@
+     if t.find(c.active) is .Some(ix) {
+         let row = t.nodes[ix]
+-        if row.parent == c.controls && row.composite is .Some(item) && item.role is .Option
++        if option_in_list(t,row,c.controls)
+             && (row.flags & ui.DISABLED) == 0u8 { return c.active }
+     }
+@@ -1374,4 +1392,5 @@
+                 set_size: of
+                 composite
++                passive_named_group: final_role is .Group && explicit_label.is_some() && !is_interactive && !has_range && !is_right_click && composite.is_none()
+                 bounds: ui.Rect {
+                     x: a11y_rel_offset(r.x, o.x),
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -102,4 +102,5 @@
+     semantic_owners: u32 = 0u32
+     field_owners: u32 = 0u32
++    group_owners: u32 = 0u32
+ }
+ 
+@@ -130,4 +131,8 @@
+     priv named_lists: Vec<u8> = []
+     priv field_owners: Vec<ui.engine.A11yNode> = []
++    priv group_owners: Vec<ui.engine.A11yNode> = []
++    priv group_seen: Vec<u8> = []
++    priv grouped_controls: Vec<ui.engine.A11yNode> = []
++    priv grouped_choices: Vec<ui.engine.A11yNode> = []
+ }
+ 
+@@ -263,4 +268,52 @@
+         }
+     }
++}
++
++// Extension v2 uses the existing 64-byte records, keeping the legacy plane
++// and actual control route intact. Only witnessed passive groups opt in.
++pub const SEM_PASSIVE_GROUP: u16 = 4u16
++
++priv fn collect_group_owners<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, mut groups: Vec<ui.engine.A11yNode>, mut seen: Vec<u8>, mut projected: Vec<ui.engine.A11yNode>, mut choices: Vec<ui.engine.A11yNode>, mut named: Vec<u8>) {
++    groups.clear()
++    seen.clear()
++    projected.clear()
++    choices.clear()
++    let modal=has_active_modal_dialog(win)
++    for i in 0..controls.len() {
++        let row = controls[i]
++        if row.role != ui.engine.Role.Button.raw() || (row.flags & ui.SELECTABLE) == 0u8 || row.parent == 0u64 || (modal && (row.flags & CTRL_OVERLAY)==0u8) { continue }
++        let .Some(group) = win.a11y.curr.named_group(ui.Id{bits:row.parent}) else { continue }
++        if win.control(group.id).is_some() { continue }
++        let .Some(sem) = win.a11y.node(ui.Id{bits:row.id}) else { continue }
++        let slot = 0u32
++        let projected_row = row
++        if sem.composite is .Some(item) && item.role is .Option {
++            let .Some(list) = win.a11y.node(group.parent) else {continue}
++            let .Some(c) = list.composite else {continue}
++            if !(c.role is .ListBox) || !(list.role is .Group | .Grid | .List | .ScrollView) || win.control(list.id).is_some() {continue}
++            let .Some(ix) = win.a11y.curr.find(list.id) else {continue}
++            slot=clamp_u32(ix+1u64)
++            let state = (if item.checked is .On | .Off {8u16}else{0u16})
++                | (if c.active==sem.id && (sem.flags & ui.DISABLED)==0u8 {16u16}else{0u16})
++            let flags = 4u16 | 32u16 | state | (if c.multiple {64u16}else{0u16})
++                | (if (list.flags & ui.DISABLED)!=0u8 {128u16}else{0u16})
++            groups.push(ui.engine.A11yNode{reserved:flags,pad:slot,..row})
++            projected_row=ui.engine.A11yNode{reserved:flags,pad:slot,parent:list.id.bits,..row}
++        } else {
++            if (row.reserved & 255u16)!=0u16 || row.pad!=0u32 {continue}
++            if win.a11y.node(group.parent) is .Some(list) && list.composite is .Some(c) && c.role is .ListBox {continue}
++        }
++        if projected.len()==0u64 {for c in controls {projected.push(c)}}
++        projected[i]=projected_row
++        let .Some(ix) = win.a11y.curr.find(group.id) else {continue}
++        while seen.len()<=ix {seen.push(0u8)}
++        if seen[ix]!=0u8 {continue}
++        seen[ix]=1u8
++        let g=group.to_abi(group.label_at,group.value_at)
++        groups.push(ui.engine.A11yNode{reserved:SEM_PASSIVE_GROUP,pad:slot,flags:g.flags | (row.flags & CTRL_OVERLAY),..g})
++    }
++    if groups.len()==0u64 {return}
++    collect_semantic_owners(win,projected,mut choices,mut named)
++    for record in choices {groups.push(record)}
+ }
+ 
+@@ -476,4 +529,5 @@
+     }
+     collect_semantic_owners(s.win,s.controls,mut s.semantic_owners,mut s.named_lists)
++    collect_group_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen,mut s.grouped_controls,mut s.grouped_choices,mut s.named_lists)
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+@@ -567,4 +621,5 @@
+         semantic_owners: clamp_u32(s.semantic_owners.len())
+         field_owners: clamp_u32(s.field_owners.len())
++        group_owners: clamp_u32(s.group_owners.len())
+     }
+ }
+@@ -806,5 +861,6 @@
+     out[26u64] = if h.quit {0u32} else {h.semantic_owners}
+     out[27u64] = if h.quit {0u32} else {h.field_owners}
+-    for i in 28u64..HEADER_WORDS { out[i] = 0u32 }
++    out[28u64] = if h.quit {0u32} else {h.group_owners}
++    for i in 29u64..HEADER_WORDS { out[i] = 0u32 }
+     1u32
+ }
+@@ -1204,4 +1260,10 @@
+ }
+ 
++/// Optional grouped v2 records. Older readers ignore the header count.
++pub fn Surface.copy_group_owners<Msg>(s: Surface<Msg>, mut out: [ui.engine.A11yNode]) -> u32 {
++    if s.win.quit {return 0u32}
++    copy_all(s.group_owners.view_of(), mut out)
++}
++
+ pub fn Surface.copy_names<Msg>(s: Surface<Msg>, mut out: [u8]) -> u32 {
+     copy_all(s.win.a11y.curr.name_bytes(), mut out)
+--- a/pkg/ui/web/js/abi.js
++++ b/pkg/ui/web/js/abi.js
+@@ -92,4 +92,5 @@
+   semanticOwners: 104,
+   fieldOwners: 108,
++  groupOwners: 112,
+ })
+ 
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -212,4 +212,5 @@
+     semanticOwners: makePlane(STRIDE.control, e.read_surface_semantic_owners),
+     fieldOwners: makePlane(STRIDE.control, e.read_surface_field_owners),
++    groupOwners: makePlane(STRIDE.control, e.read_surface_group_owners),
+     names: makePlane(1, e.read_surface_names),
+     surfaces: makePlane(STRIDE.surface, e.read_surface_surfaces),
+@@ -245,5 +246,6 @@
+       const flags = d.getUint8(A11Y.flags)
+       const reserved = d.getUint16(A11Y.reserved, true)
+-      if (plane !== planes.controls && reserved > 3) throw Error('Invalid semantic owner kind')
++      if (plane === planes.groupOwners && reserved > 255) throw Error('Invalid group owner kind')
++      if (plane !== planes.controls && plane !== planes.groupOwners && reserved > 3) throw Error('Invalid semantic owner kind')
+       controls.push({
+         id: d.getBigUint64(A11Y.id, true),
+@@ -347,4 +349,5 @@
+         const wantSemantic = hv.getUint32(HEADER.semanticOwners, true)
+         const wantFields = hv.getUint32(HEADER.fieldOwners, true)
++        const wantGroups = hv.getUint32(HEADER.groupOwners, true)
+         const focus = hv.getBigUint64(HEADER.focus, true)
+         const deadlineNs = hv.getBigUint64(HEADER.deadlineNs, true)
+@@ -376,5 +379,7 @@
+         if (wantFields > nctrl || ((flags & FLAG_QUIT) && wantFields)) throw Error('Invalid field owner count')
+         pullOwners(planes.semanticOwners,wantSemantic)
++        if (wantGroups > nctrl * 4 + 32 || ((flags & FLAG_QUIT) && wantGroups)) throw Error('Invalid group owner count')
+         pullOwners(planes.fieldOwners,wantFields)
++        pullOwners(planes.groupOwners,wantGroups)
+ 
+         // Refresh memory.buffer after any blood_alloc that may have called memory.grow.
+@@ -395,4 +400,5 @@
+         }
+         const semanticOwners = readControls(buffer, wantSemantic, nnames, planes.semanticOwners)
++        const groupOwners = readControls(buffer, wantGroups, nnames, planes.groupOwners)
+         const surfaces = readSurfaces(buffer, nsurf)
+         const runs = readRuns(buffer, planes.runs.ptr, nr, planes.text.ptr, ntext, clips, nc)
+@@ -412,4 +418,5 @@
+           controls,
+           semanticOwners,
++          groupOwners,
+           surfaces,
+           ring: !!(flags & FLAG_RING),
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -334,4 +334,12 @@
+     }
+   }
++  if (frame.groupOwners?.length) {
++    mix(0x475250); mix(frame.groupOwners.length)
++    for (const c of frame.groupOwners) {
++      mix(Number(c.id & 0xffffffffn)); mix(Number(c.id >> 32n))
++      mix(Number(c.parent & 0xffffffffn)); mix(Number(c.parent >> 32n))
++      mix(c.choice); mix(c.list); mix(c.flags); mixStr(c.name)
++    }
++  }
+   mix(frame.modal ? 1 : 0)
+   const surfs = frame.surfaces
+@@ -409,14 +417,74 @@
+ // relation plan before changing the accepted DOM or painting a candidate.
+ const SEM_SELECT_ONLY = 1, SEM_COVERED_SELECT_ONLY = 2, SEM_PASSIVE_LIST_NAME = 3
++// V2 records augment the *semantic* plan only. Physical controls and their
++// routing remain untouched. Validate against the current real controls.
++const SEM_PASSIVE_GROUP = 4
++function prepareGroups(frame,idFor) {
++  if (!frame.groupOwners?.length) return {controls:frame.controls,records:frame.semanticOwners}
++  const fail = () => { throw Error('Invalid passive group relation') }
++  const real = new Map(frame.controls.map(c=>[c.id,c]))
++  if (real.size !== frame.controls.length || real.has(0n)) fail()
++  const groups = new Map(), aliases = new Map(), members = new Map(), records = []
++  for (const m of frame.groupOwners) {
++    if (!m.id || m.choice < 1 || m.ownedNav) fail()
++    if (m.choice === SEM_PASSIVE_GROUP) {
++      if (real.has(m.id) || groups.has(m.id) || m.role !== ROLE.group || !m.name || m.id === m.parent) fail()
++      groups.set(m.id,{id:idFor(m), record:m, children:[], overlay:!!(m.flags & CTRL_OVERLAY)})
++    } else if (m.choice <= SEM_PASSIVE_LIST_NAME && m.choice > 0) records.push(m)
++  }
++  for (const m of frame.groupOwners) {
++    if (m.choice <= SEM_PASSIVE_GROUP) continue
++    const c=real.get(m.id), group=groups.get(m.parent)
++    if ((m.choice & (OPTION|PASSIVE)) !== (OPTION|PASSIVE) || m.choice & 3 ||
++        !c || c.role !== ROLE.button || !(c.flags & A11Y_FLAG.selectable) || m.role !== c.role || aliases.has(m.id) || !group?.record.list ||
++        c.choice || c.list || c.parent !== m.parent || m.list !== group.record.list ||
++        !group.record.parent || group.record.parent === group.record.id ||
++        !m.rect.every((v,i)=>v===c.rect[i]) || c.flags !== m.flags ||
++        c.name !== m.name || c.value !== m.value) fail()
++    aliases.set(m.id,{...c,parent:group.record.parent,choice:m.choice,list:m.list})
++  }
++  for (const c of frame.controls) {
++    const group=groups.get(c.parent)
++    if (!group) continue
++    if (c.role !== ROLE.button || !(c.flags & A11Y_FLAG.selectable)) continue
++    if (group.record.list) {
++      if (!aliases.has(c.id)) fail()
++    } else if (c.choice || c.list) continue
++    if (group.overlay !== !!(c.flags & CTRL_OVERLAY) || (frame.modal && !group.overlay)) fail()
++    group.children.push(idFor(c))
++    members.set(c.id,group)
++  }
++  if (!groups.size || records.some(m=>groups.has(m.id)||aliases.has(m.id))) fail()
++  for (const group of groups.values()) {
++    if (!group.children.length || groups.has(group.record.parent)) fail()
++  }
++  return {controls:frame.controls.map(c=>aliases.get(c.id)??c),records,groups,aliases,members}
++}
+ function prepareChoices(frame, idFor) {
+-  const lists = choiceLists(frame.controls, idFor)
++  const {controls:semanticControls,records,groups,aliases,members}=prepareGroups(frame,idFor)
++  const lists = choiceLists(semanticControls, idFor)
+   if (lists && frame.modal) for (const [index, list] of lists) {
+     if (list.passive && !list.overlay) lists.delete(index)
+   }
+-  const records = frame.semanticOwners
+-  if (!records?.length) return {lists, triggers:null, covered:null}
++  if (groups) {
++    const plans=new Map()
++    const fail=()=>{throw Error('Invalid grouped list relation')}
++    for (const group of groups.values()) if (group.record.list) {
++      const list=lists?.get(group.record.list)
++      if (!list?.passive || list.owner !== group.record.parent || list.overlay !== group.overlay) fail()
++      let plan=plans.get(list)
++      if (!plan) plans.set(list,plan={admitted:new Set(list.children),owners:new Map()})
++      for (const child of group.children) {
++        if (!plan.admitted.has(child) || plan.owners.has(child)) fail()
++        plan.owners.set(child,group.id)
++      }
++    }
++    for (const [list,plan] of plans)
++      list.groupedChildren=[...new Set(list.children.map(id=>plan.owners.get(id)??id))]
++  }
++  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members}
+   const fail = () => { throw Error('Invalid semantic owner relation') }
+   const controls = new Map()
+-  for (const control of frame.controls) {
++  for (const control of semanticControls) {
+     if (!control.id || controls.has(control.id)) fail()
+     controls.set(control.id,control)
+@@ -462,5 +530,5 @@
+     }
+   }
+-  return {lists,triggers,covered}
++  return {lists,triggers,covered,groups,aliases,members}
+ }
+ 
+@@ -506,4 +574,25 @@
+     if (!field) fieldRefs.delete(input)
+   }
++  const passiveGroups = new Map()
++  function syncPassiveGroups(groups) {
++    for (const [id,node] of passiveGroups) if (!groups?.has(id)) {
++      node.remove()
++      passiveGroups.delete(id)
++    }
++    for (const [id,g] of groups ?? []) {
++      let node=passiveGroups.get(id)
++      if (!node) {
++        node=document.createElement('div')
++        node.id=g.id
++        node.role='group'
++        applySrOnlyStyle(node)
++        passiveGroups.set(id,node)
++      }
++      setChoiceAttribute(node,'aria-label',g.record.name)
++      setChoiceAttribute(node,'aria-owns',g.children.join(' '))
++      const host=accessOverlay && g.overlay ? accessOverlay : access
++      if (node.parentNode !== host) host.appendChild(node)
++    }
++  }
+   const passiveLists = new Map()
+   const coveredOwners = new Map()
+@@ -548,5 +637,5 @@
+         passiveLists.set(list.id, node)
+       }
+-      setChoiceAttribute(node, 'aria-owns', list.children.join(' '))
++      setChoiceAttribute(node, 'aria-owns', (list.groupedChildren??list.children).join(' '))
+       setChoiceAttribute(node, 'aria-multiselectable', String(list.multiple))
+       setChoiceAttribute(node, 'aria-disabled', list.disabled ? 'true' : null)
+@@ -939,5 +1028,5 @@
+ 
+   const sync = (frame, pointerDown, prepared = null) => {
+-    const {lists,triggers,covered} = prepared ?? prepareChoices(frame,idFor)
++    const {lists,triggers,covered,groups,aliases,members} = prepared ?? prepareChoices(frame,idFor)
+     const prevSyncing = syncing
+     syncing = true
+@@ -974,5 +1063,6 @@
+       removeStaleCovered(covered)
+       let baseIx = 0, ovIx = 0
+-      for (const c of frame.controls) {
++      for (const raw of frame.controls) {
++        const c=aliases?.get(raw.id)??raw
+         live.add(c.id)
+         const isOverlay = !!(c.flags & CTRL_OVERLAY)
+@@ -1071,4 +1161,11 @@
+           b.removeAttribute('aria-checked')
+         }
++        if (members?.has(c.id) && !role) {
++          setChoiceAttribute(b,'id',idFor(c))
++          b.dataset.passiveGroupMember='1'
++        } else if (b.dataset.passiveGroupMember) {
++          if (!role) b.removeAttribute('id')
++          delete b.dataset.passiveGroupMember
++        }
+         const desc = !input && c.value && c.value !== c.name && !isMixedSwitch ? c.value : ''
+         if (desc) b.setAttribute('aria-description', desc)
+@@ -1116,4 +1213,5 @@
+         dropNode(id, b)
+       }
++      syncPassiveGroups(groups)
+       syncPassiveLists(lists, frame.modal)
+       syncCoveredOwners(covered)
+@@ -1264,4 +1362,5 @@
+     parked.clear()
+     for (const input of fieldRefs.keys()) syncField(input)
++    syncPassiveGroups(null)
+     syncPassiveLists(null, false)
+     removeStaleCovered(null)
+@@ -1486,5 +1585,5 @@
+         return null
+       }
+-      const prepared = frame.semanticOwners?.length ? sync.prepare(frame) : null
++      const prepared = frame.semanticOwners?.length || frame.groupOwners?.length ? sync.prepare(frame) : null
+       if (onState) candidate = ui.state()
+       lastFrame = frame
