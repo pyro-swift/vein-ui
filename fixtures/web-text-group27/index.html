@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Constrained text and passive groups</title>
+<style>
+  body{margin:0}
+  #surface{position:relative;height:250px}
+  #surface canvas,#access{position:absolute;inset:0;width:100%;height:100%}
+</style>
+<button id="before">Before surface</button>
+<div id="surface" data-auto-start="false"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
+<button id="after">After surface</button>
+<div id="status"></div><div id="counter"></div><div id="error" hidden></div>
+<script type="module">
+import {start} from './host.js'
+const registered=new URLSearchParams(location.search).has('font')
+const opts={initialState:registered?1:0,onState:state=>{window.accepted=state}}
+if(registered)opts.fonts=[{face:16,url:'Figtree.ttf',weight:500,range:[300,900]}]
+window.ready=start(opts)
+</script>

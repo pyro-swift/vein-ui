@@ -4,9 +4,11 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 hover=false
 hover_native=false
+text_group=false
 if [[ ${1:-} == --hover ]]; then hover=true; hover_native=true; shift;
-elif [[ ${1:-} == --hover-web ]]; then hover=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+elif [[ ${1:-} == --hover-web ]]; then hover=true; shift;
+elif [[ ${1:-} == --text-group ]]; then text_group=true; shift; fi
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -31,25 +33,30 @@ shasum -a 256 "$clang" "$ld"
 git --no-replace-objects -C "$pin/source" archive "$source" std tools/ui-preview | tar -xf - -C "$out/stock"
 fixture="$repo/fixtures/web-anchor-flow27"
 if $hover; then fixture="$repo/fixtures/web-hover-flow27"; fi
+if $text_group; then fixture="$repo/fixtures/web-text-group27"; fi
 owners="$repo/fixtures/option-groups27"
-if $hover_native && [[ $(uname -sm) == "Darwin arm64" ]]; then
-    native="$out/hover-native"
-    blood27_workspace "$native" mac-field-focus-roles-input-anchor-flow
+if { $hover_native || $text_group; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
+    native_name=hover-native
+    native_profile=mac-field-focus-roles-input-anchor-flow
+    if $text_group; then native_name=text-group-native; native_profile=mac-field-focus-roles-input-anchor-flow-action-reveal-groups; fi
+    native="$out/$native_name"
+    blood27_workspace "$native" "$native_profile"
     (
         cd "$native"
         mkdir probe
         cp "$fixture/"{view,native_tests}.blood probe/
         printf '%s\n' 'Package { name:"preview",deps:[Dep{name:"ui",allow_ffi:true}] }' >probe/package.blood
         echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
-        "$blood" --db "$out/hover-native-db" test probe/native_tests.blood --engine native --show-output --timeout 60
-    ) 2>&1 | tee "$out/hover-native.log"
-    grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/hover-native.log"
-    if [[ -n $artifacts ]]; then cp "$out/hover-native.log" "$artifacts/"; fi
-    rm -rf "$native" "$out/hover-native-db"
+        "$blood" --db "$out/$native_name-db" test probe/native_tests.blood --engine native --show-output --timeout 60
+    ) 2>&1 | tee "$out/$native_name.log"
+    grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/$native_name.log"
+    if [[ -n $artifacts ]]; then cp "$out/$native_name.log" "$artifacts/"; fi
+    rm -rf "$native" "$out/$native_name-db"
 fi
 for kind in ordinary font; do
     profile=web-common-roles-groups-anchor-flow
     [[ $kind != font ]] || profile=web-font-common-roles-groups-anchor-flow
+    if $text_group; then profile="$profile-action-reveal"; fi
     build="$out/$kind-build"
     site="$out/$kind"
     blood27_workspace "$build" "$profile"
@@ -59,7 +66,7 @@ for kind in ordinary font; do
     cp "$owners/export.blood" "$owners/candidate/group_export.blood" "$build/pkg/preview/"
     # The field owner export is not specific to this fixture.
     cp "$repo/fixtures/web-anchor-flow27/field_export.blood" "$build/pkg/preview/"
-    if $hover; then cp "$fixture/state_export.blood" "$build/pkg/preview/"; fi
+    if $hover || $text_group; then cp "$fixture/state_export.blood" "$build/pkg/preview/"; fi
     cp "$fixture/index.html" "$site/"
     (
         cd "$build"
@@ -115,14 +122,14 @@ PY
     "$ld" --gc-sections --stack-first -z stack-size=1048576 --no-entry --export-if-defined=__wasm_call_ctors \
         --export-memory --lto-O3 -O3 --strip-all --allow-undefined-file=imports.txt bc/*.bc -o "$out/ordinary/surface.wasm"
 )
-node - "$out/ordinary/surface.wasm" "$hover" <<'JS'
+node - "$out/ordinary/surface.wasm" "$hover" "$text_group" <<'JS'
 const fs=require('node:fs'),assert=require('node:assert/strict')
 const m=new WebAssembly.Module(fs.readFileSync(process.argv[2]))
 assert.deepEqual(WebAssembly.Module.imports(m).map(i=>[i.module,i.kind,i.name]).sort(),[
  ['env','function','blood_web_font_metrics_v1'],['env','function','blood_web_measure_text_v1']])
 const required=['read_surface_semantic_owners','read_surface_field_owners']
 required.push('read_surface_group_owners')
-if(process.argv[3]==='true')required.push('read_surface_initialize','read_surface_state')
+if(process.argv[3]==='true'||process.argv[4]==='true')required.push('read_surface_initialize','read_surface_state')
 for(const name of required)
  assert(WebAssembly.Module.exports(m).some(e=>e.name===name&&e.kind==='function'),name)
 console.log('Verified two original imports and owner exports')
