@@ -55,8 +55,10 @@ test "real window metrics drive retained Tree geometry, stamped bytes and offscr
                                 if mixed {t.plan_shaped_lines(move p,bound,sh.host_text().fontset_rev)?}
                                 else {t.plan_registered_lines(move p,bound,sh.host_text().fontset_rev)?}
                             } else {t.plan_lines(move p,sh.host_text().fontset_rev)?}
-                            if !measure_plan(sh,mut plan) {
-                                vein_ui_engine.LinePlan.cancel(move plan)
+                            let unsupported=try {vein_window_lines.commit(mut t,mut sh,move plan)?;false} catch {
+                                vein_ui_engine.LineError.Unsupported=>true,_=>{assert false;false}
+                            }
+                            if unsupported {
                                 assert std.os.target_os()==0u8 && registered
                                 assert label=="中文" || label=="中文 12" || label=="👩‍💻" || label=="👩‍💻 8"
                                 assert sh.measure_text(label,pt*scale,slot,"")==0.0
@@ -64,8 +66,6 @@ test "real window metrics drive retained Tree geometry, stamped bytes and offscr
                                 let _=dbg("UNSUPPORTED px=${px.w} pt=${pt} scale=${scale} slot=${slot} label=${label}")
                                 continue
                             }
-                            let rev=sh.host_text().fontset_rev
-                            t.accept_lines(move plan,mut sh,rev)?
                             let .Some(stamp)=t.prepared_stamp() else {assert false;return}
                             let .Some(box)=t.rect_of(vein_ui_engine.group_id("value")) else {assert false;return}
                             let expected=sh.measure_text(label,pt*scale,slot,"")
@@ -103,6 +103,16 @@ test "real window metrics drive retained Tree geometry, stamped bytes and offscr
                         }
                     }
                 }
+                // A stale plan must leave the most recent prepared frame intact.
+                let prior_rev=t.revision()
+                let prior_stamp=t.prepared_stamp()
+                let stale_permit=t.prepare_nodes(prior_rev,[vein_ui_engine.Node {key:"value",kind:.Text {label:"stale"},
+                    layout:ui.Box {w:.Hug,h:.Fixed(22.0)}}])?
+                let stale_plan=t.plan_lines(move stale_permit,sh.host_text().fontset_rev+1u64)?
+                assert (try {vein_window_lines.commit(mut t,mut sh,move stale_plan)?;false} catch {
+                    vein_ui_engine.LineError.Stale=>true,_=>false
+                })
+                assert t.revision()==prior_rev && t.prepared_stamp()==prior_stamp
                 if profile is .Some(bound) {
                     let before=t.revision()
                     let p=t.prepare_nodes(before,[vein_ui_engine.Node {key:"value",kind:.Text {label:"Wi"},

@@ -24,6 +24,22 @@ the complete call sequence on an isolated headless Metal window.
    Render the packet using its own prepared stamp and resolve its text
    before submitting it to the backend.
 
+With a Blood 0.0.26 paint window, add [vein_window_lines](../window_lines/package.blood)
+to the workspace and caller dependencies. After step 1, delegate steps 2–4
+to the synchronous [window adapter](../window_lines/window.blood).
+
+```blood
+let plan=tree.plan_shaped_lines(move permit,profile,window.host_text().fontset_rev)?
+vein_window_lines.commit(mut tree,mut window,move plan)?
+```
+
+Use the window that registered the profile. A revision alone cannot
+identify a window. The adapter consumes the plan on every exit. Missing
+metrics or zero advance for nonempty text returns `Unsupported`. Invalid
+measurements return `InvalidMetrics`. A closed window or stale acceptance
+returns `Stale`. Present the prepared frame separately. This optional
+package leaves the qualified 0.0.22 sessions unchanged.
+
 Plans are single-use. A stale window, model revision, changed environment,
 backing generation, pending resize or changed font revision prevents
 acceptance. No table survives the commit. Owners must remeasure for a

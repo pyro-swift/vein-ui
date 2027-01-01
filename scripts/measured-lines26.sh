@@ -14,10 +14,11 @@ else
 fi
 source "$repo/scripts/prepare-blood26-portable.sh" "$1"
 cd "$out/ws"
-cp -R "$repo/engine" .
+cp -R "$repo/engine" "$repo/window_lines" .
 mkdir sample
 cp "$repo/fixtures/environment/"{package,environment_tests}.blood sample/
-echo 'Workspace { members:["pkg/ui","pkg/ui/authority","pkg/ui/doc","pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/verify","engine","sample"] }' >workspace.blood
+sed -i.bak 's/Dep { name: "vein_ui_engine" }/Dep { name: "vein_ui_engine" }, Dep { name: "vein_window_lines" }/' sample/package.blood
+echo 'Workspace { members:["pkg/ui","pkg/ui/authority","pkg/ui/doc","pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/verify","engine","window_lines","sample"] }' >workspace.blood
 "$blood" --db "$out/db" test sample/environment_tests.blood | tee "$out/portable.log"
 grep -Eq 'executed=[1-9][0-9]* passed=[1-9][0-9]* failed=0 skipped=0 refused=0' "$out/portable.log"
 if [[ $native != false ]]; then
@@ -71,4 +72,4 @@ if [[ $native != false ]]; then
         [[ $missing == "$expected" ]]
     fi
 fi
-shasum -a 256 engine/*.blood sample/*.blood >"$out/sources.sha256"
+shasum -a 256 engine/*.blood window_lines/*.blood sample/*.blood >"$out/sources.sha256"

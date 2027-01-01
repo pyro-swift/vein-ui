@@ -1,0 +1,30 @@
+namespace vein_window_lines
+
+/// The owner must supply its own live paint window and matching registration.
+/// No callback or presentation occurs between measurement and acceptance.
+pub fn commit(mut tree: vein_ui_engine.Tree, mut window: ui.Window, move plan: vein_ui_engine.LinePlan)
+    needs {ui.WindowHost} fails {vein_ui_engine.LineError} {
+    if !window.is_open() {
+        vein_ui_engine.LinePlan.cancel(move plan)
+        fail vein_ui_engine.LineError.Stale
+    }
+    while plan.next() is .Some(pair) {
+        let (text,font)=pair
+        let pt=font.effective_pt()
+        let .Some(metrics)=window.font_metrics(pt,font.face) else {
+            vein_ui_engine.LinePlan.cancel(move plan)
+            fail vein_ui_engine.LineError.Unsupported
+        }
+        let width=window.measure_text(text,pt,font.face,"")
+        if text.len>0u64 && width==0.0 {
+            vein_ui_engine.LinePlan.cancel(move plan)
+            fail vein_ui_engine.LineError.Unsupported
+        }
+        if !plan.record(width,metrics) {
+            vein_ui_engine.LinePlan.cancel(move plan)
+            fail vein_ui_engine.LineError.InvalidMetrics
+        }
+    }
+    let revision=window.host_text().fontset_rev
+    tree.accept_lines(move plan,mut window,revision)?
+}
