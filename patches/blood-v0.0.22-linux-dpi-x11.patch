@@ -1,0 +1,384 @@
+diff --git a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
+index 952c71d..67b3994 100644
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -1702,4 +1702,5 @@ static uint64_t present_scene(
+         s->animating = active;
+     }
++    if (s->kind == UI_SURFACE_XCB && s->x11_invalid_target) return 0;
+     if (s->kind == UI_SURFACE_WAYLAND) {
+         // A resize that arrived during the wait is queued, and this scene is laid out for the old size.
+@@ -2280,7 +2281,16 @@ uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t scale_milli) {
+     float next_ui = (float)scale_milli / 1000.0f;
+     if (fabsf(next_ui - ui_scale_of(s)) < 0.0005f) return 1u;
++    float previous_ui = ui_scale_of(s);
+     s->ui_scale = next_ui;
+     sync_wayland_min_size(s);
+     sync_x11_min_size(s);
++    if (s->kind == UI_SURFACE_XCB && !s->is_panel) {
++        x11_sync_zoom(s);
++        if (!s->x11_invalid_target) return 1u;
++        s->ui_scale = previous_ui;
++        sync_x11_min_size(s);
++        x11_sync_zoom(s);
++        return 0u;
++    }
+     configure_x11_window_size(s);
+     if (s->kind == UI_SURFACE_WAYLAND && !s->is_panel && s->wl_configured_w && s->wl_configured_h) {
+diff --git a/pkg/ui/linux/shell_linux.h b/pkg/ui/linux/shell_linux.h
+index 821832c..d25d356 100644
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -218,4 +218,10 @@ typedef struct LinuxShell {
+     xcb_window_t      xwin;
+     xcb_window_t      xroot;
++    xcb_window_t      xsettings_owner;
++    xcb_atom_t        xsettings_selection, xsettings_property, xsettings_manager;
++    uint32_t          x11_w16, x11_h16;
++    uint16_t          x11_pw, x11_ph;
++    bool              x11_invalid_target;
++    float             x11_density, x11_effective;
+     bool              x11_positioned;
+     uint16_t          xscr_w, xscr_h;
+@@ -294,7 +300,9 @@ typedef struct LinuxShell {
+ 
+ static inline uint32_t shell_w16(const LinuxShell *s) {
++    if (s->kind == UI_SURFACE_XCB && s->x11_w16) return s->x11_w16;
+     return s->kind == UI_SURFACE_WAYLAND && s->wl_projection.w16 ? s->wl_projection.w16 : s->w_pt * 16u;
+ }
+ static inline uint32_t shell_h16(const LinuxShell *s) {
++    if (s->kind == UI_SURFACE_XCB && s->x11_h16) return s->x11_h16;
+     return s->kind == UI_SURFACE_WAYLAND && s->wl_projection.h16 ? s->wl_projection.h16 : s->h_pt * 16u;
+ }
+@@ -355,4 +363,5 @@ UI_LINUX_INTERNAL void     configure_x11_window_size(LinuxShell *s);
+ UI_LINUX_INTERNAL bool     x11_panel_origin(LinuxShell *s, float *xy);
+ UI_LINUX_INTERNAL bool     x11_set_panel_origin(LinuxShell *s, float x, float y);
++UI_LINUX_INTERNAL void     x11_sync_zoom(LinuxShell *s);
+ UI_LINUX_INTERNAL void     sync_x11_min_size(LinuxShell *s);
+ UI_LINUX_INTERNAL bool     open_x11(LinuxShell *s);
+diff --git b/pkg/ui/linux/x11_global_dpi.h b/pkg/ui/linux/x11_global_dpi.h
+new file mode 100644
+index 0000000..83ae0b6
+--- /dev/null
++++ b/pkg/ui/linux/x11_global_dpi.h
+@@ -0,0 +1,92 @@
++// A bounded subset of the XSETTINGS and X resource formats. Zero means
++// unavailable, so malformed input cannot shadow the next preference source.
++#pragma once
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define UI_X11_DPI_MAX_BYTES 65536u
++
++static inline float x11_density(double dpi) {
++    return dpi >= 48.0 && dpi <= 384.0 ? (float)(dpi / 96.0) : 0.0f;
++}
++
++static inline uint32_t x11_read_number(const uint8_t *p, unsigned n, bool msb) {
++    uint32_t value = 0;
++    for (unsigned i = 0; i < n; ++i)
++        value = (value << 8) | p[msb ? i : n - i - 1u];
++    return value;
++}
++
++static inline float x11_settings_density(const uint8_t *p, size_t len) {
++    if (!p || len < 12 || len > UI_X11_DPI_MAX_BYTES || p[0] > 1) return 0;
++    bool msb = p[0] == 1;
++    uint32_t count = x11_read_number(p + 8, 4, msb);
++    size_t pos = 12;
++    float scale = 0;
++    bool seen = false;
++    for (uint32_t i = 0; i < count; ++i) {
++        if (len - pos < 4) return 0;
++        unsigned kind = p[pos];
++        size_t n = x11_read_number(p + pos + 2, 2, msb);
++        pos += 4;
++        size_t padded = (n + 3u) & ~(size_t)3u;
++        if (!n || padded > len - pos) return 0;
++        bool dpi = n == 7 && !memcmp(p + pos, "Xft/DPI", 7);
++        pos += padded;
++        if (len - pos < 8 || kind > 2) return 0;
++        pos += 4; // last-change serial
++        uint32_t value = x11_read_number(p + pos, 4, msb);
++        if (dpi) {
++            if (seen || kind != 0) return 0;
++            seen = true;
++            scale = x11_density((double)value / 1024.0);
++        }
++        pos += 4;
++        if (kind == 1 && value > len - pos) return 0;
++        size_t extra = kind == 1 ? ((size_t)value + 3u) & ~(size_t)3u : kind == 2 ? 4u : 0u;
++        if (extra > len - pos) return 0;
++        pos += extra;
++    }
++    return pos == len ? scale : 0;
++}
++
++static inline bool x11_space(uint8_t c) { return c == ' ' || c == '\t' || c == '\r'; }
++
++static inline float x11_resources_density(const uint8_t *p, size_t len) {
++    if (!p || len > UI_X11_DPI_MAX_BYTES || memchr(p, 0, len)) return 0;
++    float scale = 0;
++    size_t pos = 0;
++    while (pos < len) {
++        size_t i = pos;
++        while (pos < len && p[pos] != '\n') ++pos;
++        size_t end = pos;
++        if (pos < len) ++pos;
++        while (i < end && x11_space(p[i])) ++i;
++        if (end - i < 7 || memcmp(p + i, "Xft.dpi", 7)) continue;
++        i += 7;
++        while (i < end && x11_space(p[i])) ++i;
++        if (i == end || p[i++] != ':') continue;
++        while (i < end && x11_space(p[i])) ++i;
++        if (i == end || p[i] < '0' || p[i] > '9') return 0;
++        double dpi = 0;
++        while (i < end && p[i] >= '0' && p[i] <= '9') {
++            dpi = dpi * 10.0 + (p[i++] - '0');
++            if (dpi > 384.0) return 0;
++        }
++        if (i < end && p[i] == '.') {
++            ++i;
++            double step = 0.1;
++            if (i == end || p[i] < '0' || p[i] > '9') return 0;
++            while (i < end && p[i] >= '0' && p[i] <= '9') {
++                dpi += (p[i++] - '0') * step;
++                step *= 0.1;
++            }
++        }
++        while (i < end && x11_space(p[i])) ++i;
++        if (i != end) return 0;
++        scale = x11_density(dpi);
++    }
++    return scale;
++}
+diff --git a/pkg/ui/linux/x11_linux.c b/pkg/ui/linux/x11_linux.c
+index 3d807a5..da6608b 100644
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -4,4 +4,5 @@
+ 
+ #if UI_LINUX_HAS_SHELL
++#include "x11_global_dpi.h"
+ #ifndef UI_LINUX_SHELL_UNITY
+ UI_LINUX_DEP_LIB("xcb");
+@@ -43,4 +44,5 @@ UI_LINUX_INTERNAL void configure_x11_window_size(LinuxShell *s) {
+     uint32_t pw = lpw < 16L ? 16u : (lpw > 65535L ? 65535u : (uint32_t)lpw);
+     uint32_t ph = lph < 16L ? 16u : (lph > 65535L ? 65535u : (uint32_t)lph);
++    s->x11_w16 = s->x11_h16 = 0;
+     uint32_t vals[2] = { pw, ph };
+     xcb_configure_window(s->xcb, s->xwin, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
+@@ -1017,4 +1019,104 @@ static xcb_visualid_t x11_argb_visual(xcb_screen_t *screen) {
+ }
+ 
++static float x11_read_dpi(LinuxShell *s, xcb_window_t window, xcb_atom_t property, xcb_atom_t type) {
++    if (!window || !property) return 0;
++    xcb_get_property_reply_t *reply = xcb_get_property_reply(s->xcb,
++        xcb_get_property(s->xcb, 0, window, property, type, 0, UI_X11_DPI_MAX_BYTES / 4u), NULL);
++    float scale = 0;
++    if (reply && reply->type == type && reply->format == 8 && !reply->bytes_after) {
++        const uint8_t *bytes = xcb_get_property_value(reply);
++        size_t len = (size_t)xcb_get_property_value_length(reply);
++        scale = type == XCB_ATOM_STRING ? x11_resources_density(bytes, len) : x11_settings_density(bytes, len);
++    }
++    free(reply);
++    return scale;
++}
++
++// Observe only this X screen. Keep the server grab confined to selection
++// lookup and subscription so an owner cannot vanish between the two.
++static void x11_watch_settings(LinuxShell *s) {
++    if (!s->xsettings_selection) return;
++    xcb_grab_server(s->xcb);
++    xcb_get_selection_owner_reply_t *r = xcb_get_selection_owner_reply(s->xcb,
++        xcb_get_selection_owner(s->xcb, s->xsettings_selection), NULL);
++    xcb_window_t next = r ? r->owner : XCB_NONE;
++    free(r);
++    if (next == s->xroot || next == s->xwin) next = XCB_NONE;
++    if (s->xsettings_owner != next) {
++        uint32_t mask = 0;
++        if (s->xsettings_owner) {
++            xcb_generic_error_t *err = xcb_request_check(s->xcb, xcb_change_window_attributes_checked(
++                s->xcb, s->xsettings_owner, XCB_CW_EVENT_MASK, &mask));
++            free(err);
++        }
++        if (next) {
++            mask = XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_STRUCTURE_NOTIFY;
++            xcb_generic_error_t *err = xcb_request_check(s->xcb, xcb_change_window_attributes_checked(
++                s->xcb, next, XCB_CW_EVENT_MASK, &mask));
++            if (err) next = XCB_NONE;
++            free(err);
++        }
++        s->xsettings_owner = next;
++    }
++    xcb_ungrab_server(s->xcb);
++    xcb_flush(s->xcb);
++}
++
++static float x11_global_scale(LinuxShell *s) {
++    float scale = x11_read_dpi(s, s->xsettings_owner, s->xsettings_property, s->xsettings_property);
++    if (!scale) scale = x11_read_dpi(s, s->xroot, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING);
++    return scale ? scale : 1.0f;
++}
++
++// The actual drawable stays authoritative even when a tiling WM refuses
++// a size request. Share quantized logical endpoints with input and repaint.
++static void x11_observe_drawable(LinuxShell *s, uint16_t pw, uint16_t ph, float density) {
++    float es = density * ui_scale_of(s);
++    uint32_t w, h;
++    if (!x11_configure_size_pt(pw, ph, es, &w, &h)) {
++        s->x11_invalid_target = true;
++        return;
++    }
++    uint32_t w16 = (uint32_t)lroundf((float)pw * 16.0f / es);
++    uint32_t h16 = (uint32_t)lroundf((float)ph * 16.0f / es);
++    if (w16 > 16384u*16u || h16 > 16384u*16u || pw > ui_gpu_max_dim(s->gpu) ||
++        ph > ui_gpu_max_dim(s->gpu) || (uint64_t)pw * ph > 33554432u) {
++        s->x11_invalid_target = true;
++        return;
++    }
++    if (!s->x11_invalid_target && s->scale == density && s->x11_effective == es &&
++        s->x11_pw == pw && s->x11_ph == ph && s->x11_w16 && s->x11_h16) return;
++    bool changed = s->scale != density;
++    s->x11_invalid_target = false;
++    s->x11_effective = es;
++    s->scale = density;
++    s->x11_pw = pw;
++    s->x11_ph = ph;
++    s->x11_w16 = w16;
++    s->x11_h16 = h16;
++    s->w_pt = w;
++    s->h_pt = h;
++    if (changed) x11_apply_min_size(s);
++    ui_gpu_resize_exact(s->gpu, w16, h16, es, pw, ph);
++    ui_linux_push(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)w16, .b = (int32_t)h16, .t_ns = mono_ns() });
++}
++
++static void x11_refresh_dpi(LinuxShell *s) {
++    float density = s->x11_density = x11_global_scale(s);
++    if (!s->x11_invalid_target && density == s->scale) return;
++    x11_sync_zoom(s);
++}
++
++UI_LINUX_INTERNAL void x11_sync_zoom(LinuxShell *s) {
++    xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(s->xcb, xcb_get_geometry(s->xcb, s->xwin), NULL);
++    if (g) x11_observe_drawable(s, g->width, g->height, s->x11_density);
++    else s->x11_invalid_target = true;
++    free(g);
++}
++
++static double x11_input_axis(int16_t pixel, uint32_t logical16, uint16_t extent, float scale) {
++    return extent && logical16 ? (double)pixel * logical16 / (16.0 * extent) : (double)pixel / scale;
++}
++
+ static bool x11_create_window(LinuxShell *s, xcb_screen_t *scr, uint32_t events, bool override_redirect, xcb_visualid_t argb) {
+     uint32_t mask = XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK;
+@@ -1036,5 +1138,5 @@ static bool x11_create_window(LinuxShell *s, xcb_screen_t *scr, uint32_t events,
+     xcb_window_t win = xcb_generate_id(s->xcb);
+     xcb_generic_error_t *err = xcb_request_check(s->xcb, xcb_create_window_aux_checked(
+-        s->xcb, argb ? 32 : XCB_COPY_FROM_PARENT, win, scr->root, 0, 0, (uint16_t)s->w_pt, (uint16_t)s->h_pt,
++        s->xcb, argb ? 32 : XCB_COPY_FROM_PARENT, win, scr->root, 0, 0, s->x11_pw, s->x11_ph,
+         0, XCB_WINDOW_CLASS_INPUT_OUTPUT, argb ? argb : scr->root_visual, mask, &attrs));
+     if (err || xcb_connection_has_error(s->xcb)) {
+@@ -1066,9 +1168,21 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
+     x11_init_xkb_ext(s);
+     s->xkb_rules_names = intern(s->xcb, "_XKB_RULES_NAMES");
+-    if (!s->no_key && s->xkb_rules_names != XCB_ATOM_NONE) {
+-        // Per-client mask: `setxkbmap` writes `_XKB_RULES_NAMES` after map notification fires.
+-        uint32_t root_mask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+-        xcb_change_window_attributes(s->xcb, s->xroot, XCB_CW_EVENT_MASK, &root_mask);
+-    }
++    uint32_t root_mask = XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_STRUCTURE_NOTIFY;
++    xcb_change_window_attributes(s->xcb, s->xroot, XCB_CW_EVENT_MASK, &root_mask);
++    char selection[48];
++    snprintf(selection, sizeof(selection), "_XSETTINGS_S%d", screen_num);
++    s->xsettings_selection = intern(s->xcb, selection);
++    s->xsettings_property = intern(s->xcb, "_XSETTINGS_SETTINGS");
++    s->xsettings_manager = intern(s->xcb, "MANAGER");
++    x11_watch_settings(s);
++    s->scale = s->x11_density = x11_global_scale(s);
++    long pw = lroundf((float)s->w_pt * effective_scale(s));
++    long ph = lroundf((float)s->h_pt * effective_scale(s));
++    if (pw < 1 || ph < 1 || pw > 16384 || ph > 16384 || pw * ph > 33554432) return false;
++    s->x11_effective = effective_scale(s);
++    s->x11_pw = (uint16_t)pw;
++    s->x11_ph = (uint16_t)ph;
++    s->x11_w16 = s->w_pt * 16u;
++    s->x11_h16 = s->h_pt * 16u;
+     if (s->xkb_ctx) x11_load_xkb_keymap(s, true);
+     if (!s->no_key && s->x11_min_kc >= 8u && s->x11_max_kc >= s->x11_min_kc) {
+@@ -1132,7 +1246,9 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
+     xcb_flush(s->xcb);
+     UiSurface sd = { .kind = UI_SURFACE_XCB, .display = s->xcb, .xcb_window = s->xwin };
+-    s->gpu = ui_gpu_create(&sd, s->w_pt, s->h_pt, s->scale);
++    s->gpu = ui_gpu_create(&sd, s->w_pt, s->h_pt, effective_scale(s));
+     s->kind = UI_SURFACE_XCB;
+-    return s->gpu != NULL;
++    if (!s->gpu || s->x11_pw > ui_gpu_max_dim(s->gpu) || s->x11_ph > ui_gpu_max_dim(s->gpu)) return false;
++    ui_gpu_resize_exact(s->gpu, s->x11_w16, s->x11_h16, effective_scale(s), s->x11_pw, s->x11_ph);
++    return true;
+ }
+ 
+@@ -1166,5 +1282,9 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+         if (type == XCB_CLIENT_MESSAGE) {
+             const xcb_client_message_event_t *cm = (const xcb_client_message_event_t *)ev;
+-            if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE
++            if (cm->window == s->xroot && cm->type == s->xsettings_manager && cm->format == 32 &&
++                cm->data.data32[1] == s->xsettings_selection) {
++                x11_watch_settings(s);
++                x11_refresh_dpi(s);
++            } else if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE
+                 && cm->type == s->wm_protocols && cm->data.data32[0] == s->wm_delete) {
+                 ui_linux_push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = mono_ns() });
+@@ -1172,9 +1292,12 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+         } else if (type == XCB_CONFIGURE_NOTIFY) {
+             const xcb_configure_notify_event_t *cn = (const xcb_configure_notify_event_t *)ev;
+-            uint32_t nw = 0u, nh = 0u;
+-            // Keep WM_NORMAL_HINTS PMinSize advisory: ConfigureNotify carries the real X11 drawable
+-            // size, so clamping up would diverge the wgpu swapchain on tiling WMs or small displays.
+-            if (x11_configure_size_pt(cn->width, cn->height, effective_scale(s), &nw, &nh)) {
+-                set_size(s, nw, nh);
++            if (cn->window == s->xwin)
++                x11_observe_drawable(s, cn->width, cn->height, s->x11_density);
++        } else if (type == XCB_DESTROY_NOTIFY) {
++            const xcb_destroy_notify_event_t *dn = (const xcb_destroy_notify_event_t *)ev;
++            if (dn->window == s->xsettings_owner) {
++                s->xsettings_owner = XCB_NONE;
++                x11_watch_settings(s);
++                x11_refresh_dpi(s);
+             }
+         } else if (type == XCB_KEY_PRESS) {
+@@ -1211,15 +1334,17 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+             }
+         } else if (type == XCB_MOTION_NOTIFY) {
+-            if (!s->ignores_mouse) {
++            if (!s->ignores_mouse && !s->x11_invalid_target) {
+                 const xcb_motion_notify_event_t *mn = (const xcb_motion_notify_event_t *)ev;
+                 push_point(s, EV_MOVE, x11_pointer_mods(s, mn->state),
+-                           mn->event_x / effective_scale(s), mn->event_y / effective_scale(s));
++                           x11_input_axis(mn->event_x, s->x11_w16, s->x11_pw, effective_scale(s)),
++                           x11_input_axis(mn->event_y, s->x11_h16, s->x11_ph, effective_scale(s)));
+             }
+         } else if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) {
+-            if (!s->ignores_mouse) {
++            if (!s->ignores_mouse && !s->x11_invalid_target) {
+                 const xcb_button_press_event_t *bp = (const xcb_button_press_event_t *)ev;
+                 if (bp->detail == 1) {
+                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
+-                               bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
++                           x11_input_axis(bp->event_x, s->x11_w16, s->x11_pw, effective_scale(s)),
++                           x11_input_axis(bp->event_y, s->x11_h16, s->x11_ph, effective_scale(s)));
+                 } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
+                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = x11_pointer_mods(s, bp->state),
+@@ -1251,5 +1376,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+         } else if (type == XCB_PROPERTY_NOTIFY) {
+             const xcb_property_notify_event_t *pn = (const xcb_property_notify_event_t *)ev;
+-            if (cs && cs->reading && cs->read_incr && pn->window == s->xwin && pn->atom == cs->atom_prop && pn->state == XCB_PROPERTY_NEW_VALUE) {
++            if ((pn->window == s->xroot && pn->atom == XCB_ATOM_RESOURCE_MANAGER) ||
++                (pn->window == s->xsettings_owner && pn->atom == s->xsettings_property)) {
++                x11_refresh_dpi(s);
++            } else if (cs && cs->reading && cs->read_incr && pn->window == s->xwin && pn->atom == cs->atom_prop && pn->state == XCB_PROPERTY_NEW_VALUE) {
+                 x11_clip_read_prop(s, cs, cs->atom_prop);
+             } else if (!s->no_key && s->xkb_ctx && s->xkb_rules_names != XCB_ATOM_NONE

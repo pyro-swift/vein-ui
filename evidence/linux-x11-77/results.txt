@@ -1,0 +1,95 @@
+	deviceType         = PHYSICAL_DEVICE_TYPE_CPU
+	deviceName         = llvmpipe (LLVM 22.1.2, 256 bits)
+	driverName         = llvmpipe
+be0d8270dd9d78e1039eeb413ee21be8a89776a752e56d6b0f57eefbbc2d749c  /usr/local/lib/libwgpu_native.so
+Evidence directory: /tmp/repo/build/linux-dpi-plan.V5CX0y
+pkg/ui/linux/wayland_linux.c: OK
+pkg/ui/linux/shell_linux.c: OK
+pkg/ui/linux/wgpu_linux.c: OK
+pkg/ui/linux/x11_linux.c: OK
+pkg/ui/linux/shell_linux.h: OK
+pkg/ui/linux/wayland_linux.c: OK
+pkg/ui/linux/shell_linux.c: OK
+pkg/ui/linux/wgpu_linux.c: OK
+pkg/ui/linux/x11_linux.c: OK
+pkg/ui/linux/shell_linux.h: OK
+pkg/ui/linux/wayland_buffer_plan.h: OK
+fbb1ba1e24c47b43dfb5a2025b3275ea12c98547357724f4d9c3b2e4a93c55f0  /tmp/repo/patches/blood-v0.0.22-linux-dpi-plan.patch
+/tmp/repo/patches/blood-v0.0.22-linux-dpi-native.patch:591: new blank line at EOF.
++
+/tmp/repo/patches/blood-v0.0.22-linux-dpi-native.patch:1072: new blank line at EOF.
++
+warning: 2 lines add whitespace errors.
+pkg/ui/linux/shell_linux.h: OK
+pkg/ui/linux/shell_linux.c: OK
+pkg/ui/linux/wayland_linux.c: OK
+pkg/ui/linux/protocols/fractional-scale-v1-client-protocol.h: OK
+pkg/ui/linux/protocols/fractional-scale-v1-protocol.c: OK
+pkg/ui/linux/protocols/viewporter-client-protocol.h: OK
+pkg/ui/linux/protocols/viewporter-protocol.c: OK
+1d448052e7bf053a3874bc1080f73beb7ee87b2f433503f6cdbd39ff4f80ca79  /tmp/repo/patches/blood-v0.0.22-linux-dpi-native.patch
+pkg/ui/linux/shell_linux.c: OK
+pkg/ui/linux/shell_linux.h: OK
+pkg/ui/linux/ui_linux.h: OK
+pkg/ui/linux/wayland_buffer_plan.h: OK
+pkg/ui/linux/wayland_linux.c: OK
+pkg/ui/linux/wgpu_linux.c: OK
+pkg/ui/linux/shell_linux.c: OK
+pkg/ui/linux/shell_linux.h: OK
+pkg/ui/linux/ui_linux.h: OK
+pkg/ui/linux/wayland_buffer_plan.h: OK
+pkg/ui/linux/wayland_linux.c: OK
+pkg/ui/linux/wgpu_linux.c: OK
+ef97ca3cd6674d757178ae430cb78dd522cdc72d80609f9832a2e86422d0e1e2  /tmp/repo/patches/blood-v0.0.22-linux-dpi-zoom.patch
+3df06edd8494a99a6e83950c58953f201bda09b8cbdedf588fe81f76da9e52a3  /tmp/repo/fixtures/linux-dpi/actual_wayland_plan.c
+0914e89d5e46347c274104afd84d9689dcafa59a3dbd248927d36cf5506fd4be  /tmp/repo/fixtures/linux-dpi/exact_gpu.c
+107351e4c8cf589f7329309f6aa343fc0dd5b311a3d05b0ee687be4742abf8d3  /tmp/repo/fixtures/linux-dpi/wayland_buffer_plan.c
+24c26835f056ecab06592f5fccbe9a973e846f76349b72fa3fe51e782a8475db  /tmp/repo/fixtures/linux-dpi/x11_density.c
+64442bf3ca6b87e8ad82fc6f9a2ebd0a3dd754cb3492d8c4db4ba478f0f6d0b9  /tmp/repo/fixtures/linux-dpi/x11_live.c
+pkg/ui/linux/shell_linux.c: OK
+pkg/ui/linux/shell_linux.h: OK
+pkg/ui/linux/x11_linux.c: OK
+pkg/ui/linux/shell_linux.c: OK
+pkg/ui/linux/shell_linux.h: OK
+pkg/ui/linux/x11_global_dpi.h: OK
+pkg/ui/linux/x11_linux.c: OK
+d17f94b72a7ea07782e25a9171c9e7ef73a2f67fd17e5ea5dd9155d12b725063  /tmp/repo/patches/blood-v0.0.22-linux-dpi-x11.patch
+Ubuntu clang version 23.1.9 (++20261228023652+f0b172f3201d-1~exp1~20261228023704.109)
+PASS unchanged, same-density protocol transition, ABA, zoom, resize, generation saturation
+PASS 5957 density/zoom pairs, fractional endpoints, effective scale, bounds and preserved projection
+PASS 7 fractional scales, 3 missing-global combinations, configure/preference/detach, two surfaces, zoom counterexample, exact limits and refusal preservation
+PASS XSETTINGS endian, truncation, lengths, types, decimal Xresources, bounds
+ui wayland: fractional target unsupported; retaining integer fallback
+ui wayland: fractional target unsupported; retaining integer fallback
+ui wayland: fractional target unsupported; retaining integer fallback
+ui wayland: fractional target unsupported; retaining integer fallback
+PASS actual configure same-density and preference ABA invalidate pre-wait backing
+PASS configure changed backing notifies exactly once; identical configure idle
+PASS actual native wayland_gpu_dims: matching fractional plan, buffer-scale/viewport requests, no repeated requests, zoom/raw-size fallback, re-entry
+c83da2e2d8f1f01db397d5916366d2b3151ec73f7a68043b7f5b843fd5b0e6d5  exact-gpu
+6ee17ea45dc15f5f69e31d0d2d6e206cfd087bf5a270dabb020d8ff160dd1d9a  actual-plan
+PASS density=120/120 zoom=1250 logical16=1293x1318 target=101x103 full coverage
+PASS density=150/120 zoom=1250 logical16=1293x1318 target=126x129 full coverage
+PASS density=180/120 zoom=1250 logical16=1293x1318 target=152x155 full coverage
+PASS density=210/120 zoom=1250 logical16=1293x1318 target=177x180 full coverage
+PASS density=240/120 zoom=1250 logical16=1293x1318 target=202x206 full coverage
+PASS density=360/120 zoom=1250 logical16=1293x1318 target=303x309 full coverage
+PASS density=120/120 zoom=1250 logical16=1293x1318 target=101x103 full coverage
+PASS legacy resize clears exact target
+1170c72d4f7b6bbaa56301ce1f4d05c9b1e6e75c135113e5884d5bb4bfd30d5d  x11-live
+PASS scale=1.25 extent=300x200 logical16=3840x2560 resize=0 pixels=full
+PASS scale=1.50 extent=300x200 logical16=3200x2133 resize=1 pixels=full
+PASS scale=1.50 extent=300x200 logical16=3200x2133 resize=0 pixels=full
+PASS scale=2.00 extent=300x200 logical16=2400x1600 resize=1 pixels=full
+PASS scale=2.00 extent=300x200 logical16=2400x1600 resize=0 pixels=full
+PASS scale=3.00 extent=300x200 logical16=1600x1067 resize=1 pixels=full
+PASS scale=1.75 extent=300x200 logical16=2743x1829 resize=1 pixels=full
+PASS scale=3.00 extent=300x200 logical16=1600x1067 resize=1 pixels=full
+PASS scale=1.75 extent=300x200 logical16=2743x1829 resize=1 pixels=full
+PASS scale=1.75 extent=303x205 logical16=2770x1874 resize=1 pixels=full
+PASS scale=1.75 extent=303x205 logical16=2216x1499 resize=1 pixels=full
+PASS scale=1.75 extent=303x205 logical16=2216x1499 resize=0 pixels=full
+PASS scale=1.75 extent=303x205 logical16=2770x1874 resize=1 pixels=full
+PASS scale=1.00 extent=303x205 logical16=4848x3280 resize=1 pixels=full
+PASS scale=1.00 extent=303x205 logical16=4848x3280 resize=0 pixels=full
+PASS X11 selection precedence, owner teardown, odd resize, pointer and idle

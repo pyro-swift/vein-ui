@@ -4,7 +4,7 @@ This optional stage adds an internal buffer planner and calls it in the existing
 
 **Supported candidate subset.** Ordinary xdg windows use the acknowledged surface axes, compositor density in 120ths and application zoom in thousandths. At non-unit zoom both raw axes must be positive and agree with the current rounded engine dimensions. At unit zoom a zero axis uses the client size. Panels, mismatched configures and unsupported plans retain the diagnosed integer fallback.
 
-Run `scripts/linux-dpi-plan.sh <0.0.22-pin>` for portable arithmetic. On Linux add `--native` for intercepted Wayland requests or `--gpu` for an additional offscreen wgpu test. The latter needs wgpu-native v29, HarfBuzz, FreeType and Fontconfig. Use `VEIN_LINUX_CPPFLAGS` and `VEIN_LINUX_WGPU_LIBS` for private headers and linker flags. No gate installs dependencies or connects to a desktop. See [measured results and scope](../evidence/linux-zoom-77/README.md).
+Run `scripts/linux-dpi-plan.sh <0.0.22-pin>` for portable arithmetic. On Linux add `--native` for intercepted Wayland requests or `--gpu` for an additional offscreen wgpu test. The latter needs wgpu-native v29, HarfBuzz, FreeType and Fontconfig. Use `VEIN_LINUX_CPPFLAGS` and `VEIN_LINUX_WGPU_LIBS` for private headers and linker flags. These modes do not install dependencies or connect to a desktop. See [measured results and scope](../evidence/linux-zoom-77/README.md).
 
 ## The host's narrow obligation
 
@@ -16,11 +16,33 @@ The planner returns exact target width/height, requested source, buffer scale an
 
 The optional Wayland shell tracks an internal, owner-thread backing generation across logical extent, renderer input extent/effective scale, nominal density, buffer scale and viewport destination. The existing pre-presentation compositor wait now captures this generation and rejects a frame if any of these values changed during the wait, even if callbacks returned the tuple to its previous value (ABA). Identical observations do not advance the generation; saturation fails closed. This strengthens the pre-wait submission guard only. It is not a receipt, a device-recovery guarantee, or a proof of compositor display. See [wait-generation evidence](../evidence/ticket-77-wait-generation/README.md).
 
+## X11 global desktop scale
+
+The optional XCB patch follows the [X11 setting priority](https://doc.qt.io/qt-6/highdpi.html#configuring-x11)
+and [XSETTINGS selection and property protocol](https://specifications.freedesktop.org/xsettings/latest/).
+It watches the X screen’s settings manager and root properties. The
+integer `Xft/DPI` value uses units of 1/1024 dpi. A missing or invalid
+setting falls back to literal decimal `Xft.dpi` in RESOURCE_MANAGER,
+then to 96 dpi. Reads are limited to 64 KiB each. The supported global
+range is 48–384 dpi. Wildcard X resource matching is unsupported.
+The adapter does not infer DPI from RandR dimensions or physical size.
+
+At open, logical size and desktop density determine the requested pixel
+extent. On a settings change, an ordinary window keeps its actual XCB
+drawable and recomputes logical dimensions. Application zoom remains
+independent. ConfigureNotify for other windows is ignored. Shader viewport,
+repaint and pointer normalization use the same 1/16-point endpoints.
+This policy applies across an X screen and cannot guarantee mixed DPI.
+
+Run `scripts/linux-dpi-plan.sh <pin> --x11` to add an isolated Xvfb
+session after the GPU gate. It requires xvfb-run, xauth and the XCB RandR
+development files. See [X11 results](../evidence/linux-x11-77/README.md).
+
 ## What remains before #77 can close
 
 - The optional native bindings use unmodified Debian scanner output (wayland-scanner 1.23.1, wayland-protocols 1.44). Initial advertised globals create both objects, and teardown destroys both before the surface. Actual server dispatch, global removal/re-advertisement, object lifetime, viewport/buffer commit and remap require a real compositor. Do not assume registry global removal necessarily destroys a bound object. The planner's detach case describes availability inputs, not server behavior.
 - Validate exact-extent targets on a real compositor and compose the optional patch with the strict Linux receipt lane. Validate layer/HUD separately, including anchored geometry, zero configure axes and receiving compositor preference. The top-level planner does not claim the protocol defines subsurface rounding.
 - Tie native resize transitions to #76's frame-owned scale observation, prevent stale input/receipt, and qualify actual configure/buffer commits, monitor changes, fallback, text/cache invalidations and hidden/reopen. Current native fixture intercepts actual generated client requests before commit, and cannot prove real wire event or rendering behavior.
-- X11's current `open_x11` starts at 1x and RandR metrics are geometry only. Do not call that per-monitor scale. Follow the [Qt documented X11 policy](https://doc.qt.io/qt-6/highdpi.html#configuring-x11): validated desktop-global XSettings Xft/DPI first, then Xresources Xft.dpi, then 96dpi default, without treating EDID/physical millimetres as a user preference. Current runtime global DPI integration is **not implemented**; explicit app zoom stays separate. A proper global setting source must be bounded and event-driven, not a hard-coded environment override or per-output guess. Test actual XCB drawable extent, input transform and resize receipts on native host.
+- Compose X11 with strict receipt and retirement tracking. Qualify real desktop settings changes, font cache behavior and window manager size policies on a physical display.
 
 This preserves one native backend and shared Tree authority. No new required runtime dependency, no second renderer, no compositor or physical display claim.
