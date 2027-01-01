@@ -1,0 +1,48 @@
+namespace preview
+
+enum Msg { Change(str), EmptyKey, Keep }
+struct Model { owned:bool=false, value:str="", keys:u32=0u32, edits:u32=0u32 }
+fn entry()->ui.Id {ui.key("root").child("entry")}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let r=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    v.field("entry","Entry",s.value,ui.FieldSpec{h:.Fixed(32.0)}){move t=>.Change(move t)}
+    let empty=s.value==""
+    if s.owned {
+        if empty {v.on_key(.Backspace,ui.Mods{},.EmptyKey)}
+    } else {
+        v.on_input_masked(ui.InputMask.of(.Key)){move e=>
+            if e.kind is .Key { key, repeat } && (e.mods == ui.Mods {}) {
+                if key == .Backspace && empty && !repeat {return .Send(.EmptyKey)}
+            }
+            .Pass
+        }
+    }
+    v.button_box("other","Other",.Fixed(100.0),.Fixed(24.0),ui.StyleId.none(),.Keep)
+    v.end(move r)
+}
+
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Change(t)=>{s.value=move t;s.edits+=1u32}
+        .EmptyKey=>{s.keys+=1u32}
+        .Keep=>()
+    }
+    c
+}
+
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value>1u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.owned=value==1u32
+    true
+}
+
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.keys*100u32+s.model.edits
+}

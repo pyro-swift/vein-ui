@@ -6,7 +6,7 @@ const crypto=require('node:crypto')
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core')
 const root=path.resolve(process.argv[2])
 const lanes=(process.argv[3]||'parent,candidate,control,compat').split(',')
-const types={js:'text/javascript',wasm:'application/wasm',html:'text/html',wgsl:'text/plain'}
+const types={js:'text/javascript',wasm:'application/wasm',html:'text/html',wgsl:'text/plain',ttf:'font/ttf'}
 for(const lane of lanes){
   const dir=path.join(root,lane), manifest=fs.readFileSync(dir+'.sha256','utf8')
   for(const name of fs.readdirSync(dir)){
@@ -35,7 +35,7 @@ async function replay(b,backend,width,lane){
   const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
   const ax=async()=> (await cdp.send('Accessibility.getFullAXTree')).nodes.filter(n=>!n.ignored)
   const property=(node,key)=>node.properties?.find(p=>p.name===key)?.value.value
-  const url=origin+'/'+lane+'/index.html'
+  const url=origin+'/'+lane+'/index.html'+(lane==='font'?'?font=1':'')
   try {
     await page.goto(url)
     await page.locator('#status').filter({hasText:backend}).waitFor({state:'attached'})
@@ -43,7 +43,7 @@ async function replay(b,backend,width,lane){
     const press=async key=>{await page.keyboard.press(key);await settle()}
     await field.focus();await settle()
     let original=await field.elementHandle()
-    const enhanced=lane==='candidate'
+    const enhanced=['candidate','ordinary','font'].includes(lane)
     const inspect=async(open,invalid,value,same=true)=>{
       const row=await field.evaluate((el,orig)=>({
         same:el===orig,name:el.getAttribute('aria-label'),role:el.getAttribute('role'),
@@ -110,7 +110,7 @@ async function main(){
   try{
     console.log(b.version())
     for(const backend of ['Canvas 2D','WebGPU'])for(const lane of lanes){
-      for(const width of lane==='candidate'?[358,700]:[358])await replay(b,backend,width,lane)
+      for(const width of ['candidate','ordinary','font'].includes(lane)?[358,700]:[358])await replay(b,backend,width,lane)
     }
   }finally{await b.close()}
 }

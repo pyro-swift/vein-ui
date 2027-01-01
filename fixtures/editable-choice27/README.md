@@ -45,3 +45,8 @@ unchanged legacy semantic signatures. The pristine gate passed 49/49.
 
 Native platform accessibility mapping and physical screen-reader input
 remain outside this Web proof.
+
+The [combined editable Web profiles](../editable-key27/README.md) carry
+this capability together with the explicit empty-editor key route and
+composition event handling. Replay both profiles with
+`scripts/web-common-roles27.sh --editable "$pin"`.

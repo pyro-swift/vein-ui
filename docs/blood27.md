@@ -124,7 +124,7 @@ The [Web choice-owner opt-in](../fixtures/choice-owners27/README.md) qualifies t
 
 The [field owner opt-in](../fixtures/field-owners27/README.md) adds independent required and invalid states to the existing editor, with accepted hint and feedback relations on Web. The Mac proof covers the logical semantic tree, not the platform accessibility bridge.
 
-The [common Web role profiles](../fixtures/web-common-roles27/README.md) combine the accepted choice and field declarations, measured layout and partial reveal on both ordinary and registered-font Web.
+The [common Web role profiles](../fixtures/web-common-roles27/README.md) combine the accepted choice and field declarations, measured layout and partial reveal on both ordinary and registered-font Web. The [editable successors](../fixtures/editable-key27/README.md) add the persistent editable list capability, explicit empty-field Backspace and browser composition event handling.
 
 ## Optional layered rounded shadows
 

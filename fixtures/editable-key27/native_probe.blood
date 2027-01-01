@@ -1,0 +1,30 @@
+namespace preview
+
+test "direct focused field observes the empty Backspace key before editing" {
+    for owned in [false,true] {
+    let scene=ui.Scene.open<Msg>(32,340.0,200.0)
+    defer scene.close()
+    let app=Model{key_probe:true,key_owned:owned}
+    let shell=ui.FakeShell{}
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    scene.input_with(mut app,.Focus{id:entry()},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert scene.focused()==entry()
+    scene.input_with(mut app,.Key{key:.Backspace},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert app.keys==1u32 && app.edits==0u32 && app.key_value==""
+    scene.input_with(mut app,.Key{key:.Char{ch:97u32}},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert app.keys==1u32 && app.edits==1u32 && app.key_value=="a"
+    scene.input_with(mut app,.Key{key:.Backspace},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert app.keys==1u32 && app.edits==2u32 && app.key_value==""
+    scene.input_with(mut app,.Key{key:.Backspace},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert app.keys==2u32 && app.edits==2u32
+    scene.input_with(mut app,.Key{key:.Backspace,mods:ui.Mods{shift:true}},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert app.keys==2u32 && app.edits==2u32
+    let _=dbg("native owned=$owned empty keys=${app.keys} edits=${app.edits}")
+    }
+}
