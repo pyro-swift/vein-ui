@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && $2 == --browser ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
 ld=${WASM_LD:-$(command -v wasm-ld || true)}
@@ -48,7 +48,18 @@ for file, old, new in [
 PY
         printf '%s\n' blood_web_font_metrics_v1 blood_web_measure_text_v1 >imports.txt
     else
-        cp "$fixture/native_probe.blood" pkg/preview/
+        if [[ $2 == web-choices27 ]]; then
+            python3 "$repo/scripts/stage-blood27.py" . "$4"
+            if [[ $1 == legacy ]]; then
+                # The old declaration has no explicit multiplicity field.
+                sed 's/, multiple: true//' "$fixture/view.blood" >pkg/preview/view.blood
+            else
+                cp "$fixture/native_probe.blood" pkg/preview/
+            fi
+            node pkg/ui/web/js/window_render_test.js
+        else
+            cp "$fixture/native_probe.blood" pkg/preview/
+        fi
         sed -e '/data-example/d' -e "s/data-height=\"134\"/data-height=\"$3\"/" tools/ui-preview/index.html >"$out/$1/index.html"
         if [[ $1 == paint/stock ]]; then
             echo '<style>#surface{position:fixed;left:0;top:0;width:128px;margin:0;border-radius:0;outline:0;background:black}</style>' >>"$out/$1/index.html"
@@ -56,7 +67,7 @@ PY
     fi
     export BLOOD_STD_STORE=0
     "$blood" --db "$build/db" load .
-    if [[ $1 != fonts ]]; then
+    if [[ $1 != fonts && $1 != legacy ]]; then
         "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
         grep -Fq 'executed=27 passed=27 failed=0 skipped=0 refused=0' native.log
     fi
@@ -78,6 +89,19 @@ console.log('Verified preview imports', expected)
 JS
     copy_host . "$out/$1"
 )
+
+if [[ ${2:-} == --choices ]]; then
+    build_preview legacy web-choices27 240 web-font-hover-focus
+    build_preview choices web-choices27 240 web-font-hover-focus-choices
+    for pair in 'control legacy choices' 'compat choices legacy'; do
+        read -r target host wasm <<< "$pair"
+        mkdir "$out/$target"
+        cp "$out/$wasm/"{index.html,surface.wasm} "$out/$target/"
+        copy_host "$out/$host-build" "$out/$target"
+    done
+    echo "Choice previews: $out"
+    exit
+fi
 
 build_preview triangles web-triangle26 240
 build_preview paint/stock blood26-view-paint 64
