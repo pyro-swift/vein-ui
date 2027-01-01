@@ -1,0 +1,51 @@
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -1641,9 +1641,17 @@
+ /// transforms. Reuse the same layout kernel once for capped panels. No third
+ /// pass: subsequent residual collision is clipped by projection and cannot feed
+ /// back into the base. Motion tracks keep the original projection-only path.
+-priv fn Scene.remeasure_anchored_once<Msg,T: ui.engine.TextSystem>(mut w: Scene<Msg>, text: T) -> bool needs { ui.engine.HostTextOps } {
+-    if w.slab.v.decl.anchors.len() == 0u64 || !(w.motion.pref is .Instant) ||
++priv fn Scene.remeasure_anchored_once<Msg,T: ui.engine.TextSystem>(mut w: Scene<Msg>, text: T, layout: bool) -> bool needs { ui.engine.HostTextOps } {
++    if w.slab.v.decl.anchors.len() == 0u64 ||
+         w.motion.items.len() > 0u64 || w.motion.handoffs.len() > 0u64 { return false }
++    let instant = w.motion.pref is .Instant
++    // Do not change the established Instant path. In other preferences the
++    // first projection must come from a quiescent layout. A paint-only frame
++    // cannot feed residual clipping back into layout; Relayout cannot start tracks.
++    if !instant && (!layout || w.motion.morph.pending || w.slab.shown.moving || w.slab.shown.scrolling ||
++        w.slab.v.springs.moving ||
++        w.slab.shown.exiting_from.to_u64() != w.slab.shown.id.len() ||
++        w.slab.prev.exiting_from.to_u64() != w.slab.prev.id.len()) { return false }
+     let adjusted: Vec<AnchorCapSaved> = []
+     for a in w.slab.v.decl.anchors {
+         if a.gate_only { continue }
+@@ -1652,6 +1660,19 @@
+         let r = w.slab.shown.presented[i]
+         let desired = w.slab.laid.target[i]
+         if !(r.w < desired.w || r.h < desired.h) { continue }
++        if !instant {
++            // Only the capped inline fixed-owner Hug panel qualifies. Visible
++            // projection has already validated its anchor; other overlays keep
++            // the original clipping path. A projected scale is not a logical
++            // collision cap; only compare widths and heights in the same space.
++            if w.slab.shown.scale_at(i) != 1.0 || w.slab.shown.scale_y_at(i) != 1.0 { continue }
++            let parent = w.slab.v.decl.parent[i]
++            if parent == ui.NO_NODE { continue }
++            let j = parent.to_u64()
++            if !(w.slab.v.decl.kind[j] is .Stack && w.slab.v.decl.w[j] is .Fixed &&
++                w.slab.v.decl.h[j] is .Fixed && w.slab.v.decl.w[i] is .Fixed &&
++                w.slab.v.decl.h[i] is .Hug) { continue }
++        }
+         adjusted.push(AnchorCapSaved { node: i,
+             w: w.slab.v.decl.w[i], h: w.slab.v.decl.h[i],
+             min_w: w.slab.v.decl.min_w[i], max_w: w.slab.v.decl.max_w[i],
+@@ -1774,7 +1795,7 @@
+             w.slab.swap_shown()
+             w.prev_pose_gen = old_shown_gen
+             ui.engine.commit(w.slab.v.decl, w.slab.laid, w.eph, w.slab.prev, mut w.motion, kind, w.now_ns, mut w.slab.shown)
+-            w.environment_remeasure = w.remeasure_anchored_once(text)
++            w.environment_remeasure = w.remeasure_anchored_once(text, layout)
+             w.surfaces_dirty = ui.engine.surfaces_differ(w.slab.prev.surfaces.view_of(), w.slab.shown.surfaces.view_of())
+             let focus_before = w.eph.focus
+             let vis_before = w.slab.shown.focus_visible

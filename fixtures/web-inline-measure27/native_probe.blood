@@ -1,0 +1,128 @@
+namespace preview
+
+fn near(a:f32,b:f32)->bool {(a-b).abs()<0.03}
+fn resize_scene(mut scene:ui.Scene<Msg>,mut app:Model,mut shell:ui.FakeShell,width:f32,height:f32) {
+    scene.input_with(mut app,.Resize{width,height},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+}
+
+test "quiescent narrow inline caps remeasure once without changing motion preference" {
+    for pref in [ui.MotionPref.Full,ui.MotionPref.Reduced,ui.MotionPref.Instant] {
+        let scene=ui.Scene.open<Msg>(64,420.0,480.0)
+        defer scene.close()
+        scene.prefer(pref)
+        let app=Model{open:true}
+        let shell=ui.FakeShell{}
+        let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+        let .Some(wide)=scene.rect_of(action()) else {assert false;return}
+        assert scene.frame_work().layouts==1u64 && near(wide.w,224.0)
+        let sibling=ui.key("root").child("after")
+        let before=scene.rect_of(sibling)
+        assert before.is_some()
+        resize_scene(mut scene,mut app,mut shell,160.0,480.0)
+        let .Some(narrow)=scene.rect_of(action()) else {assert false;return}
+        let _=dbg("inline pref=$pref work=${scene.frame_work().layouts} wide=${wide.w},${wide.y} narrow=${narrow.w},${narrow.y}")
+        assert scene.frame_work().layouts==2u64
+        assert near(narrow.w,144.0) && narrow.y>wide.y && near(narrow.h,24.0)
+        assert scene.motion.pref==pref && scene.rect_of(sibling)==before
+        resize_scene(mut scene,mut app,mut shell,420.0,480.0)
+        assert scene.rect_of(action())==.Some(wide) && scene.frame_work().layouts==1u64 &&
+            scene.rect_of(sibling)==before
+    }
+}
+
+test "active tracks retain projection only even for a qualifying inline cap" {
+    let scene=ui.Scene.open<Msg>(64,420.0,480.0)
+    defer scene.close()
+    let app=Model{open:true}
+    let shell=ui.FakeShell{}
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    let .Some(wide)=scene.rect_of(action()) else {assert false;return}
+    let pose=scene.motion.at(trigger(),ui.Prop.Alpha,0u64)
+    scene.motion.animate(trigger(),ui.Prop.Alpha,pose,0.5,0u64,.Inherit)
+    assert scene.motion.busy(0u64)
+    resize_scene(mut scene,mut app,mut shell,160.0,480.0)
+    assert scene.motion.busy(0u64) && scene.frame_work().layouts==1u64
+    let .Some(narrow)=scene.rect_of(action()) else {assert false;return}
+    assert near(narrow.y,wide.y)
+}
+
+fn outer(s:Model,mut v:ui.View<Msg>) {
+    let r=v.open_stack("root",ui.Box.fill())
+    v.button_box("trigger","Open",.Fixed(80.0),.Fixed(24.0),ui.StyleId.none(),.Keep)
+    let ov=v.style(ui.Style{overlay:true,clip_children:true})
+    let p=v.open_col("panel",ui.Box{w:.Fixed(240.0),h:.Hug,style:ov})
+    v.text_box("body","A panel with several words and more content.",.Fill,.Hug,ui.StyleId.none())
+    v.button_box("done","Done",.Fill,.Fixed(24.0),ui.StyleId.none(),.Keep)
+    v.end(move p)
+    assert v.place_anchor(ui.key("root").child("trigger"),ui.AnchorSpec{anchor:ui.PtRect.zero(),
+        offset_main:0,offset_cross:0,margin:0,placement:.BottomStart,flip:true,shift:true},false)
+    v.end(move r)
+}
+
+test "unrelated root anchor retains non-Instant projection only" {
+    let scene=ui.Scene.open<Msg>(32,420.0,480.0)
+    defer scene.close()
+    let app=Model{}
+    let shell=ui.FakeShell{}
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},outer)
+    let id=ui.key("root").child("panel").child("done")
+    let .Some(wide)=scene.rect_of(id) else {assert false;return}
+    scene.input_with(mut app,.Resize{width:160.0,height:480.0},outer,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},outer)
+    assert scene.frame_work().layouts==1u64
+    let .Some(narrow)=scene.rect_of(id) else {assert false;return}
+    assert near(narrow.y,wide.y)
+}
+
+test "residual cap cannot trigger another layout on focus paint or idle" {
+    for pref in [ui.MotionPref.Full,ui.MotionPref.Reduced] {
+        let scene=ui.Scene.open<Msg>(64,420.0,480.0)
+        defer scene.close()
+        scene.prefer(pref)
+        let app=Model{open:true}
+        let shell=ui.FakeShell{}
+        let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+        resize_scene(mut scene,mut app,mut shell,160.0,148.0)
+        assert scene.frame_work().layouts==2u64
+        let .Some(clipped)=scene.a11y.node(action()) else {assert false;return}
+        assert clipped.bounds.h>0.0 && clipped.bounds.h<24.0
+        scene.input_with(mut app,.Focus{id:action()},draw,on)
+        let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+        assert scene.focused()==action() && scene.frame_work().layouts==0u64
+        let .Some(after)=scene.a11y.node(action()) else {assert false;return}
+        assert after.bounds==clipped.bounds
+        let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+        assert scene.frame_work().layouts==0u64
+    }
+}
+
+fn scaled(_s:Model,mut v:ui.View<Msg>) {
+    let r=v.open_col("root",ui.Box.fill())
+    let transform=v.style(ui.Style{scale:0.8})
+    let owner=v.open_stack("owner",ui.Box{w:.Fixed(80.0),h:.Fixed(24.0),style:transform})
+    v.button_box("trigger","Open",.Fill,.Fixed(24.0),ui.StyleId.none(),.Keep)
+    let ov=v.style(ui.Style{overlay:true,clip_children:true,pad:ui.Insets.all(8.0)})
+    let p=v.open_col("panel",ui.Box{w:.Fixed(240.0),h:.Hug,style:ov})
+    v.text_box("body","Unscaled layout width",.Fill,.Hug,ui.StyleId.none())
+    v.button_box("done","Done",.Fill,.Fixed(24.0),ui.StyleId.none(),.Keep)
+    v.end(move p)
+    assert v.place_anchor(trigger(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:0,
+        offset_cross:0,margin:0,placement:.BottomStart,flip:true,shift:true},false)
+    v.end(move owner)
+    v.end(move r)
+}
+
+test "a projected scale is not a logical side cap" {
+    for pref in [ui.MotionPref.Full,ui.MotionPref.Reduced] {
+        let scene=ui.Scene.open<Msg>(32,420.0,480.0)
+        defer scene.close()
+        scene.prefer(pref)
+        let app=Model{}
+        let shell=ui.FakeShell{}
+        let _=scene.step_with(app,mut shell,ui.OutlineText{},scaled)
+        let .Some(d)=scene.rect_of(action()) else {assert false;return}
+        let _=dbg("scaled action=${d.w} layouts=${scene.frame_work().layouts}")
+        assert scene.frame_work().layouts==1u64 && near(d.w,179.2)
+    }
+}
