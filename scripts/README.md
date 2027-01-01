@@ -79,6 +79,18 @@ python3 fixtures/blood27-mac-navigation/test_navigation.py
 These validate the trace checkers. They do not qualify a live E01 run or
 prove keyboard traversal during refresh.
 
+Run `scripts/run-mac-onscreen-gates.sh "$pin22" --receipts22` to verify
+presentation order, resize, hide, recreation and teardown serially.
+Both gates archive the qualified engine identified in `engine.txt`.
+Check `engine.sha256` inside the staged workspace and `sources.sha256`
+against the checkout for current host and fixture files.
+The unmodified frozen engine failed the reserved-index test and the old
+Mac binding failed device loss after headless recreation (12/14).
+The resource gate alone applies `patches/engine22-native-capacity.patch`
+before hashing the staged engine. Its 14/14 result covers that backport
+and the corrected Mac binding. The default engine pin remains unchanged.
+Do not count this run as qualification of the unpatched pool.
+
 Run `scripts/run-mac-onscreen-gates.sh "$pin22" --live-resource22` alone
 on an active Apple silicon desktop. The first cold-window trial failed to
 confirm a frame. Sampling AppKit visibility alone also failed. The cold

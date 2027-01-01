@@ -814,6 +814,20 @@ pub fn MacResourceBridge.adopt_surface(
     }
 }
 
+priv fn MacResourceBridge.bind_suspended_window(
+    mut br: MacResourceBridge, new_handle: u64, device: u64, layer: u64,
+) {
+    // The old window is gone. Keep the replacement bound for
+    // teardown even when it has no presentable layer.
+    if new_handle != 0u64 && layer == 0u64 && !(br.lifecycle.state is .Closed) {
+        br.lifecycle.host_handle = new_handle
+        br.lifecycle.device_gen = device
+        br.lifecycle.layer_gen = 0u64
+        br.lifecycle.state = .Suspended
+        if br.lifecycle.surface_epoch < std.u64.MAX { br.lifecycle.surface_epoch += 1u64 }
+    }
+}
+
 /// Destroys the old `ui.Window` and opens a fresh `ui.Window` (new `host_handle`, new `device_gen`,
 /// new `layer_gen`), retiring all old-device Metal textures and preserving `Tree` logical state.
 pub fn MacResourceBridge.recreate_window(
@@ -869,6 +883,7 @@ pub fn MacResourceBridge.recreate_window(
     match br.lifecycle.complete_recreate(new_handle, ident.device_gen, ident.layer_gen) {
         .Ok(()) => ()
         .Err(.SurfaceUnavailable) => {
+            br.bind_suspended_window(new_handle, ident.device_gen, ident.layer_gen)
             let _ = br.record_err(.SurfaceUnavailable)
         }
         .Err(e) => {
@@ -964,6 +979,7 @@ pub fn MacResourceBridge.recover_from_device_loss(
     match br.lifecycle.recover_device(new_handle, ident.device_gen, ident.layer_gen) {
         .Ok(()) => ()
         .Err(.SurfaceUnavailable) => {
+            br.bind_suspended_window(new_handle, ident.device_gen, ident.layer_gen)
             let _ = br.record_err(.SurfaceUnavailable)
         }
         .Err(e) => {

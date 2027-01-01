@@ -285,6 +285,8 @@ test "MacResourceBridge headless Metal lifecycle handles resize, suspend, recrea
             move s0, 400.0, 280.0, "Headless Recreated", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {},
         ) else { assert false; return }
         assert s1.value_of(note_id) == .Some("headless-state")
+        assert br.owns_session(s1)
+        assert br.can_present(s1) is .Err(.SurfaceUnavailable)
 
         br.simulate_device_loss(mut s1)
         assert br.can_present(s1) is .Err(.DeviceLost)
@@ -292,6 +294,8 @@ test "MacResourceBridge headless Metal lifecycle handles resize, suspend, recrea
             move s1, 400.0, 280.0, "Headless Recovered", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {},
         ) else { assert false; return }
         assert s2.value_of(note_id) == .Some("headless-state")
+        assert br.owns_session(s2)
+        assert br.can_present(s2) is .Err(.SurfaceUnavailable)
 
         br.teardown(mut s2)
         let st = br.stats()
