@@ -4,7 +4,10 @@
 # 100% portable, and avoids WSLg wayland-0/:0 hangs via isolated Weston & Xvfb probes.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# != 1 && ( $# != 2 || $2 != --headless-text22 && $2 != --sway-tree22 ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--headless-text22|--sway-tree22]" >&2; exit 2; fi
+if [[ $# != 1 && ( $# != 2 || $2 != --headless22 && $2 != --headless-text22 && $2 != --sway-tree22 ) ]]; then
+    echo "usage: $0 <Blood-v0.0.22-directory> [--headless22|--headless-text22|--sway-tree22]" >&2
+    exit 2
+fi
 pin=$(cd "$1" && pwd)
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'BLOCKED: linux-host requires x86_64 Linux' >&2; exit 2; }
 
@@ -43,6 +46,11 @@ export BLOOD_OBJ_CACHE="$out/obj-cache"
 export BLOOD_PKG_CACHE="$out/pkg-cache"
 export BLOOD_NO_VERDICT_CACHE=1
 export BLOOD_TEST_TIMEOUT_MS=${BLOOD_TEST_TIMEOUT_MS:-240000}
+if [[ ${2:-} == --headless22 ]]; then
+    # The installed tools can be overridden independently of the archive.
+    [[ $(sha256_of "$blood") == 00ef5d447d5caaf6ee633e00cf645aeb4904c7fd9f0e381145721d99067bfc88 ]]
+    [[ $(sha256_of "$BLOOD_STD_STORE/sysroot.k2") == 60311d420d7c5e1d833e429e320a613d3bebb85a00a87cb1d710b74d419211af ]]
+fi
 
 {
     echo "archive_sha256=$release source=$source ui_tree=$ui_tree"
@@ -117,6 +125,16 @@ if [[ ${2:-} == --headless-text22 ]]; then
     exit 0
 fi
 CC="$BLOOD_CC" bash "$repo/fixtures/linux-presentation/check-staged-receipt.sh" "$out/ws" | tee "$out/receipt.txt"
+if [[ ${2:-} == --headless22 ]]; then
+    grep -q '^blood 0\.0\.22 ' "$out/pin.txt"
+    unset WAYLAND_DISPLAY DISPLAY
+    export XDG_RUNTIME_DIR="$out/rt"
+    sha256_list workspace.blood engine/*.blood host_linux/*.blood fixtures/linux-host/*.blood \
+        pkg/ui/linux/*.{c,h} > "$out/host-staged.sha256"
+    bash "$repo/scripts/test-native-package22.sh" "$blood" "$out/db" "$out" fixtures/linux-host 17
+    sha256_check "$out/host-staged.sha256" > "$out/host-verified.txt"
+    exit 0
+fi
 "$blood" --db "$out/db" test fixtures/linux-host/target_tests.blood | tee "$out/target_tests.txt"
 cflags=$(pkg-config --cflags freetype2 harfbuzz fontconfig wayland-client xkbcommon xcb xcb-randr dbus-1)
 for cfile in shell_linux.c wgpu_linux.c text_linux.c a11y_linux.c smoke_linux.c protocols_linux.c; do

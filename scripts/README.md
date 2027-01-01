@@ -23,6 +23,31 @@ Run `scripts/measured-lines26.sh "$pin26" --portable` for [measured labels](../d
 
 Run gates from the repository root. Most scripts are tied to a specific Blood release. Read the script's usage and pin before running it; historical gates are not a test suite for current main.
 
+## Desktop regression checks
+
+Use a full clone for the frozen engine at `d9ca396dce89a8abe72f283d24856e9f27085314`.
+The Windows portable and Linux headless gates build fresh workspaces from
+the Blood 0.0.22 source and verified patches. Each compares the package's
+declared test names with Blood's direct selection and rejects omissions,
+skips and refusals. Keep the printed evidence directory for the pin, staged
+hashes, selected names and test results.
+
+| Change to review | macOS | Linux | Windows |
+|---|---|---|---|
+| Resize or hide while a texture is in flight. Preserve its lease until settlement, then reclaim once. | [Metal](../fixtures/resource-lifetime/native_main.blood) via `--receipts22` | [Headless receipts](../fixtures/linux-host/host_tests.blood) | [Portable busy check](../fixtures/win-host/resource_capacity.blood.inc) and [native retry](../fixtures/win-host/native_main.blood.txt) |
+| Hide and restore a field. Withhold IME geometry until a fresh frame confirms it. | [Restored input](../evidence/mac-rest-141/README.md) via `--rest-routes22` | [Headless cursor](../fixtures/linux-host/host_tests.blood) | [Portable field](../fixtures/win-host/ime_visibility.blood.inc) |
+
+On Linux x86-64 with the [native dependencies](../docs/linux-host.md#3-verification-scriptslinux-hostsh),
+put the official archive, `SHA256SUMS.txt`, source checkout in `source/` and
+extracted tools in `tc/` under the pin. Set `BLOOD_CC` to the installed Clang
+path if needed. Run `scripts/with-lavapipe.sh scripts/linux-host.sh "$pin22" --headless22`
+for the 17 host and target tests without a compositor. On a Mac, run
+`scripts/win-host-portable.sh "$pin22"` for the 14 adapter tests. Run Mac
+foreground modes serially with `scripts/run-mac-onscreen-gates.sh "$pin22" <mode>`.
+Native Windows window and GPU tests still require [win-host.ps1](win-host.ps1).
+
+## Verification index
+
 For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [qualify-blood27.sh](qualify-blood27.sh). Select the [verified profile stage](stage-blood27.py), [local Web build](web-blood27.sh) or the serial Mac runner with `--blood27` as needed.
 
 | Entry point | Scope |
