@@ -1,0 +1,48 @@
+namespace preview
+
+enum Msg { OpenA, OpenB, Replace, Close, Panel, Keep }
+struct Model { mode:u32=0u32, active:u32=0u32, panel_hits:u32=0u32, face:u8=ui.FACE_MEDIUM }
+fn anchor_a()->ui.Id {ui.key("root").child("base").child("trigger-a")}
+fn anchor_b()->ui.Id {ui.key("root").child("base").child("trigger-b")}
+fn unrelated()->ui.Id {ui.key("root").child("base").child("unrelated")}
+fn panel(which:u32)->ui.Id {ui.key("root").child(if which==1u32 {"panel-a"} else {"panel-b"})}
+fn close(which:u32)->ui.Id {panel(which).child("close")}
+fn replace(which:u32)->ui.Id {panel(which).child("replace")}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let control=v.style(ui.Style{font:ui.Font.sized(13.0,s.face)})
+    let root=v.open_stack("root",ui.Box.fill())
+    let base=v.open_col("base",ui.Box{w:.Fill,h:.Fill,gap:8.0})
+    v.button_box("trigger-a","Configure",.Fixed(112.0),.Fixed(32.0),control,.OpenA)
+    v.describe(if s.active==1u32 {ui.EXPANDED} else {0u8},"")
+    v.button_box("trigger-b","Review",.Fixed(112.0),.Fixed(32.0),control,.OpenB)
+    v.describe(if s.active==2u32 {ui.EXPANDED} else {0u8},"")
+    v.button_box("unrelated","Details",.Fixed(112.0),.Fixed(32.0),control,.Keep)
+    v.describe(ui.EXPANDED,"")
+    v.end(move base)
+    if s.active!=0u32 {
+        let style=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0x608080u32,1.0)),pad:ui.Insets.all(8.0)})
+        let p=v.open_col(if s.active==1u32 {"panel-a"} else {"panel-b"},ui.Box{w:.Fixed(176.0),h:.Fixed(120.0),style,gap:4.0})
+        if s.mode==2u32 {v.on_click(.Panel)}
+        v.describe_dialog()
+        v.describe_label(if s.active==1u32 {"Adjust settings"} else {"Review settings"})
+        v.button_box("close",if s.panel_hits>0u32 {"Done after panel"} else {"Done"},.Fixed(120.0),.Fixed(32.0),control,.Close)
+        v.button_box("replace","Replace",.Fixed(120.0),.Fixed(32.0),control,.Replace)
+        v.end(move p)
+        assert v.place_anchor(if s.active==1u32 {anchor_a()} else {anchor_b()},ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:8*64,
+            offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false,
+            .Some(ui.OverlayPolicy{modal:s.mode==1u32,dismiss_on_outside:false,dismiss_on_escape:false}))
+    }
+    v.end(move root)
+}
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .OpenA=>{s.active=1u32;c.focus(close(1u32))}
+        .OpenB=>{s.active=2u32;c.focus(close(2u32))}
+        .Replace=>{s.active=if s.active==1u32 {2u32} else {1u32};c.focus(close(s.active))}
+        .Close=>{c.focus(if s.active==1u32 {anchor_a()} else {anchor_b()});s.active=0u32;s.panel_hits=0u32}
+        .Panel=>{s.panel_hits+=1u32}
+        .Keep=>()
+    }
+    c
+}

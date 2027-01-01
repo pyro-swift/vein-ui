@@ -29,6 +29,7 @@ Run `scripts/action-reveal27.sh "$pin27"` (arm64 Mac) and `scripts/web-full-reve
 Run `scripts/hidden-action-reveal27.sh "$pin27"` (arm64 Mac) and `scripts/web-full-reveal27.sh "$pin27" --hidden-actions` for [opt-in wholly clipped ordinary action traversal](../fixtures/hidden-action-reveal27/README.md).
 
 Run `scripts/dialog-policy27.sh "$pin27"` for [accepted dialog modality on the grouped Web profiles](../fixtures/dialog-projection27/README.md).
+Run `scripts/dialog-trigger27.sh "$pin27" "$evidence"` for [the independent dialog-name and popup-trigger diagnostic](../fixtures/dialog-trigger27/README.md).
 
 Run `scripts/modal-authority27.sh "$pin27"` for [native-only accepted modal scope authority](../fixtures/modal-authority27/README.md). `--baseline` replays the strict negative on the previous profile.
 Run `scripts/web-modal-authority27.sh "$pin27" "$evidence"` for [paired browser modal and presentation authority, nested action reveal, lifecycle recovery, and preferred fit](../fixtures/modal-authority-web27/README.md).
