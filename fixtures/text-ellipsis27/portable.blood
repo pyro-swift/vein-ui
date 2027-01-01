@@ -1,0 +1,86 @@
+namespace preview
+
+struct EncodeProbe {
+    fb:ui.engine.FrameBuffers=ui.engine.FrameBuffers.empty()
+}
+
+impl ui.engine.Backend for EncodeProbe {
+    fn present(mut sh:EncodeProbe,decl:ui.engine.Decl,shown:ui.engine.Shown,out:ui.engine.Projected,kind:ui.engine.FrameKind) {
+        sh.fb.ensure_for(decl,shown)
+        ui.engine.encode_gpu(decl,shown,.Light,mut sh.fb)
+    }
+    fn projects_paint()->bool {false}
+    fn access(mut sh:EncodeProbe,a:ui.engine.Access) {}
+    fn fullscreen(mut sh:EncodeProbe) {}
+}
+
+fn portable_name(scene:ui.Scene<Msg>,key:ui.Id,full:str) {
+    let .Some(node)=scene.a11y.node(key) else {assert false;return}
+    let names=scene.a11y.curr.name_bytes()
+    assert node.label_len.to_u64()==full.len()
+    for i in 0u64..full.len() {assert names[node.label_at.to_u64()+i]==full.byte(i)}
+}
+
+fn portable_draw(scene:ui.Scene<Msg>,sh:EncodeProbe,key:ui.Id,full:str,short:bool) {
+    let .Some(box)=scene.rect_of(key) else {assert false;return}
+    let raw=sh.fb.text.view_of()
+    let found=false
+    for run in sh.fb.runs {
+        let r=std.simd.f32x4.to_array(run.rect)
+        if r[0u64]+0.1<box.x || r[0u64]>=box.right() || r[1u64]<box.y || r[1u64]>=box.bottom() {continue}
+        let off=run.byte_off.to_u64()
+        let n=run.byte_len.to_u64()
+        if n==0u64 {continue}
+        assert off+n<=raw.len()
+        let src=raw[off..off+n]
+        if short {
+            assert n>=3u64 && n<full.len()
+            let prefix=n-3u64
+            assert src[prefix]==0xe2u8 && src[prefix+1u64]==0x80u8 && src[prefix+2u64]==0xa6u8
+            let pos=0u64
+            while pos<prefix {pos=std.text.next_grapheme(full,pos)}
+            assert pos==prefix
+            for i in 0u64..prefix {assert src[i]==full.byte(i)}
+            let measured:Vec<u8>=[]
+            measured.push_bytes(src)
+            let font=ui.Font.sized(run.size_pt(),run.face)
+            let advance=ui.engine.TextSystem.line(ui.OutlineText{},font,measured,0u32,n.to_u32()).w
+            assert advance<=r[2u64]+0.1
+        } else {
+            assert n==full.len()
+            for i in 0u64..n {assert src[i]==full.byte(i)}
+        }
+        found=true
+    }
+    assert found
+    portable_name(scene,key,full)
+}
+
+test "Portable public View encodes declared ellipsis with complete semantic names" {
+    let scene=ui.Scene.open<Msg>(32u64,358.0,250.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let sh=EncodeProbe{}
+    let s=Model{}
+    for width in [358.0f32,700.0,358.0] {
+        scene.input_with(mut s,.Resize{width,height:250.0},draw,on)
+        let _=scene.step_with(s,mut sh,ui.OutlineText{},draw)
+        let narrow=width==358.0
+        portable_draw(scene,sh,line_id("detail"),DETAIL,narrow)
+        portable_draw(scene,sh,id("button"),BUTTON,true)
+        portable_draw(scene,sh,id("mixed"),MIXED,narrow)
+        portable_draw(scene,sh,id("legacy"),LEGACY,false)
+        let .Some(tiny)=scene.rect_of(id("tiny")) else {assert false;return}
+        for run in sh.fb.runs {
+            let r=std.simd.f32x4.to_array(run.rect)
+            assert !(r[1u64]>=tiny.y && r[1u64]<tiny.bottom() && run.byte_len>0u32)
+        }
+        portable_name(scene,id("tiny"),TINY)
+        assert scene.control(id("button")).is_some()
+        scene.input_with(mut s,.Focus{id:id("button")},draw,on)
+        let _=scene.step_with(s,mut sh,ui.OutlineText{},draw)
+        scene.input_with(mut s,.Key{key:.Enter},draw,on)
+        let _=scene.step_with(s,mut sh,ui.OutlineText{},draw)
+    }
+    assert s.opened==3u32 && s.applied==0u32
+}

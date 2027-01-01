@@ -1,0 +1,7 @@
+namespace preview
+
+test "Declared text ellipsis is opt-in and compile-time available" {
+    let default=ui.Style{}
+    let declared=ui.Style{text_ellipsis:true}
+    assert !default.text_ellipsis && declared.text_ellipsis
+}
