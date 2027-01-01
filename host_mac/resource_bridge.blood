@@ -28,6 +28,10 @@ priv struct UploadedBackingBinding {
 /// `ResourcePool` and `SurfaceLifecycle` (`#17`), guaranteeing retire-after-in-flight
 /// Metal texture release, explicit typed recovery errors, and zero leaked leases.
 pub struct MacResourceBridge {
+    priv first_measured: Option<vein_ui_engine.ResourceFlight> = .None
+    priv first_revision: u64 = 0u64
+    priv first_environment: vein_ui_engine.Environment = vein_ui_engine.Environment {}
+    priv first_leases: Vec<vein_ui_engine.ResourceLease> = []
     pool: vein_ui_engine.ResourcePool
     lifecycle: vein_ui_engine.SurfaceLifecycle
     simulated_no_adapter: bool = false
@@ -142,6 +146,7 @@ pub fn MacResourceBridge.open_for_with_residency(
         pool
         lifecycle
         residency
+        first_leases: Vec.with_capacity<vein_ui_engine.ResourceLease>(max_textures)
         transient_leases: Vec.with_capacity<vein_ui_engine.ResourceLease>(max_textures)
     }
 }
@@ -517,6 +522,37 @@ pub fn MacResourceBridge.step_and_present_measured_with(
     br.submit_labels(mut s,leases,true)
 }
 
+/// Opt in immediately after poll_and_settle reports the first drawable
+/// dropped. Supply the original leases. A successful retry still requires
+/// a fresh receipt and cannot itself grant presentation authority.
+pub fn MacResourceBridge.retry_first_measured(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+    leases: [vein_ui_engine.ResourceLease],
+) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    if br.lifecycle.window_id!=s.window_id || br.lifecycle.host_handle!=s.host_handle {
+        return .Err(br.record_err(.WrongWindow))
+    }
+    let .Dropped {receipt}=s.last_outcome() else {return .Err(br.record_err(.NotSubmitted))}
+    let .Some(first)=br.first_measured else {return .Err(br.record_err(.NotSubmitted))}
+    let stats=s.stats()
+    if stats.armed!=1u64 || stats.dropped!=1u64 || s.has_presented() ||
+       br.pool.stats().dropped_flights!=1u64 || receipt.device_gen!=s.device_gen ||
+       receipt.layer_gen!=s.layer_gen || receipt.host_handle!=s.host_handle ||
+       receipt.stamp!=first.stamp || receipt.submit_serial!=first.submit_serial ||
+       first.device_gen!=s.device_gen || first.layer_gen!=s.layer_gen ||
+       s.revision()!=br.first_revision || s.tree.environment()!=br.first_environment ||
+       leases.len!=br.first_leases.len() {
+        return .Err(br.record_err(.StaleHandle))
+    }
+    for i in 0u64..leases.len {
+        if leases[i]!=br.first_leases[i] {return .Err(br.record_err(.StaleHandle))}
+    }
+    br.first_measured=.None
+    br.first_leases.clear()
+    br.step_and_present_measured_with(mut s,leases)
+}
+
 priv fn MacResourceBridge.submit_labels(
     mut br: MacResourceBridge,
     mut s: MacSession,
@@ -549,7 +585,15 @@ priv fn MacResourceBridge.submit_labels(
         return .Err(br.record_err(.PresentFailed))
     }
     match br.pool.submit_frame(pending.stamp, pending.submit_serial, leases) {
-        .Ok(flight) => .Ok(flight)
+        .Ok(flight) => {
+            if measured && s.stats().armed==1u64 && leases.len<=limits.max_textures {
+                br.first_measured=.Some(flight)
+                br.first_revision=s.revision()
+                br.first_environment=s.tree.environment()
+                for i in 0u64..leases.len {br.first_leases.push(leases[i])}
+            }
+            .Ok(flight)
+        }
         .Err(e) => .Err(br.record_err(e))
     }
 }
@@ -568,6 +612,10 @@ pub fn MacResourceBridge.poll_and_settle(
     }
     let pre_pending = s.pending_receipt()
     let out = s.poll_receipts()
+    if br.first_measured is .Some(_) && !(out is .None || out is .Dropped {..}) {
+        br.first_measured=.None
+        br.first_leases.clear()
+    }
     match out {
         .Promoted { receipt } => {
             let a0 = std.perf.heap_allocs()

@@ -83,7 +83,7 @@ xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototyp
 
 if [[ ${2:-} == --live-* ]]; then
     shasum -a 256 engine/*.blood host_mac/*.blood fixtures/mac-a11y/*.blood pkg/ui/mac/{metal,shell}_mac.m > "$out/text-sources.sha256"
-    "$blood" --db "$out/db" test "fixtures/mac-a11y/$live.blood" | tee "$out/live-tests.txt"
+    "$blood" --db "$out/db" test "fixtures/mac-a11y/$live.blood" --show-output | tee "$out/live-tests.txt"
     grep -Fq 'picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/live-tests.txt"
     shasum -a 256 -c "$out/text-sources.sha256" >/dev/null
     (cd "$out" && shasum -a 256 db/k2-tests/*.bin) >> "$out/live-tests.txt"

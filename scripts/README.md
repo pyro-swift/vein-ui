@@ -81,9 +81,10 @@ prove keyboard traversal during refresh.
 
 Run `scripts/run-mac-onscreen-gates.sh "$pin22" --live-resource22` alone
 on an active Apple silicon desktop. The first cold-window trial failed to
-confirm a frame. The regression now requires initial presentation before
-checking resource admission and the 125% and 100% font transitions. Each
-transition must display on its first submission with a positive timestamp.
+confirm a frame. Sampling AppKit visibility alone also failed. The cold
+case permits one explicit retry of a dropped initial submission and reports
+`COLD_DROPS`. The separate warm case still requires both 125% and 100%
+transitions to display on their first submission with positive timestamps.
 The test uses `MacResourceBridge.step_and_present_measured_with` and
 checks duplicate uses, rejection before encoding and release after settlement.
 It does not qualify cold-start latency.

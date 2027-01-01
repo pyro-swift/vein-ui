@@ -1,52 +1,72 @@
 test "textured labels preserve measured widths and receipt ownership" {
     provide {ui.WindowHost,ui.MacReceiptHost} {
-        let .Some(s)=vein_host_mac.MacSession.open(360.0,260.0,"Image labels",ui.tokens.Theme.Dark,ui.SurfaceMode.Standard {},64u64) else {assert false;return}
-        defer vein_host_mac.MacSession.close(move s)
-        // Establish the initial drawable before testing either scale transition.
-        for attempt in 0u64..8u64 {
-            s.commit_nodes(s.revision(),[vein_ui_engine.Node {key:"warm",kind:.Text {label:"Ready"},layout:ui.Box.fixed(80.0,24.0)}])?
-            if promote_live(mut s) {break}
-        }
-        assert s.has_presented()
-        let br=vein_host_mac.MacResourceBridge.open_for(s,4u64,2u64,1u64)
-        let img=Vec.filled<u8>(1024u64,255u8)
-        let .Ok(first)=br.upload_image(mut s,img.view_of(),16u64,16u64) else {assert false;return}
-        let .Ok(second)=br.upload_image(mut s,img.view_of(),16u64,16u64) else {assert false;return}
-        let p=s.prepare_nodes(s.revision(),[
-            vein_ui_engine.Node {key:"texture",kind:.Raster {slot:first.slot},layout:ui.Box.fixed(64.0,64.0)},
-            vein_ui_engine.Node {key:"wide",kind:.Text {label:"WWWW"},layout:ui.Box {w:.Hug,h:.Fixed(30.0)},typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(18.0)})}
-        ])?
-        assert s.accept_prepared_measured(move p)
-        let prior=s.encodes_count()
-        assert br.step_and_present_with(mut s,[first,second]) is .Err(.CapacityExhausted)
-        assert s.pending_receipt() is .None && s.encodes_count()==prior
-        assert br.stats().pool.in_flight_count==0u64
-        let ev=[ui.engine.HostEvent {kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64};32]
-        for scale in [1.25f32,1.0f32] {
-            assert s.set_environment(vein_ui_engine.Environment {font_scale:scale,..s.environment()})
-            assert br.step_and_present_measured_with(mut s,[first,first]) is .Ok(_)
-            assert br.step_and_present_with(mut s,[first]) is .Err(.InFlightBusy)
-            assert br.stats().pool.in_flight_count==1u64
-            if scale==1.0 {
-                assert br.retire_image(mut s,first) is .Ok(())
-                assert br.stats().reclaimed_gpu_textures==0u64
-            }
-            let displayed=false
-            for tick in 0u64..180u64 {
-                let out=br.poll_and_settle(mut s)
-                if out is .Ok(.Promoted {receipt}) {
-                    displayed=receipt.presented_ns() is .Some(_)
-                    break
+        for cold in [true,false] {
+            let .Some(s)=vein_host_mac.MacSession.open(360.0,260.0,"Image labels",ui.tokens.Theme.Dark,ui.SurfaceMode.Standard {},64u64) else {assert false;return}
+            defer vein_host_mac.MacSession.close(move s)
+            let ev=[ui.engine.HostEvent {kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64};32]
+            assert !s.has_presented() && s.stats().armed==0u64
+            if !cold {
+                for attempt in 0u64..8u64 {
+                    s.commit_nodes(s.revision(),[vein_ui_engine.Node {key:"warm",kind:.Text {label:"Ready"},layout:ui.Box.fixed(80.0,24.0)}])?
+                    if promote_live(mut s) {break}
                 }
-                assert out is .Ok(.None)
-                let n=s.poll_events(16u64,mut ev)
-                for i in 0u64..n {assert s.route_host_event(ev[i])}
+                assert s.has_presented()
             }
-            assert displayed && br.stats().pool.in_flight_count==0u64
-            let .Some(r)=s.presented_rect_of(vein_ui_engine.group_id("wide")) else {assert false;return}
-            assert std.f32.abs(r.w-s.measure_text("WWWW",18.0*scale,ui.FACE_REGULAR,""))<0.1
+            let initial=s.stats()
+            let br=vein_host_mac.MacResourceBridge.open_for(s,4u64,2u64,1u64)
+            let img=Vec.filled<u8>(1024u64,255u8)
+            let .Ok(first)=br.upload_image(mut s,img.view_of(),16u64,16u64) else {assert false;return}
+            let .Ok(second)=br.upload_image(mut s,img.view_of(),16u64,16u64) else {assert false;return}
+            let p=s.prepare_nodes(s.revision(),[
+                vein_ui_engine.Node {key:"texture",kind:.Raster {slot:first.slot},layout:ui.Box.fixed(64.0,64.0)},
+                vein_ui_engine.Node {key:"wide",kind:.Text {label:"WWWW"},layout:ui.Box {w:.Hug,h:.Fixed(30.0)},typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(18.0)})}
+            ])?
+            assert s.accept_prepared_measured(move p)
+            assert br.retry_first_measured(mut s,[first]) is .Err(.NotSubmitted)
+            let prior=s.encodes_count()
+            assert br.step_and_present_with(mut s,[first,second]) is .Err(.CapacityExhausted)
+            assert s.pending_receipt() is .None && s.encodes_count()==prior
+            assert br.stats().pool.in_flight_count==0u64
+            for scale in [1.25f32,1.0f32] {
+                assert s.set_environment(vein_ui_engine.Environment {font_scale:scale,..s.environment()})
+                assert br.step_and_present_measured_with(mut s,[first,first]) is .Ok(_)
+                assert br.step_and_present_with(mut s,[first]) is .Err(.InFlightBusy)
+                assert br.stats().pool.in_flight_count==1u64
+                if scale==1.0 {
+                    assert br.retire_image(mut s,first) is .Ok(())
+                    assert br.stats().reclaimed_gpu_textures==0u64
+                }
+                let displayed=false
+                for tick in 0u64..180u64 {
+                    let out=br.poll_and_settle(mut s)
+                    if out is .Ok(.Promoted {receipt}) {
+                        displayed=receipt.presented_ns() is .Some(_)
+                        break
+                    }
+                    if out is .Err(.PresentFailed) {
+                        assert s.last_outcome() is .Dropped {..}
+                        assert cold && scale>1.0 && s.stats().armed==1u64 && !s.has_presented()
+                        assert s.pending_receipt() is .None && br.stats().pool.in_flight_count==0u64
+                        assert br.retry_first_measured(mut s,[first,second]) is .Err(.StaleHandle)
+                        assert br.retry_first_measured(mut s,[first,first]) is .Ok(_)
+                        assert br.retry_first_measured(mut s,[first,first]) is .Err(_)
+                        assert !s.has_presented()
+                        continue
+                    }
+                    assert out is .Ok(.None)
+                    let n=s.poll_events(16u64,mut ev)
+                    for i in 0u64..n {assert s.route_host_event(ev[i])}
+                }
+                assert displayed && br.stats().pool.in_flight_count==0u64
+                let .Some(r)=s.presented_rect_of(vein_ui_engine.group_id("wide")) else {assert false;return}
+                assert std.f32.abs(r.w-s.measure_text("WWWW",18.0*scale,ui.FACE_REGULAR,""))<0.1
+            }
+            assert br.stats().reclaimed_gpu_textures==1u64
+            let dropped=s.stats().dropped-initial.dropped
+            assert s.stats().armed==initial.armed+2u64+dropped && s.stats().promoted==initial.promoted+2u64
+            if cold {let _=dbg("COLD_DROPS=$dropped")}
+            if cold {assert dropped<=1u64} else {assert dropped==0u64}
+            br.teardown(mut s)
         }
-        assert br.stats().reclaimed_gpu_textures==1u64
-        br.teardown(mut s)
     }
 }
