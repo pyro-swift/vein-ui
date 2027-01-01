@@ -1,5 +1,5 @@
 a269bbfff663a9399b83a04fbbab147b7df08082fdc80e4fa69ecc52e290f015  pkg/ui/host/abi.blood
-c8c5f60e0ec4deb1b15a51f55726b1b14cc69e916fad276b7069db7c6398da41  pkg/ui/win/shell_win.c
+e783f01c47a0024583aad79c1fae9bd55c72c5943e742f4d1d57e96ae661291c  pkg/ui/win/shell_win.c
 ed3da600b0c2ed46f3e981a6fb640297123ba2d3b10e4db000104507e05dbcbd  pkg/ui/win/smoke_uia_win.c
 8107201cd350c9614424eed6a3a8250ef9ccd18a47d563893920afe1379cef25  pkg/ui/win/ui_win.h
 0be483d781bd2cbc33edc881cac0713d2ff725d3bdf60fe64c9ad583157847a0  pkg/ui/win/uia_win.c
