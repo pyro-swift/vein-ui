@@ -66,3 +66,29 @@ Earlier profiles are immutable, including the existing action-reveal
 hidden-button exclusion. This witness is offscreen/native logical and browser
 evidence, not physical input, native accessibility-client, Windows or Linux
 runtime qualification.
+
+## Content-composed press (#423)
+
+A neutral six-record fixture uses the same field/Remove layout with either
+`button_box` or a labeled row containing explicitly decorative leaf content
+and a single `on_click`. After scrolling to the bottom, reverse traversal from
+the second editor must select the first removal action even when its proxy was
+absent. The unchanged predecessor qualified the leaf and no-wheel controls but
+skipped the hidden composed action in native offscreen Metal and in every
+ordinary/registered-font Canvas 2D/WebGPU pairing. The corresponding successor
+adds no new hit, key owner, or bridge. It limits admission to a labeled primary
+row with only decorative leaf children, no child or ancestor action/handler,
+and no conflicting semantic marks or owned shortcut.
+
+Run `scripts/hidden-action-reveal27.sh <pin> --composed` for the twelve native
+cases (including existing ordinary/nested controls and rejected or retired
+receipts) on the cumulative 0.0.27 profile.
+Run `scripts/web-modal-authority27.sh <pin> <new-evidence> composed` for the
+twelve paired composed-action/leaf controls and twenty-eight existing hidden
+action, nested, and presentation-rejection journeys on one exact measured Wasm.
+
+Observed: native 12/12 and Chrome 159 40/40 on Apple silicon. The hidden proxy
+was absent before reverse navigation in all four host/backend pairings; the
+newly visible action received the accepted focus and removed the correct first
+record. This evidence covers no physical input, OS accessibility client,
+Windows or Linux runtime.
