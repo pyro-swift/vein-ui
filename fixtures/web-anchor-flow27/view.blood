@@ -1,0 +1,95 @@
+namespace preview
+
+enum Msg { Open, Close, Pick(u64), Keep }
+struct Model {
+    mode:u8=0u8
+    open:bool=false
+    opted:bool=true
+    face:u8=ui.FACE_MEDIUM
+    picks:u64=0u64
+}
+fn owner(mode:u8)->ui.Id {
+    if mode==0u8 {ui.key("root").child("owner")}
+    else {ui.key("root").child("context").child("owner")}
+}
+fn trigger(mode:u8)->ui.Id {owner(mode).child("trigger")}
+fn panel(mode:u8)->ui.Id {owner(mode).child("panel")}
+fn row(mode:u8,i:u64)->ui.Id {panel(mode).child("choice-${i}")}
+fn detail(i:u64)->str {
+    if i==0u64 {"A description with several short words and enough copy to wrap."}
+    else {"A second description whose complete text must remain accessible and whose action must be inside the panel."}
+}
+fn label(i:u64)->str {if i==0u64 {"First"} else {"Second"}}
+fn font(m:Model)->ui.Font {ui.Font.sized(14.0,m.face)}
+fn copy(mut v:ui.View<Msg>,i:u64,text_style:ui.StyleId,show_detail:bool) {
+    v.rect("icon",ui.Box.fixed(16.0,16.0))
+    let group=v.open_col("copy",ui.Box{w:.Fill,h:.Hug,gap:2.0})
+    v.text_box("title",label(i),.Fill,.Hug,text_style)
+    if show_detail {v.text_box("detail",detail(i),.Fill,.Hug,text_style)}
+    v.end(move group)
+}
+pub fn draw(m:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:8.0})
+    let context:Option<ui.Group>=if m.mode==0u8 {.None}
+        else {.Some(v.open_row("context",ui.Box{w:.Fill,h:.Hug,gap:8.0,align:.Center}))}
+    let owner=v.open_stack("owner",ui.Box{w:if m.mode==0u8 {.Fixed(320.0)} else {.Fill},
+        h:if m.mode==0u8 {.Fixed(36.0)} else {.Hug},max_w:320.0})
+    let text_style=v.style(ui.Style{font:font(m),color:.Some(ui.Color.from_rgb(0x101010u32,1.0))})
+    let row_style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xddddffu32,1.0)),pad:ui.Insets.all(4.0)})
+    let t=v.open_row("trigger",ui.Box{w:.Fill,h:if m.mode==0u8 {.Fixed(36.0)} else {.Hug},min_h:36.0,gap:6.0,style:row_style,align:.Center})
+    copy(mut v,m.picks,text_style,m.mode!=0u8)
+    v.decorative()
+    v.end(move t)
+    v.on_click(if m.open {.Close} else {.Open})
+    v.describe_label(if m.picks==0u64 {"Choice, First"} else {"Choice, Second"})
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:m.open,
+        controls:if m.open {panel(m.mode)} else {ui.Id.none()}})
+    if m.open {
+        let surface=v.style(ui.Style{overlay:true,blocks_input:true,clip_children:true,
+            pad:ui.Insets.all(8.0),bg:.Some(ui.Color.from_rgb(0xffffffu32,1.0))})
+        let p=v.open_col("panel",ui.Box{w:if m.mode==2u8 {.Fill} else {.Fixed(320.0)},
+            h:.Hug,style:surface,gap:4.0})
+        v.key(.Escape,ui.Mods{},.Close)
+        for i in 0u64..2u64 {
+            let option=v.open_row("choice-${i}",ui.Box{w:.Fill,h:.Hug,min_h:36.0,
+                gap:6.0,style:row_style,align:.Center})
+            copy(mut v,i,text_style,true)
+            v.decorative()
+            v.end(move option)
+            v.on_click(.Pick(i))
+            v.describe_label("${label(i)}, ${detail(i)}")
+            v.describe_composite(ui.CompositeSem{role:.Option,selected:i==m.picks})
+        }
+        v.end(move p)
+        v.describe_label("Choice")
+        v.describe_composite(ui.CompositeSem{role:.ListBox})
+        assert v.place_anchor(trigger(m.mode),ui.AnchorSpec{anchor:ui.PtRect.zero(),
+            placement:.BottomStart,offset_main:0,offset_cross:0,margin:0,flip:true,shift:true},
+            false,.Some(ui.OverlayPolicy{dismiss_on_escape:true,dismiss_on_outside:true}),m.opted)
+    }
+    v.end(move owner)
+    if m.mode!=0u8 {v.button_box("save","Save",.Fixed(72.0),.Fixed(36.0),row_style,.Keep)}
+    match move context {.Some(c)=>v.end(move c),.None=>{}}
+    v.spacer("space",.Fill,.Fixed(390.0));v.decorative()
+    v.button_box("after","After",.Fixed(72.0),.Fixed(36.0),row_style,.Keep)
+    v.end(move root)
+}
+pub fn on(mut m:Model,move e:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move e {
+        .Open=>{m.open=true;c.focus(row(m.mode,0u64))}
+        .Pick(i)=>{m.picks=i;m.open=false;c.focus(trigger(m.mode))}
+        .Close=>{m.open=false;c.focus(trigger(m.mode))}
+        .Keep=>()
+    }
+    c
+}
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value>13u32 || ((value>>1u32)&3u32)==3u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.face=if (value&1u32)!=0u32 {16u8} else {ui.FACE_MEDIUM}
+    s.model.mode=((value>>1u32)&3u32).to_u8()
+    s.model.opted=(value&8u32)==0u32
+    true
+}

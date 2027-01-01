@@ -1,0 +1,29 @@
+diff --git a/pkg/ui/step.blood b/pkg/ui/step.blood
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -1700,17 +1700,18 @@
+         let desired = w.slab.laid.target[i]
+         if !(r.w < desired.w || r.h < desired.h) { continue }
+         if !instant {
+-            // Only the capped inline fixed-owner Hug panel qualifies. Visible
+-            // projection has already validated its anchor; other overlays keep
+-            // the original clipping path. A projected scale is not a logical
+-            // collision cap; only compare widths and heights in the same space.
++            // Visible projection has already validated its anchor. Keep the
++            // fixed-owner rule, and admit only explicitly excluded Hug roots
++            // with a logical width cap. Such roots cannot feed the cap back into
++            // their owner's normal flow. A projected scale is not a collision cap.
+             if w.slab.shown.scale_at(i) != 1.0 || w.slab.shown.scale_y_at(i) != 1.0 { continue }
+             let parent = w.slab.v.decl.parent[i]
+             if parent == ui.NO_NODE { continue }
+             let j = parent.to_u64()
+-            if !(w.slab.v.decl.kind[j] is .Stack && w.slab.v.decl.w[j] is .Fixed &&
+-                w.slab.v.decl.h[j] is .Fixed && w.slab.v.decl.w[i] is .Fixed &&
+-                w.slab.v.decl.h[i] is .Hug) { continue }
++            let fixed_owner = w.slab.v.decl.kind[j] is .Stack && w.slab.v.decl.w[j] is .Fixed &&
++                w.slab.v.decl.h[j] is .Fixed && w.slab.v.decl.w[i] is .Fixed
++            let excluded_width = r.w < desired.w && w.slab.v.decl.anchor_flow_excluded(i)
++            if !(w.slab.v.decl.h[i] is .Hug && (fixed_owner || excluded_width)) { continue }
+         }
+         adjusted.push(AnchorCapSaved { node: i,
+             w: w.slab.v.decl.w[i], h: w.slab.v.decl.h[i],
