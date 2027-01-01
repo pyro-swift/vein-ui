@@ -194,3 +194,17 @@ the pending submission before its retired texture could settle. The 0.0.22
 Linux native host and target replay went from 15/16 to 16/16 in headless
 software Vulkan. It checks the same serial and layer survive refusal,
 one texture is reclaimed, and zoom then succeeds and returns to 100%.
+
+### IME cursor on hide and restore
+
+After the in-flight checks, suspend clears the host cursor before hiding
+the window. Candidate geometry and selection shortcuts require a confirmed,
+enabled field with a current route and no outstanding backing request.
+Synchronize the cursor again after the restored frame is confirmed.
+
+The 0.0.22 headless compatibility fixture originally read an active native
+cursor just after suspend. The corrected host, target and IME/AT-SPI suites
+passed 20/20 in an isolated Linux container. The fixture reads the native
+cursor while hidden and after resubmission, rejects copy, cut and paste
+shortcuts during both intervals, then checks focus, text and reactivation.
+No live input method, system clipboard or physical scanout was exercised.

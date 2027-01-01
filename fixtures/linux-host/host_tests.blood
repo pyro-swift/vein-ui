@@ -865,3 +865,50 @@ test "fractional Linux palette changes cover odd backing edges and restore the c
         assert !s.has_presented()
     }
 }
+
+test "Linux hides the native IME cursor until the restored field is confirmed" {
+    if std.os.target_os()!=0u8 { return }
+    provide { ui.WindowHost, ui.LinuxHost } {
+        let .Some(s)=vein_host_linux.LinuxSession.open(
+            320.0,180.0,"IME visibility",ui.tokens.Theme.Dark,ui.SurfaceMode.Headless {},32u64
+        ) else { assert false; return }
+        defer vein_host_linux.LinuxSession.close(move s)
+        let br=vein_host_linux.LinuxResourceBridge.open_for(s,4u64,2u64,4u64)
+        let entry=vein_ui_engine.group_id("entry")
+        s.commit_nodes(0u64,[
+            vein_ui_engine.Node {key:"entry",kind:.Field {label:"Name",value:"kept"},layout:ui.Box.fixed(200.0,36.0)}
+        ])?
+        assert s.step_and_present_offscreen()
+        assert s.poll_receipts() is .Promoted { .. }
+        s.input(.Focus {id:entry})
+        assert s.step_and_present_offscreen()
+        assert s.poll_receipts() is .Promoted { .. }
+        assert s.sync_ime_cursor()
+        assert s.host_ime_cursor() is .Some(active) && active.active==1u32
+        assert br.suspend(mut s) is .Ok(())
+        assert s.host_ime_cursor() is .Some(hidden) && hidden.active==0u32
+        assert s.ime_cursor_rect() is .None && s.presented_ime_cursor_rect() is .Err(_)
+        assert s.sync_ime_cursor()
+        assert s.host_ime_cursor() is .Some(still_hidden) && still_hidden.active==0u32
+        for key in [99i32,120i32,118i32] {
+            assert s.route_ime_host_event(ui.engine.HostEvent {
+                kind:ui.engine.EV_KEY,mods:1u32,a:key,b:0,t_ns:1u64
+            }) is .Some(.Rejected {reason:.Unconfirmed})
+        }
+        assert br.resume(mut s) is .Ok(())
+        assert s.step_and_present_offscreen()
+        assert s.ime_cursor_rect() is .None && s.presented_ime_cursor_rect() is .Err(_)
+        assert s.sync_ime_cursor()
+        assert s.host_ime_cursor() is .Some(waiting) && waiting.active==0u32
+        for key in [99i32,120i32,118i32] {
+            assert s.route_ime_host_event(ui.engine.HostEvent {
+                kind:ui.engine.EV_KEY,mods:1u32,a:key,b:0,t_ns:1u64
+            }) is .Some(.Rejected {reason:.Unconfirmed})
+        }
+        assert s.poll_receipts() is .Promoted { .. }
+        assert s.focused()==entry && s.value_of(entry)==.Some("kept")
+        assert s.sync_ime_cursor()
+        assert s.host_ime_cursor() is .Some(restored) && restored.active==1u32
+        br.teardown(mut s)
+    }
+}
