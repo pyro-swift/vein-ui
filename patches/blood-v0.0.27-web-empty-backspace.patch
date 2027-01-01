@@ -1,0 +1,90 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -451,6 +451,12 @@
+                     if s.win.has_owned_key(.Tab, ui.Mods { shift: true }) { node.reserved |= 8192u16 }
+                 }
+             }
++            // Bit 14 advertises only an admitted, explicit empty-editor chord.
++            if sem.role is .TextField && sem.id == s.win.eph.focus && focus_editable
++                && focus_node == hit.node && focus_val_len == 0u32 && anchor == 0u32 && caret == 0u32
++                && (sem.flags & (ui.DISABLED | ui.READ_ONLY)) == 0u8 && s.win.has_owned_key(.Backspace, ui.Mods {}) {
++                node.reserved |= 16384u16
++            }
+             node.x = hit.at.x
+             node.y = hit.at.y
+             node.w = hit.at.w
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -251,6 +251,7 @@
+         parent: d.getBigUint64(A11Y.parent, true),
+         choice: reserved & 255,
+         ownedNav: (reserved >>> 8) & 63,
++        emptyBackspace: plane === planes.controls && !!(reserved & 16384),
+         listAutocomplete: plane === planes.controls && !!(reserved & 32768),
+         list: d.getUint32(A11Y.pad, true),
+         flags,
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -312,6 +312,7 @@
+       mix(Number(c.id & 0xffffffffn)); mix(Number((c.id >> 32n) & 0xffffffffn))
+       if (c.choice) { mix(c.choice); mix(c.list) }
+       if (c.ownedNav) { mix(0x4e4156); mix(c.ownedNav) }
++      if (c.emptyBackspace) mix(0x4253)
+       if (c.listAutocomplete) mix(0x4155544f)
+       if (c.field) {
+         mix(0x464c44); mix(+c.field.required); mix(+c.field.invalid)
+@@ -474,6 +475,7 @@
+   const scope = ++nextScope
+   const idFor = c => 'blood-choice-' + scope + '-' + c.id.toString(16)
+   let suggestionOwner = null, ownedNavigation = null
++  let emptyBackspaceOwner = null
+   let navigationAccepted = false
+   // Canvas paints the labels. Only their accepted text belongs in the
+   // editor's description, not in its accessible name or another tab stop.
+@@ -848,7 +850,12 @@
+         && nodes.get(lastFocus) === e.target && !e.target.disabled && !e.target.readOnly
+         && (!modalOpen || accessOverlay?.contains(e.target))
+         ? (e.key === 'ArrowUp' ? 63232 : e.key === 'ArrowDown' ? 63233 : 0) : 0
+-      const forward = inAccess(e.target) && (arrow ||
++      const emptyBackspace = navigationAccepted && e.key === 'Backspace' && !e.shiftKey && !e.repeat
++        && emptyBackspaceOwner === e.target && document.activeElement === e.target
++        && nodes.get(lastFocus) === e.target && isInputElement(e.target) && !e.target.disabled && !e.target.readOnly
++        && e.target.value === '' && e.target.selectionStart === 0 && e.target.selectionEnd === 0
++        && (!modalOpen || accessOverlay?.contains(e.target))
++      const forward = inAccess(e.target) && (arrow || emptyBackspace ||
+         (e.key === 'Escape' && isEditableTarget(e.target)) ||
+         (e.key === 'Enter' && isInputElement(e.target))
+       )
+@@ -856,7 +863,7 @@
+         noteTab(false)
+         e.preventDefault()
+         setClass('pointer-focus', false)
+-        if (!e.repeat) send(ev.key, e.shiftKey ? 2 : 0, arrow || keyCode(e.key))
++        if (!e.repeat) send(ev.key, e.shiftKey ? 2 : 0, emptyBackspace ? 127 : arrow || keyCode(e.key))
+         else if (wasPointer) send(ev.key, 0, 0)
+         return
+       }
+@@ -934,6 +941,7 @@
+     syncing = true
+     navigationAccepted = false
+     ownedNavigation = null
++    emptyBackspaceOwner = null
+     let clearedParkedFocus = false
+     let restoredFocusId = 0n
+     const active = document.activeElement
+@@ -986,6 +994,7 @@
+         }
+         if (b.disabled !== disabled) b.disabled = disabled
+         const readOnly = !!(c.flags & A11Y_FLAG.readOnly)
++        if (input && c.id === nextFocus && !disabled && !readOnly && c.emptyBackspace) emptyBackspaceOwner = b
+         if (input) {
+           syncField(b,c,host)
+           if (b.readOnly !== readOnly) b.readOnly = readOnly
+@@ -1222,6 +1231,7 @@
+   sync.invalidateNavigation = () => {
+     navigationAccepted = false
+     ownedNavigation = null
++    emptyBackspaceOwner = null
+     suggestionOwner = null
+   }
+   sync.prepare = frame => prepareChoices(frame,idFor)
