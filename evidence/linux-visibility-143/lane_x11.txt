@@ -1,0 +1,12 @@
+ADAPTER_INFO lane=x11 backend=X11 classification=SoftwareLavapipe adapter_type=3 vendor_id=65541 name=llvmpipe (LLVM 22.1.2, 256 bits)
+PRESENTED_1 lane=x11 serial=1 presented_ns=459836776300546 header_w=360.0 pixel_w=360 dgen=1 lgen=1
+VISIBILITY_BUSY lane=x11 retired_before=1 reclaimed_after=1
+RESIZED_2 lane=x11 lgen=2 presented_ns=459836821817288 header_w=520.0 pixel_w=520
+INPUT_PARITY_3 lane=x11 presented_ns=459836826515116 scroll_y=48.0 left_act=104 right_ok=1 mid_cancel=1
+DPI_SCALE_4 lane=x11 presented_ns=459836838642645 pixel_w_1x=520 pixel_w_15x=780
+SUSPEND_RESUME_5 lane=x11 presented_ns=459836857871207
+ADOPT_RECREATE_6 lane=x11 lgen=8 presented_ns=459836864294992
+WINDOW_RECREATE_7 lane=x11 dgen=2 presented_ns=459836978056493
+DEVICE_LOSS_RECOVER_8 lane=x11 dgen=3 presented_ns=459837090832037
+TEARDOWN_ZERO_LEAKS_9 lane=x11 allocated=4 reclaimed=4 gpu_uploads=4 gpu_reclaimed=4 active=0 pending=0 explicit_errors=6
+LINUX_HOST_NATIVE_OK lane=x11

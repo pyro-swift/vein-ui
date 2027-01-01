@@ -16,6 +16,7 @@ import time
 EXPECTED_MARKERS = [
     "ADAPTER_INFO ",
     "PRESENTED_1 ",
+    "VISIBILITY_BUSY ",
     "RESIZED_2 ",
     "INPUT_PARITY_3 ",
     "DPI_SCALE_4 ",
@@ -35,6 +36,9 @@ def verify_lane_output(lane: str, log: str) -> dict[str, object]:
         if idx < 0:
             raise AssertionError(f"[{lane}] missing or out-of-order marker: {marker}\n{log}")
         pos = idx + len(marker)
+
+    if log.splitlines().count(f"VISIBILITY_BUSY lane={lane} retired_before=1 reclaimed_after=1") != 1:
+        raise AssertionError(f"[{lane}] missing or duplicate in-flight visibility check")
 
     adapter_m = re.search(
         r"ADAPTER_INFO lane=(\S+) backend=(\S+) classification=(\S+) adapter_type=(\d+) vendor_id=(\d+) name=(.+)",
@@ -342,6 +346,9 @@ def run_xvfb_lane(binary: Path, out_dir: Path) -> dict[str, object]:
         xvfb_cmd = ["Xvfb", disp, "-screen", "0", "1024x768x24", "-nolisten", "unix", "-listen", "tcp"]
         client_disp = f"127.0.0.1{disp}"
 
+    # Recreation deliberately closes the last X connection. Keep this
+    # private display alive until the owned process finishes recovery.
+    xvfb_cmd.append("-noreset")
     proc = subprocess.Popen(
         xvfb_cmd,
         env=clean_base_env(rt),

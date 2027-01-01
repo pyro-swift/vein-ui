@@ -344,6 +344,9 @@ test "LinuxResourceBridge manages bounded leases, resize, suspend, recreate, rea
         }
         assert br.stats().pool.retired_pending_count == 1u64
         assert br.pool.validate_lease(l1) is .Err(.StaleHandle)
+        let held_pool = br.stats().pool
+        assert br.suspend(mut s0) is .Err(.InFlightBusy)
+        assert br.stats().pool == held_pool && s0.environment().visible
         assert br.poll_and_settle(mut s0) is .Ok(.Promoted { .. })
         assert br.stats().pool.retired_pending_count == 0u64
         assert br.stats().reclaimed_gpu_textures == 1u64
@@ -356,11 +359,14 @@ test "LinuxResourceBridge manages bounded leases, resize, suspend, recreate, rea
         assert br.step_and_present_with(mut s0, [l2]) is .Ok(_)
         assert br.poll_and_settle(mut s0) is .Ok(.Promoted { .. })
 
-        // Suspend / resume.
+        // A hidden or newly restored window cannot reuse its old input stamp.
+        let before_hide = s0.presented_stamp()
         assert br.suspend(mut s0) is .Ok(_)
         assert br.can_present(s0) is .Err(.SurfaceUnavailable)
         assert s0.frame_schedule().decision == .Hidden
+        assert s0.route_input(before_hide,.PointerMove {x:10.0,y:10.0}) is .Rejected {..}
         assert br.resume(mut s0) is .Ok(_)
+        assert s0.route_input(before_hide,.PointerMove {x:10.0,y:10.0}) is .Rejected {..}
         assert s0.value_of(note_id) == .Some("persisted-linux-state")
 
         // Adopt surface preserves logical state and rotates layer_gen.
@@ -504,11 +510,22 @@ test "strict native API submission retires an image lease without confirmed life
         assert br.stats().pool.in_flight_count == 1u64
         assert br.retire_image(mut s,l) is .Ok(())
         assert br.stats().pool.retired_pending_count == 1u64
+        // Visibility requests must not manufacture a completion.
+        let before = br.stats()
+        let .Some(pending) = s.pending_receipt() else {assert false;return}
+        assert br.suspend(mut s) is .Err(.InFlightBusy)
+        assert br.resume(mut s) is .Err(.InFlightBusy)
+        assert s.environment().visible && br.stats().suspends == before.suspends
+        assert br.stats().pool == before.pool && br.stats().reclaimed_gpu_textures == 0u64
+        assert s.pending_receipt() is .Some(held) && held.submit_serial == pending.submit_serial
         assert br.poll_and_settle(mut s) is .Ok(.Submitted { receipt }) && receipt.status is .Unknown
         assert br.stats().pool.in_flight_count == 0u64
         assert br.stats().pool.retired_pending_count == 0u64
         assert br.stats().reclaimed_gpu_textures == 1u64
         assert br.lifecycle().last_confirmed_ns == 0u64 && !s.has_presented()
+        assert br.suspend(mut s) is .Ok(()) && !s.environment().visible
+        assert br.resume(mut s) is .Ok(()) && s.environment().visible
+        assert br.stats().reclaimed_gpu_textures == 1u64 && !s.has_presented()
         br.teardown(mut s)
     }
 }

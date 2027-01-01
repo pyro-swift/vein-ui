@@ -160,3 +160,24 @@ The Linux x86_64 replay used Ubuntu at-spi2-core 2.60.4-0ubuntu0.1
 (package SHA256 `8de8d211ef7f517bb2182cf50bd25d36bfce546030f30519ebdfd230612cb209`).
 The daemon remained alive throughout. Restart of the broker itself,
 Orca speech and physical X11 idle CPU remain open.
+
+## Visibility with an unsettled image (#143)
+
+A pending session receipt or resource flight prevents both suspend and
+resume. The caller receives `InFlightBusy` without changing visibility
+or reclaiming the replaced texture. Settle through `poll_and_settle` and
+retry the desired visibility. A strict API submission can settle the
+lease without establishing that a frame reached the display.
+
+Run `scripts/with-lavapipe.sh scripts/linux-host.sh "$pin22"`. The new
+strict test failed on the original suspend path, then passed alongside
+the compatibility path. [Headless](../evidence/linux-visibility-143/lane_headless.txt),
+[Weston](../evidence/linux-visibility-143/lane_wayland.txt) and
+[Xvfb](../evidence/linux-visibility-143/lane_x11.txt) observed one deferred
+lease before settlement and one reclamation afterwards. Four leases and
+four GPU uploads balanced at close in each lane. The
+[first X11 run](../evidence/linux-visibility-143/x11-before-noreset.txt)
+exited 74 opening a window during device recovery. The private Xvfb
+now uses `-noreset` across last-client disconnect. All three probes
+were run again with the same executable. These compatibility timestamps
+measure local submission on llvmpipe. They cannot qualify scanout.

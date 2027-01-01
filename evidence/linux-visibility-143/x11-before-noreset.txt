@@ -1,0 +1,12 @@
+ADAPTER_INFO lane=x11 backend=X11 classification=SoftwareLavapipe adapter_type=3 vendor_id=65541 name=llvmpipe (LLVM 22.1.2, 256 bits)
+PRESENTED_1 lane=x11 serial=1 presented_ns=459807223152606 header_w=360.0 pixel_w=360 dgen=1 lgen=1
+VISIBILITY_BUSY lane=x11 retired_before=1 reclaimed_after=1
+RESIZED_2 lane=x11 lgen=2 presented_ns=459807262989982 header_w=520.0 pixel_w=520
+INPUT_PARITY_3 lane=x11 presented_ns=459807266935186 scroll_y=48.0 left_act=104 right_ok=1 mid_cancel=1
+DPI_SCALE_4 lane=x11 presented_ns=459807275912260 pixel_w_1x=520 pixel_w_15x=780
+SUSPEND_RESUME_5 lane=x11 presented_ns=459807294087033
+ADOPT_RECREATE_6 lane=x11 lgen=8 presented_ns=459807312864014
+WINDOW_RECREATE_7 lane=x11 dgen=2 presented_ns=459807471632309
+
+--- STDERR ---
+ui linux: no Wayland (WAYLAND_DISPLAY) or X11 (DISPLAY) display to open a window on

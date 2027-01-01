@@ -471,19 +471,25 @@ pub fn LinuxResourceBridge.finish_resize(
     }
 }
 
+// Hiding a surface is not a receipt. Settle the existing arm through
+// poll_and_settle before changing visibility or invalidating pool state.
+priv fn LinuxResourceBridge.visibility_busy(br: LinuxResourceBridge, s: LinuxSession) -> bool {
+    s.pending_receipt() is .Some(_) || br.pool.stats().in_flight_count != 0u64
+}
+
 pub fn LinuxResourceBridge.suspend(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
+    if br.visibility_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
     s.window.set_visible(false)
     let env = vein_ui_engine.Environment { visible: false, ..s.tree.environment() }
     if !s.tree.set_environment(env) {
         return .Err(br.record_err(.SurfaceUnavailable))
     }
     s.sync_identity()
-    retire_pending_for_bridge(mut s)
     let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
     for dead in dead_list {
         s.window.release_image(ui.ImageId { raw: dead.slot })
@@ -501,6 +507,7 @@ pub fn LinuxResourceBridge.resume(
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss || s.device_lost { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
+    if br.visibility_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
     s.window.set_visible(true)
     s.sync_identity()
     let env = vein_ui_engine.Environment { visible: true, ..s.tree.environment() }

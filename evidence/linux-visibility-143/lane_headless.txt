@@ -1,0 +1,12 @@
+ADAPTER_INFO lane=headless backend=Headless classification=SoftwareLavapipe adapter_type=3 vendor_id=65541 name=llvmpipe (LLVM 22.1.2, 256 bits)
+PRESENTED_1 lane=headless serial=1 presented_ns=459834465396233 header_w=360.0 pixel_w=720 dgen=1 lgen=1
+VISIBILITY_BUSY lane=headless retired_before=1 reclaimed_after=1
+RESIZED_2 lane=headless lgen=2 presented_ns=459834535065449 header_w=520.0 pixel_w=1040
+INPUT_PARITY_3 lane=headless presented_ns=459834546336228 scroll_y=48.0 left_act=104 right_ok=1 mid_cancel=1
+DPI_SCALE_4 lane=headless presented_ns=459834570945951 pixel_w_1x=1040 pixel_w_15x=1560
+SUSPEND_RESUME_5 lane=headless presented_ns=459834607714994
+ADOPT_RECREATE_6 lane=headless lgen=5 presented_ns=459834631389260
+WINDOW_RECREATE_7 lane=headless dgen=2 presented_ns=459834760943577
+DEVICE_LOSS_RECOVER_8 lane=headless dgen=3 presented_ns=459834864634588
+TEARDOWN_ZERO_LEAKS_9 lane=headless allocated=4 reclaimed=4 gpu_uploads=4 gpu_reclaimed=4 active=0 pending=0 explicit_errors=6
+LINUX_HOST_NATIVE_OK lane=headless
