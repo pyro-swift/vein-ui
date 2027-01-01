@@ -1,0 +1,37 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Increment }
+struct Model {
+    count: u32 = 0u32
+    face: u8 = 16u8
+}
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let root = v.open_col("root", ui.Box.fill())
+    let style = v.style(ui.Style { font: ui.Font.sized(18.0, s.face) })
+    v.button_box("count", "Count ${s.count}", .Fixed(180.0), .Fixed(48.0), style, .Increment)
+    v.end(move root)
+}
+
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if s.count < 1000u32 { s.count += 1u32 }
+    cmds
+}
+
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle: u64, value: u32) -> bool {
+    if value > 1000u32 { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.count = value
+    s.model.face = if value==11u32 {17u8} else {16u8}
+    true
+}
+
+@export("read_surface_state")
+pub fn read_surface_state(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return std.u32.MAX }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.count
+}

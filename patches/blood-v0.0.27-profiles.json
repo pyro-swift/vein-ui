@@ -9,7 +9,9 @@
     "mac-srgb-blend",
     "shadow-layers",
     "mac-shadow-layers",
-    "web-choices"
+    "web-choices",
+    "web-lifecycle",
+    "web-font-lifecycle"
   ],
   "rebases": [
     "layout-environment",
@@ -52,7 +54,9 @@
     "mac-srgb-blend": "f226f6698a8bb3e742653f1ddfd55a45b78d6cbe16fd63fa1574a32644951de6",
     "shadow-layers": "d6f37071f93b6eb50d1aa14d2fe30d5d3670b6549c9dab30867c570d290a5a41",
     "mac-shadow-layers": "7d523a49bfd65b668a3de776fa26d080af5e0d8d2064ebfe5ccc0351cb50b707",
-    "web-choices": "0087fc6fd726230458ee843738b5a0647cb1832b25dddc7b709b61b6b112bcad"
+    "web-choices": "0087fc6fd726230458ee843738b5a0647cb1832b25dddc7b709b61b6b112bcad",
+    "web-lifecycle": "8ee9a6561ec503e89a36b393b1b099a435921cc8d62dc9fd1d3edbce292f7558",
+    "web-font-lifecycle": "7bcb9c384b6b61783e6c3475f3eb7d3c65f998ba1dcab8cc9ce7d0ed53c2aa08"
   },
   "profiles": {
     "stock": {
@@ -555,6 +559,20 @@
         "web-choices"
       ],
       "sha256": "7fee0f8a2ee151c5ce91d9e27f5713f5e9e61c3cc653578f360a69a3c764432d"
+    },
+    "web-hover-focus-choices-lifecycle": {
+      "base": "web-hover-focus-choices",
+      "patches": [
+        "web-lifecycle"
+      ],
+      "sha256": "ee8bda82153403bdf63c80f2546645640266146c03a1307ec6754c73810d6229"
+    },
+    "web-font-hover-focus-choices-lifecycle": {
+      "base": "web-font-hover-focus-choices",
+      "patches": [
+        "web-font-lifecycle"
+      ],
+      "sha256": "35257580b681c7815520d56e6a2c0bd3604ebea5e514f7253e9ba24bf2697c91"
     }
   }
 }
