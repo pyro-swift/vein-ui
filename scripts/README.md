@@ -1,5 +1,7 @@
 # Local verification
 
+Run `scripts/local-grid26.sh "$pin26"` for the [stock and staged local reflow comparison](../fixtures/local-grid26/README.md).
+
 Run `scripts/web-input26.sh "$pin26"` for [keyboard navigation, pointer modifiers and composition](../evidence/web-input-254/README.md) with identical Wasm.
 
 Run `scripts/controlled-hover26.sh "$pin26"` for [stationary pointer replay](../fixtures/controlled-hover26/README.md) on WebGPU and Canvas 2D.

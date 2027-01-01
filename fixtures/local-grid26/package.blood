@@ -1,0 +1,4 @@
+Package {
+    name: "local_grid"
+    deps: [Dep { name: "ui", allow_ffi: true }]
+}
