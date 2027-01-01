@@ -1,0 +1,44 @@
+**********************************************************************
+** Visual Studio 2022 Developer Command Prompt v17.14.47
+** Copyright (c) 2025 Microsoft Corporation
+**********************************************************************
+[vcvarsall.bat] Environment initialized for: 'x64'
+bootstrap: linked blood0.exe from 82 objects
+diag324\ir\blood0.exe FFA70BC1FF30035BB1F594543E3FF83F490530B4FEC099D30F0AA3666B3645C3
+he324\ir\blood0.exe AF73E8F1ACF16805531FD32A38C724190A2D4FB14BBBF509976AA0ACC482B086
+0 1 diag324 0
+16 D3D12 vendor=1002 device=73bf warp=0
+0 1 he324 0
+16 OWN_D3D11_ADAPTER vendor=1002 device=73bf warp=0
+0 1 diag324 0
+16 D3D12 vendor=1002 device=73bf warp=0
+0 2 diag324 0
+16 D3D12 vendor=1002 device=73bf warp=0
+0 2 he324 0
+16 OWN_D3D11_ADAPTER vendor=1002 device=73bf warp=0
+0 2 diag324 0
+16 D3D12 vendor=1002 device=73bf warp=0
+0 3 diag324 0
+16 D3D12 vendor=1002 device=73bf warp=0
+0 3 he324 0
+16 OWN_D3D11_ADAPTER vendor=1002 device=73bf warp=0
+0 3 diag324 0
+16 D3D12 vendor=1002 device=73bf warp=0
+1 1 diag324 0
+16 D3D12 software_warp=1
+1 1 he324 0
+16 OWN_D3D11_ADAPTER software_warp=1
+1 1 diag324 0
+16 D3D12 software_warp=1
+1 2 diag324 0
+16 D3D12 software_warp=1
+1 2 he324 0
+16 OWN_D3D11_ADAPTER software_warp=1
+1 2 diag324 0
+16 D3D12 software_warp=1
+1 3 diag324 0
+16 D3D12 software_warp=1
+1 3 he324 0
+16 OWN_D3D11_ADAPTER software_warp=1
+1 3 diag324 0
+16 D3D12 software_warp=1

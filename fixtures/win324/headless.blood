@@ -1,0 +1,39 @@
+/// Test isolated offscreen snapshots, never a display or input receipt.
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        for step in 0..STEPS {
+            let width = if COUNT[step] == 25u64 { 640.0 } else { 720.0 }
+            let height = COUNT[step].to_f32() * 24.0
+            let sh = ui.Window.open(width, height, "List324", ui.tokens.Theme.Light,
+                ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+            if !sh.is_open() { return 2u8 }
+            defer sh.close()
+            if !sh.font(ui.FACE_USER, "Arial", 0u8) { return 3u8 }
+            let scene = ui.Scene.new<Msg>(width, height)
+            let kind = scene.step_with(State { step }, mut sh, ui.OutlineText {}, draw)
+            let _ = sh.present_offscreen(mut scene, kind, false)
+            let sz = sh.pixel_size()
+            if sz.w.to_f32() != width || sz.h.to_f32() != height { return 4u8 }
+            let total = sz.byte_len()
+            let bgra = std.buf.filled<u8>(total, 0u8)
+            let got = {
+                let dst = std.buf.slice_u8_mut(mut bgra, 0u64, total)
+                sh.read_pixels(mut dst)
+            }
+            if got != total { return 5u8 }
+            for i in 0..COUNT[step] {
+                let row = ui.key("root").child("row${START[step] + i + 1u64}")
+                let .Some(r) = scene.rect_of(row) else { return 6u8 }
+                if r.y != i.to_f32() * 24.0 || r.h != 24.0 { return 7u8 }
+                let ink = 0u64
+                for y in (i * 24u64)..((i + 1u64) * 24u64) {
+                    for x in 96u64..320u64 {
+                        if bgra.get((y * sz.w.to_u64() + x) * 4u64) < 128u8 { ink += 1u64 }
+                    }
+                }
+                if ink < 32u64 || ink > 2400u64 { return 8u8 }
+            }
+        }
+        0u8
+    }
+}
