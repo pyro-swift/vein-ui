@@ -1,0 +1,274 @@
+namespace draw_space27
+
+priv const MARK:f32=20.0
+priv const MIN_DRAW:f32=64.0
+priv const MAX_DRAW:f32=120.0
+// Deliberately fixed, matching the wide offer in the negative control only.
+priv const FIXED_WIDTH:f32=454.0
+priv const FIXED_HEIGHT:f32=120.0
+
+@derive(Copy)
+struct Model {
+    side:f32=330.0
+    canvas:bool=false
+    clip_overflow:bool=false
+    hits:u64=0u64
+    selected:u64=0u64
+}
+
+fn red()->ui.Color {ui.Color.from_rgb(0xff0000u32,1.0)}
+fn blue()->ui.Color {ui.Color.from_rgb(0x0000ffu32,1.0)}
+fn close(a:f32,b:f32)->bool {(a-b).abs()<0.002}
+fn point(x:f32,y:f32)->ui.canvas.Pt {ui.canvas.Pt.new(x,y)}
+fn mark(mut c:ui.canvas.Ctx,x:f32,y:f32,ink:ui.Color) {
+    c.tri_solid(point(x,y),point(x+MARK,y),point(x+MARK,y+MARK),ink,0u32)
+    c.tri_solid(point(x,y),point(x+MARK,y+MARK),point(x,y+MARK),ink,0u32)
+}
+fn hit(mut v:ui.View<u64>,key:str,label:str,action:u64,selected:bool) {
+    v.rect(key,ui.Box.fixed(MARK,MARK))
+    v.on_click(action)
+    v.describe_label(label)
+    v.describe(ui.SELECTABLE | (if selected {ui.SELECTED} else {0u8}),"")
+}
+
+// No viewport read or prior rectangle informs this declaration. Changing
+// the side sibling changes the room actually assigned to the Fill pane.
+fn draw(s:Model,mut v:ui.View<u64>) {
+    let overflow_style=if s.clip_overflow {v.style(ui.Style{clip_children:true})} else {ui.StyleId.none()}
+    let root=v.open_row("root",ui.Box{w:.Fill,h:.Fill,style:overflow_style})
+    let pane=v.open_col("pane",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:6.0,style:overflow_style})
+    let group=v.open_planned_grid("controls",ui.Box{w:.Fill,h:.Hug,gap:4.0},4u64)
+    for i in 0u64..4u64 {
+        v.button_box("control$i","A",.Fill,.Fixed(30.0),ui.StyleId.none(),10u64+i)
+    }
+    v.end(move group)
+    assert v.grid_plan(ui.GridPlan{columns:[ui.GridColumn{min:80.0,fraction:1.0}],max_fit:.Some(4u64)})
+    let clip=v.style(ui.Style{clip_children:true})
+    let plot=v.open_stack("drawing",ui.Box{w:.Fill,h:.Fill,min_h:MIN_DRAW,max_h:MAX_DRAW,style:clip})
+    if s.canvas {
+        // Negative control: the previously fitting fixed size is retained.
+        // Do not use this size to drive the surrounding layout or hit boxes.
+        v.canvas_static("fixed",ui.Size{w:FIXED_WIDTH,h:FIXED_HEIGHT}){mut c=>
+            mark(mut c,0.0,0.0,red())
+            mark(mut c,FIXED_WIDTH-MARK,FIXED_HEIGHT-MARK,blue())
+        }
+        v.decorative()
+    } else {
+        // Public fixed-size decorations pin against the *presented* group;
+        // the ordinary interactive children use the same layout anchors.
+        assert v.paint_rect(ui.PaintRect{at:ui.Rect.new(0.0,0.0,MARK,MARK),fill:red()})
+        assert v.paint_rect(ui.PaintRect{at:ui.Rect.new(0.0,0.0,MARK,MARK),fill:blue(),pin_x:.End,pin_y:.End})
+    }
+    let targets=v.open_col("targets",ui.Box.fill())
+    let top=v.open_row("top",ui.Box{w:.Fill,h:.Fixed(MARK),justify:.Start})
+    hit(mut v,"first","First marker",1u64,s.selected==1u64)
+    v.end(move top)
+    v.spacer("room",.Fixed(1.0),.Fill);v.decorative()
+    let bottom=v.open_row("bottom",ui.Box{w:.Fill,h:.Fixed(MARK),justify:.End})
+    hit(mut v,"last","Last marker",2u64,s.selected==2u64)
+    v.end(move bottom)
+    v.end(move targets)
+    v.end(move plot)
+    assert v.flow_options(ui.FlowOptions{basis:.Some(MIN_DRAW),grow:1.0})
+    v.button_box("footer","Done",.Fill,.Fixed(30.0),ui.StyleId.none(),3u64)
+    v.end(move pane)
+    assert v.flow_options(ui.FlowOptions{basis:.Some(0.0),grow:1.0})
+    v.spacer("side",.Fixed(s.side),.Fill);v.decorative()
+    v.end(move root)
+}
+
+fn accept(mut s:Model,move action:u64,move c:ui.Cmds<u64>)->ui.Cmds<u64> {
+    s.selected=action;s.hits+=1u64
+    c
+}
+fn plot_id()->ui.Id {ui.key("root").child("pane").child("drawing")}
+fn first_id()->ui.Id {plot_id().child("targets").child("top").child("first")}
+fn last_id()->ui.Id {plot_id().child("targets").child("bottom").child("last")}
+fn footer_id()->ui.Id {ui.key("root").child("pane").child("footer")}
+fn bounds(scene:ui.Scene<u64>,id:ui.Id)->ui.Rect {
+    let .Some(r)=scene.rect_of(id) else {assert false;return ui.Rect.zero()}
+    r
+}
+// Accessibility nodes use parent-relative coordinates. Resolve the public
+// semantic path, not the layout tree, before comparing global hit geometry.
+fn semantic_bounds(scene:ui.Scene<u64>,id:ui.Id)->ui.Rect {
+    let .Some(node)=scene.a11y.node(id) else {assert false;return ui.Rect.zero()}
+    let r=node.bounds;let parent=node.parent
+    for _ in 0u64..32u64 {
+        if parent.is_none() {return r}
+        let .Some(n)=scene.a11y.node(parent) else {assert false;return ui.Rect.zero()}
+        r.x+=n.bounds.x;r.y+=n.bounds.y;parent=n.parent
+    }
+    assert false;ui.Rect.zero()
+}
+fn frame(mut scene:ui.Scene<u64>,mut win:ui.Window,s:Model) needs {ui.WindowHost} {
+    let k=scene.step_host_with(s,mut win,draw)
+    assert !(k is .Idle) && win.present_offscreen(mut scene,k,false)>0u64
+}
+fn click(mut scene:ui.Scene<u64>,mut s:Model,r:ui.Rect) {
+    let x=r.x+r.w/2.0;let y=r.y+r.h/2.0
+    scene.input_with(mut s,.Down{x,y},draw,accept)
+    scene.input_with(mut s,.Up{x,y},draw,accept)
+}
+fn pixel_matches(win:ui.Window,r:ui.Rect,red_mark:bool)->bool needs {ui.WindowHost} {
+    let px=win.pixel_size();let bytes=Vec.filled<u8>(px.byte_len(),0u8)
+    assert win.read_pixels(mut bytes)==px.byte_len()
+    let x=(r.x+r.w*0.35).to_u64();let y=(r.y+r.h*0.65).to_u64()
+    let i=4u64*(y*px.w.to_u64()+x)
+    let matches=if red_mark {bytes[i+2u64]>220u8 && bytes[i]<35u8}
+        else {bytes[i]>220u8 && bytes[i+2u64]<35u8}
+    matches && bytes[i+1u64]<35u8 && bytes[i+3u64]>220u8
+}
+fn check_geometry(scene:ui.Scene<u64>,wide:bool,selected:u64)->ui.Rect {
+    let pane=bounds(scene,ui.key("root").child("pane"))
+    let group=bounds(scene,ui.key("root").child("pane").child("controls"))
+    let plot=bounds(scene,plot_id());let footer=bounds(scene,footer_id())
+    let first=bounds(scene,first_id());let last=bounds(scene,last_id())
+    assert close(pane.w,if wide {470.0} else {280.0})
+    assert close(group.w,pane.w-16.0) && close(group.h,if wide {30.0} else {64.0})
+    assert close(plot.w,group.w) && close(plot.y,group.bottom()+6.0)
+    assert close(plot.h,if wide {120.0} else {98.0})
+    assert close(footer.y,plot.bottom()+6.0) && close(footer.bottom(),pane.bottom()-(if wide {20.0} else {8.0}))
+    assert close(first.x,plot.x) && close(first.y,plot.y)
+    assert close(last.right(),plot.right()) && close(last.bottom(),plot.bottom())
+    assert close(first.w,MARK) && close(first.h,MARK) && close(last.w,MARK) && close(last.h,MARK)
+    let .Some(sem_first)=scene.a11y.node(first_id()) else {assert false;return plot}
+    let .Some(sem_last)=scene.a11y.node(last_id()) else {assert false;return plot}
+    assert sem_first.role is .Button && sem_last.role is .Button
+    let a=semantic_bounds(scene,first_id());let b=semantic_bounds(scene,last_id())
+    let _=dbg("SEM relative_last=${sem_last.bounds.x},${sem_last.bounds.y} global_last=${b.x},${b.y} hit_last=${last.x},${last.y}")
+    assert a==first && b==last
+    assert ((sem_first.flags & ui.SELECTED)!=0u8)==(selected==1u64) && ((sem_last.flags & ui.SELECTED)!=0u8)==(selected==2u64)
+    assert scene.a11y.speak(first_id()).contains("First marker") && scene.a11y.speak(last_id()).contains("Last marker")
+    let .Some(p)=scene.control(last_id()) else {assert false;return plot}
+    assert scene.pick(.Control,last.x+MARK/2.0,last.y+MARK/2.0)==.Some(p)
+    let _=dbg("SPACE wide=${wide} pane=${pane.w} rows=${group.h} slot=${plot.w}x${plot.h} footer=${footer.bottom()}")
+    plot
+}
+
+test "pinned rectangular paint and ordinary targets share the allocated bounded slot" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(800.0,220.0,"Allocated drawing",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open() && win.window_display().is_none();defer win.close()
+        let scene=ui.Scene.open<u64>(96,800.0,220.0)
+        defer scene.close();scene.prefer(.Instant)
+        let s=Model{}
+        frame(mut scene,mut win,s)
+        let _=check_geometry(scene,true,s.selected)
+        let old=bounds(scene,last_id())
+        assert pixel_matches(win,bounds(scene,first_id()),true) && pixel_matches(win,old,false)
+        click(mut scene,mut s,old)
+        assert s.selected==2u64 && s.hits==1u64
+        scene.input_with(mut s,.Down{x:old.x+MARK/2.0,y:old.y+MARK/2.0},draw,accept)
+        s.side=520.0;scene.invalidate()
+        frame(mut scene,mut win,s)
+        let _=check_geometry(scene,false,s.selected)
+        let narrow=bounds(scene,last_id())
+        assert pixel_matches(win,bounds(scene,first_id()),true) && pixel_matches(win,narrow,false)
+        scene.input_with(mut s,.Up{x:old.x+MARK/2.0,y:old.y+MARK/2.0},draw,accept)
+        assert s.hits==1u64 && scene.focused()==last_id()
+        click(mut scene,mut s,narrow)
+        assert s.selected==2u64 && s.hits==2u64
+        scene.input_with(mut s,.Key{key:.Space},draw,accept)
+        assert s.selected==2u64 && s.hits==3u64
+        let footer=bounds(scene,footer_id())
+        click(mut scene,mut s,footer)
+        assert s.selected==3u64 && s.hits==4u64
+        s.side=330.0;scene.invalidate()
+        frame(mut scene,mut win,s)
+        let _=check_geometry(scene,true,s.selected)
+        assert pixel_matches(win,bounds(scene,last_id()),false)
+        click(mut scene,mut s,bounds(scene,last_id()))
+        assert s.selected==2u64 && s.hits==5u64
+        // Impossible offer: four one-column controls + required drawing + footer.
+        s.side=680.0;scene.invalidate();frame(mut scene,mut win,s)
+        let pane=bounds(scene,ui.key("root").child("pane"))
+        let group=bounds(scene,ui.key("root").child("pane").child("controls"))
+        let plot=bounds(scene,plot_id());let end=bounds(scene,footer_id())
+        assert close(group.h,132.0) && close(plot.h,MIN_DRAW)
+        let outside=scene.pick(.Control,end.x+10.0,end.y+end.h/2.0)
+        let root=bounds(scene,ui.key("root"))
+        let _=dbg("IMPOSSIBLE root=${root.h} pane=${pane.h} group=${group.h} slot=${plot.h} footer_y=${end.y} footer_bottom=${end.bottom()} pane_bottom=${pane.bottom()} outside_pick=${outside.is_some()}")
+        assert end.bottom()>220.0
+        // Overflow is deliberate, not an assertion that this offer fits.
+        // Explicit clipping must keep out-of-viewport targets off the hit surface.
+        s.clip_overflow=true;scene.invalidate();frame(mut scene,mut win,s)
+        let clipped=bounds(scene,footer_id())
+        assert clipped==end && bounds(scene,ui.key("root"))==root && bounds(scene,ui.key("root").child("pane"))==pane
+        assert scene.pick(.Control,clipped.x+10.0,clipped.y+clipped.h/2.0).is_none()
+        let _=dbg("IMPOSSIBLE_CLIP footer geometry unchanged; outside_pick=false")
+    }
+}
+
+test "fixed canvas marks cannot follow the shrinking allocated drawing" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(800.0,220.0,"Fixed drawing control",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open() && win.window_display().is_none();defer win.close()
+        let scene=ui.Scene.open<u64>(96,800.0,220.0)
+        defer scene.close();scene.prefer(.Instant)
+        let s=Model{canvas:true}
+        frame(mut scene,mut win,s)
+        let wide=check_geometry(scene,true,s.selected)
+        let fixed=plot_id().child("fixed")
+        assert close(bounds(scene,fixed).w,wide.w) && close(bounds(scene,fixed).h,wide.h)
+        assert pixel_matches(win,bounds(scene,last_id()),false)
+        s.side=520.0;scene.invalidate();frame(mut scene,mut win,s)
+        let narrow=check_geometry(scene,false,s.selected)
+        let old=bounds(scene,fixed)
+        assert close(old.w,wide.w) && close(old.h,wide.h)
+        assert old.right()>narrow.right() && old.bottom()>narrow.bottom()
+        assert pixel_matches(win,bounds(scene,first_id()),true)
+        assert !pixel_matches(win,bounds(scene,last_id()),false)
+        let _=dbg("FIXED_CANVAS offered=${narrow.w}x${narrow.h} canvas=${old.w}x${old.h} trailing_mark_at_live_target=false")
+        // The old decorative canvas has not acquired a second input owner.
+        click(mut scene,mut s,bounds(scene,last_id()))
+        assert s.selected==2u64 && s.hits==1u64
+        s.side=330.0;scene.invalidate();frame(mut scene,mut win,s)
+        let _=check_geometry(scene,true,s.selected)
+        assert pixel_matches(win,bounds(scene,last_id()),false)
+    }
+}
+
+fn prepare(mut scene:ui.Scene<u64>,mut shell:ui.FakeShell,s:Model,fence:u64)->ui.authority.Submission {
+    let k=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    assert !(k is .Idle)
+    let stamp=scene.prepared_stamp() ?? ui.authority.Stamp{window:0,rev:0}
+    let sub=ui.authority.Submission{stamp,device_gen:1u64,fence}
+    assert scene.submit_present(sub)
+    sub
+}
+
+test "direct deferred receipt keeps accepted drawing routes and rejects dropped and retired picks" {
+    let s=Model{}
+    let shell=ui.FakeShell{}
+    let scene=ui.Scene.open<u64>(96,800.0,220.0)
+    defer scene.close();scene.prefer(.Instant);scene.auto_confirm=false
+    let first=prepare(mut scene,mut shell,s,1u64)
+    assert scene.control(last_id()).is_none()
+    assert scene.confirm_present(first,.Displayed)
+    let old=bounds(scene,last_id())
+    let old_first=bounds(scene,first_id())
+    let .Some(p)=scene.control(last_id()) else {assert false;return}
+    s.side=520.0;scene.invalidate()
+    let drop=prepare(mut scene,mut shell,s,2u64)
+    let new=bounds(scene,last_id())
+    let new_first=bounds(scene,first_id())
+    assert !close(old.x,new.x) && !close(old_first.y,new_first.y) && !close(old.y,new.y)
+    // A refused presentation must not replace the displayed route table.
+    assert scene.control(last_id())==.Some(p)
+    assert scene.pick(.Control,new.x+MARK/2.0,new.y+MARK/2.0)!=.Some(p)
+    let unpublished=ui.authority.Pick{stamp:drop.stamp,target:p.target}
+    scene.dispatch_pick_with(mut s,unpublished,draw,accept)
+    assert s.hits==0u64
+    assert scene.confirm_present(drop,.Dropped)
+    assert scene.control(last_id())==.Some(p)
+    scene.invalidate()
+    let accepted=prepare(mut scene,mut shell,s,3u64)
+    assert scene.confirm_present(accepted,.Displayed)
+    scene.dispatch_pick_with(mut s,p,draw,accept)
+    assert s.hits==0u64
+    let .Some(fresh)=scene.control(last_id()) else {assert false;return}
+    assert fresh.stamp==accepted.stamp && scene.pick(.Control,new.x+MARK/2.0,new.y+MARK/2.0)==.Some(fresh)
+    scene.dispatch_pick_with(mut s,fresh,draw,accept)
+    assert s.selected==2u64 && s.hits==1u64
+}
