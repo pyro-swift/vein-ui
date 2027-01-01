@@ -1,0 +1,246 @@
+{
+  "gpu": [
+    {
+      "name": "reported",
+      "direct": [
+        252,
+        233,
+        236,
+        255
+      ],
+      "interleaved": [
+        252,
+        233,
+        236,
+        255
+      ]
+    },
+    {
+      "name": "synthetic",
+      "direct": [
+        250,
+        229,
+        233,
+        255
+      ],
+      "interleaved": [
+        250,
+        229,
+        233,
+        255
+      ]
+    },
+    {
+      "name": "opaque",
+      "direct": [
+        12,
+        157,
+        231,
+        255
+      ],
+      "interleaved": [
+        12,
+        157,
+        231,
+        255
+      ]
+    },
+    {
+      "name": "zero",
+      "direct": [
+        42,
+        90,
+        160,
+        255
+      ],
+      "interleaved": [
+        42,
+        90,
+        160,
+        255
+      ]
+    },
+    {
+      "name": "half",
+      "direct": [
+        122,
+        43,
+        110,
+        255
+      ],
+      "interleaved": [
+        122,
+        43,
+        110,
+        255
+      ]
+    },
+    {
+      "name": "transparent-white",
+      "direct": [
+        254,
+        132,
+        127,
+        255
+      ],
+      "interleaved": [
+        254,
+        132,
+        127,
+        255
+      ]
+    },
+    {
+      "name": "transparent-black",
+      "direct": [
+        127,
+        5,
+        0,
+        255
+      ],
+      "interleaved": [
+        127,
+        5,
+        0,
+        255
+      ]
+    },
+    {
+      "name": "stack",
+      "direct": [
+        69,
+        158,
+        186,
+        255
+      ],
+      "interleaved": [
+        68,
+        159,
+        185,
+        255
+      ]
+    }
+  ],
+  "canvas": [
+    {
+      "name": "reported",
+      "direct": [
+        252,
+        233,
+        236,
+        255
+      ],
+      "interleaved": [
+        252,
+        233,
+        236,
+        255
+      ]
+    },
+    {
+      "name": "synthetic",
+      "direct": [
+        250,
+        230,
+        234,
+        255
+      ],
+      "interleaved": [
+        250,
+        230,
+        234,
+        255
+      ]
+    },
+    {
+      "name": "opaque",
+      "direct": [
+        12,
+        157,
+        231,
+        255
+      ],
+      "interleaved": [
+        12,
+        157,
+        231,
+        255
+      ]
+    },
+    {
+      "name": "zero",
+      "direct": [
+        42,
+        90,
+        160,
+        255
+      ],
+      "interleaved": [
+        42,
+        90,
+        160,
+        255
+      ]
+    },
+    {
+      "name": "half",
+      "direct": [
+        123,
+        43,
+        110,
+        255
+      ],
+      "interleaved": [
+        123,
+        43,
+        110,
+        255
+      ]
+    },
+    {
+      "name": "transparent-white",
+      "direct": [
+        255,
+        132,
+        127,
+        255
+      ],
+      "interleaved": [
+        255,
+        132,
+        127,
+        255
+      ]
+    },
+    {
+      "name": "transparent-black",
+      "direct": [
+        128,
+        5,
+        0,
+        255
+      ],
+      "interleaved": [
+        128,
+        5,
+        0,
+        255
+      ]
+    },
+    {
+      "name": "stack",
+      "direct": [
+        69,
+        159,
+        186,
+        255
+      ],
+      "interleaved": [
+        69,
+        159,
+        186,
+        255
+      ]
+    }
+  ]
+}

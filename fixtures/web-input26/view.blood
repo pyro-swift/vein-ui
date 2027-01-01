@@ -1,0 +1,23 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Key(u64), Reset }
+struct Model { index:u64=0u64 }
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    v.col("region",ui.Box.fixed(260.0,100.0),|mut v|{
+        v.text("value","Record ${s.index}",ui.StyleId.none())
+    })
+    v.on_input(|move _| .Pass)
+    v.on_key(.Down,ui.Mods {},.Key(1u64))
+    v.on_key(.Up,ui.Mods {},.Key(2u64))
+    v.on_key(.Home,ui.Mods {},.Key(3u64))
+    v.on_key(.End,ui.Mods {},.Key(4u64))
+    v.on_key(.Left,ui.Mods {},.Key(5u64))
+    v.on_key(.Right,ui.Mods {},.Key(6u64))
+    v.button_box("ordinary","Reset",.Fixed(160.0),.Fixed(40.0),ui.StyleId.none(),.Reset)
+}
+pub fn on(mut s:Model,move m:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match m {.Key(n)=>s.index=n,.Reset=>s.index=0u64}
+    cmds
+}
