@@ -701,3 +701,65 @@ The original hypothesis of a too-short busy poll loop is not confirmed.
 Pinned host/fixture source check passed, both patch manifests verified,
 and portable exact frame admission guard passed. No corrective native
 run occurred in this revision.
+
+### Portable mailbox replay · 2027-01-01
+
+Run `scripts/win-host-portable.sh <pin22>`. The [recorded run](../evidence/desktop-short-20/win/retirement-portable.txt)
+checks the pinned native mailbox enum values, the strict handle guard
+before stock table consumption, and the source of the Blood fixture.
+Four of the nine Blood cases exercise the same reconciliation function
+as WinStrictSession.poll against a real frozen NativeResourcePool.
+
+The logical pool can still be Reserved after the native mailbox has
+reported Executed. Remember that phase independently. Reject a regressing
+receipt before calling cancel or releasing resources. Once a fence is
+observed, require its exact value. An unfenced submission remains in
+custody until device removal. Repeating the same terminal receipt after
+an ACK refusal leaves completion and drop counts unchanged. The tests
+use synthetic mailbox records and do not call an actual native ACK.
+
+The native launcher now archives the qualified d9ca396d engine and
+stages only the four native C tests plus the strict Blood fixture.
+The earlier unresolved-close result still stands until that launcher
+is independently executed on Windows. Keep strict mode diagnostic only.
+
+### Hidden WARP rerun · 2027-01-01
+
+The [native rerun](../evidence/desktop-short-20/win/retirement-warp.txt)
+on c874087 passed the narrow gate, including the previously unresolved
+Blood close. [Executable hashes](../evidence/desktop-short-20/win/retirement-warp.sha256)
+identify the four C programs and the linked strict Blood session.
+
+The isolated Windows build used scripts/win-retirement-native.ps1 with the
+same d9ca396d engine archive exported locally and copied into the temporary
+build in place of running git archive on the test host. Transfer SHA-256
+was f2bd13b0c04a5e88e4106122a78a5ef9a7eee8bf9b7a5e56e87b60d0c16ed831.
+The script verified patch manifests, forced WARP, ran headless fault and
+release probes, then dispatched its own hidden frame, shell and Blood
+programs to the interactive session. All succeeded. The fixture observed
+same-queue rescue, retained pending textures and exact release ACK,
+partial HWND/DComp custody and strict phase 0 with a final close ACK.
+The temporary task and test workspace were removed.
+
+This diagnostic deliberately withholds evidence and exercises rescue.
+It does not force physical device removal, double native Signal failure,
+or establish scanout, input, performance or production eligibility.
+The earlier failed run remains historical evidence. A successful rerun
+does not isolate the cause of that failure.
+
+### Texture lifetime regression
+
+The current portable gate adds a tenth case to the archived nine. It
+appends [a private test](../fixtures/win-host/retirement_lease.blood.inc)
+only in the scratch workspace. A 32 × 32 image lease is retired while its
+frame is still executing. A contradictory cancellation and a later but
+different fence must both leave the release queue empty. Only the exact
+fence, or device removal on the unfenced path, permits the release. A
+different image incarnation cannot acknowledge it. Replaying the terminal
+record after release produces no second ticket.
+
+All ten tests passed. Removing just the post-execution cancellation guard
+in a disposable copy failed the phase and texture tests (8/10 passed).
+These are synthetic mailbox records with the frozen resource pool.
+The earlier WARP archive has matching host, patch and native test sources.
+The portable fixture does not change the Windows executable.

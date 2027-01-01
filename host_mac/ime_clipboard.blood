@@ -289,14 +289,25 @@ pub fn MacSession.step_and_present_measured_offscreen(mut s: MacSession) -> bool
     s.step_and_present_coretext_with(true,true)
 }
 
+// A confirmed snapshot can outlive a hide. Require a live field route
+// before publishing candidate coordinates or touching the system pasteboard.
+priv fn MacSession.text_route_ready(s: MacSession, id: ui.Id) -> bool {
+    if s.closed || !s.tree.has_presented() || s.tree.backing_request() is .Some(_) { return false }
+    let .Some(node) = s.tree.presented_node(id) else { return false }
+    !node.disabled && (s.tree.field_route(id) is .Some(_))
+}
+
 pub fn MacSession.ime_cursor_rect(s: MacSession) -> Option<vein_ui_engine.ImeCandidateRect> {
+    if !s.text_route_ready(s.tree.focused()) { return .None }
     s.tree.ime_cursor_rect()
 }
 
 pub fn MacSession.presented_ime_cursor_rect(
     s: MacSession,
 ) -> Result<vein_ui_engine.ImeCandidateRect, vein_ui_engine.GeometryError> {
-    s.tree.presented_ime_cursor_rect()
+    let result = s.tree.presented_ime_cursor_rect()
+    if result is .Ok(_) && !s.text_route_ready(s.tree.focused()) { return .Err(.NotPresented) }
+    result
 }
 
 pub fn MacSession.text_selection(s: MacSession, id: ui.Id) -> Option<vein_ui_engine.TextSelectionInfo> {
@@ -317,7 +328,7 @@ pub fn MacSession.check_text_coherence(
 /// Synchronizes `Tree`'s active IME candidate rect to macOS `UiMetalView` (`blood_ui_set_ime_cursor`).
 pub fn MacSession.sync_ime_cursor(mut s: MacSession) -> bool needs { ui.WindowHost } {
     if s.closed || !s.window.is_open() { return false }
-    let cur = match s.tree.ime_cursor_rect() {
+    let cur = match s.ime_cursor_rect() {
         .Some(c) => ui.ImeCursor.at(c.rect, c.sel_start_utf16, c.sel_end_utf16)
         .None => ui.ImeCursor.inactive()
     }
@@ -387,6 +398,7 @@ pub fn MacSession.clipboard_write(s: MacSession, text: str) -> bool needs { ui.W
 /// Copies the active selection in `id` to the macOS pasteboard (`NSPasteboard`).
 pub fn MacSession.copy_selection_to_clipboard(mut s: MacSession, id: ui.Id) -> bool needs { ui.WindowHost } {
     if s.closed || !s.window.is_open() { return false }
+    if !s.text_route_ready(id) { return false }
     let .Some(sel) = s.tree.selected_text(id) else { return false }
     if !s.window.clipboard_write(sel) { return false }
     s.tree.set_clipboard_text(sel)
@@ -396,6 +408,7 @@ pub fn MacSession.copy_selection_to_clipboard(mut s: MacSession, id: ui.Id) -> b
 /// Cuts the active selection in `id` ONLY if writing to `NSPasteboard` succeeds.
 pub fn MacSession.cut_selection_to_clipboard(mut s: MacSession, id: ui.Id) -> bool needs { ui.WindowHost } {
     if s.closed || !s.window.is_open() { return false }
+    if !s.text_route_ready(id) { return false }
     let .Some(sel) = s.tree.selected_text(id) else { return false }
     if !s.window.clipboard_write(sel) { return false }
     s.tree.set_clipboard_text(sel)
@@ -406,6 +419,7 @@ pub fn MacSession.cut_selection_to_clipboard(mut s: MacSession, id: ui.Id) -> bo
 /// Never falls back to stale cache or erases selection on empty/failed pasteboard read.
 pub fn MacSession.paste_from_clipboard(mut s: MacSession) -> bool needs { ui.WindowHost } {
     if s.closed || !s.window.is_open() { return false }
+    if !s.text_route_ready(s.tree.focused()) { return false }
     let .Some(text) = s.window.clipboard_read() else { return false }
     s.tree.set_clipboard_text(text)
     s.tree.paste_text(s.tree.presented_stamp(), text)
@@ -482,7 +496,7 @@ pub fn MacSession.route_ime_host_event(
             }
             let foc = s.tree.focused()
             if !foc.is_none() && (ch == 99u32 || ch == 120u32 || ch == 118u32) {
-                if !s.tree.has_presented() {
+                if !s.text_route_ready(foc) {
                     return .Some(.Rejected { reason: .Unconfirmed })
                 }
                 let ok = if ch == 99u32 {

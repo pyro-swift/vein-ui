@@ -41,6 +41,10 @@ feedback because the latter is requested and committed atomically in
 one owner-thread call. An already queued receipt remains attached to
 its earlier commit. Configure/scale/remap advances geometry and
 cancels an unattached old backing; active stale receipt is invalidated.
+A newer generation with invalid backing dimensions consumes that generation
+and returns false. Preparation stays suspended until a strictly newer valid
+generation arrives. Pass resolved backing dimensions here, since a zero
+xdg configure hint alone lets the client choose its size.
 For close, invalidate before role destruction, forbid subsequent content
 on the closed owner, retain feedback for real discard if available, then
 destroy owned proxies. The native fixture exercises destroy, not hide.
@@ -153,3 +157,14 @@ before/after hashes preserved. Do not silently layer conflicting
 Windows/GPU/Linux patch lanes. This internal owner source is a
 prerequisite consumed by the private fixture, not yet a staged
 product-shell patch or replacement WGPU path.
+
+### Invalid backing regression
+
+Run `python3 fixtures/linux-presentation/run_fixture.py --out <new-directory> --mapping-gauge`
+on Linux. The owner test supplies a 641 × 480 replacement at scale 2.
+The previous generation loses authority immediately. Late feedback cannot
+promote it or release its buffer. A corrected extent at the same generation
+is refused and the next generation succeeds. This check required no display
+and returned failure with the previous owner header. The same build passed
+the 64 slot cases and the private Weston presentation, missing-feedback
+and destruction checks. This covers the opt-in content owner only.

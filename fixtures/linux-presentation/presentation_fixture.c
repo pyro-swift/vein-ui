@@ -164,7 +164,28 @@ static void draw_record(const char *mode,const WcSlot *f,bool packet_checked) {
     if(packet_checked)fputs(",\"cpu_packet_checked\":true",stdout);
     puts("}");
 }
+/* Exercise the actual owner without creating a compositor connection. */
+static int geometry_test(void) {
+    WcOwner o = {.bound=true, .thread=pthread_self(), .geometry_gen=3,
+                 .width=640, .height=480, .buffer_scale=2};
+    FrameKey key = {1,2,3,4,3,5,6};
+    o.active=&o.slots[0];
+    o.active->owner=&o;
+    o.active->r=receipt_begin(key,17,4,4,10);
+    Receipt *r=&o.active->r;
+    receipt_submitted(r,true);
+    if(r->status!=PENDING || wc_geometry_changed(&o,3,0,0,0) || r->invalidated)return 1;
+    if(wc_geometry_changed(&o,4,641,480,2) || o.geometry_gen!=4 ||
+       o.width || o.height || o.buffer_scale || !r->invalidated)return 1;
+    if(receipt_presented(r,key,17,4,0,0,11,12) || r->presented_ns ||
+       r->buffer_released || o.active!=&o.slots[0])return 1;
+    if(wc_geometry_changed(&o,4,640,480,2) || !wc_geometry_changed(&o,5,640,480,2) ||
+       o.geometry_gen!=5 || !wc_backing_matches(640,480,2,o.width,o.height,o.buffer_scale))return 1;
+    puts("WAYLAND_INVALID_BACKING_REVOKED");
+    return 0;
+}
 int main(int argc,char **argv) {
+    if(argc==2 && !strcmp(argv[1],"geometry-test"))return geometry_test();
     bool gauge=argc==3&&!strcmp(argv[2],"--mapping-gauge");
     if(argc!=2&&!gauge)return 2;
     const char *mode=argv[1];

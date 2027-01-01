@@ -637,6 +637,9 @@ pub fn MacResourceBridge.suspend_at(
     now_ns: u64,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
+    // Clear native marked text before the view relinquishes focus. The
+    // retained field survives, but its previous candidate rect cannot.
+    let _ = s.window.set_ime_cursor(ui.ImeCursor.inactive())
     s.window.set_visible(false)
     let env = vein_ui_engine.Environment { visible: false, ..s.tree.environment() }
     if !s.tree.set_environment(env) {

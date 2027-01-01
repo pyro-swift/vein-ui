@@ -33,6 +33,8 @@ priv struct StrictFrame {
     flight: Option<vein_ui_engine.GpuFlight>
     // 0=Reserved, 1=Pending, 2=Unfenced, 3=logical terminal settled.
     stage: u64 = 0u64
+    // Native Reserved → Armed → Recording → Executed is monotonic.
+    observed_phase: u64 = 0u64
     expected_fence: u64 = 0u64
     terminal: [u64;9] = [0u64;9]
 }
@@ -141,58 +143,75 @@ pub fn WinStrictSession.submit(mut s: WinStrictSession) -> WinStrictProgress nee
     .Submitted
 }
 
-pub fn WinStrictSession.poll(mut s: WinStrictSession) -> WinStrictProgress needs { ui.WinRetirementHost } {
-    let .Some(p)=s.pending else {return .Idle}
-    let rec: [u64;9]=[0u64;9]
-    if ui.WinRetirementHost.poll(s.lane.ticket,p.key,mut rec)!=1u64 || !same_key(p.key,rec) {return .Blocked}
+// Mirror the native retirement_frame.h mailbox. Only a matching terminal
+// record may be ACKed. Retain that exact record if the native ACK fails.
+priv fn reconcile_frame(mut p: StrictFrame, mut pool: vein_ui_engine.NativeResourcePool,
+    owner: u64, rec: [u64;9]) -> WinStrictProgress {
+    if !same_key(p.key,rec) || p.key[1u64]!=owner { return .Blocked }
     let state=rec[7u64]
     let fence=rec[8u64]
     if p.stage==3u64 {
         if rec!=p.terminal {return .Blocked}
     } else {
-        if state==1u64 || state==2u64 {
-            let _=ui.WinRetirementHost.cancel(s.lane.ticket,p.key)
+        if fence==std.u64.MAX || (state<=5u64 && fence!=0u64) || (state==7u64 && fence!=0u64) {
+            return .Blocked
+        }
+        if state==1u64 || state==2u64 || state==3u64 || state==4u64 {
+            if p.stage!=0u64 || state<p.observed_phase {return .Blocked}
+            if state>=2u64 && p.flight is .None {return .Blocked}
+            p.observed_phase=state
             return .Pending
         }
-        if state==3u64 || state==4u64 {return .Pending}
+        // Executed can only acquire a fence, become unfenced or be removed.
+        if state==5u64 && p.observed_phase==4u64 {return .Blocked}
         if p.flight is .Some(flight) {
             if state==6u64 || state==8u64 {
                 if p.stage==0u64 {
-                    if !s.pool.gpu_fence_enqueued(flight,s.lane.owner,fence) {return .Blocked}
+                    if !pool.gpu_fence_enqueued(flight,owner,fence) {return .Blocked}
                     p.stage=1u64
                     p.expected_fence=fence
-                    s.pending=.Some(p)
                 }
                 if p.stage!=1u64 || p.expected_fence!=fence {return .Blocked}
                 if state==6u64 {return .Pending}
-                if s.pool.observe_gpu_retirement(flight,s.lane.owner,.FenceCompleted {value:fence})!=.Some(.Retired) {return .Blocked}
+                if pool.observe_gpu_retirement(flight,owner,.FenceCompleted {value:fence})!=.Some(.Retired) {return .Blocked}
             } else if state==7u64 {
                 if p.stage==0u64 {
-                    if !s.pool.gpu_mark_unfenced(flight,s.lane.owner) {return .Blocked}
+                    if !pool.gpu_mark_unfenced(flight,owner) {return .Blocked}
                     p.stage=2u64
-                    s.pending=.Some(p)
                 }
                 return if p.stage==2u64 {.Pending} else {.Blocked}
             } else if state==5u64 {
-                if p.stage!=0u64 || fence!=0u64 ||
-                    s.pool.observe_gpu_retirement(flight,s.lane.owner,.NotExecuted)!=.Some(.NotExecuted) {return .Blocked}
+                if p.stage!=0u64 || pool.observe_gpu_retirement(flight,owner,.NotExecuted)!=.Some(.NotExecuted) {return .Blocked}
             } else if state==9u64 {
                 if (p.stage==1u64 && fence!=p.expected_fence) || (p.stage==2u64 && fence!=0u64) {return .Blocked}
-                if s.pool.observe_gpu_retirement(flight,s.lane.owner,.DeviceRemoved)!=.Some(.Removed) {return .Blocked}
+                if pool.observe_gpu_retirement(flight,owner,.DeviceRemoved)!=.Some(.Removed) {return .Blocked}
             } else {return .Blocked}
-        } else {
-            // A native reservation rejected by the logical pool must never
-            // have executed. Only exact NotExecuted may consume its slot.
-            if state!=5u64 || fence!=0u64 {return .Blocked}
+        } else if state!=5u64 {
+            // Without a logical flight only pre-execution cancellation is valid.
+            return .Blocked
         }
         p.stage=3u64
         p.terminal=rec
-        s.pending=.Some(p)
     }
-    // Retry a refused ACK without settling the logical flight twice.
+    if state==5u64 {.NotExecuted} else if state==8u64 {.Retired} else if state==9u64 {.Removed} else {.Blocked}
+}
+
+pub fn WinStrictSession.poll(mut s: WinStrictSession) -> WinStrictProgress needs { ui.WinRetirementHost } {
+    let .Some(p)=s.pending else {return .Idle}
+    let rec: [u64;9]=[0u64;9]
+    if ui.WinRetirementHost.poll(s.lane.ticket,p.key,mut rec)!=1u64 {return .Blocked}
+    let progress=reconcile_frame(mut p,mut s.pool,s.lane.owner,rec)
+    s.pending=.Some(p)
+    if progress==.Blocked {return .Blocked}
+    if progress==.Pending {
+        if rec[7u64]==1u64 || rec[7u64]==2u64 {
+            let _=ui.WinRetirementHost.cancel(s.lane.ticket,p.key)
+        }
+        return .Pending
+    }
     if ui.WinRetirementHost.ack(s.lane.ticket,rec)!=1u64 {return .Blocked}
     s.pending=.None
-    if state==5u64 {.NotExecuted} else if state==8u64 {.Retired} else if state==9u64 {.Removed} else {.Blocked}
+    progress
 }
 
 pub fn WinStrictSession.try_close(move s: WinStrictSession) -> Result<ClosedWinStrictSession,WinStrictSession> needs { ui.WinRetirementHost } {
@@ -215,4 +234,86 @@ pub fn WinStrictSession.try_close(move s: WinStrictSession) -> Result<ClosedWinS
             .Ok(ClosedWinStrictSession {})
         }
     }
+}
+
+priv fn close_test_pool(move pool: vein_ui_engine.NativeResourcePool) {
+    let result=vein_ui_engine.NativeResourcePool.try_close(move pool)
+    match move result {
+        .Ok(closed) => vein_ui_engine.ClosedNativeResourcePool.dispose(move closed)
+        .Err(still) => {assert false;close_test_pool(move still)}
+    }
+}
+
+priv fn test_record(state:u64,fence:u64) -> [u64;9] {
+    [10u64,91u64,4u64,100u64,7u64,1u64,1u64,state,fence]
+}
+
+test "strict mailbox rejects foreign keys and only retries the exact settled ACK" {
+    let .Some(pool)=vein_ui_engine.NativeResourcePool.open(1u64,1u64,1u64,10u64,100u64,91u64) else {assert false;return}
+    defer close_test_pool(move pool)
+    let .Ok(f)=pool.reserve_gpu_frame(ui.authority.Stamp {window:7u64,rev:1u64},1u64,[]) else {assert false;return}
+    let p=StrictFrame {key:[10u64,91u64,4u64,100u64,7u64,1u64,1u64],flight:.Some(f)}
+    for i in 0u64..7u64 {
+        let bad=test_record(8u64,5u64)
+        bad[i]+=1u64
+        assert reconcile_frame(mut p,mut pool,91u64,bad)==.Blocked
+    }
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(6u64,5u64))==.Pending
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(2u64,0u64))==.Blocked
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(8u64,4u64))==.Blocked
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(8u64,6u64))==.Blocked
+    assert pool.stats().in_flight_count==1u64
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(8u64,5u64))==.Retired
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(9u64,5u64))==.Blocked
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(8u64,5u64))==.Retired
+    assert pool.stats().completed_flights==1u64 && pool.stats().in_flight_count==0u64
+}
+
+test "strict unfenced work survives misleading fences and only removal cancels it" {
+    let .Some(pool)=vein_ui_engine.NativeResourcePool.open(1u64,1u64,1u64,10u64,100u64,91u64) else {assert false;return}
+    defer close_test_pool(move pool)
+    let .Ok(f)=pool.reserve_gpu_frame(ui.authority.Stamp {window:7u64,rev:1u64},1u64,[]) else {assert false;return}
+    let p=StrictFrame {key:[10u64,91u64,4u64,100u64,7u64,1u64,1u64],flight:.Some(f)}
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(7u64,5u64))==.Blocked
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(7u64,0u64))==.Pending
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(8u64,5u64))==.Blocked
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(9u64,std.u64.MAX))==.Blocked
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(5u64,0u64))==.Blocked
+    assert pool.stats().in_flight_count==1u64
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(9u64,0u64))==.Removed
+    assert pool.stats().dropped_flights==1u64 && pool.stats().completed_flights==0u64
+}
+
+test "strict execution cannot regress to cancellable work even before a fence exists" {
+    let .Some(pool)=vein_ui_engine.NativeResourcePool.open(1u64,1u64,1u64,10u64,100u64,91u64) else {assert false;return}
+    defer close_test_pool(move pool)
+    let .Ok(f)=pool.reserve_gpu_frame(ui.authority.Stamp {window:7u64,rev:1u64},1u64,[]) else {assert false;return}
+    let p=StrictFrame {key:[10u64,91u64,4u64,100u64,7u64,1u64,1u64],flight:.Some(f)}
+    for phase in 1u64..5u64 {
+        assert reconcile_frame(mut p,mut pool,91u64,test_record(phase,0u64))==.Pending
+    }
+    for earlier in 1u64..4u64 {
+        assert reconcile_frame(mut p,mut pool,91u64,test_record(earlier,0u64))==.Blocked
+    }
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(5u64,0u64))==.Blocked
+    assert pool.stats().in_flight_count==1u64
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(8u64,12u64))==.Retired
+    assert pool.stats().completed_flights==1u64
+}
+
+test "strict cancellation before execution is exact with or without a pool reservation" {
+    let .Some(pool)=vein_ui_engine.NativeResourcePool.open(1u64,1u64,1u64,10u64,100u64,91u64) else {assert false;return}
+    defer close_test_pool(move pool)
+    let key: [u64;7]=[10u64,91u64,4u64,100u64,7u64,1u64,1u64]
+    let empty=StrictFrame {key,flight:.None}
+    assert reconcile_frame(mut empty,mut pool,91u64,test_record(2u64,0u64))==.Blocked
+    assert reconcile_frame(mut empty,mut pool,91u64,test_record(8u64,1u64))==.Blocked
+    assert reconcile_frame(mut empty,mut pool,91u64,test_record(5u64,0u64))==.NotExecuted
+    assert pool.stats().dropped_flights==0u64
+    let .Ok(f)=pool.reserve_gpu_frame(ui.authority.Stamp {window:7u64,rev:1u64},1u64,[]) else {assert false;return}
+    let p=StrictFrame {key,flight:.Some(f)}
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(3u64,0u64))==.Pending
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(5u64,0u64))==.NotExecuted
+    assert reconcile_frame(mut p,mut pool,91u64,test_record(5u64,0u64))==.NotExecuted
+    assert pool.stats().dropped_flights==1u64 && pool.stats().in_flight_count==0u64
 }

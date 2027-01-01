@@ -3,19 +3,19 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 if [[ $# -lt 1 || $# -gt 3 ]]; then
-    echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N]" >&2
+    echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N | --rest-routes22]" >&2
     exit 2
 fi
 pin=$(cd "$1" && pwd)
 soak_seconds=15
 if [[ $# -eq 3 ]]; then
     if [[ "$2" != "--soak-seconds" ]]; then
-        echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N]" >&2
+        echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N | --rest-routes22]" >&2
         exit 2
     fi
     soak_seconds="$3"
-elif [[ $# -eq 2 ]]; then
-    echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N]" >&2
+elif [[ $# -eq 2 && $2 != --rest-routes22 ]]; then
+    echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N | --rest-routes22]" >&2
     exit 2
 fi
 
@@ -36,6 +36,7 @@ if grep -rnE 'ui\.Window|ui\.WindowHost|MacReceiptHost|vein_host_mac|blood_mac_'
 fi
 
 mkdir -p "$repo/build"
+export GIT_CEILING_DIRECTORIES="$repo/build"
 out=$(mktemp -d "$repo/build/desktop-gate.XXXXXX")
 mkdir "$out/toolchain" "$out/ws"
 printf 'Evidence directory: %s\n' "$out"
@@ -73,7 +74,42 @@ git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C 
 ) | tee "$out/mac-gate-idle-patch.txt"
 
 mkdir -p "$out/ws/fixtures"
-cp -R "$repo/engine" "$out/ws/engine"
+if [[ ${2:-} == --rest-routes22 ]]; then
+    # Keep the qualified native engine ABI. Overlay only the candidate scheduler.
+    git -C "$repo" archive d9ca396dce89a8abe72f283d24856e9f27085314 engine | tar -xf - -C "$out/ws"
+    python3 - "$out/ws/engine/resources.blood" "$repo/engine/resources.blood" <<'PYTHON'
+from pathlib import Path
+import sys
+frozen, current = map(Path, sys.argv[1:])
+marker = "/// Rest & residency policy defaults"
+base, candidate = frozen.read_text(), current.read_text()
+if base.count(marker) != 1 or candidate.count(marker) != 1:
+    raise SystemExit("Ambiguous scheduler boundary")
+def bounds(text):
+    start = text.index(marker)
+    tick = text.index("pub fn ResidencyStateMachine.evaluate_tick(", start)
+    return start, text.index("\n}", tick) + 2
+
+a, b = bounds(base)
+c, d = bounds(candidate)
+frozen.write_text(base[:a] + candidate[c:d] + base[b:])
+PYTHON
+    # Fail immediately if a rejected shortcut ever enters the native pasteboard.
+    python3 - "$out/ws/pkg/ui/mac/shell_mac.m" <<'GUARD'
+from pathlib import Path
+import re, sys
+path = Path(sys.argv[1])
+s = path.read_text()
+for operation in ('read', 'write'):
+    pattern = r'(?m)^uint64_t blood_ui_clipboard_' + operation + r'\([^\n]+\) \{'
+    s, count = re.subn(pattern, lambda m: m[0] + '\n    __builtin_trap();', s)
+    if count != 1:
+        raise SystemExit('Unexpected native clipboard entry point')
+path.write_text(s)
+GUARD
+else
+    cp -R "$repo/engine" "$out/ws/engine"
+fi
 cp -R "$repo/host_mac" "$out/ws/host_mac"
 cp -R "$repo/fixtures/desktop-gate" "$out/ws/fixtures/desktop-gate"
 cat > "$out/ws/workspace.blood" <<'WORKSPACE'
@@ -86,6 +122,13 @@ xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototyp
 
 "$blood" --db "$out/db" test fixtures/desktop-gate/gate_tests.blood | tee "$out/gate_tests.txt"
 "$blood" --db "$out/db" build vein_desktop_gate.main -o "$out/desktop_gate_native" | tee "$out/native_build.txt"
+
+if [[ ${2:-} == --rest-routes22 ]]; then
+    VEIN_GATE_MODE=rest_routes "$out/desktop_gate_native" | tee "$out/routes.txt"
+    grep -q '^REST_ROUTES_OK ' "$out/routes.txt"
+    grep -q '^REST_TRIAL_OK ' "$out/routes.txt"
+    exit 0
+fi
 
 python3 "$repo/fixtures/desktop-gate/test_soak_runner.py" 2>&1 | tee "$out/soak_receipt_tests.txt"
 
