@@ -25,6 +25,12 @@ Run gates from the repository root. Most scripts are tied to a specific Blood re
 
 ## Desktop regression checks
 
+[CI](../.github/workflows/ci.yml) runs the selection, cleanup and receipt
+checks on Ubuntu for pull requests and pushes to main. Affected paths also
+select headless checks on Apple silicon for Stable grid, panel and text
+behavior, Windows adapter state and Mac restore evidence. The Linux host
+command below needs a separately provisioned native toolchain.
+
 Use a full clone for the frozen engine at `d9ca396dce89a8abe72f283d24856e9f27085314`.
 The Windows portable and Linux headless gates build fresh workspaces from
 the Blood 0.0.22 source and verified patches. Each compares the package's

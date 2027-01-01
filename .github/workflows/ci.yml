@@ -5,12 +5,81 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   invariants:
     runs-on: ubuntu-latest
+    outputs:
+      portable: ${{ steps.scope.outputs.portable }}
+      windows: ${{ steps.scope.outputs.windows }}
+      mac: ${{ steps.scope.outputs.mac }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # Historical RC-21 manifest must be verified at its pinned tree.
+          persist-credentials: false
       - name: Run repository static invariants
         run: bash scripts/check-invariants.sh
+      - name: Exercise package selection and desktop receipt checks
+        run: |
+          bash scripts/test-native-selection.sh
+          bash scripts/test-blood-build-root.sh
+          python3 fixtures/win-host/test_native_present_witness.py
+          python3 fixtures/linux-ime-atspi/test_linux_cycle_soak.py
+      - name: Select affected headless suites
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          affected() {
+            local suite=$1
+            shift
+            if git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null &&
+               git diff --quiet "$BASE" HEAD -- .github/workflows/ci.yml "$@"; then
+              return
+            fi
+            echo "$suite=true" >> "$GITHUB_OUTPUT"
+          }
+          affected portable engine window_lines fixtures/{local-grid26,responsive-grid,panel26,anchored-overlays,environment} \
+            scripts/{local-grid26,panel26,measured-lines26,prepare-blood26-portable,stage-blood26-portable,blood-build-root}.sh 'patches/blood-v0.0.26-*'
+          affected windows host_win fixtures/{win-host,win-strict-session,win-input-authority} \
+            scripts/stage-{constraint-flow,overlay-anchors,planned-grid,composite-semantics,environment,live-resize,win-host,win-uia-ime}.sh \
+            'scripts/win-*' scripts/{blood-build-root,test-native-package22}.sh 'patches/blood-v0.0.22-*'
+          affected mac host_mac fixtures/desktop-gate
+
+  headless:
+    needs: invariants
+    if: needs.invariants.outputs.portable || needs.invariants.outputs.windows || needs.invariants.outputs.mac
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # The Windows adapter stages the frozen .22 engine.
+          persist-credentials: false
+      - name: Check Mac restore evidence without opening a window
+        if: needs.invariants.outputs.mac
+        run: python3 fixtures/desktop-gate/test_rest_trials.py
+      - name: Stable layout, panels and text admission
+        if: ${{ !cancelled() && needs.invariants.outputs.portable }}
+        run: |
+          pin="$RUNNER_TEMP/blood26"
+          git clone --depth 1 --branch v0.0.26 https://github.com/anomalyco/blood.git "$pin/source"
+          for file in blood-0.0.26-macos-arm64.tar.gz SHA256SUMS.txt; do
+            curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v0.0.26/$file" -o "$pin/$file"
+          done
+          # Each gate verifies the source, archive, compiler and sysroot before use.
+          scripts/local-grid26.sh "$pin"
+          scripts/panel26.sh "$pin"
+          scripts/measured-lines26.sh "$pin" --portable
+      - name: Frozen Windows adapter without Win32
+        if: ${{ !cancelled() && needs.invariants.outputs.windows }}
+        run: |
+          pin="$RUNNER_TEMP/blood22"
+          git clone --depth 1 --branch v0.0.22 https://github.com/anomalyco/blood.git "$pin/source"
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz -o "$pin/release.tar.gz"
+          echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  $pin/release.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$pin/release.tar.gz" -C "$pin"
+          scripts/win-host-portable.sh "$pin"
