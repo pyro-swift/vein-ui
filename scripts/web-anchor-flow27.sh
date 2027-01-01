@@ -13,6 +13,7 @@ number_editor=false
 notice_event=false
 number_candidate=false
 mixed_group=false
+mixed_candidate=false
 text_group_native=true
 if [[ ${1:-} == --hover ]]; then hover=true; hover_native=true; shift;
 elif [[ ${1:-} == --hover-web ]]; then hover=true; shift;
@@ -25,8 +26,9 @@ elif [[ ${1:-} == --live-status ]]; then live_status=true; shift;
 elif [[ ${1:-} == --number-editor ]]; then number_editor=true; shift;
 elif [[ ${1:-} == --number-editor-candidate ]]; then number_editor=true; number_candidate=true; shift;
 elif [[ ${1:-} == --polite-notice ]]; then notice_event=true; shift;
-elif [[ ${1:-} == --mixed-group ]]; then mixed_group=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+elif [[ ${1:-} == --mixed-group ]]; then mixed_group=true; shift;
+elif [[ ${1:-} == --mixed-group-candidate ]]; then mixed_group=true; mixed_candidate=true; shift; fi
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -123,7 +125,19 @@ for kind in ordinary font; do
         python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
         profile="$next"
     elif $mixed_group; then
+        if $mixed_candidate; then
+            profile=web-polite-event-notice
+            [[ "$kind" != font ]] || profile=web-font-polite-event-notice
+        fi
         blood27_workspace "$build" "$profile"
+        if $mixed_candidate; then
+            mkdir -p "$out/previous-host"
+            cp "$build/pkg/ui/web/js/host.js" "$out/previous-host/$kind.js"
+            next=web-mixed-ordinary-groups
+            [[ "$kind" != font ]] || next=web-font-mixed-ordinary-groups
+            python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+            profile="$next"
+        fi
     elif $notice_event; then
         blood27_workspace "$build" "$profile"
         mkdir -p "$out/previous-host"
@@ -253,7 +267,7 @@ if [[ -n $artifacts ]]; then
     cp "$out/"{ordinary,font}.sha256 "$out/"{pin.txt,pristine.log} "$artifacts/"
     cp -R "$out/ordinary" "$out/font" "$artifacts/"
     if $ordinary_groups; then cp -R "$out/legacy" "$out/legacy.sha256" "$artifacts/"; fi
-    if $ordinary_lists || $live_status || $number_candidate || $notice_event; then cp -R "$out/previous-host" "$artifacts/"; fi
+    if $ordinary_lists || $live_status || $number_candidate || $notice_event || $mixed_candidate; then cp -R "$out/previous-host" "$artifacts/"; fi
     if $number_editor; then
         cp "$out/number-binder.sha256" "$out/ordinary-build/"{ir.sha256,ir-check.log} "$artifacts/"
     fi
@@ -266,8 +280,14 @@ elif $ordinary_lists; then
     node "$fixture/browser.cjs" "$out" --ordinary-lists 2>&1 | tee "$log"
     node "$fixture/compat.cjs" "$out" "${LEGACY_NAMED_ROW_LISTS_PROOF:-}" 2>&1 | tee -a "$log"
 elif $mixed_group; then
-    node "$fixture/browser.cjs" "$out/ordinary" 2>&1 | tee "$log"
-    node "$fixture/browser.cjs" "$out/font" --font 2>&1 | tee -a "$log"
+    flags=()
+    if $mixed_candidate; then flags=(--strict); fi
+    node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
+    node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
+    if $mixed_candidate; then
+        node "$fixture/browser.cjs" "$out/ordinary" --old-host "$out/previous-host/ordinary.js" 2>&1 | tee -a "$log"
+        node "$fixture/browser.cjs" "$out/font" --font --old-host "$out/previous-host/font.js" 2>&1 | tee -a "$log"
+    fi
 elif $number_editor; then
     flags=()
     if $number_candidate; then flags=(--strict); fi

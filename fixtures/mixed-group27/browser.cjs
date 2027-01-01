@@ -2,6 +2,7 @@ const assert=require('node:assert/strict'),path=require('node:path')
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core')
 const site=path.resolve(process.argv[2]),strict=process.argv.includes('--strict'),font=process.argv.includes('--font')
 const hostOverride=process.argv.includes('--host-override')?path.resolve(process.argv[process.argv.indexOf('--host-override')+1]):null
+const oldHost=process.argv.includes('--old-host')?path.resolve(process.argv[process.argv.indexOf('--old-host')+1]):null
 const loc=(p,n)=>p.locator('#surface [aria-label="'+n+'"]')
 async function run(browser,backend){
  const page=await browser.newPage({viewport:{width:358,height:400},reducedMotion:'reduce'})
@@ -11,7 +12,7 @@ async function run(browser,backend){
   const {origin,pathname}=new URL(route.request().url())
   if(origin!=='http://127.0.0.1')return route.abort()
   if(pathname==='/')return route.fulfill({path:path.join(site,'index.html')})
-  if(pathname==='/host.js'&&hostOverride)return route.fulfill({path:hostOverride})
+  if(pathname==='/host.js'&&(hostOverride||oldHost))return route.fulfill({path:hostOverride||oldHost})
   if(!/^\/[\w-]+\.(js|wasm|wgsl|ttf)$/.test(pathname))return route.abort()
   return route.fulfill({path:path.join(site,pathname)})
  })
@@ -19,6 +20,11 @@ async function run(browser,backend){
  try{
   await page.goto('http://127.0.0.1/'+(font?'?font=1':''))
   await page.evaluate(async()=>{await ready})
+  if(oldHost){
+   await page.locator('#error').filter({hasText:/Invalid (passive group relation|number editor owner)/}).waitFor({state:'visible'})
+   assert.equal(await page.locator('#surface input, #surface button').count(),0)
+   console.log('PASS preceding host refuses mixed member before projection',backend,font);return
+  }
   await page.waitForFunction(b=>document.querySelector('#status').textContent==='Blood / Wasm / '+b,backend)
   if(font)assert(await page.evaluate(()=>[...document.fonts].some(f=>f.status==='loaded'&&f.family.includes('BloodFace'))))
   const cdp=await page.context().newCDPSession(page),s=()=>page.evaluate(()=>states.at(-1))
@@ -72,21 +78,54 @@ async function run(browser,backend){
    reports.push({stage,children,domChildren,truthful,groupId:g?.id??null,axes:nodes.filter(n=>['group','list','listitem','spinbutton','textbox','button'].includes(n.role?.value)).map(n=>({name:n.name?.value,role:n.role?.value,id:n.nodeId,parent:n.parentId})),dom})
    return truthful
   }
-  const wire=await page.evaluate(async(font)=>{
+  const wire=await page.evaluate(async({font,strict})=>{
    const {openWindow,loadTextFonts}=await import('./window.js'),{EV}=await import('./abi.js')
+   const {semantics}=await import('./host.js')
    const bytes=await(await fetch('./surface.wasm')).arrayBuffer()
    const fonts=font?await loadTextFonts([{face:16,url:'Figtree.ttf',weight:500,range:[300,900]}]):null
    const frames=[]
-   for(const mode of [0,1,2]){
+   for(const mode of strict?[0,1,2,3]:[0,1,2]){
     const ui=font?await openWindow(bytes,358,340,true,fonts,mode+16):await openWindow(bytes,358,340,true,mode)
     try{
      const f=ui.step(1000,EV.tick)
      const shape=r=>({id:r.id.toString(),parent:r.parent.toString(),role:r.role,name:r.name,choice:r.choice,list:r.list,flags:r.flags,pos:r.posInSet,size:r.setSize})
-     frames.push({mode,controls:f.controls.map(shape),owners:f.groupOwners.map(shape),legacy:f.semanticOwners.map(shape)})
+     const info={mode,controls:f.controls.map(shape),owners:f.groupOwners.map(shape),legacy:f.semanticOwners.map(shape)}
+     if(strict){
+      const sync=semantics(document.createElement('div'),document.createElement('div'),()=>{throw Error('Unexpected action')},()=>{throw Error('Unexpected edit')})
+      try{
+       const plan=sync.prepare(f),outer=f.groupOwners.find(m=>m.choice===4&&m.name==='Collection')
+       const check=(x,m)=>{if(!x)throw Error(m)}
+       check(outer&&plan.groups.has(outer.id),'missing actual outer plan')
+       const roots=f.groupOwners.filter(m=>m.choice===5&&m.role===3)
+       check(roots.length===(mode===0||mode===3?2:1),'missing actual list roots')
+       if(mode===3)check(plan.triggers?.size===1&&plan.groups.get(outer.id).children.length===2,'list-only group lost v1 selector')
+       else{
+        const field=f.controls.find(c=>c.name==='Search'),num=f.controls.find(c=>c.name==='Quantity')
+        check(plan.members.has(field.id)&&plan.members.has(num.id)&&plan.numberEditors.has(num.id),'mixed editor relations lost')
+       }
+       const member=roots[0],list=f.groupOwners.find(m=>m.choice===8&&m.id===member.id)
+       const rows=f.groupOwners
+       const altered=change=>rows.map(m=>m===member?{...m,...change}:m)
+       const wrong=[
+        [...rows,member], altered({parent:0n}), altered({name:'Foreign'}),
+        altered({posInSet:(member.posInSet+1)>>>0}), altered({flags:member.flags^128}),
+        rows.filter(m=>m!==list), altered({id:outer.id}), altered({list:1})
+       ]
+       if(mode!==3){
+        const field=rows.find(m=>m.choice===5&&m.name==='Search'),num=rows.find(m=>m.choice===5&&m.name==='Quantity')
+        wrong.push([...rows,field],rows.map(m=>m===num?{...m,parent:0n}:m),rows.map(m=>m===num?{...m,value:'Forged'}:m))
+       }
+       let refused=0
+       for(const groupOwners of wrong){try{sync.prepare({...f,groupOwners})}catch(e){if(!/Invalid (passive group relation|ordinary list relation)/.test(String(e)))throw e;refused++}}
+       check(refused===wrong.length,'Malformed structural membership accepted '+refused+'/'+wrong.length)
+       info.refused=refused
+      }finally{sync.destroy()}
+     }
+     frames.push(info)
     }finally{ui.close()}
    }
    return frames
-  },font)
+  },{font,strict})
   console.log('WIRE',JSON.stringify({backend,font,wire}))
   assert.equal(await s(),304)
   const initial=await capture('initial',true,true,false)

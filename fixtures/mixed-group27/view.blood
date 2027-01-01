@@ -1,12 +1,12 @@
 namespace preview
 
-enum Msg { Search(str), Clear, Activate(u32), Replace, ToggleName, Step }
-struct Model { query:str="", hits:u32=0u32, last:u32=0u32, replaced:bool=false, named:bool=true, number:u32=3u32, face:u8=ui.FACE_MEDIUM }
+enum Msg { Search(str), Clear, Activate(u32), Replace, ToggleName, Step, Keep }
+struct Model { query:str="", hits:u32=0u32, last:u32=0u32, replaced:bool=false, named:bool=true, list_only:bool=false, number:u32=3u32, face:u8=ui.FACE_MEDIUM }
 fn outer(s:Model)->ui.Id {ui.key("root").child(if s.replaced {"collection-new"} else {"collection"})}
 fn search(s:Model)->ui.Id {outer(s).child("search").child("entry")}
 fn rows(s:Model,left:bool,style:ui.StyleId,mut v:ui.View<Msg>) {
     let pane=v.open_col(if left {"left"}else{"right"},ui.Box{w:.Fill,h:.Hug,gap:4.0})
-    v.button_box("bulk",if left {"Bulk A"}else{"Bulk B"},.Fill,.Fixed(30.0),style,.Activate(if left {10u32}else{20u32}))
+    if !s.list_only {v.button_box("bulk",if left {"Bulk A"}else{"Bulk B"},.Fill,.Fixed(30.0),style,.Activate(if left {10u32}else{20u32}))}
     let hidden=if left {"right"}else{"left"}
     if s.query!=hidden {
         let list=v.open_list("entries",ui.Box{w:.Fill,h:.Fixed(64.0)},ui.ListAt{first:0u64,end:2u64,anchor:0u64,top:0.0,sticky:.None,count:2u64})
@@ -25,21 +25,29 @@ pub fn draw(s:Model,mut v:ui.View<Msg>) {
     let style=v.style(ui.Style{font:ui.Font.sized(13.0,s.face)})
     let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:8.0,pad:ui.Insets.all(8.0)})
     let group=v.open_col(if s.replaced {"collection-new"}else{"collection"},ui.Box{w:.Fill,h:.Hug,gap:6.0})
+    if !s.list_only {
     let input=v.open_row("search",ui.Box{w:.Fill,h:.Hug,gap:6.0})
     v.field("entry","Search",s.query,ui.FieldSpec{h:.Fixed(30.0),style}){move t=>.Search(move t)}
     v.describe_composite(ui.CompositeSem{role:.TextEntry,required:true})
     if s.query!="" {v.button_box("clear","Clear",.Fixed(74.0),.Fixed(30.0),style,.Clear)}
     v.end(move input)
+    }
     let grid=v.open_planned_grid("grid",ui.Box{w:.Fill,h:.Hug,gap:6.0},2u64)
     rows(s,true,style,mut v)
     rows(s,false,style,mut v)
     v.end(move grid);assert v.grid_plan(ui.GridPlan{columns:[ui.GridColumn{min:120.0,fraction:1.0}],max_fit:.Some(2u64)})
     // The same control explicitly declares numeric semantics independently
     // of its structural parent. This guards against conflicting typed roles.
+    if !s.list_only {
     v.field("quantity","Quantity","${s.number}",ui.FieldSpec{h:.Fixed(30.0),style}){move _t=>.Step}
     v.describe_range(s.number.to_f32(),0.0,9.0,true,false)
     v.on_key(.Up,ui.Mods{},.Step)
+    }
     v.end(move group);if s.named {v.describe_label("Collection")}
+    if s.list_only {
+        v.button_box("select","Choose",.Fixed(120.0),.Fixed(30.0),style,.Keep)
+        v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox})
+    }
     let actions=v.open_row("actions",ui.Box{w:.Fill,h:.Hug,gap:6.0})
     v.button_box("replace","Replace",.Fill,.Fixed(30.0),style,.Replace)
     v.button_box("name","Toggle name",.Fill,.Fixed(30.0),style,.ToggleName)
@@ -54,17 +62,19 @@ pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
         .Replace=>{s.replaced=!s.replaced;c.focus(search(s))}
         .ToggleName=>{s.named=!s.named}
         .Step=>{if s.number<9u32 {s.number+=1u32}}
+        .Keep=>()
     }
     c
 }
 @export("read_surface_initialize")
 pub fn read_surface_initialize(handle:u64,value:u32)->bool {
-    if (value&15u32)>2u32 || value>18u32 {return false}
+    if (value&15u32)>3u32 || value>19u32 {return false}
     let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
     defer {std.hot.box_put<State>(handle,move s)}
     if (value&16u32)!=0u32 {s.model.face=16u8}
     if (value&15u32)==1u32 {s.model.query="left"}
     else if (value&15u32)==2u32 {s.model.query="right"}
+    else if (value&15u32)==3u32 {s.model.list_only=true}
     true
 }
 @export("read_surface_state")

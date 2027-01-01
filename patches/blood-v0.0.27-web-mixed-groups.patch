@@ -1,0 +1,221 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -1502,7 +1502,8 @@
+                 set_size: of
+                 composite
+                 passive_named_group: final_role is .Group && explicit_label.is_some() && !is_interactive && !has_range && !is_right_click && composite.is_none()
+-                passive_unnamed_group: final_role is .Group && (k is .Row(_) | .Col(_) | .Stack) && explicit_label.is_none() && llen == 0u32
++                passive_unnamed_group: ((final_role is .Group && (k is .Row(_) | .Col(_) | .Stack))
++                    || (final_role is .Grid && k is .Grid)) && explicit_label.is_none() && llen == 0u32
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+                 passive_named_list_node: (final_role is .List | .ListItem) && explicit_label.is_some()
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -290,14 +290,17 @@
+     let modal=has_active_modal_dialog(win)
+     for i in 0..controls.len() {
+         let row = controls[i]
+-        if row.role != ui.engine.Role.Button.raw() || row.parent == 0u64 || (modal && (row.flags & CTRL_OVERLAY)==0u8) { continue }
++        let field = row.role == ui.engine.Role.TextField.raw()
++        if (row.role != ui.engine.Role.Button.raw() && !field) || row.parent == 0u64 || (modal && (row.flags & CTRL_OVERLAY)==0u8) { continue }
+         let .Some(sem) = win.a11y.node(ui.Id{bits:row.id}) else { continue }
+         let parent = ui.Id{bits:row.parent}
+-        let legacy: Option<ui.engine.Sem> = if (row.flags & ui.SELECTABLE) != 0u8 {win.a11y.curr.named_group(parent)} else {.None}
++        let legacy: Option<ui.engine.Sem> = if !field && (row.flags & ui.SELECTABLE) != 0u8 {win.a11y.curr.named_group(parent)} else {.None}
+         let candidate = legacy
+         if legacy.is_none() {
+-            if (row.reserved & 255u16) != 0u16 || row.pad != 0u32 {continue}
+-            if sem.composite is .Some(c) && !(c.role is .SelectOnlyComboBox) {continue}
++            if (row.reserved & (255u16 | 32768u16)) != 0u16 || row.pad != 0u32 {continue}
++            if sem.composite is .Some(c) {
++                if (field && !(c.role is .TextEntry)) || (!field && !(c.role is .SelectOnlyComboBox)) {continue}
++            }
+             candidate = win.a11y.curr.ordinary_group_ancestor(parent)
+         }
+         let .Some(group) = candidate else {continue}
+@@ -325,9 +328,13 @@
+             if (row.reserved & 255u16)!=0u16 || row.pad!=0u32 {continue}
+             if win.a11y.node(group.parent) is .Some(list) && list.composite is .Some(c) && c.role is .ListBox {continue}
+             if legacy.is_none() {
+-                let .Some(at) = win.slab.v.decl.find(group.id) else {continue}
+-                let node = at.to_u64()
+-                if node >= win.slab.shown.style.len() || win.slab.shown.style[node].overlay != ((row.flags & CTRL_OVERLAY)!=0u8) {continue}
++                if (seen[ix] & 8u8)==0u8 {
++                    let .Some(at) = win.slab.v.decl.find(group.id) else {continue}
++                    let node = at.to_u64()
++                    if node >= win.slab.shown.style.len() {continue}
++                    seen[ix] |= 8u8 | (if win.slab.shown.style[node].overlay {16u8} else {0u8})
++                }
++                if ((seen[ix] & 16u8)!=0u8) != ((row.flags & CTRL_OVERLAY)!=0u8) {continue}
+                 // Reuse the semantic-owner scratch while walking the controls.
+                 // Defer new records until legacy ownership/layer is settled.
+                 choices.push(ui.engine.A11yNode{reserved:SEM_ORDINARY_GROUP_MEMBER,pad:0u32,parent:group.id.bits,
+@@ -567,7 +574,7 @@
+ // the criterion for semantics. Reject a mixed/composite row instead of claiming
+ // only a misleading subset of its direct controls. Scratch indices are current
+ // SemTree indices, not persistent identity or a new hit surface.
+-priv fn collect_ordinary_list_owners<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, mut owners: Vec<ui.engine.A11yNode>, mut seen: Vec<u8>) {
++priv fn collect_ordinary_list_owners<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, legacy: Vec<ui.engine.A11yNode>, mut owners: Vec<ui.engine.A11yNode>, mut seen: Vec<u8>) {
+     if win.slab.v.decl.lists.len()==0u64 {return}
+     seen.clear()
+     for c in controls {
+@@ -577,6 +584,16 @@
+         else {seen[ri] |= 1u8}
+     }
+     if seen.len()==0u64 {return}
++    // The earlier group pass copied legacy selector records only when it
++    // emitted a real group. Record its owners before admitting list roots.
++    let has_group=false
++    for m in owners {
++        if m.reserved!=SEM_PASSIVE_GROUP {continue}
++        let .Some(gi)=win.a11y.curr.find(ui.Id{bits:m.id}) else {continue}
++        while seen.len()<=gi {seen.push(0u8)}
++        seen[gi] |= 8u8 | (if (m.flags&CTRL_OVERLAY)!=0u8 {16u8} else {0u8}) | (if m.pad!=0u32 {32u8} else {0u8})
++        has_group=true
++    }
+     let modal=has_active_modal_dialog(win)
+     for c in controls {
+         let .Some((row,list,ri,li))=win.a11y.curr.ordinary_list_row(ui.Id{bits:c.parent}) else {continue}
+@@ -589,7 +606,29 @@
+         if (seen[li] & 4u8)==0u8 {
+             seen[li] |= 4u8
+             let l=list.to_abi(list.label_at,list.value_at)
+-            owners.push(ui.engine.A11yNode{reserved:SEM_ORDINARY_LIST,pad:0u32,flags:l.flags|layer,..l})
++            let list_owner=ui.engine.A11yNode{reserved:SEM_ORDINARY_LIST,pad:0u32,flags:l.flags|layer,..l}
++            owners.push(list_owner)
++            // A named ordinary list root is one structural child, never
++            // another action or a flattened list of its descendant rows.
++            if win.a11y.curr.ordinary_group_ancestor(list.parent) is .Some(group)
++                && win.control(group.id).is_none() && ordinary_list_layer(win,group.id,layer!=0u8) {
++                if win.a11y.curr.find(group.id) is .Some(gi) {
++                    while seen.len()<=gi {seen.push(0u8)}
++                    if (seen[gi]&8u8)==0u8 {
++                        seen[gi] |= 8u8 | (if layer!=0u8 {16u8}else{0u8})
++                        let g=group.to_abi(group.label_at,group.value_at)
++                        owners.push(ui.engine.A11yNode{reserved:SEM_PASSIVE_GROUP,pad:0u32,flags:g.flags|layer,..g})
++                        if !has_group {
++                            for record in legacy {owners.push(record)}
++                            has_group=true
++                        }
++                    }
++                    if (seen[gi]&32u8)==0u8 && ((seen[gi]&16u8)!=0u8)==(layer!=0u8) {
++                        owners.push(ui.engine.A11yNode{reserved:SEM_ORDINARY_GROUP_MEMBER,pad:0u32,parent:group.id.bits,
++                            pos_in_set:(list.parent.bits&0xffffffffu64).to_u32(),set_size:(list.parent.bits>>32u64).to_u32(),..list_owner})
++                    }
++                }
++            }
+         }
+         let r=row.to_abi(row.label_at,row.value_at)
+         owners.push(ui.engine.A11yNode{reserved:SEM_ORDINARY_LIST_ITEM,pad:0u32,flags:r.flags|layer,..r})
+@@ -832,7 +871,7 @@
+     collect_semantic_owners(s.win,s.controls,mut s.semantic_owners,mut s.named_lists)
+     collect_group_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen,mut s.grouped_controls,mut s.grouped_choices,mut s.named_lists)
+     collect_dialog_owners(s.win,s.controls,mut s.group_owners)
+-    collect_ordinary_list_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen)
++    collect_ordinary_list_owners(s.win,s.controls,s.semantic_owners,mut s.group_owners,mut s.group_seen)
+     collect_live_status(s.win,mut s.group_owners)
+     collect_number_editors(s.win,s.field_control_nodes,mut s.controls,mut s.group_owners)
+     collect_polite_notices(s.win,s.controls,mut s.group_owners)
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -475,7 +475,7 @@
+     values.set(m.id,{now,min,max,mask:c.ownedNav})
+   }
+   if(frame.semanticOwners?.some(m=>values.has(m.id)) ||
+-      frame.groupOwners.some(m=>m.choice!==SEM_NUMBER_EDITOR&&values.has(m.id))) fail()
++      frame.groupOwners.some(m=>m.choice!==SEM_NUMBER_EDITOR&&m.choice!==SEM_ORDINARY_GROUP_MEMBER&&values.has(m.id))) fail()
+   return values
+ }
+ // The existing semantic extension plane carries non-actionable status
+@@ -582,7 +582,7 @@
+     parent.children.push(owner.id)
+   }
+   const typed=new Set((semanticRecords??[]).map(m=>m.id))
+-  for (const c of frame.controls) {
++  for (const [index,c] of frame.controls.entries()) {
+     const row=owners.get(c.parent)
+     if (!row) continue
+     if (row.role==='list') {
+@@ -594,6 +594,8 @@
+         ((row.record.flags&A11Y_FLAG.disabled) && !(c.flags&A11Y_FLAG.disabled)) || members.has(c.id) || typed.has(c.id) ||
+         dialogPlan.dialogMembers.has(c.id) || dialogPlan.dialogTriggers.has(c.id)) fail()
+     row.children.push(idFor(c))
++    const list=owners.get(row.record.parent)
++    list.firstControl ??= index
+     members.set(c.id,row)
+   }
+   for (const owner of owners.values()) {
+@@ -606,7 +608,7 @@
+   const fail = () => { throw Error('Invalid passive group relation') }
+   const real = new Map(frame.controls.map(c=>[c.id,c]))
+   if (real.size !== frame.controls.length || real.has(0n)) fail()
+-  const groups = new Map(), aliases = new Map(), ordinary = new Map(), members = new Map(), records = []
++  const groups = new Map(), aliases = new Map(), ordinary = new Map(), structural = new Map(), members = new Map(), records = []
+   for (const m of frame.groupOwners) {
+     if (!m.id || m.choice < 1 || m.ownedNav) fail()
+     if (m.choice === SEM_PASSIVE_GROUP) {
+@@ -620,7 +622,13 @@
+     const c=real.get(m.id), group=groups.get(m.parent)
+     if (m.choice === SEM_ORDINARY_GROUP_MEMBER) {
+       const sourceParent = BigInt(m.posInSet) | (BigInt(m.setSize) << 32n)
+-      if (!c || c.role !== ROLE.button || m.role !== c.role || c.choice || c.list || m.list ||
++      if (m.role===ROLE.list) {
++        if(c || !group || group.record.list || structural.has(m.id) || m.list ||
++            !sourceParent || (groups.has(sourceParent)&&sourceParent!==m.parent)) fail()
++        structural.set(m.id,{record:m,group,sourceParent})
++        continue
++      }
++      if (!c || ![ROLE.button,ROLE.textField].includes(c.role) || m.role !== c.role || c.choice || c.list || c.listAutocomplete || m.list ||
+           !group || group.record.list || ordinary.has(m.id) || aliases.has(m.id) ||
+           !sourceParent || sourceParent !== c.parent ||
+           (groups.has(c.parent) && c.parent !== m.parent) ||
+@@ -641,7 +649,7 @@
+   for (const c of frame.controls) {
+     const group=ordinary.get(c.id) ?? groups.get(c.parent)
+     if (!group) continue
+-    if (c.role !== ROLE.button || (!ordinary.has(c.id) && !(c.flags & A11Y_FLAG.selectable))) continue
++    if (!ordinary.has(c.id) && (c.role!==ROLE.button || !(c.flags & A11Y_FLAG.selectable))) continue
+     if (group.record.list) {
+       if (!aliases.has(c.id)) fail()
+     } else if (c.choice || c.list) continue
+@@ -657,6 +665,24 @@
+   if (!groups.size && (records.length || (!dialogPlan.dialog && !dialogPlan.dialogTriggers.size && !ordinaryLists))) fail()
+   if (semanticRecords?.some(m=>groups.has(m.id)||aliases.has(m.id) ||
+       dialogPlan.dialogTriggers.has(m.id)||dialogPlan.dialog?.record.id===m.id)) fail()
++  if(structural.size) {
++    // Structural roots keep their already-validated List/ListItem plan.
++    // Order the descriptive Group children by the actual control preorder,
++    // using each List's first admitted row action as its position.
++    const order=new Map(frame.controls.map((c,i)=>[idFor(c),i]))
++    const mixed=new Set()
++    for(const [id,{record:m,group,sourceParent}] of structural) {
++      const list=ordinaryLists?.get(id),r=list?.record
++      if(!list || list.role!=='list' || sourceParent!==r.parent || r.role!==m.role ||
++          r.name!==m.name || r.value!==m.value || r.flags!==m.flags ||
++          !m.rect.every((v,i)=>v===r.rect[i]) || list.overlay!==group.overlay ||
++          !Number.isInteger(list.firstControl)) fail()
++      group.children.push(list.id)
++      order.set(list.id,list.firstControl)
++      mixed.add(group)
++    }
++    for(const group of mixed) group.children.sort((a,b)=>order.get(a)-order.get(b))
++  }
+   for (const group of groups.values()) {
+     if (!group.children.length || groups.has(group.record.parent)) fail()
+   }
+@@ -1429,11 +1455,12 @@
+           for(const attr of ['aria-valuemin','aria-valuemax','aria-valuenow']) b.removeAttribute(attr)
+           delete b.dataset.numberEditor
+         }
+-        if (members?.has(c.id) && !role) {
++        const memberId=members?.has(c.id) && (!role || role==='spinbutton')
++        if (memberId) {
+           setChoiceAttribute(b,'id',idFor(c))
+           b.dataset.passiveGroupMember='1'
+         } else if (b.dataset.passiveGroupMember) {
+-          if (!role) b.removeAttribute('id')
++          if (!role || role==='spinbutton') b.removeAttribute('id')
+           delete b.dataset.passiveGroupMember
+         }
+         const popup=dialogTriggers?.get(c.id)
