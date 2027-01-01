@@ -144,3 +144,5 @@ transitions to display on their first submission with positive timestamps.
 The test uses `MacResourceBridge.step_and_present_measured_with` and
 checks duplicate uses, rejection before encoding and release after settlement.
 It does not qualify cold-start latency.
+
+Run `scripts/text-ellipsis27.sh "$pin27"` (arm64 Mac) and `scripts/web-modal-authority27.sh "$pin27" "$evidence" ellipsis` for [declared one-line end ellipsis](../fixtures/text-ellipsis27/README.md).

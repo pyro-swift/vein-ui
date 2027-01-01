@@ -1,0 +1,104 @@
+namespace preview
+
+priv fn step(mut scene:ui.Scene<Msg>,mut win:ui.Window,s:Model) needs {ui.WindowHost} {
+    let kind=scene.step_host_with(s,mut win,draw)
+    if !(kind is .Idle) {assert win.present_offscreen(mut scene,kind,false)>0u64}
+}
+priv fn full_name(scene:ui.Scene<Msg>,key:ui.Id,expected:str) {
+    let .Some(node)=scene.a11y.node(key) else {assert false;return}
+    let names=scene.a11y.curr.name_bytes()
+    let at=node.label_at.to_u64()
+    assert node.label_len.to_u64()==expected.len()
+    for i in 0u64..expected.len() {assert names[at+i]==expected.byte(i)}
+}
+priv fn check_draw(scene:ui.Scene<Msg>,win:ui.Window,key:ui.Id,full:str,shortened:bool,centered:bool=false) needs {ui.WindowHost} {
+    let .Some(box)=scene.rect_of(key) else {assert false;return}
+    let raw=win.core.fb.text.view_of()
+    assert raw.len()>0u64
+    let found=false
+    for run in win.core.fb.runs {
+        let r=std.simd.f32x4.to_array(run.rect)
+        if r[0]+0.1<box.x || r[0]>=box.right() || r[1]<box.y || r[1]>=box.bottom() {continue}
+        let off=run.byte_off.to_u64()
+        let n=run.byte_len.to_u64()
+        if n==0u64 {continue}
+        let src=raw[off..off+n]
+        if shortened {
+            assert n>=3u64 && n<full.len()
+            let keep=n-3u64
+            assert src[keep]==0xe2u8 && src[keep+1u64]==0x80u8 && src[keep+2u64]==0xa6u8
+            let pos=0u64
+            while pos<keep {pos=std.text.next_grapheme(full,pos)}
+            assert pos==keep
+            for i in 0u64..keep {assert src[i]==full.byte(i)}
+            let empty:[u8]=[]
+            let original=std.bytes.of_str(full)
+            assert win.measure_bytes(original.view_of(),run.size_pt(),run.face,empty)>r[2]-0.1
+            let advance=win.measure_bytes(src,run.size_pt(),run.face,empty)
+            let _=dbg("ellipsis width=${r[2]} advance=$advance keep=$keep full=${full.len()}")
+            assert advance<=r[2]+0.1
+            // The very next complete source cluster must not fit with a real ellipsis.
+            let next=std.text.next_grapheme(full,keep)
+            if next<full.len() {
+                let candidate=std.bytes.of_str(full[0u64..next])
+                candidate.push_bytes([0xe2u8,0x80u8,0xa6u8])
+                assert win.measure_bytes(candidate.view_of(),run.size_pt(),run.face,empty)>r[2]-0.1
+            }
+        } else {
+            assert n==full.len()
+            for i in 0u64..n {assert src[i]==full.byte(i)}
+        }
+        if centered {assert (run.align&3u8)==1u8}
+        found=true
+    }
+    assert found
+}
+
+test "Explicit ellipsis measures final native allocation without changing full names or action targets" {
+    provide {ui.WindowHost} {
+        let style_bytes=std.mem.size_of<ui.Style>()
+        let _=dbg("Style bytes=$style_bytes")
+        let win=ui.Window.open(358.0,250.0,"Declared text ellipsis",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open();defer win.close()
+        let scene=ui.Scene.open<Msg>(32u64,358.0,250.0)
+        defer scene.close();scene.prefer(.Instant)
+        let s=Model{}
+        for width in [358u32,700u32,358u32] {
+            win.set_logical_size(width,250u32)
+            scene.input_with(mut s,.Resize{width:width.to_f32(),height:250.0},draw,on)
+            step(mut scene,mut win,s)
+            let narrow=width==358u32
+            let .Some(name)=scene.rect_of(line_id("name")) else {assert false;return}
+            let .Some(detail)=scene.rect_of(line_id("detail")) else {assert false;return}
+            let .Some(action)=scene.rect_of(line_id("apply")) else {assert false;return}
+            assert name.right()<=detail.x && detail.right()<=action.x && action.right()<=width.to_f32()
+            check_draw(scene,win,line_id("detail"),DETAIL,narrow)
+            check_draw(scene,win,id("button"),BUTTON,true,true)
+            check_draw(scene,win,id("mixed"),MIXED,narrow)
+            check_draw(scene,win,id("cluster"),CLUSTER,true)
+            assert std.text.next_grapheme(CLUSTER,0u64)==CLUSTER.len()
+            check_draw(scene,win,id("legacy"),LEGACY,false)
+            full_name(scene,line_id("detail"),DETAIL)
+            full_name(scene,id("button"),BUTTON)
+            full_name(scene,id("mixed"),MIXED)
+            full_name(scene,id("tiny"),TINY)
+            full_name(scene,id("cluster"),CLUSTER)
+            let .Some(tiny)=scene.rect_of(id("tiny")) else {assert false;return}
+            let token:[u8]=[0xe2u8,0x80u8,0xa6u8]
+            let empty:[u8]=[]
+            assert win.measure_bytes(token,13.0,s.face,empty)>tiny.w
+            for run in win.core.fb.runs {
+                let r=std.simd.f32x4.to_array(run.rect)
+                assert !(r[1]>=tiny.y && r[1]<tiny.bottom() && run.byte_len>0u32)
+            }
+            let .Some(button)=scene.rect_of(id("button")) else {assert false;return}
+            assert scene.control(id("button")).is_some() && button.w==100.0
+            scene.input_with(mut s,.Focus{id:id("button")},draw,on)
+            step(mut scene,mut win,s)
+            assert scene.focused()==id("button")
+            scene.input_with(mut s,.Key{key:.Enter},draw,on)
+            step(mut scene,mut win,s)
+        }
+        assert s.opened==3u32 && s.applied==0u32
+    }
+}

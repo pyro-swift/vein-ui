@@ -3,9 +3,9 @@
 # workspace, one independently linked Wasm per fixture, two actual hosts.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 2 || $# == 3 ]] || { echo "usage: $0 <Blood-0.0.27-pin> <new evidence directory> [all|comma-separated modal,hidden,lifecycle,preferred]" >&2; exit 2; }
+[[ $# == 2 || $# == 3 ]] || { echo "usage: $0 <Blood-0.0.27-pin> <new evidence directory> [all|comma-separated modal,hidden,lifecycle,preferred|ellipsis]" >&2; exit 2; }
 which_case=${3:-all}
-if [[ $which_case != all ]]; then
+if [[ $which_case != all && $which_case != ellipsis ]]; then
     IFS=, read -r -a cases <<<"$which_case"
     for name in "${cases[@]}"; do
         case "$name" in modal|hidden|lifecycle|preferred) ;; *) exit 2;; esac
@@ -33,6 +33,7 @@ for kind in ordinary font; do
     prefix=web
     [[ $kind != font ]] || prefix=web-font
     profile="$prefix-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit"
+    if [[ $which_case == ellipsis ]]; then profile="$profile-declared-text-ellipsis"; fi
     build="$out/$kind-build"
     blood27_workspace "$build" "$profile" | tee "$evidence/$kind.stage.txt"
     git --no-replace-objects -C "$pin/source" archive "$source" std tools/ui-preview | tar -xf - -C "$build"
@@ -92,6 +93,11 @@ build_case() {
         lifecycle)
             cp "$repo/fixtures/web-lifecycle27/view.blood" "$build/pkg/preview/"
             ;;
+        ellipsis)
+            cp "$repo/fixtures/text-ellipsis27/"{view,state_export}.blood "$build/pkg/preview/"
+            cp "$repo/fixtures/option-groups27/export.blood" "$repo/fixtures/option-groups27/candidate/group_export.blood" "$repo/fixtures/web-anchor-flow27/field_export.blood" "$build/pkg/preview/"
+            cp "$repo/fixtures/text-ellipsis27/index.html" "$dest/ordinary/"
+            ;;
         preferred)
             cp "$repo/fixtures/web-preferred-fit27/export.blood" "$build/pkg/preview/view.blood"
             for part in model plan; do
@@ -141,8 +147,8 @@ const m=new WebAssembly.Module(fs.readFileSync(process.argv[2])),kind=process.ar
 assert.deepEqual(WebAssembly.Module.imports(m).map(i=>[i.module,i.kind,i.name]).sort(),[
  ['env','function','blood_web_font_metrics_v1'],['env','function','blood_web_measure_text_v1']])
 const required=['read_surface_initialize']
-if(kind==='modal'||kind==='hidden')required.push('read_surface_semantic_owners','read_surface_field_owners','read_surface_group_owners')
-else required.push('read_surface_state')
+if(kind==='modal'||kind==='hidden'||kind==='ellipsis')required.push('read_surface_semantic_owners','read_surface_field_owners','read_surface_group_owners')
+if(kind!=='modal'&&kind!=='hidden')required.push('read_surface_state')
 for(const name of required)assert(WebAssembly.Module.exports(m).some(e=>e.name===name&&e.kind==='function'),name)
 console.log('Verified exact measured imports and fixture exports',required)
 JS
@@ -189,6 +195,10 @@ JS
             node "$repo/fixtures/web-lifecycle27/browser.cjs" "$dest" --later-only | tee "$dest/browser.log"
             [[ $(grep -c 'later PASS$' "$dest/browser.log") == 4 ]]
             ;;
+        ellipsis)
+            node "$repo/fixtures/text-ellipsis27/browser.cjs" "$dest" | tee "$dest/browser.log"
+            [[ $(grep -c '^PASS ' "$dest/browser.log") == 4 ]]
+            ;;
         preferred)
             for lane in ordinary font; do
                 local flag=""
@@ -203,7 +213,11 @@ JS
     echo "$name: PASS" | tee "$dest/result.txt"
 }
 
-for name in modal hidden lifecycle preferred; do
-    if [[ $which_case == all || ",$which_case," == *",$name,"* ]]; then build_case "$name"; fi
-done
+if [[ $which_case == ellipsis ]]; then
+    build_case ellipsis
+else
+    for name in modal hidden lifecycle preferred; do
+        if [[ $which_case == all || ",$which_case," == *",$name,"* ]]; then build_case "$name"; fi
+    done
+fi
 echo "Web authority evidence: $evidence"
