@@ -1,0 +1,50 @@
+namespace list320
+
+@derive(Copy, Eq) pub enum Msg { Press(u64) }
+@derive(Copy) pub struct State { step: u64 = 0u64 }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let start = START[s.step]
+    let value = VALUE[s.step]
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(14.0, ui.FACE_USER)
+        color: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 1.0))
+    })
+    let bg = v.style(ui.Style { bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)) })
+    v.col("root", ui.Box { h: .Fill, pad: ui.Insets.xy(96.0, 0.0), style: bg }) { mut v =>
+        for i in 0..COUNT[s.step] {
+            let key = start + i + 1u64
+            let mark = if key == SELECTED[s.step] { ">" } else { "-" }
+            let pad = if key < 10 { "0000" } else if key < 100 { "000" } else if key < 1000 { "00" } else if key < 10000 { "0" } else { "" }
+            v.row("row${key}", ui.Box { h: .Fixed { pt: 24.0 } }) { mut v =>
+                v.on_click(.Press(key))
+                v.text("label", "${mark} Row ${pad}${key}  Value ${value}", style)
+            }
+        }
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Press(key) => {
+            let next = s.step + 1u64
+            if next < STEPS && (SELECTED[next] == SELECTED[s.step] || SELECTED[next] == key) {
+                s.step = next
+            }
+        }
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(720.0, 480.0, "List320", ui.tokens.Theme.Light, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        defer sh.close()
+        if !sh.font(ui.FACE_USER, "Arial", 0u8) { return 3u8 }
+        let scene = ui.Scene.new<Msg>(720.0, 480.0)
+        let state = State {}
+        sh.run_with(mut scene, mut state, 16u64, draw, on)
+        0u8
+    }
+}

@@ -3,6 +3,7 @@ set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
   echo "Usage: $0 <path-to-blood-v0.0.22-pin>" >&2
+  echo "       $0 <list320-build-directory> --list320" >&2
   echo "       $0 <pin> --metal-activity (standalone Metal, no Blood build)" >&2
   echo "       $0 <path-to-blood-v0.0.25-pin> --cpu-invalidation|--cpu-damage" >&2
   echo "       $0 <path-to-blood-v0.0.26-pin> --accepted-frame|--image-retirement|--hierarchy|--active|--outline-posts|--focus-repaint|--navigation|--visibility|--cover" >&2
@@ -34,6 +35,8 @@ GATES=(
 # Standalone Metal and isolated Blood .25 experiments run separately.
 if [[ ${2:-} == --metal-activity ]]; then
   GATES=(scripts/mac-metal-activity.sh)
+elif [[ ${2:-} == --list320 ]]; then
+  GATES=(fixtures/list320/serial.py)
 elif [[ ${2:-} == --cpu-invalidation ]]; then
   GATES=(scripts/mac-cpu-invalidation.sh)
 elif [[ ${2:-} == --cpu-damage ]]; then
