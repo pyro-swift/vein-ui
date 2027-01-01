@@ -2,8 +2,8 @@
 # Exact predecessor red or opt-in native candidate.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ ($# == 1 || ($# == 2 && $2 == --parent)) && $(uname -sm) == "Darwin arm64" ]] || {
-    echo 'usage: hidden-action-reveal27.sh <0.0.27 pin> [--parent] (arm64 Mac)' >&2;exit 2;
+[[ ($# == 1 || ($# == 2 && ($2 == --parent || $2 == --nested))) && $(uname -sm) == "Darwin arm64" ]] || {
+    echo 'usage: hidden-action-reveal27.sh <0.0.27 pin> [--parent|--nested] (arm64 Mac)' >&2;exit 2;
 }
 private=$(mktemp -d "${TMPDIR:-/tmp}/vein-hidden-action-reveal27.XXXXXX")
 trap 'rm -rf "$private"' EXIT
@@ -16,7 +16,12 @@ cd "$out/native"
 cp -R "$repo/fixtures/hidden-action-reveal27" probe
 members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
 tests=('hidden_action_reveal27.Keyboard reaches an initially clipped then wholly hidden append action')
-if [[ ${2:-} != --parent ]]; then
+if [[ ${2:-} == --nested ]]; then
+    tests=(
+        'hidden_action_reveal27.Wholly clipped ordinary action reveals both scroll ancestors before focus and exit'
+        'hidden_action_reveal27.Nested impossible or disabled ordinary action cannot steal focus or scroll'
+    )
+elif [[ ${2:-} != --parent ]]; then
     cp -R "$repo/fixtures/scroll-focus27" retained
     cp "$repo/fixtures/scroll-full27/full_tests.blood" retained/
     cp -R "$repo/fixtures/action-reveal27" partial

@@ -36,6 +36,21 @@ new Web bridge is introduced.
   field guard which explicitly requires an enabled hidden ordinary action to
   be absent remains a predecessor-specific gate, not a requirement of the
   successor.
+- `scripts/hidden-action-reveal27.sh <pin> --nested`: independent
+  two-scroll ancestor witness on
+  `mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal`.
+  Measures both scroll offsets and two visible marker positions, verifies
+  the initially absent owner/hit, accepted semantic geometry, Metal pixel,
+  keyboard and pointer activation, and navigation to a sibling control
+  outside both scrolls. Oversized and disabled wholly hidden actions must
+  be skipped without movement or activation. On arm64 Mac (offscreen Metal,
+  UI digest `e59edd7d65b206788a0fe6b6ddcc4b28a3b29f5c8b17f1887c5effb61babb78b`),
+  both tests passed: the logical offscreen Button starts at 352–384 points
+  with no confirmed hit and the inner marker still owning packed focus; the
+  accepted action lies at 236–268 after inner 54 and outer 62 point offsets.
+  Both refused cases retain zero offsets. Native logical accessibility
+  intentionally keeps offscreen scroll descendants; this is not a visible
+  control, a confirmed pointer route or physical accessibility-client proof.
 - `scripts/web-full-reveal27.sh <pin> --hidden-actions`: one measured Wasm
   for ordinary and registered-font Web successors. Real keyboard row
   addition, field-only reveal, reverse/exit, disabled target, screenshot
