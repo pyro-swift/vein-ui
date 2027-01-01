@@ -1,5 +1,9 @@
 # Windows list comparison #324
 
+**BLOCKED foreground comparison.** The live process CPU interval starts at
+checkpoint 3 immediately before the first update and ends at checkpoint 8
+before scrolling, matching the Mac workload. Checkpoint 2 starts setup.
+
 **Investigate on Radeon RX 6900 XT. Keep D3D12 as the reference.** The earlier
 [1 Hz result](../win-d3d11-blood25/README.md) remains a hypothesis for the
 [10k workload](../../fixtures/list320/README.md). No matched foreground trials

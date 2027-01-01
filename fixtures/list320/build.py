@@ -3,16 +3,14 @@ import argparse
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from trace import workload
 
 HERE = Path(__file__).resolve().parent
-PINS = {
-    "blood": "5efea40fba346e8f81540ba851b9c5e12fbde042",
-    "rune": "a9c429fe8c2e4815d49437b196edeb5909c634c6",
-    "gpui": "17109f07a5a7f75b484de73404341b40497c957a",
-}
+sys.path.insert(0, str(HERE.parent))
+from comparison_checkout import PINS, require_checkout
 
 
 def build_rust(name, source, dest, steps):
@@ -83,9 +81,7 @@ def main():
     parser.add_argument("--compiler", type=Path)
     args = parser.parse_args()
     source = args.checkout.resolve()
-    rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
-    if rev != PINS[args.name] or subprocess.check_output(["git", "status", "--porcelain"], cwd=source):
-        parser.error(f"need clean {args.name} at {PINS[args.name]}")
+    rev = require_checkout(parser, args.name, source)
     dest = args.out.resolve() / args.name
     dest.mkdir(parents=True, exist_ok=True)
     trace = workload()

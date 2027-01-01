@@ -68,7 +68,7 @@ posts button messages to its own window to advance #320 steps, hides and
 restores it, and keeps failed trials. This is scripted scroll state, not
 wheel handling. Preserve raw samples (index, action, elapsed ms, process CPU
 100 ns ticks, private bytes, working set bytes). CPU is a percentage of one
-core over 2–7 s idle and 7–13 s live, with memory at the end of each interval.
+core over 2–7 s idle and 8–13 s live (checkpoints 3–8), with memory at the end of each interval.
 Instrumentation includes capture overhead. No frame timing is inferred.
 
 **The checker refuses unreviewed trials.** Independently review each capture

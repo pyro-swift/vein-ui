@@ -64,7 +64,9 @@ class Windows(unittest.TestCase):
                     receipts = []
                     samples = []
                     for j, e in enumerate(trace["events"]):
-                        samples.append(f'{j},{e["action"]},{e["ms"]},{e["ms"]*100},400,500')
+                        # Add one CPU second between live setup and the first update.
+                        setup = 10_000_000 if j >= 3 else 0
+                        samples.append(f'{j},{e["action"]},{e["ms"]},{e["ms"]*100 + setup},400,500')
                         receipts.append(str(j) if e["visible"] else None)
                         if e["visible"]:
                             (trial / f"{j}.png").write_bytes(bytes([j]))
