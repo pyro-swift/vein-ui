@@ -1,0 +1,80 @@
+test "confirmed search pixels follow composition, commit and undo" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        for theme in [ui.tokens.Theme.Dark, ui.tokens.Theme.Light] {
+            let .Some(s) = vein_host_mac.MacSession.open(
+                321.0, 181.0, "Search edits", theme, ui.SurfaceMode.Standard {}, 64u64,
+            ) else { assert false; return }
+            defer vein_host_mac.MacSession.close(move s)
+            let mode = if theme is .Light { vein_ui_engine.ThemeMode.Light } else { vein_ui_engine.ThemeMode.Dark }
+            assert s.set_environment(vein_ui_engine.Environment { theme: mode, ..s.environment() })
+            let search = vein_ui_engine.node_id("panel","search")
+            let next = vein_ui_engine.node_id("panel","next")
+            for _attempt in 0u64..8u64 {
+                s.commit_nodes(s.revision(), [
+                    vein_ui_engine.Node {
+                        key: "panel"
+                        kind: .Column
+                        layout: ui.Box { w: .Fill, h: .Fill }
+                        children: [
+                            vein_ui_engine.Node { key: "search", kind: .Field { label: "Filter", value: "" }, layout: ui.Box.fixed(220.0, 32.0) },
+                            vein_ui_engine.Node { key: "next", kind: .Field { label: "", value: "" }, layout: ui.Box.fixed(220.0, 32.0) },
+                            vein_ui_engine.Node { key: "filled", kind: .Field { label: "Filter", value: "中文 42" }, layout: ui.Box.fixed(220.0, 32.0) },
+                            vein_ui_engine.Node { key: "blank", kind: .Field { label: "", value: "" }, layout: ui.Box.fixed(220.0, 32.0) },
+                            vein_ui_engine.Node { key: "ghost", kind: .Field { label: "Filter", value: "" }, layout: ui.Box.fixed(220.0, 32.0) },
+                        ]
+                    }
+                ])?
+                if promote_live(mut s) { break }
+            }
+            assert s.has_presented()
+            for phase in 0u64..3u64 {
+                s.input(.Focus { id: search })
+                assert promote_live(mut s)
+                assert s.focused() == search
+                let stamp = s.presented_stamp()
+                if phase == 0u64 {
+                    assert s.apply_preedit(stamp,"你好",3u32,6u32) is .Delivered { .. }
+                    assert promote_live(mut s)
+                    let .Ok(cursor) = s.presented_ime_cursor_rect() else { assert false; return }
+                    assert cursor.active && cursor.composing && cursor.field == search
+                    assert s.route_text_key(s.presented_stamp(),.Escape,ui.Mods {}) is .Delivered { .. }
+                } else if phase == 1u64 {
+                    assert s.apply_commit(stamp,"中文 42",true) is .Delivered { .. }
+                } else {
+                    assert s.undo_field(stamp,search)
+                }
+                assert promote_live(mut s)
+                let .Ok(settled) = s.presented_ime_cursor_rect() else { assert false; return }
+                assert settled.active && !settled.composing && settled.field == search
+                s.input(.Key { key: .Tab })
+                assert promote_live(mut s)
+                assert s.focused() == next
+                assert s.render_offscreen_snapshot()
+                let dims = s.read_pixels_size()
+                let w = dims.w.to_u64()
+                let scale = w / 321u64
+                assert scale > 0u64 && w == 321u64*scale && dims.h.to_u64() == 181u64*scale
+                let size = w*dims.h.to_u64()*4u64
+                let pixels = std.buf.filled<u8>(size, 0u8)
+                assert s.read_pixels(mut std.buf.slice_mut<u8>(mut pixels,0u64,size)) == size
+                let data = pixels.view_of()
+                let .Some(field) = s.presented_rect_of(search) else { assert false; return }
+                for name in ["filled","ghost","blank"] {
+                    let .Some(ref) = s.presented_rect_of(vein_ui_engine.node_id("panel",name)) else { assert false; return }
+                    assert ref.x == field.x && ref.y != field.y && ref.h == field.h
+                    let changes = 0u64
+                    for dy in 5u64*scale..27u64*scale {
+                        for dx in 6u64*scale..110u64*scale {
+                            let x = field.x.to_u64()*scale + dx
+                            let a = data[((field.y.to_u64()*scale+dy)*w+x)*4u64+1u64].to_u64()
+                            let b = data[((ref.y.to_u64()*scale+dy)*w+x)*4u64+1u64].to_u64()
+                            if a > b+32u64 || b > a+32u64 { changes += 1u64 }
+                        }
+                    }
+                    if name != "blank" && (phase == 1u64) == (name == "filled") { assert changes == 0u64 }
+                    else { assert changes > 8u64 }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,63 @@
+test "Mac app zoom requires fresh backing and receipt before pixel input resumes" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        // Integral logical axes at every zoom isolate the adapter from the
+        // pinned renderer's separate fractional viewport rounding limitation.
+        let .Some(s) = vein_host_mac.MacSession.open(
+            420.0, 210.0, "Backing changes", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {}, 64u64,
+        ) else { assert false; return }
+        defer vein_host_mac.MacSession.close(move s)
+        let ev = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 32]
+        assert !s.set_ui_scale(1250u64)
+        assert s.sync_backing()
+        let .Some(base) = s.environment().backing else { assert false; return }
+        let density = s.environment().backing_scale
+        let id = vein_ui_engine.group_id("tap")
+        for _attempt in 0u64..8u64 {
+            s.commit_nodes(s.revision(), [
+                vein_ui_engine.Node { key: "tap", kind: .Button { label: "Tap", action: 7u64 }, layout: ui.Box.fixed(80.0,32.0) }
+            ])?
+            if promote_live(mut s) { break }
+            assert s.sync_backing()
+        }
+        assert s.has_presented()
+        assert !s.set_ui_scale(0u64)
+        for zoom in [1250u64,1500u64,1750u64,2000u64,1000u64] {
+            let old = s.presented_stamp()
+            assert s.pixel_to_logical(old,10.0,10.0) is .Some(_)
+            assert s.set_ui_scale(zoom)
+            assert s.pixel_to_logical(old,10.0,10.0) is .None
+            assert !s.render_offscreen_snapshot()
+            assert s.route_normalized(old,.PointerDown { x: 10.0, y: 10.0, button: .Left }) is .Rejected { .. }
+            let resized = false
+            for _tick in 0u64..60u64 {
+                let n = s.poll_events(16u64,mut ev)
+                for i in 0u64..n {
+                    assert s.route_host_event(ev[i])
+                    if ev[i].kind == ui.engine.EV_RESIZE { resized = true }
+                }
+                if resized { break }
+            }
+            assert resized && s.sync_backing()
+            let .Some(bg) = s.environment().backing else { assert false; return }
+            let factor = zoom.to_f32()/1000.0
+            assert bg.pixel_width == base.pixel_width && bg.pixel_height == base.pixel_height
+            assert bg.logical_width == 420.0/factor && bg.logical_height == 210.0/factor
+            assert s.environment().backing_scale == density*factor
+            assert s.pixel_to_logical(old,10.0,10.0) is .None
+            assert promote_live(mut s)
+            let current = s.presented_stamp()
+            assert current != old && s.pixel_to_logical(old,10.0,10.0) is .None
+            assert s.pixel_to_logical(current,bg.pixel_width.to_f32(),bg.pixel_height.to_f32()) ==
+                .Some(ui.canvas.Pt { x: bg.logical_width, y: bg.logical_height })
+            let .Ok(rect) = s.presented_pixel_rect(id) else { assert false; return }
+            assert rect.right - rect.left == (80.0*density*factor).to_i64()
+            assert s.set_ui_scale(zoom) && s.backing_request() is .None
+            assert s.take_action() is .None
+            let .Some(pt) = s.pixel_to_logical(current, (rect.left+rect.right).to_f32()/2.0,
+                (rect.top+rect.bottom).to_f32()/2.0) else { assert false; return }
+            assert s.route_normalized(current,.PointerDown { x: pt.x, y: pt.y, button: .Left }) is .Delivered { .. }
+            assert s.route_normalized(current,.PointerUp { x: pt.x, y: pt.y, button: .Left }) is .Delivered { .. }
+            assert s.take_action() == .Some(7u64) && s.take_action() is .None
+        }
+    }
+}
