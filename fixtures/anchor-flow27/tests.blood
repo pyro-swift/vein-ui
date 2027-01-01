@@ -1,0 +1,362 @@
+namespace anchor_flow27
+
+@derive(Copy)
+struct Model {
+    mode:u8=0u8
+    open:bool=false
+    clipped:bool=false
+    picks:u64=0u64
+}
+fn owner(mode:u8)->ui.Id {
+    if mode==0u8 {ui.key("root").child("owner")}
+    else {ui.key("root").child("context").child("owner")}
+}
+fn trigger(mode:u8)->ui.Id {owner(mode).child("trigger")}
+fn panel(mode:u8)->ui.Id {owner(mode).child("panel")}
+fn row(mode:u8,i:u64)->ui.Id {panel(mode).child("choice-${i}")}
+fn detail(i:u64)->str {
+    if i==0u64 {"A description with several short words and enough copy to wrap."}
+    else {"A second description whose complete text must remain accessible and whose action must be inside the panel."}
+}
+fn label(i:u64)->str {if i==0u64 {"First"} else {"Second"}}
+fn font()->ui.Font {ui.Font.sized(14.0,ui.FACE_REGULAR)}
+fn copy(mut v:ui.View<u64>,i:u64,text_style:ui.StyleId,show_detail:bool) {
+    v.rect("icon",ui.Box.fixed(16.0,16.0))
+    let group=v.open_col("copy",ui.Box{w:.Fill,h:.Hug,gap:2.0})
+    v.text_box("title",label(i),.Fill,.Hug,text_style)
+    if show_detail {v.text_box("detail",detail(i),.Fill,.Hug,text_style)}
+    v.end(move group)
+}
+fn draw(m:Model,mut v:ui.View<u64>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:8.0})
+    let context:Option<ui.Group>=if m.mode==0u8 {.None}
+        else {.Some(v.open_row("context",ui.Box{w:.Fill,h:.Hug,gap:8.0,align:.Center}))}
+    let owner=v.open_stack("owner",ui.Box{w:if m.mode==0u8 {.Fixed(320.0)} else {.Fill},
+        h:if m.mode==0u8 {.Fixed(36.0)} else {.Hug},max_w:320.0})
+    let text_style=v.style(ui.Style{font:font(),color:.Some(ui.Color.from_rgb(0x101010u32,1.0))})
+    let row_style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xddddffu32,1.0)),pad:ui.Insets.all(4.0)})
+    let t=v.open_row("trigger",ui.Box{w:.Fill,h:if m.mode==0u8 {.Fixed(36.0)} else {.Hug},min_h:36.0,gap:6.0,style:row_style,align:.Center})
+    copy(mut v,0u64,text_style,m.mode!=0u8)
+    v.decorative()
+    v.end(move t)
+    v.on_click(if m.open {4u64} else {1u64})
+    v.describe_label("Choice, First")
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:m.open,
+        controls:if m.open {panel(m.mode)} else {ui.Id.none()}})
+    if m.open {
+        let surface=v.style(ui.Style{overlay:true,blocks_input:true,clip_children:true,
+            pad:ui.Insets.all(8.0),bg:.Some(ui.Color.from_rgb(0xffffffu32,1.0))})
+        let p=v.open_col("panel",ui.Box{w:if m.mode==2u8 {.Fill} else {.Fixed(320.0)},
+            h:if m.clipped {.Fixed(36.0)} else {.Hug},style:surface,gap:4.0})
+        v.key(.Escape,ui.Mods{},4u64)
+        for i in 0u64..2u64 {
+            let option=v.open_row("choice-${i}",ui.Box{w:.Fill,h:.Hug,min_h:36.0,
+                gap:6.0,style:row_style,align:.Center})
+            copy(mut v,i,text_style,true)
+            v.decorative()
+            v.end(move option)
+            v.on_click(2u64+i)
+            v.describe_label("${label(i)}, ${detail(i)}")
+            v.describe_composite(ui.CompositeSem{role:.Option,selected:i==0u64})
+        }
+        v.end(move p)
+        v.describe_label("Choice")
+        v.describe_composite(ui.CompositeSem{role:.ListBox})
+        assert attach(mut v,trigger(m.mode),ui.AnchorSpec{anchor:ui.PtRect.zero(),
+            placement:.BottomStart,offset_main:0,offset_cross:0,margin:0,flip:true,shift:true},
+            false,.Some(ui.OverlayPolicy{dismiss_on_escape:true,dismiss_on_outside:true}),true)
+    }
+    v.end(move owner)
+    if m.mode!=0u8 {v.button_box("save","Save",.Fixed(72.0),.Fixed(36.0),row_style,5u64)}
+    match move context {.Some(c)=>v.end(move c),.None=>{}}
+    v.button_box("after","After",.Fixed(72.0),.Fixed(36.0),row_style,5u64)
+    v.end(move root)
+}
+fn on(mut m:Model,move e:u64,move c:ui.Cmds<u64>)->ui.Cmds<u64> {
+    if e==1u64 {m.open=true;c.focus(row(m.mode,0u64))}
+    if e==2u64 || e==3u64 {m.picks+=1u64;m.open=false;c.focus(trigger(m.mode))}
+    if e==4u64 {m.open=false;c.focus(trigger(m.mode))}
+    c
+}
+fn click(mut scene:ui.Scene<u64>,mut m:Model,x:f32,y:f32) {
+    scene.input_with(mut m,.Down{x,y},draw,on)
+    scene.input_with(mut m,.Up{x,y},draw,on)
+}
+fn step(mut scene:ui.Scene<u64>,mut win:ui.Window,m:Model) needs {ui.WindowHost} {
+    let kind=scene.step_host_with(m,mut win,draw)
+    if !(kind is .Idle) {assert win.present_offscreen(mut scene,kind,false)>0u64}
+}
+fn near(a:f32,b:f32)->bool {(a-b).abs()<0.05}
+fn inside(a:ui.Rect,b:ui.Rect)->bool {
+    b.x>=a.x-0.05 && b.y>=a.y-0.05 && b.x+b.w<=a.x+a.w+0.05 && b.y+b.h<=a.y+a.h+0.05
+}
+fn verify_rows(scene:ui.Scene<u64>,mut win:ui.Window,m:Model)->bool needs {ui.WindowHost} {
+    let .Some(p)=scene.rect_of(panel(m.mode)) else {return false}
+    let ok=true
+    for i in 0u64..2u64 {
+        let id=row(m.mode,i)
+        let .Some(r)=scene.rect_of(id) else {return false}
+        let .Some(d)=scene.rect_of(id.child("copy").child("detail")) else {return false}
+        let b=std.bytes.of_str(detail(i))
+        let text=win.host_text().wrap(font(),b,0u32,b.len().to_u32(),d.w)
+        let admitted=scene.control(id).is_some()
+        let semantic=scene.a11y.node(id)
+        let full=if semantic is .Some(n) {near(n.bounds.w,r.w) && near(n.bounds.h,r.h)} else {false}
+        let _=dbg("mode=${m.mode} option=$i panel=${p.x},${p.y},${p.w},${p.h} row=${r.x},${r.y},${r.w},${r.h} detail=${d.w}x${d.h} measured=${text.h} admitted=$admitted full=$full")
+        ok=ok && inside(p,r) && inside(r,d) && near(d.h,text.h) && admitted && full
+    }
+    ok
+}
+test "Fixed-height owner admits both intrinsic description rows after resize" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(420.0,600.0,"Choice fixture",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open();defer win.close()
+        let scene=ui.Scene.open<u64>(128,420.0,600.0)
+        defer scene.close();scene.prefer(.Instant)
+        let m=Model{}
+        step(mut scene,mut win,m)
+        let .Some(t)=scene.rect_of(trigger(0u8)) else {assert false;return}
+        let .Some(after)=scene.rect_of(ui.key("root").child("after")) else {assert false;return}
+        click(mut scene,mut m,t.x+4.0,t.y+4.0)
+        step(mut scene,mut win,m)
+        assert m.open && scene.rect_of(trigger(0u8))==.Some(t) && scene.rect_of(ui.key("root").child("after"))==.Some(after)
+        assert verify_rows(scene,mut win,m)
+        let .Some(wide)=scene.rect_of(panel(0u8)) else {assert false;return}
+        win.set_logical_size(160u32,600u32)
+        scene.input_with(mut m,.Resize{width:160.0,height:600.0},draw,on)
+        step(mut scene,mut win,m)
+        assert verify_rows(scene,mut win,m)
+        let .Some(narrow)=scene.rect_of(panel(0u8)) else {assert false;return}
+        assert narrow.w<wide.w && narrow.h>wide.h
+        let .Some(last)=scene.rect_of(row(0u8,1u64)) else {assert false;return}
+        click(mut scene,mut m,last.x+last.w*0.5,last.y+last.h*0.5)
+        step(mut scene,mut win,m)
+        assert m.picks==1u64 && !m.open && scene.focused()==trigger(0u8)
+    }
+}
+test "An explicitly clipped panel cannot activate the omitted second row" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(420.0,600.0,"Clipped control",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open();defer win.close()
+        let scene=ui.Scene.open<u64>(128,420.0,600.0)
+        defer scene.close();scene.prefer(.Instant)
+        let m=Model{open:true,clipped:true}
+        step(mut scene,mut win,m)
+        let .Some(p)=scene.rect_of(panel(0u8)) else {assert false;return}
+        let .Some(last)=scene.rect_of(row(0u8,1u64)) else {assert false;return}
+        assert !inside(p,last) && !verify_rows(scene,mut win,m)
+        click(mut scene,mut m,last.x+last.w*0.5,last.y+last.h*0.5)
+        step(mut scene,mut win,m)
+        assert m.picks==0u64
+    }
+}
+test "Intrinsic grouped trigger and adjacent action keep their allocation on popup open" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(358.0,640.0,"Intrinsic grouped trigger",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open();defer win.close()
+        let ok=true
+        for mode in [1u8,2u8] {
+            let scene=ui.Scene.open<u64>(128,358.0,640.0)
+            defer scene.close();scene.prefer(.Instant)
+            let m=Model{mode}
+            step(mut scene,mut win,m)
+            let .Some(t)=scene.rect_of(trigger(mode)) else {assert false;return}
+            let .Some(save)=scene.rect_of(ui.key("root").child("context").child("save")) else {assert false;return}
+            let .Some(after)=scene.rect_of(ui.key("root").child("after")) else {assert false;return}
+            let .Some(d)=scene.rect_of(trigger(mode).child("copy").child("detail")) else {assert false;return}
+            let bytes=std.bytes.of_str(detail(0u64))
+            let text=win.host_text().wrap(font(),bytes,0u32,bytes.len().to_u32(),d.w)
+            let closed_ok=inside(t,d) && near(d.h,text.h) && t.x+t.w<=save.x+0.05 && save.x+save.w<=358.05
+            let _=dbg("mode=$mode closed trigger=${t.x},${t.y},${t.w},${t.h} detail=${d.w}x${d.h} measured=${text.h} save=${save.x},${save.y} after=${after.y} ready=$closed_ok")
+            click(mut scene,mut m,t.x+4.0,t.y+4.0)
+            step(mut scene,mut win,m)
+            assert m.open
+            let .Some(nt)=scene.rect_of(trigger(mode)) else {assert false;return}
+            let .Some(ns)=scene.rect_of(ui.key("root").child("context").child("save")) else {assert false;return}
+            let .Some(na)=scene.rect_of(ui.key("root").child("after")) else {assert false;return}
+            let .Some(p)=scene.rect_of(panel(mode)) else {assert false;return}
+            let fits=verify_rows(scene,mut win,m)
+            let stable=nt==t && ns==save && na==after
+            let _=dbg("mode=$mode open trigger=${nt.x},${nt.y},${nt.w},${nt.h} save=${ns.x},${ns.y} after=${na.y} panel=${p.w}x${p.h} stable=$stable rows=$fits")
+            ok=ok && closed_ok && stable && fits
+            let _=win.screenshot("grouped-${mode}.png")
+            scene.input_with(mut m,.Key{key:.Escape},draw,on)
+            step(mut scene,mut win,m)
+            assert !m.open && scene.rect_of(trigger(mode))==.Some(t) && scene.rect_of(ui.key("root").child("after"))==.Some(after)
+        }
+        assert ok
+    }
+}
+
+@derive(Copy)
+struct RowModel {
+    centered:bool=false
+    wrapped:bool=false
+    missing_anchor:bool=false
+    open:bool=false
+    anchored:bool=true
+    opted:bool=true
+    hits:u64=0u64
+}
+
+fn row_owner()->ui.Id {ui.key("root").child("context").child("owner")}
+fn row_trigger()->ui.Id {row_owner().child("trigger")}
+fn row_panel()->ui.Id {row_owner().child("panel")}
+fn row_action()->ui.Id {row_panel().child("action")}
+fn row_neighbor()->ui.Id {ui.key("root").child("context").child("neighbor")}
+
+fn row_draw(m:RowModel,mut v:ui.View<u64>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:6.0})
+    let context=v.open_row("context",ui.Box{w:.Fill,h:.Hug,gap:8.0})
+    let width:ui.Sizing=if m.centered {.Fixed(20.0)} else if m.wrapped {.Fixed(90.0)} else {.Hug}
+    let height:ui.Sizing=if m.centered {.Fixed(20.0)} else {.Hug}
+    let owned=v.open_row("owner",ui.Box{w:width,h:height,gap:4.0,align:.Center,justify:.Center})
+    if m.centered {
+        v.canvas_static("trigger",ui.Size{w:16.0,h:16.0}) {mut c=>
+            let ink=ui.Color.from_rgb(0x22cc44u32,1.0)
+            c.tri_solid(ui.canvas.Pt.new(0.0,0.0),ui.canvas.Pt.new(16.0,0.0),ui.canvas.Pt.new(16.0,16.0),ink,0u32)
+            c.tri_solid(ui.canvas.Pt.new(0.0,0.0),ui.canvas.Pt.new(16.0,16.0),ui.canvas.Pt.new(0.0,16.0),ink,0u32)
+        }
+        v.decorative()
+    } else {v.button_box("trigger","Settings",.Hug,.Fixed(24.0),ui.StyleId.none(),1u64)}
+    if m.wrapped {v.button_box("extra","More",.Fixed(40.0),.Fixed(24.0),ui.StyleId.none(),3u64)}
+    if m.open {
+        let style=v.style(ui.Style{overlay:true,clip_children:true,blocks_input:true,pad:ui.Insets.all(4.0),
+            bg:.Some(ui.Color.from_rgb(0xeeeeffu32,1.0))})
+        let panel=v.open_col("panel",ui.Box{w:.Fixed(140.0),h:.Hug,style})
+        let text_style=v.style(ui.Style{font:font()})
+        v.text_box("text","A description whose words wrap.",.Fill,.Hug,text_style)
+        v.button_box("action","Done",.Fill,.Fixed(24.0),ui.StyleId.none(),2u64)
+        v.end(move panel)
+        if m.anchored {
+            assert attach(mut v,if m.missing_anchor {ui.key("missing")} else if m.centered {row_owner()} else {row_trigger()},ui.AnchorSpec{anchor:ui.PtRect.zero(),
+                placement:if m.centered {.BottomStart} else {.Bottom},offset_main:0,offset_cross:0,margin:0,flip:true,shift:true},
+                false,.Some(ui.OverlayPolicy{}),m.opted)
+        }
+    }
+    v.end(move owned)
+    if m.centered {v.on_click(1u64);v.describe_label("Information")}
+    if m.wrapped {assert v.flow_options(ui.FlowOptions{bounds:ui.LayoutOptions{wrap:.Wrap},cross_gap:.Some(6.0)})}
+    v.button_box("neighbor","Profile",.Hug,.Fixed(24.0),ui.StyleId.none(),3u64)
+    v.end(move context)
+    v.end(move root)
+}
+fn row_on(mut m:RowModel,move e:u64,move c:ui.Cmds<u64>)->ui.Cmds<u64> {
+    if e==1u64 {m.open=true;c.focus(row_action())}
+    if e==2u64 {m.hits+=1u64;m.open=false;c.focus(row_trigger())}
+    c
+}
+fn row_step(mut s:ui.Scene<u64>,mut win:ui.Window,m:RowModel) needs {ui.WindowHost} {
+    let k=s.step_host_with(m,mut win,row_draw)
+    if !(k is .Idle) {assert win.present_offscreen(mut s,k,false)>0u64}
+}
+fn row_click(mut s:ui.Scene<u64>,mut m:RowModel,x:f32,y:f32) {
+    s.input_with(mut m,.Down{x,y},row_draw,row_on)
+    s.input_with(mut m,.Up{x,y},row_draw,row_on)
+}
+
+test "Hug Row excludes a placed overlay from adjacent geometry" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(358.0,480.0,"Hug Row",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open();defer win.close()
+        let scene=ui.Scene.open<u64>(64,358.0,480.0)
+        defer scene.close();scene.prefer(.Instant)
+        let m=RowModel{}
+        row_step(mut scene,mut win,m)
+        let .Some(t)=scene.rect_of(row_trigger()) else {assert false;return}
+        let .Some(owner)=scene.rect_of(row_owner()) else {assert false;return}
+        let .Some(neighbor)=scene.rect_of(row_neighbor()) else {assert false;return}
+        row_click(mut scene,mut m,t.x+t.w*0.5,t.y+t.h*0.5)
+        row_step(mut scene,mut win,m)
+        let .Some(nt)=scene.rect_of(row_trigger()) else {assert false;return}
+        let .Some(no)=scene.rect_of(row_owner()) else {assert false;return}
+        let .Some(nn)=scene.rect_of(row_neighbor()) else {assert false;return}
+        let .Some(p)=scene.rect_of(row_panel()) else {assert false;return}
+        let .Some(done)=scene.rect_of(row_action()) else {assert false;return}
+        let _=dbg("Hug Row owner=${owner.w}->${no.w} next=${neighbor.x}->${nn.x} action=${done.x},${done.y} panel=${p.w}x${p.h}")
+        assert owner==no && t==nt && neighbor==nn && inside(p,done)
+        let .Some(route)=scene.control(row_action()) else {assert false;return}
+        row_click(mut scene,mut m,done.x+done.w*0.5,done.y+done.h*0.5)
+        row_step(mut scene,mut win,m)
+        assert m.hits==1u64 && !m.open && scene.focused()==row_trigger()
+        scene.dispatch_pick_with(mut m,route,row_draw,row_on)
+        assert m.hits==1u64
+        // The same declaration slot in a later frame must not remain excluded.
+        m.opted=false;m.anchored=false;m.open=true;scene.invalidate()
+        row_step(mut scene,mut win,m)
+        let .Some(legacy)=scene.rect_of(row_owner()) else {assert false;return}
+        assert legacy.w>owner.w
+        // A missing anchor retains the old projection refusal and cannot expose
+        // a new action or move the normal-flow controls on the opted path.
+        m.opted=true;m.anchored=true;m.missing_anchor=true;scene.invalidate()
+        row_step(mut scene,mut win,m)
+        assert scene.rect_of(row_owner())==.Some(owner) && scene.rect_of(row_neighbor())==.Some(neighbor)
+        assert scene.control(row_action()).is_none() && scene.a11y.node(row_action()).is_none()
+        scene.dispatch_pick_with(mut m,route,row_draw,row_on)
+        assert m.hits==1u64
+    }
+}
+test "Fixed centered Row does not move its decorative canvas when an overlay opens" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(358.0,480.0,"Centered Row",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open();defer win.close()
+        let scene=ui.Scene.open<u64>(64,358.0,480.0)
+        defer scene.close();scene.prefer(.Instant)
+        let m=RowModel{centered:true}
+        row_step(mut scene,mut win,m)
+        let .Some(t)=scene.rect_of(row_trigger()) else {assert false;return}
+        let .Some(owner)=scene.rect_of(row_owner()) else {assert false;return}
+        row_click(mut scene,mut m,t.x+t.w*0.5,t.y+t.h*0.5)
+        row_step(mut scene,mut win,m)
+        let .Some(nt)=scene.rect_of(row_trigger()) else {assert false;return}
+        let .Some(no)=scene.rect_of(row_owner()) else {assert false;return}
+        let _=dbg("Fixed Row owner=${owner.w}->${no.w} center child=${t.x},${t.y}->${nt.x},${nt.y}")
+        let _=win.screenshot("centered-canvas.png")
+        assert t==nt && owner==no && inside(no,nt)
+    }
+}
+test "Unanchored overlays and legacy placed anchors retain ordinary flow contribution" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(358.0,480.0,"Legacy Row",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open();defer win.close()
+        for anchored in [false,true] {
+            let scene=ui.Scene.open<u64>(64,358.0,480.0)
+            defer scene.close();scene.prefer(.Instant)
+            let m=RowModel{anchored,opted:false}
+            row_step(mut scene,mut win,m)
+            let .Some(o)=scene.rect_of(row_owner()) else {assert false;return}
+            let .Some(nn)=scene.rect_of(row_neighbor()) else {assert false;return}
+            m.open=true;scene.invalidate()
+            row_step(mut scene,mut win,m)
+            let .Some(no)=scene.rect_of(row_owner()) else {assert false;return}
+            let .Some(after)=scene.rect_of(row_neighbor()) else {assert false;return}
+            let _=dbg("legacy anchored=$anchored owner=${o.w}->${no.w} next=${nn.x}->${after.x}")
+            assert no.w>o.w && after.x>nn.x
+        }
+    }
+}
+
+test "Wrapped Row keeps the existing line membership while its anchor is open" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(358.0,480.0,"Wrapped Row",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open();defer win.close()
+        let scene=ui.Scene.open<u64>(64,358.0,480.0)
+        defer scene.close();scene.prefer(.Instant)
+        let m=RowModel{wrapped:true}
+        row_step(mut scene,mut win,m)
+        let .Some(t)=scene.rect_of(row_trigger()) else {assert false;return}
+        let .Some(o)=scene.rect_of(row_owner()) else {assert false;return}
+        let .Some(extra)=scene.rect_of(row_owner().child("extra")) else {assert false;return}
+        let .Some(neighbor)=scene.rect_of(row_neighbor()) else {assert false;return}
+        assert extra.y>=t.y+t.h
+        row_click(mut scene,mut m,t.x+t.w*0.5,t.y+t.h*0.5)
+        row_step(mut scene,mut win,m)
+        let .Some(no)=scene.rect_of(row_owner()) else {assert false;return}
+        let .Some(ne)=scene.rect_of(row_owner().child("extra")) else {assert false;return}
+        let .Some(p)=scene.rect_of(row_panel()) else {assert false;return}
+        let .Some(a)=scene.rect_of(row_action()) else {assert false;return}
+        let _=dbg("Wrapped Row owner=${o.h}->${no.h} extra=${extra.y}->${ne.y} panel=${p.w}x${p.h}")
+        assert scene.rect_of(row_trigger())==.Some(t) && o==no && extra==ne &&
+            scene.rect_of(row_neighbor())==.Some(neighbor) && inside(p,a)
+    }
+}

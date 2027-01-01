@@ -32,7 +32,8 @@
     "web-empty-backspace",
     "web-composition-events",
     "web-full-field-reveal",
-    "web-passive-groups"
+    "web-passive-groups",
+    "anchor-flow"
   ],
   "rebases": [
     "layout-environment",
@@ -102,7 +103,8 @@
     "web-empty-backspace": "2d3a46284cd39bcc9b332f2d1cfc33686e678b316442bcd3a76f879f6ed274b6",
     "web-composition-events": "9aa8babc12bf30ff8e2c120d99d80ad87407cbdfc36e5c89c685905f93b11adb",
     "web-full-field-reveal": "3de7ddbe3cd0dc4f42f5985b0f4fc404ac004ee7c5fb2d0019806cf952e5ed40",
-    "web-passive-groups": "b92f2a74c276a1045b8b571ffe5d4a626fa5b7c7822471829229ff3f209e5ba9"
+    "web-passive-groups": "b92f2a74c276a1045b8b571ffe5d4a626fa5b7c7822471829229ff3f209e5ba9",
+    "anchor-flow": "4adc99be98cf3414054c2c78ce0fd383ecbc463e5de08a666a25a49e9fdff12e"
   },
   "profiles": {
     "stock": {
@@ -1041,6 +1043,13 @@
         "web-passive-groups"
       ],
       "sha256": "5a75e0b04132fd61600ab988ec29a6fee9a38a47b1550688f55732a3bcbd01c3"
+    },
+    "mac-field-focus-roles-input-anchor-flow": {
+      "base": "mac-field-focus-roles-input",
+      "patches": [
+        "anchor-flow"
+      ],
+      "sha256": "4660f81c6dcc67ae3f0a2ade68f82824cd1661f9c090bdb84141cc2dcea59684"
     }
   },
   "rebase_sources": {
