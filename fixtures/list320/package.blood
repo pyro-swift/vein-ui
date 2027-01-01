@@ -1,0 +1,17 @@
+Package {
+    name: "list320"
+    entry: "list320.main"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.tokens" },
+    ]
+    ffi: Ffi {
+        symbols: []
+        macos: Link {
+            c_sources: ["driver.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit"]
+        }
+    }
+}
