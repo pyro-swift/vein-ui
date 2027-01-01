@@ -1,0 +1,227 @@
+namespace draw_space27_relative
+
+@derive(Copy)
+struct Model { side:f32=300.0, local_mesh:bool=false, selected:bool=false, hits:u64=0u64 }
+
+fn green()->ui.Color {ui.Color.from_rgb(0x00ff00u32,1.0)}
+fn near(a:f32,b:f32)->bool {(a-b).abs()<0.003}
+fn center(r:ui.Rect)->(f32,f32) {(r.x+r.w/2.0,r.y+r.h/2.0)}
+fn pane()->ui.Id {ui.key("root").child("pane")}
+fn chart()->ui.Id {pane().child("chart")}
+fn plot()->ui.Id {chart().child("body").child("plot")}
+fn target()->ui.Id {plot().child("relative").child("band").child("sample")}
+fn footer()->ui.Id {pane().child("footer")}
+
+fn draw(s:Model,mut v:ui.View<u64>) {
+    // Only a diagnostic: these public values do not read the drawing slot.
+    assert v.width()==800.0 && v.height()==300.0
+    let bg=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xffffffu32,1.0))})
+    let root=v.open_row("root",ui.Box{w:.Fill,h:.Fill,style:bg})
+    let pane=v.open_col("pane",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:6.0})
+    let group=v.open_planned_grid("controls",ui.Box{w:.Fill,h:.Hug,gap:4.0},4u64)
+    for i in 0u64..4u64 {v.button_box("control$i","A",.Fill,.Fixed(30.0),ui.StyleId.none(),10u64+i)}
+    v.end(move group)
+    assert v.grid_plan(ui.GridPlan{columns:[ui.GridColumn{min:80.0,fraction:1.0}],max_fit:.Some(4u64)})
+    let chart=v.open_col("chart",ui.Box{w:.Fill,h:.Fill,min_h:80.0,gap:4.0})
+    let title=v.open_row("title",ui.Box{w:.Fill,h:.Fixed(24.0)})
+    v.text("label","Range",ui.StyleId.none())
+    v.end(move title)
+    let row=v.open_row("body",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    let axis=v.open_col("axis",ui.Box{w:.Fixed(32.0),h:.Fill})
+    v.text("high","100",ui.StyleId.none())
+    v.spacer("gap",.Fixed(1.0),.Fill);v.decorative()
+    v.text("low","0",ui.StyleId.none())
+    v.end(move axis)
+    let clip=v.style(ui.Style{clip_children:true})
+    let plot=v.open_stack("plot",ui.Box{w:.Fill,h:.Fill,style:clip})
+    if s.local_mesh {
+        // Negative: absolute local triangles on the actual Fill owner, authored
+        // at the initially fitting 448 x 156 plot extent, no fixed canvas child.
+        let x=448.0*0.6;let y=156.0*0.55
+        let w=448.0*0.2;let h=156.0*0.2
+        v.tri(ui.engine.tri_solid(x,y,x+w,y,x+w,y+h,green(),1.0,ui.engine.NO_CLIP,0u32))
+        v.tri(ui.engine.tri_solid(x,y,x+w,y+h,x,y+h,green(),1.0,ui.engine.NO_CLIP,0u32))
+    }
+    // An ordinary proportional rectangle; the plot owns layout, and a single
+    // keyed interactive rectangle owns its paint, semantic flag and hit.
+    let layer=v.open_col("relative",ui.Box.fill())
+    v.spacer("top",.Fill,.Hug);v.decorative()
+    assert v.flow_options(ui.FlowOptions{percent_h:.Some(0.55)})
+    let band=v.open_row("band",ui.Box{w:.Fill,h:.Hug})
+    v.spacer("left",.Hug,.Fill);v.decorative()
+    assert v.flow_options(ui.FlowOptions{percent_w:.Some(0.6)})
+    let fill=if s.local_mesh {ui.StyleId.none()} else {v.style(ui.Style{bg:.Some(green())})}
+    v.rect("sample",ui.Box{w:.Hug,h:.Fill,style:fill})
+    v.on_click(1u64);v.describe_label("Sample")
+    v.describe(ui.SELECTABLE | (if s.selected {ui.SELECTED} else {0u8}),"")
+    assert v.flow_options(ui.FlowOptions{percent_w:.Some(0.2)})
+    v.spacer("right",.Fill,.Fill);v.decorative()
+    v.end(move band)
+    assert v.flow_options(ui.FlowOptions{percent_h:.Some(0.2)})
+    v.spacer("bottom",.Fill,.Fill);v.decorative()
+    v.end(move layer)
+    v.end(move plot)
+    v.end(move row)
+    let ticks=v.open_row("ticks",ui.Box{w:.Fill,h:.Fixed(24.0),gap:4.0})
+    v.spacer("gutter",.Fixed(32.0),.Fill);v.decorative()
+    let labels=v.open_row("labels",ui.Box.fill())
+    v.text("start","Start",ui.StyleId.none())
+    v.spacer("gap",.Fill,.Fixed(1.0));v.decorative()
+    v.text("end","End",ui.StyleId.none())
+    v.end(move labels)
+    v.end(move ticks)
+    v.end(move chart)
+    assert v.flow_options(ui.FlowOptions{basis:.Some(80.0),grow:1.0})
+    v.button_box("footer","Done",.Fill,.Fixed(30.0),ui.StyleId.none(),2u64)
+    v.end(move pane)
+    assert v.flow_options(ui.FlowOptions{basis:.Some(0.0),grow:1.0})
+    v.spacer("side",.Fixed(s.side),.Fill);v.decorative()
+    v.end(move root)
+}
+fn accept(mut s:Model,move action:u64,move c:ui.Cmds<u64>)->ui.Cmds<u64> {
+    s.hits+=1u64;s.selected=action==1u64;c
+}
+fn bounds(s:ui.Scene<u64>,id:ui.Id)->ui.Rect {
+    let .Some(r)=s.rect_of(id) else {assert false;return ui.Rect.zero()}
+    r
+}
+fn contained(inner:ui.Rect,outer:ui.Rect)->bool {
+    inner.x+0.003>=outer.x && inner.y+0.003>=outer.y &&
+    inner.right()<=outer.right()+0.003 && inner.bottom()<=outer.bottom()+0.003
+}
+fn semantic(s:ui.Scene<u64>,id:ui.Id)->ui.Rect {
+    let .Some(node)=s.a11y.node(id) else {assert false;return ui.Rect.zero()}
+    let r=node.bounds;let parent=node.parent
+    for _ in 0u64..32u64 {
+        if parent.is_none() {return r}
+        let .Some(n)=s.a11y.node(parent) else {assert false;return ui.Rect.zero()}
+        r.x+=n.bounds.x;r.y+=n.bounds.y;parent=n.parent
+    }
+    assert false;ui.Rect.zero()
+}
+fn frame(mut scene:ui.Scene<u64>,mut win:ui.Window,s:Model) needs {ui.WindowHost} {
+    let k=scene.step_host_with(s,mut win,draw)
+    assert !(k is .Idle) && win.present_offscreen(mut scene,k,false)>0u64
+}
+fn click(mut scene:ui.Scene<u64>,mut s:Model,r:ui.Rect) {
+    let (x,y)=center(r)
+    scene.input_with(mut s,.Down{x,y},draw,accept)
+    scene.input_with(mut s,.Up{x,y},draw,accept)
+}
+fn green_inside(win:ui.Window,r:ui.Rect)->bool needs {ui.WindowHost} {
+    let px=win.pixel_size();let b=Vec.filled<u8>(px.byte_len(),0u8)
+    assert win.read_pixels(mut b)==px.byte_len()
+    let x=(r.x+r.w*0.35).to_u64();let y=(r.y+r.h*0.65).to_u64()
+    assert x<px.w.to_u64() && y<px.h.to_u64()
+    let i=4u64*(y*px.w.to_u64()+x)
+    b[i]<35u8 && b[i+1u64]>220u8 && b[i+2u64]<35u8 && b[i+3u64]>220u8
+}
+fn check(scene:ui.Scene<u64>,wide:bool,selected:bool)->ui.Rect {
+    let controls=bounds(scene,pane().child("controls"))
+    let slot=bounds(scene,chart());let area=bounds(scene,plot())
+    let sample_rect=bounds(scene,target());let end=bounds(scene,footer())
+    let axis=chart().child("body").child("axis")
+    let tick=chart().child("ticks").child("labels")
+    let high=bounds(scene,axis.child("high"));let low=bounds(scene,axis.child("low"))
+    let start=bounds(scene,tick.child("start"));let last=bounds(scene,tick.child("end"))
+    let label=bounds(scene,chart().child("title").child("label"))
+    assert near(controls.h,if wide {30.0} else {64.0})
+    assert near(slot.y,controls.bottom()+6.0) && near(end.y,slot.bottom()+6.0) && near(end.bottom(),292.0)
+    assert near(area.w,if wide {448.0} else {198.0}) && near(area.h,if wide {156.0} else {122.0})
+    assert near(sample_rect.x,area.x+area.w*0.6) && near(sample_rect.y,area.y+area.h*0.55)
+    assert near(sample_rect.w,area.w*0.2) && near(sample_rect.h,area.h*0.2) && contained(sample_rect,area)
+    assert near(high.y,area.y) && near(low.bottom(),area.bottom())
+    assert near(start.x,area.x) && near(last.right(),area.right())
+    assert contained(high,bounds(scene,axis)) && contained(low,bounds(scene,axis))
+    assert contained(start,bounds(scene,tick)) && contained(last,bounds(scene,tick)) && contained(label,slot)
+    let .Some(mark)=scene.a11y.node(target()) else {assert false;return sample_rect}
+    assert mark.role is .Button && ((mark.flags & ui.SELECTED)!=0u8)==selected
+    let a=semantic(scene,target())
+    assert near(a.x,sample_rect.x) && near(a.y,sample_rect.y) && near(a.w,sample_rect.w) && near(a.h,sample_rect.h)
+    let .Some(p)=scene.control(target()) else {assert false;return sample_rect}
+    let (x,y)=center(sample_rect)
+    assert scene.pick(.Control,x,y)==.Some(p)
+    assert scene.control(footer()).is_some()
+    // Illustrative slot-dependent sampling count, measured only in verifier.
+    // The declaration itself still sees the same 800 x 300 viewport.
+    let implied_buckets=(area.w/80.0).to_u64()
+    assert implied_buckets==(if wide {5u64} else {2u64})
+    let _=dbg("relative wide=$wide control_height=${controls.h} plot=${area.w}x${area.h} target=${sample_rect.x},${sample_rect.y},${sample_rect.w},${sample_rect.h} axis_end=${last.right()} buckets=$implied_buckets viewport=800x300")
+    sample_rect
+}
+
+test "proportional rectangular drawing and axis layout agree while local mesh loses the target on resize" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(800.0,300.0,"Proportional drawing",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open() && win.window_display().is_none()
+        defer win.close()
+        let scene=ui.Scene.open<u64>(128,800.0,300.0)
+        defer scene.close();scene.prefer(.Instant)
+        let s=Model{}
+        frame(mut scene,mut win,s)
+        let wide=check(scene,true,s.selected)
+        assert green_inside(win,wide)
+        click(mut scene,mut s,wide)
+        assert s.hits==1u64 && s.selected && scene.focused()==target()
+        let (x,y)=center(wide)
+        scene.input_with(mut s,.Down{x,y},draw,accept)
+        s.side=550.0;scene.invalidate();frame(mut scene,mut win,s)
+        let narrow=check(scene,false,s.selected)
+        assert green_inside(win,narrow)
+        scene.input_with(mut s,.Up{x,y},draw,accept)
+        assert s.hits==1u64 && scene.focused()==target()
+        click(mut scene,mut s,narrow)
+        scene.input_with(mut s,.Key{key:.Space},draw,accept)
+        assert s.hits==3u64 && s.selected
+        s.side=300.0;scene.invalidate();frame(mut scene,mut win,s)
+        assert check(scene,true,s.selected)==wide && green_inside(win,wide)
+        // Same ordinary targets, but the local mesh uses fixed point geometry.
+        s.local_mesh=true;scene.invalidate();frame(mut scene,mut win,s)
+        assert check(scene,true,s.selected)==wide && green_inside(win,wide)
+        assert win.screenshot("proportional-wide-mesh.png")
+        s.side=550.0;scene.invalidate();frame(mut scene,mut win,s)
+        assert check(scene,false,s.selected)==narrow && !green_inside(win,narrow)
+        assert win.screenshot("proportional-narrow-mesh.png")
+        click(mut scene,mut s,narrow)
+        assert s.hits==4u64 && s.selected
+        s.side=300.0;scene.invalidate();frame(mut scene,mut win,s)
+        assert check(scene,true,s.selected)==wide && green_inside(win,wide)
+        let _=dbg("relative rectangular paint tracks both offers; fixed local mesh misses narrow accepted target")
+    }
+}
+fn prepare(mut scene:ui.Scene<u64>,mut shell:ui.FakeShell,s:Model,fence:u64)->ui.authority.Submission {
+    let k=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    assert !(k is .Idle)
+    let stamp=scene.prepared_stamp() ?? ui.authority.Stamp{window:0,rev:0}
+    let sub=ui.authority.Submission{stamp,device_gen:1u64,fence}
+    assert scene.submit_present(sub)
+    sub
+}
+
+test "proportional target never admits a dropped or retired route" {
+    let s=Model{};let shell=ui.FakeShell{}
+    let scene=ui.Scene.open<u64>(128,800.0,300.0)
+    defer scene.close();scene.prefer(.Instant);scene.auto_confirm=false
+    let first=prepare(mut scene,mut shell,s,1u64)
+    assert scene.control(target()).is_none() && scene.confirm_present(first,.Displayed)
+    let wide=check(scene,true,s.selected)
+    let .Some(old)=scene.control(target()) else {assert false;return}
+    s.side=550.0;scene.invalidate()
+    let dropped=prepare(mut scene,mut shell,s,2u64)
+    let narrow=bounds(scene,target())
+    assert narrow.right()<wide.x && scene.control(target())==.Some(old)
+    let (x,y)=center(narrow)
+    assert scene.pick(.Control,x,y)!=.Some(old)
+    scene.dispatch_pick_with(mut s,ui.authority.Pick{stamp:dropped.stamp,target:old.target},draw,accept)
+    assert s.hits==0u64
+    assert scene.confirm_present(dropped,.Dropped) && scene.control(target())==.Some(old)
+    scene.invalidate();let accepted=prepare(mut scene,mut shell,s,3u64)
+    assert scene.confirm_present(accepted,.Displayed)
+    assert check(scene,false,s.selected)==narrow
+    scene.dispatch_pick_with(mut s,old,draw,accept)
+    assert s.hits==0u64
+    let .Some(fresh)=scene.control(target()) else {assert false;return}
+    assert fresh.stamp==accepted.stamp && scene.pick(.Control,x,y)==.Some(fresh)
+    scene.dispatch_pick_with(mut s,fresh,draw,accept)
+    assert s.hits==1u64 && s.selected
+}

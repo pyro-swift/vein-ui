@@ -39,3 +39,53 @@ The finite rectangular case can be expressed today. This is not evidence that ar
 If arbitrary size-dependent drawing is required, qualify the narrow extension that resolves the bounded local slot after sibling measurement and before presentation: the same geometry must determine the paint, routes and accessibility targets for that frame. A candidate which is dropped, superseded or refused must not install a corresponding input geometry. Keep the existing fixed canvas and pinned decoration contracts intact; the extension must be opt-in, so callers can roll back without changing previous profile identity. The qualification does not choose a new API.
 
 This is offscreen Metal and staged receipt evidence; physical display presentation, Windows and Web are not qualified by this runner. No host or release leaf is changed.
+
+## Proportional drawing in the assigned slot
+
+```sh
+scripts/draw-space27.sh "$pin27" --proportional
+```
+
+This independent replay leaves the historical cases above unchanged. It uses
+ordinary percent-based flow declarations for one interior rectangular target
+and regular title, value-axis, endpoint labels and footer. Both axes remain
+allocated by the existing layout; the draw-time viewport stays 800×300
+throughout. The local rectangle has x/y fractions 0.60/0.55 and width/height
+fractions 0.20/0.20 of the plot; paint, semantics and hit bounds are that
+same keyed node.
+
+| Offer | Control rows | Plot extent | Target (global x, y, w, h) |
+| --- | ---: | ---: | --- |
+| Wide | 30 | 448×156 | 312.8, 157.8, 89.6, 31.2 |
+| Narrow | 64 | 198×122 | 162.8, 173.1, 39.6, 24.4 |
+| Restored | 30 | 448×156 | 312.8, 157.8, 89.6, 31.2 |
+
+Native readback and routed pointer/keyboard activation agree. The title and
+axis labels stay inside their allocated boxes, the endpoint label ends at
+the actual plot edge, and the footer remains reachable. In a separate
+deferred receipt replay, the unconfirmed replacement cannot activate a
+target, and dropped and retired stamps cannot replace accepted routing.
+
+The negative uses two ordinary local-point triangles attached directly
+to the Fill plot, not a fixed canvas child. The sampled interior pixel
+of the accepted target is green in the wide offer and unpainted in the
+narrow offer, even though the ordinary rectangle and its semantics still
+fit. Restoring wide restores the mesh alignment. This is the limitation
+of absolute local coordinates, not a failure of the layout solver.
+
+A predefined rectangular projection with fixed label and target topology
+is therefore possible. A size-dependent topology is a separate problem:
+for an illustrative 80-point sampling budget the two actual plot widths
+yield room for five versus two samples; the declaration's viewport
+is unchanged. This fixture does not choose or implement a sample policy,
+arbitrary line/curve projection, point-width stroke behavior, adaptive
+label admission, or a new canvas interface.
+
+Qualification used the .27 source `635fdfc`, native offscreen Metal,
+profile `mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal-preferred-fit`
+(UI SHA-256 `37c163fc956dbe291d40db10de104af9c37d78b94b19fabc75e280358f7e74f0`).
+The pinned prerequisite controls were 49/49; the independent proportional
+checks were 2/2 after correcting a fixture-only identifier, using the
+same staged compiler and explicit test selectors. The deferred case uses
+OutlineText and FakeShell. No physical input, compositor scanout, Web or
+Windows runtime evidence is claimed.
