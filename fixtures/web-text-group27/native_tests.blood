@@ -1,0 +1,56 @@
+namespace preview
+
+priv fn step(mut scene:ui.Scene<Msg>,mut win:ui.Window,s:Model) needs {ui.WindowHost} {
+    let kind=scene.step_host_with(s,mut win,draw)
+    if !(kind is .Idle) {assert win.present_offscreen(mut scene,kind,false)>0u64}
+}
+
+test "Named ordinary group and real actions share accepted native geometry" {
+    provide {ui.WindowHost} {
+        for width in [358.0f32,700.0f32] {
+            let win=ui.Window.open(width,250.0,"Constrained text",.Light,.Headless{scale:.Scale1x})
+            assert win.is_open();defer win.close()
+            let scene=ui.Scene.open<Msg>(96u64,width,250.0)
+            defer scene.close();scene.prefer(.Instant)
+            let s=Model{}
+            step(mut scene,mut win,s)
+            let .Some(group)=scene.a11y.node(group_id()) else {assert false;return}
+            let .Some(mark)=scene.a11y.node(base_id().child("markers")) else {assert false;return}
+            assert group.role is .Group && mark.role is .Group
+            assert scene.control(group_id()).is_none() && scene.control(mark.id).is_none()
+            let confirm=group_id().child("confirm")
+            assert scene.control(trigger_id()).is_some() && scene.control(confirm).is_some()
+            let .Some(name)=scene.rect_of(line_id().child("name")) else {assert false;return}
+            let .Some(detail)=scene.rect_of(line_id().child("detail")) else {assert false;return}
+            let .Some(action)=scene.rect_of(line_id().child("apply")) else {assert false;return}
+            assert name.right()<=detail.x && detail.right()<=action.x && action.right()<=width
+            let bytes=std.bytes.of_str(DETAIL);let empty:[u8]=[]
+            let advance=win.measure_bytes(bytes.view_of(),13.0,s.face,empty)
+            let _=dbg("width=$width detail assigned=${detail.w} measured=$advance")
+            assert (advance>detail.w)==(width==358.0)
+            scene.input_with(mut s,.Focus{id:trigger_id()},draw,on)
+            scene.input_with(mut s,.Key{key:.Down},draw,on)
+            step(mut scene,mut win,s)
+            assert s.open && scene.focused()==choice_id()
+            assert scene.control(trigger_id()).is_none() && scene.control(confirm).is_none()
+            assert scene.rect_of(line_id().child("detail"))==.Some(detail)
+            let owners=scene.a11y.curr.choice_owners()
+            assert owners.len()==1u64 && owners[0].id==trigger_id()
+            scene.input_with(mut s,.Key{key:.Escape},draw,on)
+            step(mut scene,mut win,s)
+            assert !s.open && scene.focused()==trigger_id() && scene.control(confirm).is_some()
+            scene.input_with(mut s,.Focus{id:base_id().child("toggle")},draw,on)
+            scene.input_with(mut s,.Key{key:.Enter},draw,on)
+            step(mut scene,mut win,s)
+            assert s.disabled
+            let .Some(c)=scene.a11y.node(confirm) else {assert false;return}
+            assert (c.flags & ui.DISABLED)!=0u8
+            scene.input_with(mut s,.Key{key:.Enter},draw,on)
+            step(mut scene,mut win,s)
+            assert !s.disabled
+            scene.input_with(mut s,.Focus{id:confirm},draw,on)
+            scene.input_with(mut s,.Key{key:.Enter},draw,on)
+            step(mut scene,mut win,s);assert s.confirmed==1u32
+        }
+    }
+}
