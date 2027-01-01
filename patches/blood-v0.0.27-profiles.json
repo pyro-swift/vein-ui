@@ -22,7 +22,8 @@
     "web-select-only-semantics",
     "field-semantics",
     "web-field-semantics",
-    "quiescent-inline-anchor-cap"
+    "quiescent-inline-anchor-cap",
+    "partial-field-reveal"
   ],
   "rebases": [
     "layout-environment",
@@ -80,7 +81,8 @@
     "field-semantics": "f0e3a66d2ce01dd06752ae7e63483ee3a849f498740bd932c0590fa9727d7bec",
     "web-field-semantics": "488a1996a8d1a0228ec60766a66c048c0f033a409b813b73be48d715cf3c428d",
     "quiescent-inline-anchor-cap": "9eaf4257aef71d7d92ece6690c5a934ae2c442a85d2d5cd5c923e79414e19f31",
-    "mac-hierarchy-roles": "b083a36d82764b0b0b98fcfbcb5f04e8d8bcb5529cc3cf724ac6c8427e7ff67b"
+    "mac-hierarchy-roles": "b083a36d82764b0b0b98fcfbcb5f04e8d8bcb5529cc3cf724ac6c8427e7ff67b",
+    "partial-field-reveal": "350f31db05d0e43fbfad98c475cb194f482efb7bf3cf9edfa4e210a5dcb05e11"
   },
   "profiles": {
     "stock": {
@@ -771,6 +773,13 @@
         "mac-accepted-frame"
       ],
       "sha256": "637f0a913785617f519c155cd555f0ed87f8c9c651387917137c1b5b5dc2279d"
+    },
+    "mac-orphan-portal-focus-multiple-lists-inline-anchor-hug-select-only-fields-partial-reveal": {
+      "base": "mac-orphan-portal-focus-multiple-lists-inline-anchor-hug-select-only-fields",
+      "patches": [
+        "partial-field-reveal"
+      ],
+      "sha256": "a6995bab40de7e7e0ccba0531e07ab16979166ee56331717b81761dfe23ac6f7"
     }
   },
   "rebase_sources": {
