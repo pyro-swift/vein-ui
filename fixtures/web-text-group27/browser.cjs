@@ -5,8 +5,10 @@ const http=require('node:http')
 const crypto=require('node:crypto')
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core')
 const root=path.resolve(process.argv[2]),lanes=['ordinary','font']
+const enhanced=process.argv.includes('--ordinary-groups')
+const sources=enhanced?[...lanes,'legacy']:lanes
 const types={js:'text/javascript',wasm:'application/wasm',html:'text/html',wgsl:'text/plain',ttf:'font/ttf'}
-for(const lane of lanes){
+for(const lane of sources){
   const dir=path.join(root,lane),manifest=fs.readFileSync(dir+'.sha256','utf8')
   for(const name of fs.readdirSync(dir)){
     const hash=crypto.createHash('sha256').update(fs.readFileSync(path.join(dir,name))).digest('hex')
@@ -15,7 +17,7 @@ for(const lane of lanes){
 }
 const server=http.createServer((req,res)=>{
   const [,lane,file]=new URL(req.url,'http://localhost').pathname.split('/')
-  if(!lanes.includes(lane)||!/^[a-zA-Z0-9_.-]+$/.test(file||''))return res.writeHead(404).end()
+  if(!sources.includes(lane)||!/^[a-zA-Z0-9_.-]+$/.test(file||''))return res.writeHead(404).end()
   fs.readFile(path.join(root,lane,file),(err,data)=>{
     if(err)return res.writeHead(404).end()
     res.writeHead(200,{'Content-Type':types[file.split('.').pop()]});res.end(data)
@@ -63,19 +65,34 @@ async function replay(browser,lane,backend,width){
   const hit=async el=>{await el.waitFor();const r=await el.boundingBox();assert.ok(r);await page.mouse.click(r.x+r.width/2,r.y+r.height/2);await settle()}
   const state=()=>page.evaluate(()=>window.accepted??0)
   const waitState=n=>page.waitForFunction(n=>window.accepted===n,n)
-  async function plainGroup(){
-    const nodes=await tree()
+  async function plainGroup(marked=false){
+    const nodes=await tree(),groupName=marked?'Active group':'Action group'
     const trigger=ax(nodes,'combobox','Choose')??ax(nodes,'combobox','Choice chosen')
-    const confirm=ax(nodes,'button','Confirm')
-    assert.ok(trigger&&confirm)
-    // Known negative: the accepted controls are real, but there is no
-    // named group in the Chromium tree. Do not mark either as selectable.
-    assert.equal(ax(nodes,'group','Action group'),undefined)
+    const confirm=ax(nodes,'button','Confirm'),group=ax(nodes,'group',groupName)
+    const marker=ax(nodes,'button','Mark'),positive=ax(nodes,'group','Selectable group'),clear=ax(nodes,'button','Clear mark')
+    assert.ok(trigger&&confirm&&marker&&positive&&clear)
     assert.equal(await ctl('Confirm').getAttribute('aria-pressed'),null)
-    const marker=ax(nodes,'button','Mark'),positive=ax(nodes,'group','Selectable group')
-    assert.ok(marker&&positive);assert.equal(marker.parentId,positive.nodeId)
-    assert.equal(await page.getByRole('group',{name:'Selectable group'}).evaluate(e=>e.tabIndex),-1)
-    return {ordinaryGroup:false,selectableGroup:true}
+    assert.equal(await ctl('Clear mark').getAttribute('aria-pressed'),null)
+    assert.equal(marker.parentId,positive.nodeId)
+    if(enhanced){
+      assert.ok(group);assert.equal(trigger.parentId,group.nodeId);assert.equal(confirm.parentId,group.nodeId)
+      assert.deepEqual(group.childIds,[trigger.nodeId,confirm.nodeId])
+      assert.equal(clear.parentId,positive.nodeId)
+      assert.deepEqual(positive.childIds,[marker.nodeId,clear.nodeId])
+      assert.equal(ax(nodes,'group',marked?'Action group':'Active group'),undefined)
+      for(const name of [groupName,'Selectable group']){
+        const el=page.getByRole('group',{name,exact:true})
+        assert.equal(await el.count(),1)
+        assert.equal(await el.evaluate(e=>e.tabIndex),-1)
+        assert.equal(await el.getAttribute('data-id'),null)
+        assert.equal(await el.evaluate(e=>getComputedStyle(e).pointerEvents),'none')
+      }
+    }else{
+      // Known negative: real controls remain admitted but ordinary Group
+      // projection is missing; the selectable child remains a positive.
+      assert.equal(group,undefined);assert.notEqual(clear.parentId,positive.nodeId)
+    }
+    return {ordinaryGroup:!!group,selectableGroup:true}
   }
   async function paint(w){
     await page.evaluate(()=>{window.drawTrace=[]})
@@ -103,7 +120,7 @@ async function replay(browser,lane,backend,width){
     const second=await paint(width===358?700:358),restored=await paint(width)
     const finalRect=await ctl('Apply').boundingBox()
     assert.ok(['x','y','width','height'].every(k=>near(initialRect[k],finalRect[k])))
-    const packet=await page.evaluate(async({lane,detail})=>{
+    const packet=await page.evaluate(async({lane,detail,enhanced})=>{
       const {openWindow,loadTextFonts}=await import('./window.js'),{EV}=await import('./abi.js')
       const bytes=await(await fetch('./surface.wasm')).arrayBuffer(),r=document.querySelector('#surface').getBoundingClientRect()
       const fonts=lane==='font'?await loadTextFonts([{face:16,url:'Figtree.ttf',weight:500,range:[300,900]}]):null
@@ -111,9 +128,47 @@ async function replay(browser,lane,backend,width){
       try{
         const f=ui.step(1000,EV.tick),run=f.runs.find(r=>r.text===detail),name=f.runs.find(r=>r.text==='Notes')
         const action=f.controls.find(c=>c.name==='Apply')
-        return {run,name,action:action?.rect,groups:f.groupOwners?.length??0}
+        let refusals=0
+        if(enhanced){
+          const {semantics}=await import('./host.js')
+          const access=document.createElement('div'),overlay=document.createElement('div')
+          const sync=semantics(access,overlay,()=>{throw Error('unexpected action')},()=>{throw Error('unexpected edit')})
+          try{
+            const plan=sync.prepare(f),records=f.groupOwners
+            const group=records.find(m=>m.choice===4&&m.name==='Action group')
+            const member=records.find(m=>m.choice===5&&m.name==='Choose')
+            const confirm=records.find(m=>m.choice===5&&m.name==='Confirm')
+            const trigger=f.controls.find(c=>c.name==='Choose')
+            if(!group||!member||!confirm||!trigger||member.parent!==group.id||confirm.parent!==group.id||
+                (BigInt(member.posInSet)|(BigInt(member.setSize)<<32n))!==trigger.parent||
+                trigger.parent===group.id||trigger.choice||trigger.list||(trigger.flags&16)||
+                plan.groups.get(group.id)?.children.length!==2)throw Error('Invalid actual ordinary membership')
+            const wrong=[
+              {...f,groupOwners:[...records,member]},
+              {...f,groupOwners:records.filter(m=>m!==group)},
+              {...f,groupOwners:records.map(m=>m===member?{...m,posInSet:(m.posInSet+1)>>>0}:m)},
+              {...f,groupOwners:records.map(m=>m===member?{...m,parent:0n}:m)},
+              {...f,groupOwners:records.map(m=>m===member?{...m,flags:m.flags|16}:m)},
+              {...f,controls:f.controls.filter(c=>c!==trigger)},
+              {...f,modal:true}
+            ]
+            for(const malformed of wrong){
+              let rejected=false
+              try{sync.prepare(malformed)}catch(e){if(!String(e).includes('group'))throw e;rejected=true}
+              if(!rejected)throw Error('Malformed ordinary group accepted')
+              refusals++
+            }
+            sync.prepare(f)
+            // Existing v2-only record shape still takes its original plan.
+            // This is a parser control, not a second compiled legacy module.
+            const legacy=sync.prepare({...f,groupOwners:records.filter(m=>m.choice!==5&&m!==group)})
+            if(legacy.groups.has(group.id)||legacy.members.has(confirm.id)||!legacy.groups.size)throw Error('Legacy record plan changed')
+            if(access.children.length||overlay.children.length)throw Error('Preparation created a control')
+          }finally{sync.destroy()}
+        }
+        return {run,name,action:action?.rect,groups:f.groupOwners?.length??0,refusals}
       }finally{ui.close();fonts?.close()}
-    },{lane,detail:DETAIL})
+    },{lane,detail:DETAIL,enhanced})
     assert.ok(packet.run&&packet.name&&packet.action,JSON.stringify(packet))
     assert.ok(packet.name.x+packet.name.w<=packet.run.x+.1&&packet.run.x+packet.run.w<=packet.action[0]+.1)
     assert.ok(near(packet.action[2],finalRect.width)&&near(packet.run.w,restored.detail.clip))
@@ -132,6 +187,7 @@ async function replay(browser,lane,backend,width){
     assert.equal(ax(opened,'group','Action group'),undefined)
     assert.equal(ax(opened,'group','Selectable group'),undefined)
     const overlayDialog=opened.some(n=>n.role?.value==='dialog')
+    if(enhanced)assert.equal(overlayDialog,false,'nonmodal accepted popup must not expose a dialog')
     await page.keyboard.press('Escape');await combo().waitFor();await at(combo());await waitState(17)
     await plainGroup()
     await page.keyboard.press('ArrowDown');await option().waitFor()
@@ -139,16 +195,37 @@ async function replay(browser,lane,backend,width){
     await combo().focus();await page.keyboard.press('ArrowDown');await option().waitFor()
     await hit(option());await combo().waitFor();await at(combo());await waitState(529)
     await plainGroup()
+    const oldGroup=enhanced?await page.getByRole('group',{name:'Action group',exact:true}).getAttribute('id'):null
     await hit(ctl('Mark'));await waitState(2577)
     assert.equal(await ctl('Mark').getAttribute('aria-pressed'),'true')
+    if(enhanced){
+      await plainGroup(true)
+      assert.equal(await page.getByRole('group',{name:'Active group',exact:true}).getAttribute('id'),oldGroup)
+      await hit(ctl('Clear mark'));await waitState(529)
+      await plainGroup()
+      assert.equal(await page.getByRole('group',{name:'Action group',exact:true}).getAttribute('id'),oldGroup)
+    }
     assert.deepEqual(errors,[])
     console.log('OBSERVED',JSON.stringify({lane,backend,width,initial,second,restored,packet,overlayDialog,
-      strictMissing:['generic named AX group','narrow end ellipsis'],actions:await state()}))
+      defaultTextClip:true,strictMissing:enhanced?[]:['generic named AX group','narrow end ellipsis'],actions:await state()}))
   }finally{await page.close()}
+}
+async function rejectLegacy(browser){
+ const page=await browser.newPage({viewport:{width:358,height:320},reducedMotion:'reduce'})
+ try{
+   const origin='http://127.0.0.1:'+server.address().port
+   await page.route(u=>u.origin!==origin,r=>r.abort())
+   await page.addInitScript(()=>Object.defineProperty(navigator,'gpu',{value:undefined}))
+   await page.goto(origin+'/legacy/index.html')
+   await page.locator('#error').filter({hasText:'Invalid passive group relation'}).waitFor({state:'visible',timeout:5000})
+   assert.equal(await page.locator('#access').locator('button,input,[role=combobox]').count(),0)
+   assert.equal(await page.evaluate(()=>window.accepted),undefined)
+   console.log('PASS incompatible previous host explicitly refused the new ordinary membership record before actions')
+ }finally{await page.close()}
 }
 ;(async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
  const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true,args:['--enable-gpu',...(process.platform==='darwin'?['--use-angle=metal']:[])]})
- try{for(const lane of lanes)for(const backend of ['Canvas 2D','WebGPU'])for(const width of [358,700])await replay(browser,lane,backend,width)}
+ try{for(const lane of lanes)for(const backend of ['Canvas 2D','WebGPU'])for(const width of [358,700])await replay(browser,lane,backend,width);if(enhanced)await rejectLegacy(browser)}
  finally{await browser.close();server.close()}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1})

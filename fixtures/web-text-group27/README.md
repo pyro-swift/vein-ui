@@ -41,3 +41,38 @@ The observer reports the two missing capabilities explicitly. A successful repro
 - Named passive Group projection for genuine admitted ordinary action descendants, including nested select-only controls. Use accepted semantics and known relation ownership; never manufacture selectable state, a hit, a new focus stop, or a group behind an occluding cover. Existing selectable group behavior remains a positive control.
 
 These are independent typography and semantic-admission requirements; neither depends on the other.
+
+## Ordinary group opt-in
+
+Use `--ordinary-groups` to qualify the new ordinary-group profiles rather
+than reproduce the earlier projection gap. `--ordinary-groups-web`
+runs the same Web and scoped logical checks without rebuilding the native
+window witness.
+
+The new ordinary and registered-font profiles append
+`-ordinary-groups` to their declared-text-ellipsis parents. Their UI
+digests are respectively
+`00e986cc94a0ce2e836c115ce754aee9e23894717f1d8fba3d87ec8804af7ec0`
+and `5e57617731b656ff7e9013734089ca6a7d4a2bf15a1a6fcabf27c680cf055a7a`.
+All 172 earlier profiles are unchanged. Both new binders use a single linked
+Wasm (`0d5c6cdf6ebdc7be873ea5d6182bc41b5801c313f4ab18d18638e50605fe3619`).
+
+An admitted ordinary button, including a select-only trigger, may belong
+to one named passive Group through unnamed passive structural ancestors.
+The bounded accepted-tree walk excludes intervening named groups,
+interactive or composite owners, stale/cyclic ancestry and conflicting
+layer membership. Neither group labels nor ownership records create
+controls, selection, hits or focus stops. The explicit membership record
+uses the existing group plane; pair the new Wasm with its qualified
+binder. The preceding actual binder refuses the unfamiliar membership
+record before dispatching actions.
+
+Eight actual Chromium journeys pass, with genuine AX membership and
+member order, disabled and covered-state checks, same-length group-name
+updates, pointer activation, Tab and Escape. Each journey rejects seven
+malformed membership packets, preserves the preceding group-plan shape,
+and confirms default text clipping remains unchanged. The scoped native
+logical checks pass 3/3 (including mixed-layer and structural bound
+controls); the mixed-layer parent control passes 1/1 and the pristine
+suite passes 49/49. This is not native operating-system accessibility
+qualification and does not require enabling text ellipsis.
