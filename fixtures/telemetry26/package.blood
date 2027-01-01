@@ -1,0 +1,5 @@
+Package {
+    name: "vein_telemetry"
+    version: "0.1.0"
+    deps: [Dep { name: "ui.tokens" }, Dep { name: "ui.authority" }, Dep { name: "vein_ui_engine" }, Dep { name: "ui", allow_ffi: true }]
+}

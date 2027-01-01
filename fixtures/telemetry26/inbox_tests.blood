@@ -1,0 +1,61 @@
+namespace vein_telemetry
+
+test "single pending mailbox collapses hidden and pending bursts and retains dropped latest" {
+    let b=Inbox {owner:3u64,epoch:2u64}
+    let a=Sample {owner:3u64,epoch:2u64,tick:60u64}
+    assert !b.offer(Sample {owner:4u64,..a}) && !b.offer(Sample {epoch:1u64,..a})
+    assert b.offer(a) && !b.offer(a) && b.take()==.Some(a)
+    for tick in 61u64..100u64 {assert !b.offer(Sample {tick,..a})}
+    assert !b.finish(Sample {tick:99u64,..a},true) && b.shown.is_none()
+    assert b.finish(a,true) && b.shown==.Some(a)
+    b.hidden=true
+    let final=Sample {tick:100u64,..a}
+    assert !b.offer(final) && b.take().is_none()
+    b.hidden=false
+    assert b.take()==.Some(final) && b.finish(final,false)
+    assert b.shown==.Some(a) && b.take()==.Some(final) && b.finish(final,true)
+    assert !b.offer(final) && !b.offer(a) && !b.ready()
+    let resized=Inbox {owner:3u64,epoch:3u64}
+    assert !resized.offer(final) && !resized.finish(final,true) && resized.shown.is_none()
+}
+
+test "paired one Hz histories preserve workload and presentation order" {
+    let a=Counters {}
+    let b=Counters {}
+    replay(false,mut a)?
+    replay(true,mut b)?
+    assert a.frames==60u64 && a.frames==b.frames && a.strokes==b.strokes
+    assert a.builds==b.builds && a.layouts==b.layouts && a.probes==b.probes
+}
+
+test "a dropped sample never replaces the semantic value and the latest sample survives resume" {
+    let t=vein_ui_engine.Tree.open(32u64,200.0,150.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let sh=ui.Window.headless(ui.tokens.Theme.Dark)
+    let b=Inbox {owner:t.window_id(),epoch:1u64}
+    let id=vein_ui_engine.group_id("value")
+    for tick in [60u64,61u64,99u64] {
+        let s=Sample {owner:t.window_id(),epoch:1u64,tick}
+        if tick!=99u64 {assert b.offer(s)}
+        let .Some(next)=b.take() else {assert false;return}
+        assert next==s
+        t.commit_nodes(t.revision(),board(next.tick)?,mut sh,ui.OutlineText {})?
+        let .Some(stamp)=t.prepared_stamp() else {assert false;return}
+        let receipt=ui.authority.Submission {stamp,device_gen:1u64,fence:tick}
+        assert t.submit_present(receipt)
+        if tick==61u64 {
+            b.hidden=true
+            for n in 62u64..100u64 {assert !b.offer(Sample {tick:n,..s})}
+            assert t.confirm_present(receipt,.Dropped) && b.finish(s,false)
+            assert b.take().is_none()
+            b.hidden=false
+        } else {
+            assert t.confirm_present(receipt,.Displayed) && b.finish(s,true)
+        }
+        let .Ok(node)=t.semantic_node(id) else {assert false;return}
+        let .Some(shown)=b.shown else {assert false;return}
+        assert shown.tick==if tick==61u64 {60u64} else {tick}
+        assert node.label==label(shown.tick)
+    }
+    assert !b.ready()
+}

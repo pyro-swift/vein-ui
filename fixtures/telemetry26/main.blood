@@ -1,0 +1,130 @@
+namespace vein_telemetry
+
+// Fixture only. A sequence names a complete immutable deterministic history.
+// Changing owner or geometry replaces the whole mailbox.
+@derive(Copy,Eq)
+struct Sample { owner:u64, epoch:u64, tick:u64 }
+
+struct Inbox {
+    owner:u64
+    epoch:u64
+    latest:Option<Sample> = .None
+    pending:Option<Sample> = .None
+    shown:Option<Sample> = .None
+    hidden:bool = false
+}
+
+fn Inbox.ready(b:Inbox)->bool {
+    !b.hidden && b.pending.is_none() && b.latest.is_some() && b.latest!=b.shown
+}
+
+fn Inbox.offer(mut b:Inbox,s:Sample)->bool {
+    if s.owner!=b.owner || s.epoch!=b.epoch || (b.latest is .Some(old) && old.tick>=s.tick) {return false}
+    let awake=b.ready()
+    b.latest=.Some(s)
+    !awake && b.ready()
+}
+
+fn Inbox.take(mut b:Inbox)->Option<Sample> {
+    if !b.ready() {return .None}
+    b.pending=b.latest
+    b.pending
+}
+
+fn Inbox.finish(mut b:Inbox,s:Sample,displayed:bool)->bool {
+    if b.pending!=.Some(s) {return false}
+    if displayed {b.shown=b.pending}
+    b.pending=.None
+    true
+}
+
+fn cpu(tick:u64)->u64 {(tick*37u64+11u64)%101u64}
+fn label(tick:u64)->str {
+    if tick%13u64==0u64 {return "CPU --- %"}
+    let v=cpu(tick)
+    if v<10u64 {"CPU 00${v} %"} else if v<100u64 {"CPU 0${v} %"} else {"CPU 100 %"}
+}
+
+fn board(tick:u64)->Vec<vein_ui_engine.Node> fails {vein_ui_engine.KeyError} {
+    let points:Vec<Option<ui.canvas.Pt>>=[]
+    for i in 0u64..60u64 {
+        let second=tick-59u64+i
+        if second%13u64==0u64 {points.push(.None)}
+        else {points.push(.Some(ui.canvas.Pt.new(1.0+i.to_f32()*3.0,101.0-cpu(second).to_f32())))}
+    }
+    let ink=vein_ui_engine.SpatialInk {color:ui.Color.from_rgb(0x0077ccu32,1.0),width:1.0}
+    let plan=vein_ui_engine.project_polylines([vein_ui_engine.SpatialPolyline {points:move points,ink}],0u64)?
+    assert plan.edges>=49u64 && plan.edges<=51u64
+    [
+        vein_ui_engine.Node {key:"value",kind:.Text {label:label(tick)},layout:ui.Box.fixed(180.0,24.0),
+            typography:.Some(vein_ui_engine.NodeTypography {face:.Mono})},
+        vein_ui_engine.Node {key:"series",kind:.Canvas {drawing:plan.paints[0].clone()},layout:ui.Box.fixed(180.0,104.0)}
+    ]
+}
+
+struct Counters { frames:u64=0,strokes:u64=0,builds:u64=0,layouts:u64=0,probes:u64=0 }
+
+fn replay(latest:bool,mut c:Counters) fails {vein_ui_engine.KeyError} {
+    let t=vein_ui_engine.Tree.open(32u64,200.0,150.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let sh=ui.Window.headless(ui.tokens.Theme.Dark)
+    let b=Inbox {owner:t.window_id(),epoch:1u64}
+    let id=vein_ui_engine.group_id("value")
+    for tick in 60u64..120u64 {
+        let sample=Sample {owner:t.window_id(),epoch:1u64,tick}
+        let current=if latest {
+            let wake=b.offer(sample)
+            assert wake
+            let .Some(next)=b.take() else {assert false;return}
+            next
+        } else {sample}
+        let old=t.presented_stamp()
+        t.commit_nodes(t.revision(),board(current.tick)?,mut sh,ui.OutlineText {})?
+        let .Some(stamp)=t.prepared_stamp() else {assert false;return}
+        let receipt=ui.authority.Submission {stamp,device_gen:1u64,fence:tick}
+        assert t.submit_present(receipt) && t.presented_stamp()==old
+        if tick>60u64 {
+            let .Ok(prior)=t.semantic_node(id) else {assert false;return}
+            assert prior.label==label(tick-1u64)
+        }
+        let work=t.frame_work()
+        c.builds+=work.builds
+        c.layouts+=work.layouts
+        c.probes+=work.probes
+        c.frames+=1u64
+        c.strokes+=sh.core.fb.strokes.len()
+        assert sh.core.fb.runs.len()==1u64 && sh.core.fb.strokes.len()>=49u64
+        assert t.confirm_present(receipt,.Displayed)
+        if latest {
+            let done=b.finish(current,true)
+            assert done && !b.ready()
+        }
+        let .Ok(node)=t.semantic_node(id) else {assert false;return}
+        assert node.label==label(tick)
+        let .Some(box)=t.presented_rect_of(id) else {assert false;return}
+        assert box.w==180.0 && box.h==24.0
+    }
+}
+
+fn bench(latest:bool)->u8 needs {std.sys.Stdio} fails {vein_ui_engine.KeyError} {
+    let warm=Counters {}
+    replay(latest,mut warm)?
+    let c=Counters {}
+    let start=std.perf.now_ns()
+    let bytes=std.perf.heap_bytes()
+    let allocs=std.perf.heap_allocs()
+    for _ in 0u64..120u64 {replay(latest,mut c)?}
+    let elapsed=std.perf.now_ns()-start
+    let used=std.perf.heap_bytes()-bytes
+    let allocated=std.perf.heap_allocs()-allocs
+    std.sys.Stdio.eprintln("frames=${c.frames} strokes=${c.strokes} builds=${c.builds} layouts=${c.layouts} probes=${c.probes} ns=${elapsed} bytes=${used} allocations=${allocated}")
+    0u8
+}
+
+pub fn main()->u8 {
+    provide {std.sys.SystemEnv,std.sys.SystemStdio} {
+        let args=std.os.args()
+        if args.len()!=1u64 {return 2u8}
+        try {bench(args[0]=="latest")?} catch {_=>1u8}
+    }
+}
