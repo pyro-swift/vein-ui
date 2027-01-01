@@ -71,11 +71,25 @@ measurable controls qualified here.
 From root, use the [verified 0.0.27 release and source](../../docs/blood27.md)
 on arm64 macOS. The direct scene is independent of any widget library.
 
+Both replays expand the pinned toolchain and compiler database into a
+disposable stage. Give each invocation its own private temporary
+directory and keep only its logs or other needed evidence outside that
+directory. For example, from a separately chosen durable log location:
+
 ```sh
-scripts/autofit-bounds27.sh "$pin27"
-# Historical negative control (run independently):
-scripts/autofit-bounds27.sh "$pin27" --negative
+stage=$(mktemp -d "${TMPDIR:-/tmp}/autofit369.XXXXXX")
+TMPDIR="$stage" scripts/autofit-bounds27.sh "$pin27" >autofit-native.log 2>&1
+# Historical negative control, if needed, uses a distinct staging directory:
+negative=$(mktemp -d "${TMPDIR:-/tmp}/autofit369-negative.XXXXXX")
+TMPDIR="$negative" scripts/autofit-bounds27.sh "$pin27" --negative >autofit-negative.log 2>&1
 ```
+
+Run foreground with the usual disk reserve/timeout guard. After the
+command and all its descendants have exited, preserve any additional
+evidence from the printed stage, then remove only the private staging
+directory allocated for that invocation. Do not accumulate extracted
+toolchains or databases, sweep shared temporary roots, or clean live
+builds. The gate does not perform automatic filesystem cleanup.
 
 The negative source is preserved byte-for-byte as
 [minimum-negative.inc](minimum-negative.inc), SHA-256
