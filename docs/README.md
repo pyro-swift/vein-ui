@@ -53,3 +53,7 @@ The engine is a portable retained UI contract over Blood. Applications own their
 ## Roadmap and qualification
 
 [Roadmap](../ROADMAP.md), [current toolchains](toolchains.md), [desktop release readiness](desktop-release-readiness.md), [compatibility matrix](compatibility-matrix.md), [historical pin and rollback](release-pin-rollback.md). The last two record older toolchain results, not current-platform qualification. See the [current verification map](../scripts/README.md) before choosing a gate.
+
+Research decisions for [owned desktop overlays](desktop-overlay-research.md)
+and [clipboard and drag transfer](desktop-transfer-research.md) describe
+the capability limits and test order after desktop qualification.
