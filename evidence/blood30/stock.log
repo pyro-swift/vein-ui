@@ -1,0 +1,7 @@
+query-v2 test scope=reaching
+layout321.fixed tracks change the fourth control's line and retain its pick identity on return (depth 0, Direct) unprepared
+refused layout321.fixed tracks change the fourth control's line and retain its pick identity on return: [check] rejected dot_call: no method `.flex` on `ui.View<layout321.Msg>` (layout321.draw) at sample/layout321_tests.blood:31:29 (expr 146)
+  --> sample/layout321_tests.blood:31:29
+   |
+31 |         if s.kind == 2u64 { v.flex(1.0, 1.0) }
+listed=0 picked=1 executed=0 passed=0 failed=0 skipped=0 refused=1
