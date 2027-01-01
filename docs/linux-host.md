@@ -132,7 +132,12 @@ snapshot. Call `sync_confirmed_a11y` only after confirmed presentation.
 
 The staged 0.0.22 adapter drops disconnected D-Bus references and clears
 the old desktop identity. The pump, tree update and announcement paths
-share a 500 ms retry interval. Offline writes return failure. Callers must
+share a 500 ms retry interval. When DISPLAY is set and both
+DBUS_SESSION_BUS_ADDRESS and AT_SPI_BUS_ADDRESS are absent or empty,
+a failed retry slows subsequent implicit discovery to once every two
+seconds. This bounds repeated dbus-launch attempts. Supplying an explicit
+address restores the 500 ms interval immediately. A successful connection
+clears the backoff. Offline writes return failure. Callers must
 resubmit current state after recovery. No announcement queue is replayed.
 Closing a window removes only its own registered paths on a shared bus.
 

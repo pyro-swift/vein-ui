@@ -49,7 +49,7 @@ index e52ddef..9ba3992 100644
  
  /// Queries the linked platform host's capability bitmask without opening a window.
 diff --git a/pkg/ui/linux/a11y_linux.c b/pkg/ui/linux/a11y_linux.c
-index 6985d9f..6ef91a5 100644
+index 6985d9f..b4eb0f7 100644
 --- a/pkg/ui/linux/a11y_linux.c
 +++ b/pkg/ui/linux/a11y_linux.c
 @@ -1,8 +1,7 @@
@@ -123,7 +123,7 @@ index 6985d9f..6ef91a5 100644
  
  typedef struct UiLinuxA11yEntry {
      UiA11yNode node;
-@@ -21,14 +69,29 @@ typedef struct UiLinuxA11yEntry {
+@@ -21,14 +69,30 @@ typedef struct UiLinuxA11yEntry {
  } UiLinuxA11yEntry;
  
  struct UiLinuxA11y {
@@ -148,6 +148,7 @@ index 6985d9f..6ef91a5 100644
 +    UiLinuxA11yActionCb action_cb;
 +    void               *action_ctx;
 +    uint64_t            last_probe_ns;
++    bool                implicit_retry_failed;
  };
  
 +static uint64_t a11y_mono_ns(void) {
@@ -159,7 +160,7 @@ index 6985d9f..6ef91a5 100644
  static char *dup_utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, uint32_t len) {
      if (!bytes || len == 0u) return NULL;
      uint64_t start = (uint64_t)at;
-@@ -46,82 +109,1081 @@ static char *dup_utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
+@@ -46,82 +110,1090 @@ static char *dup_utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
      return out;
  }
  
@@ -1268,8 +1269,17 @@ index 6985d9f..6ef91a5 100644
 +    if (a->bus) return true;
 +    uint64_t now = a11y_mono_ns();
 +    if (now - a->last_probe_ns < 500000000uLL) return false;
++    // X11 session discovery can spawn dbus-launch. Back off only after
++    // a failed retry without an explicit session or accessibility address.
++    const char *display = getenv("DISPLAY");
++    const char *session = getenv("DBUS_SESSION_BUS_ADDRESS");
++    const char *atspi = getenv("AT_SPI_BUS_ADDRESS");
++    bool implicit = display && *display && !(session && *session) && !(atspi && *atspi);
++    if (implicit && a->implicit_retry_failed && now - a->last_probe_ns < 2000000000uLL) return false;
 +    a->last_probe_ns = now;
-+    return connect_atspi_bus(a);
++    bool connected = connect_atspi_bus(a);
++    a->implicit_retry_failed = implicit && !connected;
++    return connected;
 +}
 +
 +uint32_t ui_linux_a11y_bus_status(const UiLinuxA11y *a) {
@@ -1287,7 +1297,7 @@ index 6985d9f..6ef91a5 100644
  bool ui_linux_a11y_update(
      UiLinuxA11y *a,
      const UiA11yNode *nodes, uint64_t node_count,
-@@ -129,23 +1191,27 @@ bool ui_linux_a11y_update(
+@@ -129,23 +1201,27 @@ bool ui_linux_a11y_update(
      const uint8_t *text_bytes, uint64_t text_len,
      uint64_t focus_id, bool focus_changed
  ) {
@@ -1324,7 +1334,7 @@ index 6985d9f..6ef91a5 100644
      for (uint64_t i = 0; i < node_count; i++) {
          const UiA11yNode *n = &nodes[i];
          if (n->id == 0uLL) continue;
-@@ -165,42 +1231,40 @@ bool ui_linux_a11y_update(
+@@ -165,42 +1241,40 @@ bool ui_linux_a11y_update(
              added = true;
          }
          UiLinuxA11yEntry *e = &a->entries[ix];
@@ -1382,7 +1392,7 @@ index 6985d9f..6ef91a5 100644
          }
      }
      dbus_connection_flush(a->bus);
-@@ -208,10 +1272,8 @@ bool ui_linux_a11y_update(
+@@ -208,10 +1282,8 @@ bool ui_linux_a11y_update(
  }
  
  bool ui_linux_a11y_announce(UiLinuxA11y *a, const uint8_t *text, uint64_t text_len, bool polite) {
@@ -1395,7 +1405,7 @@ index 6985d9f..6ef91a5 100644
      size_t max_len = text_len > 4096uLL ? 4096u : (size_t)text_len;
      const uint8_t *nul = memchr(text, 0, max_len);
      if (nul) max_len = (size_t)(nul - text);
-@@ -219,7 +1281,10 @@ bool ui_linux_a11y_announce(UiLinuxA11y *a, const uint8_t *text, uint64_t text_l
+@@ -219,7 +1291,10 @@ bool ui_linux_a11y_announce(UiLinuxA11y *a, const uint8_t *text, uint64_t text_l
      if (clamped == 0u) return false;
      char *msg = dup_utf8_slice(text, (uint64_t)clamped, 0u, (uint32_t)clamped);
      if (!msg) return false;
@@ -1407,7 +1417,7 @@ index 6985d9f..6ef91a5 100644
      if (sent) dbus_connection_flush(a->bus);
      free(msg);
      return sent;
-@@ -232,37 +1297,511 @@ void ui_linux_a11y_destroy(UiLinuxA11y *a) {
+@@ -232,37 +1307,511 @@ void ui_linux_a11y_destroy(UiLinuxA11y *a) {
          free(a->entries[i].value);
      }
      free(a->entries);

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <string.h>
 
 static unsigned probes;
 static bool unavailable;
@@ -23,7 +24,34 @@ DBusConnection *__wrap_dbus_bus_get(DBusBusType type, DBusError *err) {
 int main(void) {
     assert(getenv("DBUS_SESSION_BUS_ADDRESS"));
     unsetenv("AT_SPI_BUS_ADDRESS");
+    const char *session = getenv("DBUS_SESSION_BUS_ADDRESS");
+    char *saved = strdup(session);
+    assert(saved);
     unavailable = true;
+    // The wrapper prevents any actual X11 or D-Bus autolaunch.
+    assert(unsetenv("DBUS_SESSION_BUS_ADDRESS") == 0);
+    assert(setenv("DISPLAY", ":9876", 1) == 0);
+    UiLinuxA11y *offline = ui_linux_a11y_create("implicit");
+    assert(offline && probes == 1);
+    const struct timespec tick = {0, 550000000};
+    assert(nanosleep(&tick, NULL) == 0);
+    ui_linux_a11y_pump(offline);
+    assert(probes == 2);
+    assert(nanosleep(&tick, NULL) == 0);
+    ui_linux_a11y_pump(offline);
+    assert(probes == 2);
+    const struct timespec remainder = {1, 550000000};
+    assert(nanosleep(&remainder, NULL) == 0);
+    ui_linux_a11y_pump(offline);
+    assert(probes == 3);
+    assert(nanosleep(&tick, NULL) == 0);
+    assert(setenv("DBUS_SESSION_BUS_ADDRESS", saved, 1) == 0);
+    free(saved);
+    ui_linux_a11y_pump(offline);
+    assert(probes == 4);
+    ui_linux_a11y_destroy(offline);
+    assert(unsetenv("DISPLAY") == 0);
+    probes = 0;
     UiLinuxA11y *a = ui_linux_a11y_create("idle");
     assert(a && ui_linux_a11y_bus_status(a) == 0);
     fprintf(stderr, "offline probes=%u\n", probes);
