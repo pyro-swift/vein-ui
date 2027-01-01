@@ -7,8 +7,7 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
   echo "       $0 <pin> --metal-activity (standalone Metal, no Blood build)" >&2
   echo "       $0 <path-to-blood-v0.0.25-pin> --cpu-invalidation|--cpu-damage" >&2
   echo "       $0 <path-to-blood-v0.0.26-pin> --accepted-frame|--image-retirement|--hierarchy|--active|--outline-posts|--focus-repaint|--navigation|--visibility|--cover" >&2
-  echo "       $0 <path-to-blood-v0.0.27-pin> --blood27|--field-route27|--field-route27-control|--field-route27-candidate" >&2
-  echo "       $0 <E01-control-evidence-directory> --navigation27" >&2
+  echo "       $0 <path-to-blood-v0.0.27-pin> --blood27" >&2
   echo "       $0 <input323-build-directory> --input323" >&2
   exit 2
 fi
@@ -56,16 +55,12 @@ elif [[ ${2:-} == --focus-repaint ]]; then
   GATES=(scripts/mac-focus-repaint26.sh)
 elif [[ ${2:-} == --navigation ]]; then
   GATES=(scripts/mac-navigation26.sh)
-elif [[ ${2:-} == --navigation27 ]]; then
-  GATES=(scripts/mac-navigation27.sh)
 elif [[ ${2:-} == --input323 ]]; then
   GATES=(fixtures/input323/serial.py)
 elif [[ ${2:-} == --cover ]]; then
   GATES=(scripts/mac-cover26.sh)
 elif [[ ${2:-} == --visibility ]]; then
   GATES=(scripts/mac-visibility26.sh)
-elif [[ ${2:-} == --field-route27 || ${2:-} == --field-route27-control || ${2:-} == --field-route27-candidate ]]; then
-  GATES=(scripts/mac-field-live27.sh)
 elif [[ ${2:-} == --blood27 ]]; then
   GATES=(scripts/mac-accepted-frame.sh scripts/mac-image-retirement.sh scripts/mac-outline-posts26.sh scripts/mac-visibility26.sh)
 elif [[ ${2:-} == --live-text22 || ${2:-} == --live-scale22 ]]; then
@@ -77,7 +72,7 @@ fi
 
 for gate in "${GATES[@]}"; do
   echo "=== [SERIAL MAC ONSCREEN GATE] $gate ==="
-  if [[ ${2:-} == --live-text22 || ${2:-} == --live-scale22 || ${2:-} == --blood27 || ${2:-} == --field-route27-* || ${2:-} == --navigation27 ]]; then
+  if [[ ${2:-} == --live-text22 || ${2:-} == --live-scale22 || ${2:-} == --blood27 ]]; then
     "$gate" "$PIN" "$2"
   else
     "$gate" "$PIN"

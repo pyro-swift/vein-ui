@@ -34,9 +34,7 @@ For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [quali
 | [mac-key-queue26.sh](mac-key-queue26.sh) | [Keyboard delivery](../docs/key-queue26.md) on stock and staged Blood 0.0.26, headless Mac |
 | [mac-field-route27.sh](mac-field-route27.sh) | [Blood 0.0.27 native field tests](../docs/mac-field-route27.md) offscreen. Use `--baseline` to require the recorded failures or `--ordered` to isolate ordered delivery |
 | [mac-field-candidate27.sh](mac-field-candidate27.sh) | Use `--profiles` for both [locked field stages](../docs/mac-field-route27.md#opt-in-field-profiles). Omit it to replay the combined patches on `mac`, `mac-outline` and `mac-kit`. The separate [unmark](mac-unmark27.sh) and [replacement](../fixtures/blood27-mac-field-route/check-range.sh) probes isolate client behavior |
-| [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --field-route27` | [Serial E01 text and AX replay](../evidence/blood27-mac-field-route/README.md) on both profiles with a local Kit checkout |
-| [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --field-route27-control` or `--field-route27-candidate` | Synchronized 1 Hz E01 replay. The control requires the lost second `r` and the [candidate](mac-field-live27.sh) requires eight edits and focused AXValue `Worker 0`. Set `VEIN_FIELD27_KIT` to the matching local Kit checkout. For compilation only, pass the same arguments and `--build-only` to `mac-field-live27.sh`. |
-| [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<E01-control-directory> --navigation27` | [Tab, Shift-Tab and editable Space during refresh](../evidence/blood27-mac-navigation/README.md). Reuse the `--field-route27-control --build-only` output. A pass reproduces the three refusals in both profiles. |
+| [mac-field-space27.sh](mac-field-space27.sh) `<pin>` | Independent [Space ordering and refusal tests](../fixtures/blood27-mac-navigation/field-space.md) in a headless Mac Runner |
 | [mac-field-route26.sh](mac-field-route26.sh) | [Mac text admission across a display update](../docs/mac-field-route26.md) in a windowless Blood 0.0.26 Scene |
 | [mac-ordinary-text.sh](mac-ordinary-text.sh) | Headless Mac ordinary Runner text geometry and readback (0.0.26) |
 | [line-stops26.sh](line-stops26.sh) `<pin> [--portable]` | [Immutable line diagnostics](../docs/line-stops26.md) on stock and staged Blood 0.0.26, headless Mac or hostless only |
@@ -56,3 +54,23 @@ For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [quali
 Use [fixtures](../fixtures/README.md) to find the input to a gate, [patches](../patches/README.md) to inspect its dependencies, and [evidence](../evidence/README.md) for recorded results.
 
 The older rendering, desktop, CPU experimental and Web gates remain available for reproducing their historical results. See the [pin and rollback guide](../docs/release-pin-rollback.md) and the frozen revision named in each evidence record. Run native onscreen tests serially on an owned window.
+
+## Downstream integration
+
+Engine builds and tests do not require a Vein UI Kit checkout, package or
+executable. The Blood distribution's own ui.kit and the mac-kit staging
+profile are part of the pinned toolchain. Keep them distinct from the
+external component library.
+
+The E01 process example and its live field and navigation checks belong
+to Kit under `tools/e01`. For the historical commands in archived evidence,
+use the [frozen runner revision](https://github.com/pyro-swift/vein-ui/tree/c7d3144578cfc082a7abc2a6a0ce459be35faae2/scripts).
+Offline checks on the recorded traces still work without a consumer checkout.
+
+```sh
+python3 fixtures/blood27-mac-field-route/test_overlap.py
+python3 fixtures/blood27-mac-navigation/test_navigation.py
+```
+
+These validate the trace checkers. They do not qualify a live E01 run or
+prove keyboard traversal during refresh.

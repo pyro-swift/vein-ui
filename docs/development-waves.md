@@ -24,3 +24,19 @@ Offscreen tests cannot establish physical display timing.
 
 Prioritize desktop behavior and fixes before exploratory work. Record
 upstream rendering limitations privately and continue independent gates.
+
+## Desktop integration evidence
+
+- [Standalone verification](independent-verification.md) keeps application
+  replay downstream. The serial launcher retains the Mac scale, text,
+  list and input gates.
+- [Mac zoom](../evidence/mac-scale-76/README.md), [Windows queue ordering](../evidence/win-input-authority/inbox.md)
+  and [Linux scale and resize](linux-dpi-buffer-plan.md) cover distinct
+  host paths. Keep monitor transitions and physical input open.
+- [Native text readback](../fixtures/native-text/README.md) compares ink
+  with aligned blank rows on all three platforms. The Windows default
+  adapter remains unidentified. The strict Linux path records submission
+  without a presentation timestamp.
+- Retain the existing keyboard and IME refusal behavior until native input
+  carries an editor and focus lifetime across buffered dispatch. Keep
+  current idle defaults pending first-update and restore evidence.
