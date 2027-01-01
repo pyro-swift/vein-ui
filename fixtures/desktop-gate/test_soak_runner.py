@@ -28,6 +28,22 @@ def receipt(seconds=7200, elapsed_ns=7200 * NS):
     return {"exit_code": 0, "wall_ns": elapsed_ns + NS * 2, "lines": lines, "soak_markers": markers, "cleanup_verified": True}
 
 
+class ResourceReceiptTests(unittest.TestCase):
+    def test_replacement_is_reclaimed_after_next_batch(self):
+        from full_soak import verify_resources
+        ticks = [f"SOAK_TICK tick={i} rss_bytes=1024 active_leases=1 "
+                 f"gpu_uploads={1 + (i+1)//5} gpu_reclaimed={i//5}" for i in range(11)]
+        result = {"ru_maxrss_bytes": 2048, "lines": ticks}
+        self.assertTrue(verify_resources(result))
+        self.assertFalse(verify_resources(dict(result, ru_maxrss_bytes=513 * 1024 * 1024)))
+        for field in ["rss_bytes=0", "active_leases=2", "gpu_uploads=1", "gpu_reclaimed=0"]:
+            changed = ticks.copy()
+            name = field.split("=")[0]
+            changed[5] = " ".join(field if token.startswith(name + "=") else token
+                                  for token in changed[5].split())
+            self.assertFalse(verify_resources(dict(result, lines=changed)))
+
+
 class SoakReceiptTests(unittest.TestCase):
     def test_measured_success(self):
         self.assertEqual(verify_soak_receipt(receipt(), 7200), (True, 7200 * NS))

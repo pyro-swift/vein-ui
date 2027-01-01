@@ -80,6 +80,13 @@ python3 fixtures/blood27-mac-navigation/test_navigation.py
 These validate the trace checkers. They do not qualify a live E01 run or
 prove keyboard traversal during refresh.
 
+Use `scripts/run-mac-onscreen-gates.sh "$pin22" --short22` for the
+[Mac desktop short run](../evidence/desktop-short-20/mac/short22/README.md).
+With `--soak22` the same executable must first pass the short run before
+one continuous two-hour phase. Verify the [historical run](../evidence/desktop-short-20/mac/492b7a5/README.md)
+offline with `python3 -B evidence/desktop-short-20/mac/492b7a5/verify.py`.
+A changed executable needs its own endurance result.
+
 Run `scripts/run-mac-onscreen-gates.sh "$pin22" --input22` for
 [Mac input, modal focus and IME](../evidence/mac-input22/run.txt).
 The three gates use the frozen native engine. The text fixture substitutes

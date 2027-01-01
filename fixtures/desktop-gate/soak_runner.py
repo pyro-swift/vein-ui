@@ -379,6 +379,7 @@ def run_phase_with_probe(
     ready_timeout_s: float = READY_TIMEOUT_S,
     progress_timeout_s: float | None = None,
     max_capture_bytes: int = MAX_CAPTURE_BYTES,
+    stream_soak: bool = False,
 ) -> dict[str, Any]:
     """Drain both streams without blocking, with bounded fixture-owned teardown."""
     env = os.environ.copy()
@@ -445,6 +446,8 @@ def run_phase_with_probe(
         lines.append(line)
         if line.startswith(("SOAK_READY ", "SOAK_TICK ", "SOAK_SUMMARY ")):
             soak_markers.append({"line_index": index, "observed_ns": observed_ns - t_wall0})
+            if stream_soak:
+                print(f"{observed_ns - t_wall0} {line}", flush=True)
         if ready_prefix == "IDLE_READY" and line.split(" ", 1)[0] in ("IDLE_READY", "IDLE_WINDOW_END", "IDLE_DONE"):
             idle_markers.append({"line_index": index, "observed_ns": observed_ns - t_wall0})
             if line.split(" ", 1)[0] != "IDLE_READY":
@@ -677,6 +680,7 @@ def main() -> int:
         "input_summary": input_sum,
         "sync_burst": sync_burst,
         "pipe_burst": pipe_burst,
+        "pipe_samples": [parse_kv(line) for line in bench_res["lines"] if line.startswith("PIPE_SAMPLE ")],
         "bench_mem": bench_mem,
         "ru_maxrss_bytes": bench_res["ru_maxrss_bytes"],
         "rusage_last": bench_res["rusage_last"],

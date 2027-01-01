@@ -1139,6 +1139,7 @@ priv fn run_pipelined_60hz_burst(frames: u64, emit_ready: bool) -> (Vec<u64>, Ve
     let pending: Vec<PipeSubmit> = Vec.with_capacity<PipeSubmit>(2u64)
     let target_period_ns: u64 = 16_666_667u64
     let t_loop0 = std.perf.now_ns()
+    let lateness: Vec<u64> = Vec.with_capacity<u64>(frames)
     let next_due = t_loop0
 
     for f in 0u64..frames {
@@ -1168,6 +1169,7 @@ priv fn run_pipelined_60hz_burst(frames: u64, emit_ready: bool) -> (Vec<u64>, Ve
             break
         }
         let t_s0 = std.perf.now_ns()
+        lateness.push(if t_s0 > next_due { t_s0 - next_due } else { 0u64 })
         let first_row = (f * 3u64) % (RECORD_COUNT - 20u64)
         let st_f = PipelinedState {
             epoch: rev
@@ -1208,6 +1210,13 @@ priv fn run_pipelined_60hz_burst(frames: u64, emit_ready: bool) -> (Vec<u64>, Ve
     for i in 1u64..presented_times.len() {
         let dt = presented_times[i] - presented_times[i - 1u64]
         if dt > 0u64 { dts.push(dt) }
+    }
+    // Emit after teardown so stdout cannot perturb pacing. Only pair a
+    // complete chronological display sequence with the submission series.
+    if !emit_ready && dts.len() == frames && lateness.len() == frames && steps.len() == frames {
+        for i in 0u64..frames {
+            log_out("PIPE_SAMPLE frame=$i late_ns=${lateness[i]} step_ns=${steps[i]} interval_ns=${dts[i]}")
+        }
     }
     (move dts, move steps, presented_times.len(), loop_wall_ns)
 }

@@ -3,19 +3,22 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 if [[ $# -lt 1 || $# -gt 3 ]]; then
-    echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N | --rest-routes22]" >&2
+    echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N | --soak22 | --rest-routes22]" >&2
     exit 2
 fi
 pin=$(cd "$1" && pwd)
 soak_seconds=15
 if [[ $# -eq 3 ]]; then
     if [[ "$2" != "--soak-seconds" ]]; then
-        echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N | --rest-routes22]" >&2
+        echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N | --soak22 | --rest-routes22]" >&2
         exit 2
     fi
+    [[ $3 =~ ^[1-9][0-9]{0,8}$ ]] || exit 2
     soak_seconds="$3"
+elif [[ ${2:-} == --soak22 ]]; then
+    soak_seconds=7200
 elif [[ $# -eq 2 && $2 != --rest-routes22 ]]; then
-    echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N | --rest-routes22]" >&2
+    echo "usage: $0 <Blood-v0.0.22-directory> [--soak-seconds N | --soak22 | --rest-routes22]" >&2
     exit 2
 fi
 
@@ -74,9 +77,9 @@ git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C 
 ) | tee "$out/mac-gate-idle-patch.txt"
 
 mkdir -p "$out/ws/fixtures"
+"$repo/scripts/stage-native-engine22.sh" "$out"
 if [[ ${2:-} == --rest-routes22 ]]; then
     # Keep the qualified native engine ABI. Overlay only the candidate scheduler.
-    git -C "$repo" archive d9ca396dce89a8abe72f283d24856e9f27085314 engine | tar -xf - -C "$out/ws"
     python3 - "$out/ws/engine/resources.blood" "$repo/engine/resources.blood" <<'PYTHON'
 from pathlib import Path
 import sys
@@ -107,8 +110,6 @@ for operation in ('read', 'write'):
         raise SystemExit('Unexpected native clipboard entry point')
 path.write_text(s)
 GUARD
-else
-    cp -R "$repo/engine" "$out/ws/engine"
 fi
 cp -R "$repo/host_mac" "$out/ws/host_mac"
 cp -R "$repo/fixtures/desktop-gate" "$out/ws/fixtures/desktop-gate"
@@ -117,33 +118,47 @@ Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handof
 WORKSPACE
 
 cd "$out/ws"
+shasum -a 256 engine/*.blood host_mac/*.blood fixtures/desktop-gate/*.{blood,py} pkg/ui/mac/shell_mac.m >"$out/staged.sha256"
+git -C "$repo" rev-parse HEAD 'HEAD^{tree}' >"$out/git.txt"
+(cd "$repo" && shasum -a 256 scripts/{desktop-gate,stage-native-engine22,run-mac-onscreen-gates}.sh host_mac/*.blood fixtures/desktop-gate/*.{blood,py}) >"$out/sources.sha256"
 xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototypes -fsyntax-only \
     pkg/ui/mac/ui_abi.h pkg/ui/mac/metal_mac.m pkg/ui/mac/shell_mac.m
 
 "$blood" --db "$out/db" test fixtures/desktop-gate/gate_tests.blood | tee "$out/gate_tests.txt"
 "$blood" --db "$out/db" build vein_desktop_gate.main -o "$out/desktop_gate_native" | tee "$out/native_build.txt"
 
+(cd "$out" && shasum -a 256 desktop_gate_native >binary.sha256)
+verify_inputs() {
+    (cd "$out" && shasum -a 256 -c binary.sha256)
+    shasum -a 256 -c "$out/staged.sha256"
+    (cd "$repo" && shasum -a 256 -c "$out/sources.sha256")
+}
+
 if [[ ${2:-} == --rest-routes22 ]]; then
     for mode in rest_routes rest_short_wait rest_short_wait rest_routes rest_routes rest_short_wait; do
         VEIN_GATE_MODE="$mode" "$out/desktop_gate_native" | tee -a "$out/routes.txt"
     done
     python3 fixtures/desktop-gate/check_restore_timing.py "$out/routes.txt"
+    verify_inputs
     exit 0
 fi
 
 python3 "$repo/fixtures/desktop-gate/test_soak_runner.py" 2>&1 | tee "$out/soak_receipt_tests.txt"
 
 gate_rc=0
-python3 "$repo/fixtures/desktop-gate/soak_runner.py" \
-    "$out/desktop_gate_native" \
-    --soak-seconds "$soak_seconds" \
-    --json-out "$out/telemetry.json" | tee "$out/gate_run.txt" || gate_rc=$?
-
-(cd "$repo" && shasum -a 256 \
-    engine/package.blood engine/identity.blood engine/collection.blood engine/presented.blood engine/geometry.blood engine/input.blood engine/focus_modal.blood engine/text_ime.blood engine/pacing.blood engine/resources.blood \
-    host_mac/package.blood host_mac/receipt.blood host_mac/input_bridge.blood host_mac/ime_clipboard.blood host_mac/resource_bridge.blood \
-    fixtures/desktop-gate/package.blood fixtures/desktop-gate/gate_tests.blood fixtures/desktop-gate/stress_100_cycles.blood fixtures/desktop-gate/soak_runner.py fixtures/desktop-gate/test_soak_runner.py \
-    scripts/desktop-gate.sh) | tee "$out/sources.sha256"
-(cd "$repo" && shasum -a 256 -c "$out/sources.sha256")
-
+phase=telemetry
+log=gate_run
+duration=$soak_seconds
+if (( soak_seconds >= 7200 )); then
+    phase=short
+    log=short
+    duration=15
+fi
+python3 -u fixtures/desktop-gate/soak_runner.py "$out/desktop_gate_native" \
+    --soak-seconds "$duration" --json-out "$out/$phase.json" | tee "$out/$log.txt" || gate_rc=$?
+verify_inputs
+if (( gate_rc == 0 && soak_seconds >= 7200 )); then
+    python3 -u fixtures/desktop-gate/full_soak.py "$out" "$soak_seconds" | tee "$out/full.txt" || gate_rc=$?
+    verify_inputs
+fi
 exit "$gate_rc"
