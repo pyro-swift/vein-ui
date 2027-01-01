@@ -1,7 +1,8 @@
 # Network-free Windows D3D12 host, pointer/scroll parity, and resource recovery gate (#3, #12 Win, #17 Win)
 param(
     [string]$Pin = (Join-Path $env:USERPROFILE "vein-pin"),
-    [string]$Work = ""
+    [string]$Work = "",
+    [switch]$HeadlessText22
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,13 +27,6 @@ $HeadSha = (git -C $PinSource rev-parse HEAD).Trim()
 if ($HeadSha -ne $ExpectedSource) { throw "Pin source HEAD $HeadSha != $ExpectedSource" }
 $UiTreeSha = (git -C $PinSource rev-parse "$ExpectedSource`:pkg/ui").Trim()
 if ($UiTreeSha -ne $ExpectedUiTree) { throw "Pin pkg/ui tree $UiTreeSha != $ExpectedUiTree" }
-
-# Portability guard: engine/*.blood must remain 100% host-agnostic.
-$BadRefs = Select-String -Path (Join-Path $Repo "engine\*.blood") -Pattern 'ui\.Window|ui\.WindowHost|WinReceiptHost|vein_host_win|blood_ui_win_|MacReceiptHost|vein_host_mac|blood_mac_'
-if ($BadRefs) {
-    $BadRefs | Format-Table -AutoSize
-    throw "FAIL: engine/*.blood must remain 100% portable without Window/Win/Mac host references"
-}
 
 $WorkRoot = if (-not [string]::IsNullOrWhiteSpace($Work)) { Join-Path $Work "build" } else { Join-Path $Repo "build" }
 New-Item -ItemType Directory -Force -Path $WorkRoot | Out-Null
@@ -80,24 +74,50 @@ function Apply-VerifiedPatch {
 }
 
 # Portable patches + Windows host patch (isolated from Mac/Linux patches)
-foreach ($p in @("flow", "anchors", "planned-grid", "composite", "environment", "wheel-residual", "live-resize", "win-host", "win-present-witness")) {
-    Apply-VerifiedPatch -PatchName $p
-}
-if (Test-Path (Join-Path $Repo "patches\blood-v0.0.22-win-uia-ime.patch")) {
-    Apply-VerifiedPatch -PatchName "win-uia-ime"
-    Apply-VerifiedPatch -PatchName "win-input-authority"
+$PreviousCeiling = $env:GIT_CEILING_DIRECTORIES
+try {
+    $env:GIT_CEILING_DIRECTORIES = (Resolve-Path $WorkRoot).Path
+    foreach ($p in @("flow", "anchors", "planned-grid", "composite", "environment", "wheel-residual", "live-resize", "win-host", "win-present-witness")) {
+        Apply-VerifiedPatch -PatchName $p
+    }
+    if (Test-Path (Join-Path $Repo "patches\blood-v0.0.22-win-uia-ime.patch")) {
+        Apply-VerifiedPatch -PatchName "win-uia-ime"
+        Apply-VerifiedPatch -PatchName "win-input-authority"
+    }
+} finally {
+    $env:GIT_CEILING_DIRECTORIES = $PreviousCeiling
 }
 
-Copy-Item -Recurse -Force (Join-Path $Repo "engine") (Join-Path $Ws "engine")
+# Use the qualified .22 engine. Current portable Mark and ResourceId need newer Blood.
+$EnginePin = "d9ca396dce89a8abe72f283d24856e9f27085314"
+git -C $Repo archive --format=tar -o $SrcTar $EnginePin engine
+if ($LASTEXITCODE -ne 0) { throw "engine archive failed" }
+tar -xf $SrcTar -C $Ws
+if ($LASTEXITCODE -ne 0) { throw "engine extraction failed" }
+Set-Content -Encoding ascii -Path (Join-Path $Out "engine-revision.txt") -Value $EnginePin
+# Portability guard: engine/*.blood must remain 100% host-agnostic.
+$BadRefs = Select-String -Path (Join-Path $Ws "engine\*.blood") -Pattern 'ui\.Window|ui\.WindowHost|WinReceiptHost|vein_host_win|blood_ui_win_|MacReceiptHost|vein_host_mac|blood_mac_'
+if ($BadRefs) {
+    $BadRefs | Format-Table -AutoSize
+    throw "FAIL: engine/*.blood must remain 100% portable without Window/Win/Mac host references"
+}
 Copy-Item -Recurse -Force (Join-Path $Repo "host_win") (Join-Path $Ws "host_win")
 New-Item -ItemType Directory -Force -Path (Join-Path $Ws "fixtures") | Out-Null
-Copy-Item -Recurse -Force (Join-Path $Repo "fixtures\win-host") (Join-Path $Ws "fixtures\win-host")
 
 $NativeDir = Join-Path $Ws "fixtures\win-host-native"
 New-Item -ItemType Directory -Force -Path $NativeDir | Out-Null
-Copy-Item -Force (Join-Path $Repo "fixtures\win-host\native_main.blood.txt") (Join-Path $NativeDir "native_main.blood")
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
 
+if ($HeadlessText22) {
+    $PanelDir = Join-Path $Repo "fixtures/native-text"
+    $PanelTest = Join-Path $NativeDir "text_probe.blood"
+    $Panel = [System.IO.File]::ReadAllText((Join-Path $PanelDir "win.blood.in")) +
+        [System.IO.File]::ReadAllText((Join-Path $PanelDir "panel.blood.inc"))
+    [System.IO.File]::WriteAllText($PanelTest, $Panel, $Utf8NoBom)
+} else {
+    Copy-Item -Recurse -Force (Join-Path $Repo "fixtures\win-host") (Join-Path $Ws "fixtures\win-host")
+    Copy-Item -Force (Join-Path $Repo "fixtures\win-host\native_main.blood.txt") (Join-Path $NativeDir "native_main.blood")
+}
 $NativePkg = @'
 Package {
     name: "vein_win_host_native"
@@ -118,6 +138,9 @@ Package {
 $WorkspaceBlood = @'
 Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/abi", "pkg/verify", "engine", "host_win", "fixtures/win-host", "fixtures/win-host-native"] }
 '@
+if ($HeadlessText22) {
+    $WorkspaceBlood = $WorkspaceBlood.Replace('"fixtures/win-host", ', '')
+}
 [System.IO.File]::WriteAllText((Join-Path $Ws "workspace.blood"), $WorkspaceBlood, $Utf8NoBom)
 
 $SmokeWinExe = Join-Path $Out "smoke_win.exe"
@@ -132,7 +155,24 @@ call "$VcVars" >nul 2>&1
 set "PATH=C:\Program Files\LLVM\bin;$PinDir\tc\bin;%PATH%"
 set "BLOOD_STD_STORE=$StdStore"
 set "BLOOD_NO_VERDICT_CACHE=1"
-cd /d "$Ws"
+cd /d "$Ws" || exit /b 1
+if "$HeadlessText22"=="False" goto fullhost
+
+set "BLOOD_UI_FORCE_WARP="
+blood.exe --db "$Out\text-hw" test --engine native fixtures/win-host-native/text_probe.blood > "$Out\text-hw.txt" 2>&1 || exit /b 1
+type "$Out\text-hw.txt"
+findstr /C:"picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0" "$Out\text-hw.txt" >nul || exit /b 1
+blood.exe --db "$Out\text-hw" build vein_win_host_native.main -o "$Out\text-probe.exe" || exit /b 1
+"$Out\text-probe.exe" || exit /b 1
+set "BLOOD_UI_FORCE_WARP=1"
+blood.exe --db "$Out\text-warp" test --engine native fixtures/win-host-native/text_probe.blood > "$Out\text-warp.txt" 2>&1 || exit /b 1
+type "$Out\text-warp.txt"
+findstr /C:"picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0" "$Out\text-warp.txt" >nul || exit /b 1
+"$Out\text-probe.exe" || exit /b 1
+exit /b 0
+
+:fullhost
+set "BLOOD_UI_FORCE_WARP="
 
 echo === Compile smoke_win / smoke_shell_win / smoke_uia_win ===
 clang.exe -std=c23 -O1 -Wall -Wextra -Wshadow -Werror -Wstrict-prototypes -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE -DCOBJMACROS --target=x86_64-pc-windows-msvc -Ipkg/ui -Ipkg/ui/win -Ipkg/ui/mac -DUI_WIN_TEST pkg/ui/win/smoke_win.c pkg/ui/win/d3d12_win.c pkg/ui/win/text_win.c -ld3d12 -ldxgi -ldwrite -lole32 -ldxguid -luser32 -lgdi32 -o "$SmokeWinExe" || exit /b 1
@@ -147,6 +187,7 @@ echo === Blood test fixtures/win-host/host_tests.blood (WARP) ===
 set "BLOOD_UI_FORCE_WARP=1"
 blood.exe test fixtures/win-host/host_tests.blood || exit /b 1
 
+
 echo === Blood build vein_win_host_native.main ===
 set "BLOOD_UI_FORCE_WARP="
 blood.exe build vein_win_host_native.main -o "$NativeExe" || exit /b 1
@@ -155,6 +196,15 @@ blood.exe build vein_win_host_native.main -o "$NativeExe" || exit /b 1
 
 cmd.exe /c $BuildCmd
 if ($LASTEXITCODE -ne 0) { throw "Build or host_tests failed (exit=$LASTEXITCODE)" }
+
+if ($HeadlessText22) {
+    $Sources = @($PanelTest, $BloodExe, "$StdStore\sysroot.k2", "$Ws\host_win\*.blood", "$Ws\engine\*.blood", "$Ws\pkg\ui\win\*_win.c")
+    $Sources += "$Out\text-probe.exe"
+    Get-FileHash -Algorithm SHA256 -Path $Sources |
+        Export-Csv -NoTypeInformation -Path (Join-Path $Out "text-staged.csv")
+    Write-Host "WIN_HEADLESS_TEXT_OK"
+    return
+}
 
 $ProbePy = Join-Path $Ws "fixtures\win-host\win_probe.py"
 python $ProbePy --out-dir $Out --smoke-win $SmokeWinExe --smoke-uia $SmokeUiaExe --smoke-shell $SmokeShellExe --native-exe $NativeExe

@@ -165,10 +165,11 @@ pub fn WinSession.route_host_event_displayed(
 ) -> Option<vein_ui_engine.RoutedInput> needs { ui.WindowHost, ui.WinReceiptHost } {
     if ev.host_handle != s.host_handle || ev.kind == ui.engine.EV_QUIT || s.closed || !s.window.is_open() { return .None }
     if ev.kind == ui.engine.EV_RESIZE {
-        s.logical_w = ev.a.to_f32() / 16.0
-        s.logical_h = ev.b.to_f32() / 16.0
         s.sync_identity()
-        s.tree.input(.Resize { width: s.logical_w, height: s.logical_h })
+        if route_ordered_resize(mut s.tree, s.host_handle, mut s.last_input_sequence, ev) {
+            s.logical_w = ev.a.to_f32() / 16.0
+            s.logical_h = ev.b.to_f32() / 16.0
+        }
         return .None
     }
     if ev.kind == ui.engine.EV_TICK {
