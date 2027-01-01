@@ -1,6 +1,12 @@
 # Toolchains and platform evidence
 
-The [0.0.27 candidate](blood27.md) has a separate verified staging path. Consult the [scope, known failures and Kit handoff](../evidence/blood27/README.md) before adopting a profile.
+Follow [ADR-0006](adr/0006-prefer-upstream-releases.md). Daily work, CI and releases use Stable Blood 0.0.26 for the portable engine and each qualified native pin. [Blood v0.0.30](../evidence/blood30/README.md) is Candidate only.
+
+Run `scripts/check-blood30-stock.sh "$pin"` for the isolated Candidate layout check.
+The [frozen dev experiment](../evidence/blood-head/pin.txt) used commit 2843736. Its version string does not identify the official release.
+The versioned entries below preserve earlier validation and rollback procedures.
+
+The [0.0.27 historical profile](blood27.md) has a separate verified staging path. Consult the [scope, known failures and Kit handoff](../evidence/blood27/README.md) before adopting a profile.
 
 ## Current portable pin
 

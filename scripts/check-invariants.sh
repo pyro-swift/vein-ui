@@ -15,6 +15,24 @@ if grep -rnE 'ui\.Window|ui\.WindowHost|MacReceiptHost|vein_host_mac|blood_mac_|
 fi
 echo "OK: engine/*.blood has zero host references"
 
+# Blood's own ui.kit remains available. Reject the external component library
+# and the old E01 artifact paths in active build, host, and verification code.
+if git grep --untracked -nIi -E 'vein[-_]ui[-_]kit|VEIN_FIELD27_KIT|kit-consumer|kit_window_root|packages/vein/verify\.sh' -- \
+    engine host_mac host_linux host_win scripts .github/workflows fixtures patches workspace.blood package.blood \
+    ':!scripts/check-invariants.sh' ':!*.md' \
+    ':!fixtures/blood27-mac-field-route/overlap.patch' \
+    ':!fixtures/blood27-mac-field-route/search-binding.patch' \
+    ':!fixtures/blood27-mac-navigation/control.sha256' \
+    ':!fixtures/blood27-mac-navigation/navigation.patch' \
+    ':!fixtures/blood27-mac-navigation/check.py' \
+    ':!patches/blood-v0.0.22-win-d3d11-runner-fixture.patch' \
+    ':!patches/blood-v0.0.22-win-d3d11-runner-gesture-fixture.patch'; then
+  fail "Engine verification must run independently of Vein UI Kit"
+else
+  [[ $? == 1 ]] || fail "Could not inspect the engine dependency boundary"
+fi
+echo "OK: engine and verification scripts have no external Kit entry points"
+
 echo "[2/7] Checking native_composite_supported() contract..."
 if ! grep -qE '^pub fn native_composite_supported\(\) -> bool \{ false \}$' engine/identity.blood; then
   fail "engine/identity.blood must keep native_composite_supported() returning false"

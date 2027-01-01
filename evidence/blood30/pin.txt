@@ -1,0 +1,14 @@
+Candidate blood-0.0.30-macos-arm64.tar.gz
+c28f09053cb2fdabfd3bd6ee6aa8222ad3614309
+1f92bf29388246b2e86effe6d853743e429fa460
+Darwin arm64
+blood 0.0.30 (#76630ce8, store vintage #0a10e4f8)
+302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  blood-0.0.30-macos-arm64.tar.gz
+f2e9986967b3ada0822e812c0e2bb3642258170ad10f06b35ed996df7ad625c8  blood
+f6250ef9c25e46c1221606630ed0f0c5c03d533a6382a7964f4c800807f5e457  std-store/sysroot.k2
+48315e3bc16dfaae27bcbed991ce85fb246ace673cc596781e5e64a5a5ef6790  scripts/blood30.lock.json
+d1cca9d8c789ed95d83502aae49d28e2ccf1049bb898356271a07077000f42f4  scripts/check-blood30-stock.sh
+eefd05264a5c1b4eb63b67fb3bc6a90f263df799d88e16376c6abd7ad8aa7812  fixtures/layout321/Cargo.lock
+3f870a3f391ab5a8548bcfffeee63505c800a8e7b5a512d08bdb02b39ea10116  fixtures/layout321/blood.py
+f5a57201cff187e4cee045cc3be620a8656b5c6ae74701ca8673b4f57cf64c74  fixtures/layout321/layout321_tests.blood
+0ce6a0cc3129a8afd9217122403d9d8cff010f32c4fb75a2ac7013e430409751  fixtures/layout321/package.blood
