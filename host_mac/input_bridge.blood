@@ -98,15 +98,35 @@ pub fn MacSession.pixel_to_logical(s: MacSession, stamp: ui.authority.Stamp, x: 
     s.tree.pixel_to_logical(stamp, x, y)
 }
 
+/// Change an ordinary window's app zoom after establishing exact backing.
+/// Hold input until the native resize is observed and a new frame confirmed.
+pub fn MacSession.set_ui_scale(mut s: MacSession, milli: u64) -> bool needs { ui.WindowHost, ui.MacReceiptHost } {
+    if s.closed || !s.window.is_open() || s.pending is .Some(_) ||
+        !(s.window.mode is ui.SurfaceMode.Standard) || s.tree.prepared_stamp() is .Some(_) ||
+        s.tree.environment().backing is .None ||
+        s.window.window_display() is .None || milli < 750u64 || milli > 2000u64 { return false }
+    let before = s.window.ui_scale()
+    if before == milli.to_f32() / 1000.0 { return true }
+    if !s.window.set_ui_scale(milli) { return false }
+    s.sync_identity()
+    if s.window.ui_scale() == before { return false }
+    s.frame_text.invalidate()
+    s.tree.input(.Resize { width: s.logical_w, height: s.logical_h })
+    true
+}
+
 /// Synchronizes `Tree`'s `Environment.backing_scale` and `BackingGeometry` from the live
 /// macOS `NSWindow` / `CAMetalLayer` pixel dimensions (`Window.window_display`, `Window.pixel_size`).
 pub fn MacSession.sync_backing(mut s: MacSession) -> bool needs { ui.WindowHost, ui.MacReceiptHost } {
     if s.closed || !s.window.is_open() { return false }
     s.sync_identity()
-    let scale: f32 = match s.window.window_display() {
-        .Some(dm) => if std.f32.is_finite(dm.scale) && dm.scale >= 0.25 && dm.scale <= 8.0 { dm.scale } else { 1.0 }
-        .None => 1.0
+    let density: f32 = match s.window.window_display() {
+        .Some(dm) => dm.scale
+        .None => if s.window.mode is ui.SurfaceMode.Standard { return false } else { 1.0 }
     }
+    if !std.f32.is_finite(density) || density < 0.25 || density > 8.0 { return false }
+    // The display reports physical density. Metal also applies window zoom.
+    let scale = density * s.window.ui_scale()
     let psz = s.window.pixel_size()
     let lw = s.logical_w
     let lh = s.logical_h
@@ -129,6 +149,7 @@ pub fn MacSession.sync_backing(mut s: MacSession) -> bool needs { ui.WindowHost,
             return s.tree.set_environment(env)
         }
     }
+    if s.window.mode is ui.SurfaceMode.Standard { return false }
     if s.tree.environment().backing is .None {
         return s.tree.set_environment(vein_ui_engine.Environment {
             backing_scale: scale

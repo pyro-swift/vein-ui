@@ -2,7 +2,7 @@
 # A local, network-free semantic tree & Mac accessibility actions gate against Blood v0.0.22.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# != 1 ]]; then echo "usage: $0 <Blood-v0.0.22-directory>" >&2; exit 2; fi
+if [[ $# != 1 && ( $# != 2 || $2 != --live-scale22 ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--live-scale22]" >&2; exit 2; fi
 pin=$(cd "$1" && pwd)
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'BLOCKED: mac-a11y requires an arm64 Mac' >&2; exit 2; }
 archive=blood-0.0.22-macos-arm64.tar.gz
@@ -21,6 +21,7 @@ if grep -rnE 'ui\.Window|ui\.WindowHost|MacReceiptHost|vein_host_mac|blood_mac_'
 fi
 
 mkdir -p "$repo/build"
+export GIT_CEILING_DIRECTORIES="$repo/build"
 out=$(mktemp -d "$repo/build/mac-a11y.XXXXXX")
 mkdir "$out/toolchain" "$out/ws"
 printf 'Evidence directory: %s\n' "$out"
@@ -50,9 +51,19 @@ git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C 
 "$repo/scripts/stage-mac-a11y.sh" "$out/ws" | tee "$out/mac-a11y-patch.txt"
 
 mkdir -p "$out/ws/fixtures"
-cp -R "$repo/engine" "$out/ws/engine"
+if [[ $# == 2 ]]; then
+    git -C "$repo" archive d9ca396dce89a8abe72f283d24856e9f27085314 engine | tar -xf - -C "$out/ws"
+else
+    cp -R "$repo/engine" "$out/ws/engine"
+fi
 cp -R "$repo/host_mac" "$out/ws/host_mac"
-cp -R "$repo/fixtures/mac-a11y" "$out/ws/fixtures/mac-a11y"
+if [[ $# == 2 ]]; then
+    mkdir "$out/ws/fixtures/mac-a11y"
+    cp "$repo/fixtures/mac-a11y/"{package,native_main}.blood "$out/ws/fixtures/mac-a11y/"
+    cat "$repo/fixtures/mac-a11y/live_promotion.blood.inc" "$repo/fixtures/mac-a11y/live_scale_tests.blood.in" > "$out/ws/fixtures/mac-a11y/live_scale_tests.blood"
+else
+    cp -R "$repo/fixtures/mac-a11y" "$out/ws/fixtures/mac-a11y"
+fi
 cat > "$out/ws/workspace.blood" <<'WORKSPACE'
 Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/abi", "pkg/verify", "engine", "host_mac", "fixtures/mac-a11y"] }
 WORKSPACE
@@ -60,6 +71,15 @@ WORKSPACE
 cd "$out/ws"
 xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototypes -fsyntax-only \
     pkg/ui/mac/ui_abi.h pkg/ui/mac/a11y_mac.m pkg/ui/mac/metal_mac.m pkg/ui/mac/shell_mac.m
+
+if [[ ${2:-} == --live-scale22 ]]; then
+    shasum -a 256 engine/*.blood host_mac/*.blood fixtures/mac-a11y/*.blood pkg/ui/mac/{metal,shell}_mac.m > "$out/text-sources.sha256"
+    "$blood" --db "$out/db" test "fixtures/mac-a11y/live_scale_tests.blood" | tee "$out/live-tests.txt"
+    grep -Fq 'picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/live-tests.txt"
+    shasum -a 256 -c "$out/text-sources.sha256" >/dev/null
+    (cd "$out" && shasum -a 256 db/k2-tests/*.bin) >> "$out/live-tests.txt"
+    exit 0
+fi
 
 "$blood" --db "$out/db" test fixtures/mac-a11y/a11y_tests.blood | tee "$out/a11y_tests.txt"
 "$blood" --db "$out/db" build vein_mac_a11y.main -o "$out/mac_a11y_native" | tee "$out/native_build.txt"
