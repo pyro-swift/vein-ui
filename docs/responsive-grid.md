@@ -102,6 +102,18 @@ vein_ui_engine.Node {
   subject to ordinary f32 point tolerance. Row spans distribute intrinsic
   height deficits over the included rows. Explicit rows have content heights;
   percent height against an intrinsic planned row is rejected.
+- The optional .27 `-preferred-fit` profiles support
+  `GridPlan.preferred_fit: .Some(points)` for fractional auto-fit columns.
+  This is a positive finite preferred fitting threshold, not a new hard floor.
+  Keep `GridColumn.min` as the hard floor (zero is admitted with a preferred
+  threshold). The threshold determines the column count and starts equal
+  tracks wherever the offer meets it. If only one column fits and the offer
+  is below the threshold, that track gets the larger of the hard minimum
+  and the actual content offer, without expanding to natural label demand.
+  Normal Fill/Hug child sizing, Fixed sizes, explicit child bounds and
+  intrinsic modes still determine descendant widths; indivisible demand
+  may still overflow. No change to explicit grids or default hard-minimum
+  auto-fit. See [preferred fit fixture](../fixtures/autofit-preferred27/README.md).
 - Reuses Blood Kind.Grid and its existing `track_w` storage. Widths are resolved
   only in its existing width pass; height uses already wrapped text's natural
   sizes. Row scratch is reserved outside budgeted placement and reused across

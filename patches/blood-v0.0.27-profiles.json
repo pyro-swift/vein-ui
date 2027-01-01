@@ -39,7 +39,8 @@
     "action-reveal",
     "passive-group-admission",
     "modal-scope-authority",
-    "hidden-action-reveal"
+    "hidden-action-reveal",
+    "preferred-fit"
   ],
   "rebases": [
     "layout-environment",
@@ -118,7 +119,8 @@
     "passive-group-admission": "d5135daaad424c2ba6b213c08d98505655e22effcfee33af8c1c77b4c392248f",
     "mac-hierarchy-group-roles": "02ace8a4b1cb19a40f6189f92ffb902e0be419626c20d50b0f5ef754a0c6c5f9",
     "modal-scope-authority": "fd681d948558d9b31142bd94060d1016d762697d69f3109f119b57eba1609082",
-    "hidden-action-reveal": "d682c0ca8818ce7fdd4c24cc0313a0de6323b174f19ef207c163bf7f03ae6f8b"
+    "hidden-action-reveal": "d682c0ca8818ce7fdd4c24cc0313a0de6323b174f19ef207c163bf7f03ae6f8b",
+    "preferred-fit": "1b0f30a210765bdde409209e9ec74ab2f99cc1d46ebdd6ca90022839a847caee"
   },
   "profiles": {
     "stock": {
@@ -1302,6 +1304,20 @@
         "hidden-action-reveal"
       ],
       "sha256": "cac9db8cae015c01f53d1385d190adbd3ba04ebe89b5ecb02865066d9432bd83"
+    },
+    "portable-focus-roles-input-inline-hug-anchor-flow-groups-preferred-fit": {
+      "base": "portable-focus-roles-input-inline-hug-anchor-flow-groups",
+      "patches": [
+        "preferred-fit"
+      ],
+      "sha256": "d91b30ef8afdd030db093cbedd9ed46d80f523a70ceb6e0cbe2f762fd230f7a2"
+    },
+    "mac-field-focus-roles-input-anchor-flow-action-reveal-groups-preferred-fit": {
+      "base": "mac-field-focus-roles-input-anchor-flow-action-reveal-groups",
+      "patches": [
+        "preferred-fit"
+      ],
+      "sha256": "af615ac4282eaf483f00304e669a5c2840502b1ee2bee1d42af0a09f0b8ca238"
     }
   },
   "rebase_sources": {

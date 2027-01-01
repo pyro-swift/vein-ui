@@ -1,0 +1,7 @@
+namespace autofit_preferred27
+
+fn plan(preferred:f32,mode:u8)->ui.GridPlan {
+    if mode==0u8 {return ui.GridPlan{columns:[ui.GridColumn{min:preferred,fraction:1.0}],max_fit:.Some(4u64)}}
+    let floor=if mode==4u8 {120.0f32} else {0.0f32}
+    ui.GridPlan{columns:[ui.GridColumn{min:floor,fraction:1.0}],max_fit:.Some(4u64),preferred_fit:.Some(preferred)}
+}

@@ -1,0 +1,67 @@
+--- a/pkg/ui/style.blood
++++ b/pkg/ui/style.blood
+@@ -94,6 +94,8 @@
+ pub struct GridPlan {
+     columns: Vec<GridColumn>
+     max_fit: Option<u64> = .None
++    /// Optional preferred auto-fit threshold, independent of the hard column minimum.
++    preferred_fit: Option<f32> = .None
+     cells: Vec<GridCell> = []
+ }
+ pub fn GridPlan.capacity(p: GridPlan) -> u64 {
+@@ -106,8 +108,13 @@
+     let n = p.capacity()
+     if n == 0u64 || n > GRID_MAX_COLS || p.columns.len() == 0u64 || p.columns.len() > GRID_MAX_COLS { return false }
+     for c in p.columns { if !c.valid() { return false } }
++    if p.preferred_fit is .Some(w) {
++        if p.max_fit.is_none() || p.columns.len() != 1u64 || !std.f32.is_finite(w) ||
++            w <= 0.0 || w > ui.MAX_LAYOUT_F32 || w < p.columns[0].min || p.columns[0].fraction <= 0.0 { return false }
++        if p.columns[0].max is .Some(maximum) && w > maximum { return false }
++    }
+     if p.max_fit is .Some(_) {
+-        if p.columns.len() != 1u64 || p.columns[0].min <= 0.0 || !p.cells.is_empty() { return false }
++        if p.columns.len() != 1u64 || (p.preferred_fit ?? p.columns[0].min) <= 0.0 || !p.cells.is_empty() { return false }
+         return child_count <= GRID_MAX_ROWS
+     }
+     if p.cells.is_empty() { return child_count <= n * GRID_MAX_ROWS }
+--- a/pkg/ui/slab/layout.blood
++++ b/pkg/ui/slab/layout.blood
+@@ -560,8 +560,9 @@
+     if plan.max_fit is .Some(cap) {
+         if count == 0u64 { return 0u64 }
+         let n = 1u64
++        let threshold = plan.preferred_fit ?? plan.columns[0].min
+         while n < cap && n < count {
+-            if (n + 1u64).to_f64() * plan.columns[0].min.to_f64() + n.to_f64() * gap.to_f64() > room.to_f64() { break }
++            if (n + 1u64).to_f64() * threshold.to_f64() + n.to_f64() * gap.to_f64() > room.to_f64() { break }
+             n += 1u64
+         }
+         return n
+@@ -618,7 +619,7 @@
+ priv fn planned_tracks(decl: Decl, i: u64, at: u64, n: u64, plan: ui.GridPlan,
+     mut laid: Laid) -> f32 {
+     if n == 0u64 { return 0.0 }
+-    for c in 0u64..n { laid.track_w[at + c] = plan.column(c).min }
++    for c in 0u64..n { laid.track_w[at + c] = plan.preferred_fit ?? plan.column(c).min }
+     let gap = gap_of(decl, i)
+     let end = decl.end[i].to_u64()
+     // Single-span intrinsic contributions before multi-column deficits.
+@@ -645,9 +646,15 @@
+     let gap = gap_of(decl, i)
+     let n = fit_column_count(plan, inner, gap, grid_child_count(decl, i))
+     if n == 0u64 { return }
+-    let min_content = planned_tracks(decl, i, at, n, plan, mut laid)
+-    let left = ui.nonneg_f32(inner - min_content)
+-    expand_tracks(plan, at, 0u64, n, left, true, mut laid)
++    if plan.preferred_fit is .Some(preferred) && n == 1u64 && inner < preferred {
++        // A preferred threshold does not force overflow when only one track fits.
++        // Explicit column floors and child sizing constraints remain authoritative.
++        laid.track_w[at] = std.num.max<f32>(plan.columns[0].min, inner)
++    } else {
++        let min_content = planned_tracks(decl, i, at, n, plan, mut laid)
++        let left = ui.nonneg_f32(inner - min_content)
++        expand_tracks(plan, at, 0u64, n, left, true, mut laid)
++    }
+     let ordinal = 0u64
+     let end = decl.end[i].to_u64()
+     loop (j: u64 = i + 1u64) {
