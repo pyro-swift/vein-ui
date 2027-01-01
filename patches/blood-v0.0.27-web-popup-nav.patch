@@ -1,0 +1,155 @@
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -4331,6 +4331,13 @@
+     .None
+ }
+ 
++/// Does the confirmed, still-admitted focused owner bind exactly this key?
++/// This is a routing query, not a dispatch or an authorization for a later frame.
++@budget(max_heap_allocs: 0)
++pub fn Scene.has_owned_key<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> bool {
++    bound_owned_key_slot(w, key, mods).is_some()
++}
++
+ @budget(max_heap_allocs: 0)
+ priv fn bound_scope_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32)> {
+     let .Some(b) = w.routing.displayed.block else { return .None }
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -355,6 +355,14 @@
+                         }
+                 }
+             }
++            // Bits 8 through 11 of the reserved word: only advertise
++            // explicit, currently admitted plain navigation for a focused button.
++            if sem.id == s.win.eph.focus && sem.role is .Button && (sem.flags & ui.DISABLED) == 0u8 {
++                if s.win.has_owned_key(.Up, ui.Mods {}) { node.reserved |= 256u16 }
++                if s.win.has_owned_key(.Down, ui.Mods {}) { node.reserved |= 512u16 }
++                if s.win.has_owned_key(.Home, ui.Mods {}) { node.reserved |= 1024u16 }
++                if s.win.has_owned_key(.End, ui.Mods {}) { node.reserved |= 2048u16 }
++            }
+             node.x = hit.at.x
+             node.y = hit.at.y
+             node.w = hit.at.w
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -231,11 +231,13 @@
+       const vat = d.getUint32(A11Y.valueAt, true), vlen = d.getUint32(A11Y.valueLen, true)
+       if (at + len > nameBytes || vat + vlen > nameBytes) throw Error('Invalid name range')
+       const flags = d.getUint8(A11Y.flags)
++      const reserved = d.getUint16(A11Y.reserved, true)
+       controls.push({
+         id: d.getBigUint64(A11Y.id, true),
+         role: d.getUint8(A11Y.role),
+         parent: d.getBigUint64(A11Y.parent, true),
+-        choice: d.getUint16(A11Y.reserved, true),
++        choice: reserved & 255,
++        ownedNav: (reserved >>> 8) & 15,
+         list: d.getUint32(A11Y.pad, true),
+         flags,
+         overlay: !!(flags & CTRL_OVERLAY),
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -311,6 +311,7 @@
+       const c = ctrls[i]
+       mix(Number(c.id & 0xffffffffn)); mix(Number((c.id >> 32n) & 0xffffffffn))
+       if (c.choice) { mix(c.choice); mix(c.list) }
++      if (c.ownedNav) { mix(0x4e4156); mix(c.ownedNav) }
+       if (c.choice & PASSIVE) {
+         mix(Number(c.parent & 0xffffffffn)); mix(Number((c.parent >> 32n) & 0xffffffffn))
+       }
+@@ -402,7 +403,8 @@
+   const compositeNavigation = new WeakSet()
+   const scope = ++nextScope
+   const idFor = c => 'blood-choice-' + scope + '-' + c.id.toString(16)
+-  let suggestionOwner = null
++  let suggestionOwner = null, ownedNavigation = null
++  let navigationAccepted = false
+   const passiveLists = new Map()
+   function syncPassiveLists(lists, modal) {
+     if (!passiveLists.size && !lists) return
+@@ -713,7 +715,7 @@
+         noteTab(false)
+         return
+       }
+-      const arrow = !e.shiftKey && suggestionOwner === e.target && document.activeElement === e.target
++      const arrow = navigationAccepted && !e.shiftKey && suggestionOwner === e.target && document.activeElement === e.target
+         && nodes.get(lastFocus) === e.target && !e.target.disabled && !e.target.readOnly
+         && (!modalOpen || accessOverlay?.contains(e.target))
+         ? (e.key === 'ArrowUp' ? 63232 : e.key === 'ArrowDown' ? 63233 : 0) : 0
+@@ -741,10 +743,12 @@
+     noteTab(e.key === 'Tab' && e.keyCode !== 229 ? e : false)
+     // Keep the existing overlay-button arrow behavior; base composites use
+     // the current accepted UI role and exact focus owner, never an arbitrary button.
+-    const overlayArrow = accessOverlay?.contains(e.target) && e.target?.tagName === 'BUTTON'
++    const overlayArrow = navigationAccepted && document.activeElement === e.target
++      && !e.target.disabled && e.keyCode !== 229
++      && accessOverlay?.contains(e.target) && e.target?.tagName === 'BUTTON'
+       ? (e.key === 'ArrowUp' ? 63232 : e.key === 'ArrowDown' ? 63233 : 0)
+       : 0
+-    const focusedComposite = !e.shiftKey && e.keyCode !== 229 && !modalOpen && access.contains(e.target)
++    const focusedComposite = navigationAccepted && !e.shiftKey && e.keyCode !== 229 && !modalOpen && access.contains(e.target)
+       && document.activeElement === e.target && nodes.get(lastFocus) === e.target
+       && compositeNavigation.has(e.target) && !e.target.disabled
+     const compositeKey = focusedComposite
+@@ -752,7 +756,17 @@
+           : e.key === 'ArrowLeft' ? 63234 : e.key === 'ArrowRight' ? 63235
+           : e.key === 'Home' ? 63273 : e.key === 'End' ? 63275 : 0)
+       : 0
+-    const code = keyCode(e.key) || overlayArrow || compositeKey
++    // The engine admitted the actual View.on_key route, not a role inference.
++    const focusedOwned = navigationAccepted && !e.shiftKey && e.keyCode !== 229
++      && document.activeElement === e.target && nodes.get(lastFocus) === e.target
++      && ownedNavigation?.node === e.target && !e.target.disabled
++      && (!modalOpen || accessOverlay?.contains(e.target))
++    const mask = focusedOwned ? ownedNavigation.mask : 0
++    const ownedKey = e.key === 'ArrowUp' && (mask & 1) ? 63232
++      : e.key === 'ArrowDown' && (mask & 2) ? 63233
++      : e.key === 'Home' && (mask & 4) ? 63273
++      : e.key === 'End' && (mask & 8) ? 63275 : 0
++    const code = keyCode(e.key) || overlayArrow || compositeKey || ownedKey
+     if (code || isNavKey(e.key)) setClass('pointer-focus', false)
+     if (!code) {
+       // Emit zero-key sentinel when switching from pointer to keyboard so Blood clears
+@@ -772,6 +786,8 @@
+   const sync = (frame, pointerDown) => {
+     const prevSyncing = syncing
+     syncing = true
++    navigationAccepted = false
++    ownedNavigation = null
+     let clearedParkedFocus = false
+     let restoredFocusId = 0n
+     const active = document.activeElement
+@@ -822,6 +838,9 @@
+         b.style.width = `${w}px`
+         b.style.height = `${h}px`
+         const disabled = !!(c.flags & A11Y_FLAG.disabled)
++        if (c.id === nextFocus && c.role === ROLE.button && !disabled && c.ownedNav) {
++          ownedNavigation = {node:b, mask:c.ownedNav}
++        }
+         if (b.disabled !== disabled) b.disabled = disabled
+         const readOnly = !!(c.flags & A11Y_FLAG.readOnly)
+         if (input) {
+@@ -1040,8 +1059,14 @@
+     } finally {
+       syncing = prevSyncing
+     }
++    navigationAccepted = true
+     if (clearedParkedFocus && !destroyed && !syncing) action(focus, 0n)
+     else if (restoredFocusId !== 0n && !destroyed && !syncing) action(focus, restoredFocusId)
++  }
++  sync.invalidateNavigation = () => {
++    navigationAccepted = false
++    ownedNavigation = null
++    suggestionOwner = null
+   }
+   sync.noteTab = noteTab
+   sync.focusEl = focusEl
+@@ -1241,6 +1266,7 @@
+ 
+   function failRuntime(err, forceTeardown = false) {
+     settle('rejected')
++    sync?.invalidateNavigation()
+     lastFrame = null
+     lastInterleaved = false
+     if (forceTeardown || ui?.dead) teardown()

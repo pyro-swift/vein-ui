@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
 ld=${WASM_LD:-$(command -v wasm-ld || true)}
@@ -62,6 +62,11 @@ PY
                 cp "$fixture/native_probe.blood" pkg/preview/
             fi
             node pkg/ui/web/js/window_render_test.js
+        elif [[ $2 == web-popup-nav27 ]]; then
+            python3 "$repo/scripts/stage-blood27.py" . "$4"
+            cp "$fixture/native_probe.blood" pkg/preview/
+            if [[ $1 == candidate ]]; then cp "$fixture/wire_probe.blood" pkg/preview/; fi
+            node pkg/ui/web/js/window_render_test.js
         elif [[ $2 == web-lifecycle27 ]]; then
             python3 "$repo/scripts/stage-blood27.py" . "$4"
         else
@@ -75,8 +80,13 @@ PY
     export BLOOD_STD_STORE=0
     "$blood" --db "$build/db" load .
     if [[ $1 != fonts && $1 != legacy && $2 != web-lifecycle27 && $2 != draw-measure27 ]]; then
-        "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
-        grep -Fq 'executed=27 passed=27 failed=0 skipped=0 refused=0' native.log
+        if [[ $2 == web-popup-nav27 && $1 == candidate ]]; then
+            "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/preview/wire_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
+            grep -Fq 'executed=28 passed=28 failed=0 skipped=0 refused=0' native.log
+        else
+            "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
+            grep -Fq 'executed=27 passed=27 failed=0 skipped=0 refused=0' native.log
+        fi
     fi
     "$blood" --db "$build/db" build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o "$build/ir"
     grep -Fxq 'target: wasm32-unknown-unknown' ir/MANIFEST.txt
@@ -96,6 +106,17 @@ console.log('Verified preview imports', expected)
 JS
     copy_host . "$out/$1"
 )
+
+if [[ ${2:-} == --popup-nav-parent || ${2:-} == --popup-nav ]]; then
+    parent=web-hover-focus-choices-lifecycle
+    if [[ ${2:-} == --popup-nav-parent ]]; then
+        build_preview parent web-popup-nav27 500 "$parent"
+    else
+        build_preview candidate web-popup-nav27 500 "$parent-popup-nav"
+    fi
+    echo "Popup navigation previews: $out"
+    exit
+fi
 
 if [[ ${2:-} == --draw-measure ]]; then
     parent=web-font-hover-focus-choices-lifecycle

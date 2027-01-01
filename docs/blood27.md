@@ -113,6 +113,8 @@ The regression checks marker emission for rest, hover, press and focus states, s
 
 The two choices lifecycle leaves add [explicit startup and accepted application state](../fixtures/web-lifecycle27/README.md). They are opt-in Web profiles; native pins and all predecessor profiles remain unchanged.
 
+The ordinary lifecycle leaf has an independent [focus-owned popup navigation profile](../fixtures/web-popup-nav27/README.md).
+
 ## Optional layered rounded shadows
 
 The `-focus-srgb-shadows` profiles add [ordered box shadows](https://github.com/anomalyco/blood/issues/5379). Replace the old `Style.shadow_layers` array with one `View.shadow_layer` call per layer, front first. Call immediately after a surface leaf or at the start of a container, before its children.

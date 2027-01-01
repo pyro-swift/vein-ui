@@ -12,7 +12,8 @@
     "web-choices",
     "web-lifecycle",
     "web-font-lifecycle",
-    "web-draw-measure"
+    "web-draw-measure",
+    "web-popup-nav"
   ],
   "rebases": [
     "layout-environment",
@@ -58,7 +59,8 @@
     "web-choices": "0087fc6fd726230458ee843738b5a0647cb1832b25dddc7b709b61b6b112bcad",
     "web-lifecycle": "8ee9a6561ec503e89a36b393b1b099a435921cc8d62dc9fd1d3edbce292f7558",
     "web-font-lifecycle": "7bcb9c384b6b61783e6c3475f3eb7d3c65f998ba1dcab8cc9ce7d0ed53c2aa08",
-    "web-draw-measure": "bd9f725d85e1c5ec71cbd6e919b82c167bd80a067dfd7676bb194da95dcd010e"
+    "web-draw-measure": "bd9f725d85e1c5ec71cbd6e919b82c167bd80a067dfd7676bb194da95dcd010e",
+    "web-popup-nav": "71fd59ec50b186613b3c724962298e126ac5691dbe015d11c0aeaa22ffb1c5ce"
   },
   "profiles": {
     "stock": {
@@ -582,6 +584,13 @@
         "web-draw-measure"
       ],
       "sha256": "a2c34909e6a6c734957cb21a274177b7e309437cefb8bfa0f79be5330a0b72c5"
+    },
+    "web-hover-focus-choices-lifecycle-popup-nav": {
+      "base": "web-hover-focus-choices-lifecycle",
+      "patches": [
+        "web-popup-nav"
+      ],
+      "sha256": "d3c9365ba044baa09f21f622a34e87ae8f9936c9bf2639887f52e4f86a483519"
     }
   }
 }

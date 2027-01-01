@@ -1,0 +1,27 @@
+namespace preview
+
+test "explicit owner keys navigate and reopen the same anchored popup on native Scene" {
+    let scene=ui.Scene.open<Msg>(32,360.0,500.0)
+    defer scene.close()
+    let app=Model{}
+    let shell=ui.FakeShell{}
+    scene.prefer(.Instant)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    scene.input_with(mut app,.Focus{ id:trigger_id() },draw,on)
+    scene.input_with(mut app,.Key{key:.Down},draw,on)
+    assert app.open && app.opens==1u32
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert scene.focused()==row_id(app,0u32)
+    scene.input_with(mut app,.Key{key:.End},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert app.moves==1u32 && scene.focused()==row_id(app,2u32)
+    scene.input_with(mut app,.Key{key:.Home},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert app.moves==2u32 && scene.focused()==row_id(app,0u32)
+    scene.input_with(mut app,.Key{key:.Escape},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert !app.open && scene.focused()==trigger_id()
+    scene.input_with(mut app,.Key{key:.Down},draw,on)
+    let _=scene.step_with(app,mut shell,ui.OutlineText{},draw)
+    assert app.open && app.opens==2u32 && scene.focused()==row_id(app,0u32)
+}
