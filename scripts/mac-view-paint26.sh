@@ -19,7 +19,7 @@ for profile in stock ws; do
         cp "$repo/fixtures/blood26-view-paint/binding_tests.blood" sample/
         sed 's/{ui.WindowHost}/{ui.WindowHost,ui.MacReceiptHost}/g' "$repo/fixtures/blood26-view-paint/paint_tests.blood" >sample/paint_tests.blood
     fi
-    "$blood" --db "$out/$profile-db" test sample/ --engine native --timeout 40 --show-output | tee "$out/$profile.log"
+    "$blood" --db "$vein_build_root/$profile-db" test sample/ --engine native --timeout 40 --show-output | tee "$out/$profile.log"
     grep -E 'scale=|side=|first sharp miss' "$out/$profile.log" >"$out/$profile-pixels.txt"
 done
 diff -u "$out/stock-pixels.txt" "$out/ws-pixels.txt"

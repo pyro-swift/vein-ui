@@ -23,7 +23,7 @@ for profile in stock staged; do
     export BLOOD_OBJ_CACHE="$out/$profile-obj" BLOOD_PKG_CACHE="$out/$profile-pkg"
     log="$out/$profile.log"
     result=0
-    "$blood" --db "$out/$profile-db" test sample/ --engine native --timeout 60 --show-output >"$log" 2>&1 || result=$?
+    "$blood" --db "$vein_build_root/$profile-db" test sample/ --engine native --timeout 60 --show-output >"$log" 2>&1 || result=$?
     cat "$log"
     if [[ ${2:-} == --baseline ]]; then
         # The evidence contains the expected four failures as well as the passing controls.

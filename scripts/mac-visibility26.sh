@@ -51,9 +51,9 @@ for profile in stock-control receipts-control stock-armed receipts-armed \
     sed "s/provide { ui.WindowHost, vein_mac_visibility.Host }/provide { $hosts }/" "$fixture/$check.blood" >sample/check.blood
     sed "s/ui.WindowHost, Driver/$hosts, Driver/g" "$fixture/main.blood" >sample/main.blood
     echo 'Workspace { members:["pkg/ui","pkg/ui/app","pkg/ui/authority","pkg/ui/doc","pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/verify","sample"'"$extras"'] }' >workspace.blood
-    "$blood" --db "$out/$profile-db" build "$entry.main" -o "$out/$profile-probe"
+    "$blood" --db "$vein_build_root/$profile-db" build "$entry.main" -o "$out/$profile-probe"
     if [[ $check == armed ]]; then
-        "$blood" --db "$out/$profile-db" test sample/check.blood --engine native --timeout 30 --show-output
+        "$blood" --db "$vein_build_root/$profile-db" test sample/check.blood --engine native --timeout 30 --show-output
     fi
     status=0
     VEIN_TRACE_RESTORE=1 "$out/$profile-probe" 2>&1 | tee "$out/$profile.log" || status=${PIPESTATUS[0]}

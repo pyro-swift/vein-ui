@@ -22,7 +22,7 @@ for profile in mac mac-outline; do
     echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
     log="$out/$profile-range.log"
     result=0
-    "$blood" --db "$out/$profile-range-db" test probe/ --engine native --timeout 60 --show-output >"$log" 2>&1 || result=$?
+    "$blood" --db "$vein_build_root/$profile-range-db" test probe/ --engine native --timeout 60 --show-output >"$log" 2>&1 || result=$?
     cat "$log"
     if [[ ${2:-} == --baseline ]]; then
         [[ $result == 1 ]]

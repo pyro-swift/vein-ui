@@ -25,13 +25,14 @@ grep -Fxq "$release  $archive" "$pin/SHA256SUMS.txt"
 [[ $(git -C "$pin/source" rev-parse HEAD) == "$source" ]]
 [[ $(git -C "$pin/source" rev-parse "$source:pkg/ui") == "$ui_tree" ]]
 out=$(mktemp -d "${TMPDIR:-/tmp}/vein-portable.XXXXXX")
-mkdir "$out/toolchain" "$out/ws"
+source "$repo/scripts/blood-build-root.sh"
+mkdir "$vein_build_root/toolchain" "$out/ws"
 printf 'Evidence directory: %s\n' "$out"
 # Fresh extraction avoids trusting a possibly changed installed std-store; only the pinned Git tree is staged.
-tar -xzf "$pin/$archive" -C "$out/toolchain"
-blood="$out/toolchain/blood"
-export BLOOD_STD_STORE="$out/toolchain/std-store"
-export BLOOD_OBJ_CACHE="$out/obj-cache" BLOOD_PKG_CACHE="$out/pkg-cache" BLOOD_NO_VERDICT_CACHE=1
+tar -xzf "$pin/$archive" -C "$vein_build_root/toolchain"
+blood="$vein_build_root/toolchain/blood"
+export BLOOD_STD_STORE="$vein_build_root/toolchain/std-store"
+export BLOOD_OBJ_CACHE="$vein_build_root/obj-cache" BLOOD_PKG_CACHE="$vein_build_root/pkg-cache" BLOOD_NO_VERDICT_CACHE=1
 {
     echo "archive_sha256=$release source=$source ui_tree=$ui_tree"
     shasum -a 256 "$blood" "$BLOOD_STD_STORE/sysroot.k2" | awk '{ print $1 }'
@@ -45,7 +46,7 @@ if [[ ${check_stock_style:-false} == true ]]; then
     (
         cd "$out/ws"
         echo 'Workspace { members:["pkg/ui","pkg/ui/authority","pkg/ui/doc","pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/verify"] }' >workspace.blood
-        "$blood" --db "$out/stock-db" test pkg/ui/phase0_contract_tests.blood pkg/ui/slab_tests.blood | tee "$out/stock-style-tests.txt"
+        "$blood" --db "$vein_build_root/stock-db" test pkg/ui/phase0_contract_tests.blood pkg/ui/slab_tests.blood | tee "$out/stock-style-tests.txt"
     )
 fi
 "$repo/scripts/stage-blood26-portable.sh" "$out/ws" | tee "$out/portable-stage.txt"

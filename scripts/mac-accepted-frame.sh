@@ -12,7 +12,7 @@ tests="$repo/fixtures/blood26-mac-receipts"
 cp "$tests/receipt_tests.blood" pkg/ui/app/
 cp "$tests/headless_identity_tests.blood" pkg/ui/
 test_name='ui.app.owned Mac accepted frame tracer observes resize and rejects offscreen and hidden windows'
-run() { "$blood" --db "$out/test-db" test "$@" --engine native --timeout 22 --show-output; }
+run() { "$blood" --db "$vein_build_root/test-db" test "$@" --engine native --timeout 22 --show-output; }
 VEIN_TRACE_ACCEPTED_FRAME=1 run 'ui.app.Mac receipt exact identity rejects zero time, stale generation, dropped and injected records' \
     'ui.native headless Mac identity exposes layer zero without arming or polling display authority' >"$out/negative.log" 2>&1 || { cat "$out/negative.log"; exit 1; }
 ! grep -q 'VEIN_FRAME' "$out/negative.log" || exit 1

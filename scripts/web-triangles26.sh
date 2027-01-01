@@ -31,15 +31,15 @@ EOF
 (
     cd "$out/ws"
     export BLOOD_STD_STORE=0
-    "$blood" --db "$out/db" load .
-    "$blood" --db "$out/db" build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o "$out/ir"
+    "$blood" --db "$vein_build_root/db" load .
+    "$blood" --db "$vein_build_root/db" build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o "$out/ir"
 )
 cp "$repo/fixtures/$fixture/native_probe.blood" "$out/ws/pkg/preview/"
 (
     cd "$out/ws"
     export BLOOD_STD_STORE=0
-    "$blood" --db "$out/native-db" load .
-    "$blood" --db "$out/native-db" test pkg/preview/native_probe.blood --show-output
+    "$blood" --db "$vein_build_root/native-db" load .
+    "$blood" --db "$vein_build_root/native-db" test pkg/preview/native_probe.blood --show-output
 ) | tee "$out/native-probe.txt"
 mkdir "$out/bc" "$out/stock" "$out/patched"
 # Current emitter manifest uses BLAKE3. Check entries and target explicitly; record SHA256

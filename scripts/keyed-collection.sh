@@ -21,7 +21,7 @@ git apply "$repo/patches/blood-v0.0.26-staged-style-tests.patch"
 shasum -a 256 -c "$repo/patches/blood-v0.0.26-staged-style-tests.after.sha256"
 for file in fixtures/keyed-collection/collection_tests.blood fixtures/environment/environment_tests.blood fixtures/environment/presentation_authority_tests.blood fixtures/resource-gauges/gauge_tests.blood fixtures/composite-semantics/semantic_tests.blood fixtures/responsive-grid/responsive_tests.blood fixtures/anchored-overlays/overlay_tests.blood fixtures/constraint-flow/flow_tests.blood fixtures/identity/identity_tests.blood pkg/ui/kit/overlays_tests.blood pkg/ui/kit/tabs_tests.blood pkg/ui/slab_layout_tests.blood pkg/ui/slab/memo_layout_tests.blood pkg/ui/a11y_tests.blood pkg/ui/gpu_abi_tests.blood pkg/ui/phase0_contract_tests.blood pkg/ui/slab_tests.blood; do
     echo "TEST $file" | tee -a "$out/tests.txt"
-    "$blood" --db "$out/db" test "$file" | tee -a "$out/tests.txt"
+    "$blood" --db "$vein_build_root/db" test "$file" | tee -a "$out/tests.txt"
 done
 cp fixtures/keyed-collection/collection_tests.blood "$out/collection-positive.blood"
 for negative in fixtures/keyed-collection/negative/*.blood.txt; do
@@ -34,7 +34,7 @@ for negative in fixtures/keyed-collection/negative/*.blood.txt; do
     esac
     cp "$negative" fixtures/keyed-collection/collection_tests.blood
     result=0
-    "$blood" --db "$out/db" test fixtures/keyed-collection/collection_tests.blood > "$out/$name.txt" 2>&1 || result=$?
+    "$blood" --db "$vein_build_root/db" test fixtures/keyed-collection/collection_tests.blood > "$out/$name.txt" 2>&1 || result=$?
     cat "$out/$name.txt"
     printf 'exit=%s\n' "$result" | tee -a "$out/$name.txt"
     [[ "$result" == 2 ]]
@@ -42,7 +42,7 @@ for negative in fixtures/keyed-collection/negative/*.blood.txt; do
     grep -q 'picked=1 executed=0 passed=0 failed=0 skipped=0 refused=1' "$out/$name.txt"
 done
 cp "$out/collection-positive.blood" fixtures/keyed-collection/collection_tests.blood
-"$blood" --db "$out/db" build vein_keyed_collection.main -o "$out/collection-bench" | tee "$out/bench-build.txt"
+"$blood" --db "$vein_build_root/db" build vein_keyed_collection.main -o "$out/collection-bench" | tee "$out/bench-build.txt"
 python3 - "$out/collection-bench" <<'BENCH' | tee "$out/bench.txt"
 import resource
 import subprocess

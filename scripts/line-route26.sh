@@ -26,18 +26,18 @@ for profile in stock "$stage"; do
     mkdir sample
     cp "$fixture"/{package,line_tests}.blood sample/
     if [[ $stage == mac ]]; then cp "$fixture/mac_tests.blood" sample/; fi
-    "$blood" --db "$out/$profile-db" test sample/ --engine native --timeout 30 --show-output | tee "$out/$profile.log"
+    "$blood" --db "$vein_build_root/$profile-db" test sample/ --engine native --timeout 30 --show-output | tee "$out/$profile.log"
     grep -Fq "executed=$cases passed=$cases failed=0 skipped=0 refused=0" "$out/$profile.log"
     grep '^sample/' "$out/$profile.log" >"$out/$profile.txt"
     if [[ $stage == mac ]]; then
-        "$blood" --db "$out/$profile-db" test pkg/ui/gpu/paint_text_tests.blood pkg/ui/host/measure_text_tests.blood \
+        "$blood" --db "$vein_build_root/$profile-db" test pkg/ui/gpu/paint_text_tests.blood pkg/ui/host/measure_text_tests.blood \
             pkg/ui/field/offsets_tests.blood pkg/ui/routing/projection_tests.blood --engine native --timeout 30 \
             | tee "$out/$profile-regression.log"
         grep -Fq 'executed=61 passed=61 failed=0 skipped=0 refused=0' "$out/$profile-regression.log"
     fi
     cp "$fixture/unconfirmed.blood.txt" sample/unconfirmed_tests.blood
     refusal=0
-    "$blood" --db "$out/$profile-db" test sample/unconfirmed_tests.blood >"$out/$profile-seal.log" 2>&1 || refusal=$?
+    "$blood" --db "$vein_build_root/$profile-db" test sample/unconfirmed_tests.blood >"$out/$profile-seal.log" 2>&1 || refusal=$?
     [[ $refusal == 2 ]]
     grep -F 'rejected sealed_field_read: `line` is private' "$out/$profile-seal.log"
     grep -Fq 'picked=1 executed=0 passed=0 failed=0 skipped=0 refused=1' "$out/$profile-seal.log"

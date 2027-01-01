@@ -23,7 +23,7 @@ for profile in stock receipts active; do
             metadata=outline ;;
     esac
     "$repo/scripts/stage-mac-hierarchy26-sample.sh" "$fixture/repaint" "$metadata"
-    "$blood" --db "$out/$profile-db" build hierarchy.main -o "$out/$profile-probe"
+    "$blood" --db "$vein_build_root/$profile-db" build hierarchy.main -o "$out/$profile-probe"
     VEIN_TRACE_ACCEPTED_FRAME=1 "$out/$profile-probe" 2>&1 | tee "$out/$profile.log"
     # Join the public control stamp to this window's accepted Metal trace, never
     # to an encode, an offscreen frame, or the next frame's presentation time.

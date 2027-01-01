@@ -42,7 +42,7 @@ for profile in stock active posts; do
             cat "$fixture/posts/trace.h" "$out/$profile.m" >"$adapter"
         fi
         "${ctest[@]}" "$adapter"
-        "$blood" --db "$out/$lane-db" build hierarchy.main -o "$out/$lane-probe"
+        "$blood" --db "$vein_build_root/$lane-db" build hierarchy.main -o "$out/$lane-probe"
     done
     cp "$out/$profile.m" "$adapter"
 done
@@ -62,9 +62,9 @@ for profile in active direct; do
     sample="$fixture"
     if [[ $profile == active ]]; then sample="$fixture/active"; fi
     "$repo/scripts/stage-mac-hierarchy26-sample.sh" "$sample" outline
-    "$blood" --db "$out/posts-$profile-db" build hierarchy.main -o "$out/posts-$profile-probe"
+    "$blood" --db "$vein_build_root/posts-$profile-db" build hierarchy.main -o "$out/posts-$profile-probe"
     if [[ $profile == active ]]; then
-        "$blood" --db "$out/posts-$profile-db" test pkg/ui/a11y_tests.blood | tee "$out/a11y-tests.log"
+        "$blood" --db "$vein_build_root/posts-$profile-db" test pkg/ui/a11y_tests.blood | tee "$out/a11y-tests.log"
     fi
     "$out/posts-$profile-probe" 2>&1 | tee "$out/posts-$profile.log"
 done

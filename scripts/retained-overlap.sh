@@ -12,7 +12,7 @@ for lane in pristine ws; do
         cd "$out/$lane"
         printf 'Workspace { members:[%s] }\n' "$members" > workspace.blood
         cp "$repo/fixtures/retained-overlap/native_overlap_tests.blood" pkg/ui/vein_native_overlap_tests.blood
-        "$blood" --db "$out/$lane-db" test pkg/ui/vein_native_overlap_tests.blood --show-output | tee "$out/$lane-overlap.txt"
+        "$blood" --db "$vein_build_root/$lane-db" test pkg/ui/vein_native_overlap_tests.blood --show-output | tee "$out/$lane-overlap.txt"
     )
 done
 cd "$out/ws"
@@ -20,5 +20,5 @@ mkdir fixtures
 cp -R "$repo/fixtures/identity" fixtures/identity
 cp -R "$repo/engine" engine
 printf 'Workspace { members:[%s,"engine","fixtures/identity"] }\n' "$members" > workspace.blood
-"$blood" --db "$out/ws-db" test 'vein_identity_replay.typed keyed edit, reorder, insert and remove retain owner until successful removal' --show-output | tee "$out/vein-identity.txt"
+"$blood" --db "$vein_build_root/ws-db" test 'vein_identity_replay.typed keyed edit, reorder, insert and remove retain owner until successful removal' --show-output | tee "$out/vein-identity.txt"
 shasum -a 256 "$repo/fixtures/retained-overlap/native_overlap_tests.blood" | tee "$out/witness.sha256"

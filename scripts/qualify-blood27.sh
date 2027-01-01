@@ -12,7 +12,7 @@ if [[ ${2:-} == --focus ]]; then
         python3 "$repo/scripts/stage-blood27.py" "$ws" "$profile-focus" --from "$profile"
         cd "$ws"
         cp "$repo/fixtures/blood27-focus-fill/fill_tests.blood" pkg/ui/
-        "$blood" --db "$out/$profile-db" test pkg/ui/{fill,focus_visible}_tests.blood --engine native \
+        "$blood" --db "$vein_build_root/$profile-db" test pkg/ui/{fill,focus_visible}_tests.blood --engine native \
             --show-output --timeout 60 | tee "$out/$profile.log"
         grep -Fq 'executed=14 passed=14 failed=0 skipped=0 refused=0' "$out/$profile.log"
     done
@@ -57,7 +57,7 @@ if [[ ${2:-} == --mac ]]; then
             files+=(pkg/ui/app/{field_route,vein_text}_tests.blood pkg/ui/routing/controlled_wheel_repick_tests.blood)
             expected=14
         fi
-        "$blood" --db "$out/$profile-db" test "${files[@]}" --engine native --show-output --timeout 60 | tee "$out/$profile.log"
+        "$blood" --db "$vein_build_root/$profile-db" test "${files[@]}" --engine native --show-output --timeout 60 | tee "$out/$profile.log"
         grep -Fq "executed=$expected passed=$expected failed=0 skipped=0 refused=0" "$out/$profile.log"
     done
     exit 0
@@ -69,7 +69,7 @@ cp -R "$repo/engine" .
 mkdir fixtures
 cp -R "$repo/fixtures"/{identity,constraint-flow,anchored-overlays,composite-semantics,responsive-grid,keyed-collection,environment,resource-gauges} fixtures/
 echo 'Workspace { members: ['"$members"',"engine","fixtures/identity","fixtures/constraint-flow","fixtures/anchored-overlays","fixtures/composite-semantics","fixtures/responsive-grid","fixtures/keyed-collection","fixtures/environment","fixtures/resource-gauges"] }' >workspace.blood
-"$blood" --db "$out/db" test fixtures/ pkg/ui/kit/{overlays,tabs}_tests.blood \
+"$blood" --db "$vein_build_root/db" test fixtures/ pkg/ui/kit/{overlays,tabs}_tests.blood \
     pkg/ui/{slab_layout,slab/memo_layout,a11y,gpu_abi,phase0_contract,slab}_tests.blood | tee "$out/portable.log"
 grep -Fq 'executed=354 passed=354 failed=0 skipped=0 refused=0' "$out/portable.log"
 for negative in fixtures/{identity,keyed-collection}/negative/*.blood.txt; do
@@ -87,11 +87,13 @@ for negative in fixtures/{identity,keyed-collection}/negative/*.blood.txt; do
     esac
     cp "$negative" "$testfile"
     status=0
-    "$blood" --db "$out/db" test "$testfile" > "$out/$name.log" 2>&1 || status=$?
+    "$blood" --db "$vein_build_root/db" test "$testfile" > "$out/$name.log" 2>&1 || status=$?
     cp "$repo/$testfile" "$testfile"
     [[ $status == 2 ]]
     grep -F "rejected $expected:" "$out/$name.log"
     grep -Fq 'picked=1 executed=0 passed=0 failed=0 skipped=0 refused=1' "$out/$name.log"
 done
-"$blood" --db "$out/db" build vein_keyed_collection.main -o "$out/collection"
-"$out/collection" | tee "$out/collection.log"
+"$blood" --db "$vein_build_root/db" build vein_keyed_collection.main -o "$out/collection"
+"$out/collection" 2>&1 | tee "$out/collection.log"
+grep -Fq 'logical_commits=64 fake_presented=64' "$out/collection.log"
+(cd "$out" && shasum -a 256 pin.txt pristine.log portable.log collection collection.log > handoff.sha256)

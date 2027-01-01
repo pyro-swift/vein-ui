@@ -53,14 +53,14 @@ controls=(stock ws stock-meter receipt-meter)
 profiles=("${controls[@]}" trial)
 for profile in "${profiles[@]}"; do
     cd "$out/$profile"
-    "$blood" --db "$out/$profile-db" build cover.main -o "$out/$profile-probe"
+    "$blood" --db "$vein_build_root/$profile-db" build cover.main -o "$out/$profile-probe"
 done
 
 # Verify the same windowless route and identity negatives with and without the probe.
 for profile in ws probe; do
     cd "$out/$profile"
     cp "$repo/fixtures/blood26-mac-receipts/receipt_tests.blood" pkg/ui/app/
-    "$blood" --db "$out/$profile-db" test \
+    "$blood" --db "$vein_build_root/$profile-db" test \
         'ui.app.Mac receipt exact identity rejects zero time, stale generation, dropped and injected records' \
         'ui.app.Mac ordinary receipt gate never transfers queued inputs across pending or retired authority' \
         --engine native --timeout 30 --show-output

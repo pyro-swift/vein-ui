@@ -29,8 +29,8 @@ Workspace {members:["std","pkg/verify","pkg/abi","pkg/color","pkg/gpu","pkg/moti
 MANIFEST
 (
     cd "$native/ws"
-    BLOOD_STD_STORE=0 "$blood" --db "$native/db" load .
-    BLOOD_STD_STORE=0 "$blood" --db "$native/db" build preview.main -o "$native/window"
+    BLOOD_STD_STORE=0 "$blood" --db "$vein_build_root/native-db" load .
+    BLOOD_STD_STORE=0 "$blood" --db "$vein_build_root/native-db" build preview.main -o "$native/window"
 )
 for combined in '1 1' '2 1.25'; do
     read -r backing logical <<< "$combined"
@@ -62,8 +62,8 @@ Workspace {members:["std","pkg/verify","pkg/abi","pkg/color","pkg/gpu","pkg/moti
 MANIFEST
 (
     cd "$web/ws"
-    BLOOD_STD_STORE=0 "$blood" --db "$web/db" load .
-    BLOOD_STD_STORE=0 "$blood" --db "$web/db" build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o "$web/ir"
+    BLOOD_STD_STORE=0 "$blood" --db "$vein_build_root/web-db" load .
+    BLOOD_STD_STORE=0 "$blood" --db "$vein_build_root/web-db" build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o "$web/ir"
     node pkg/ui/web/js/abi_check.js
     node pkg/ui/web/js/window_render_test.js
     node "$fixture/extent-test.mjs" "$web/ws"

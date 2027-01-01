@@ -55,12 +55,12 @@ PY
         fi
     fi
     export BLOOD_STD_STORE=0
-    "$blood" --db "$build/db" load .
+    "$blood" --db "$vein_build_root/${build##*/}-db" load .
     if [[ $1 != fonts ]]; then
-        "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
+        "$blood" --db "$vein_build_root/${build##*/}-db" test pkg/preview/native_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
         grep -Fq 'executed=27 passed=27 failed=0 skipped=0 refused=0' native.log
     fi
-    "$blood" --db "$build/db" build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o "$build/ir"
+    "$blood" --db "$vein_build_root/${build##*/}-db" build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o "$build/ir"
     grep -Fxq 'target: wasm32-unknown-unknown' ir/MANIFEST.txt
     shasum -a 256 ir/*.ll >ir.sha256
     for file in ir/*.ll; do

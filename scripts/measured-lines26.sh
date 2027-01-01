@@ -19,7 +19,7 @@ mkdir sample
 cp "$repo/fixtures/environment/"{package,environment_tests}.blood sample/
 sed -i.bak 's/Dep { name: "vein_ui_engine" }/Dep { name: "vein_ui_engine" }, Dep { name: "vein_window_lines" }/' sample/package.blood
 echo 'Workspace { members:["pkg/ui","pkg/ui/authority","pkg/ui/doc","pkg/ui/handoff","pkg/ui/render_plan","pkg/ui/tokens","pkg/abi","pkg/color","pkg/gpu","pkg/motion","pkg/verify","engine","window_lines","sample"] }' >workspace.blood
-"$blood" --db "$out/db" test sample/environment_tests.blood | tee "$out/portable.log"
+"$blood" --db "$vein_build_root/db" test sample/environment_tests.blood | tee "$out/portable.log"
 grep -Eq 'executed=[1-9][0-9]* passed=[1-9][0-9]* failed=0 skipped=0 refused=0' "$out/portable.log"
 if [[ $native != false ]]; then
     if [[ $native == mac ]]; then
@@ -49,10 +49,10 @@ if [[ $native != false ]]; then
             [[ $(wc -l <"$out/$phase.tsv") == 217 ]]
         done
     fi
-    "$blood" --db "$out/native-db" test sample/tree_tests.blood --engine native --timeout 60 --show-output | tee "$out/native.log"
+    "$blood" --db "$vein_build_root/native-db" test sample/tree_tests.blood --engine native --timeout 60 --show-output | tee "$out/native.log"
     grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/native.log"
     cp "$repo/fixtures/font-roles26/paragraph_tests.blood" sample/
-    "$blood" --db "$out/native-db" test sample/paragraph_tests.blood --engine native --timeout 60 --show-output | tee "$out/paragraph.log"
+    "$blood" --db "$vein_build_root/native-db" test sample/paragraph_tests.blood --engine native --timeout 60 --show-output | tee "$out/paragraph.log"
     grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/paragraph.log"
     [[ $(grep -c 'PARAGRAPH px=' "$out/paragraph.log") == 28 ]]
     measured=$(grep -c 'MEASURED px=' "$out/native.log")

@@ -17,7 +17,7 @@ fi
 check_tests() {
     local log="$out/$profile-$1.log" total=$2
     shift 2
-    "$blood" --db "$PWD-db" test "$@" --engine native --timeout 60 --show-output 2>&1 | tee "$log"
+    "$blood" --db "$vein_build_root/${PWD##*/}-db" test "$@" --engine native --timeout 60 --show-output 2>&1 | tee "$log"
     grep -Fq "executed=$total passed=$total failed=0 skipped=0 refused=0" "$log"
 }
 

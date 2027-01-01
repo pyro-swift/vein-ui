@@ -24,7 +24,7 @@ for profile in stock ws; do
     mkdir sample
     cp "$fixture"/{package,line_tests}.blood sample/
     if [[ $# == 1 ]]; then cp "$fixture/mac_tests.blood" sample/; fi
-    "$blood" --db "$out/$profile-db" test sample/ --engine native --timeout 30 --show-output | tee "$out/$profile.log"
+    "$blood" --db "$vein_build_root/$profile-db" test sample/ --engine native --timeout 30 --show-output | tee "$out/$profile.log"
     grep -Fq "executed=$cases passed=$cases failed=0 skipped=0 refused=0" "$out/$profile.log"
     grep '^sample/' "$out/$profile.log" >"$out/$profile.txt"
 done

@@ -17,8 +17,8 @@ head=$(git -C "$repo" rev-parse HEAD)
 (cd "$repo" && shasum -a 256 engine/*.blood fixtures/resource-gauges/*.blood fixtures/resource-gauges/*.{m,h} scripts/{resource-gauges.sh,resource-gauges.py,mac-resource-gauges.sh,run-mac-onscreen-gates.sh} scripts/stage-*.sh patches/*.patch) > "$out/sources.sha256"
 (cd "$repo" && shasum -a 256 -c "$out/sources.sha256" >/dev/null)
 cd "$out/ws"
-"$blood" --db "$out/db" test fixtures/resource-gauges/gauge_tests.blood | tee "$out/tests.txt"
-"$blood" --db "$out/db" build vein_resource_gauges.main -o "$out/resource_gauges" | tee "$out/build.txt"
+"$blood" --db "$vein_build_root/db" test fixtures/resource-gauges/gauge_tests.blood | tee "$out/tests.txt"
+"$blood" --db "$vein_build_root/db" build vein_resource_gauges.main -o "$out/resource_gauges" | tee "$out/build.txt"
 # Alternate the order; all six attempts are preserved, even if one fails.
 failed=0
 for mode in 0 1 1 0 0 1; do

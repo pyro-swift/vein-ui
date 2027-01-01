@@ -26,9 +26,9 @@ for profile in probe ws stock; do
     if [[ $profile != stock ]]; then
         sed 's/ui.WindowHost, Observer/ui.WindowHost, ui.MacReceiptHost, Observer/g' "$fixture/main.blood" >sample/main.blood
     fi
-    "$blood" --db "$out/$profile-db" build navigation.main -o "$out/$profile-navigation"
+    "$blood" --db "$vein_build_root/$profile-db" build navigation.main -o "$out/$profile-navigation"
     VEIN_TRACE_ACCEPTED_FRAME=1 "$out/$profile-navigation" 2>&1 | tee "$out/$profile.log"
-    "$blood" --db "$out/$profile-db" test sample/ --engine native --timeout 30 --show-output
+    "$blood" --db "$vein_build_root/$profile-db" test sample/ --engine native --timeout 30 --show-output
 done
 python3 "$fixture/check.py" "$out"
 
@@ -36,7 +36,7 @@ python3 "$fixture/check.py" "$out"
 for profile in ws probe; do
     cd "$out/$profile"
     cp "$repo/fixtures/blood26-mac-receipts/receipt_tests.blood" pkg/ui/app/
-    "$blood" --db "$out/$profile-db" test \
+    "$blood" --db "$vein_build_root/$profile-db" test \
         'ui.app.Mac receipt exact identity rejects zero time, stale generation, dropped and injected records' \
         'ui.app.Mac ordinary receipt gate never transfers queued inputs across pending or retired authority' \
         --engine native --timeout 30 --show-output
@@ -45,4 +45,4 @@ done
 # The probe alone admits Down during a pending paint. Exercise that branch directly.
 cd "$out/probe"
 cp "$fixture/probe/navigation_tests.blood" pkg/ui/app/
-"$blood" --db "$out/probe-db" test pkg/ui/app/navigation_tests.blood --engine native --timeout 30 --show-output
+"$blood" --db "$vein_build_root/probe-db" test pkg/ui/app/navigation_tests.blood --engine native --timeout 30 --show-output

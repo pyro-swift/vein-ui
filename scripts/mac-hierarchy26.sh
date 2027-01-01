@@ -37,7 +37,7 @@ for profile in stock staged outline trace; do
     else
         sed 's/ui.WindowHost, Observer/ui.WindowHost, ui.MacReceiptHost, Observer/g' "$fixture/main.blood" >sample/main.blood
     fi
-    "$blood" --db "$out/$profile-db" build hierarchy.main -o "$out/$profile-probe"
+    "$blood" --db "$vein_build_root/$profile-db" build hierarchy.main -o "$out/$profile-probe"
     status=0
     VEIN_TRACE_ACCEPTED_FRAME=1 "$out/$profile-probe" 2>&1 | tee "$out/$profile.log" || status=${PIPESTATUS[0]}
     echo "$profile exit=$status"

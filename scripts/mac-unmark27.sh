@@ -25,7 +25,7 @@ for profile in mac mac-outline; do
     # The upstream growth probe uses unmark to cancel "keep" during cleanup.
     # Exercise its original assertions with an explicit empty mark in this disposable copy.
     git apply "$fixture/unmark-cleanup.patch"
-    "$blood" --db "$out/$profile-db" test pkg/ui/mac_shell_tests.blood \
+    "$blood" --db "$vein_build_root/$profile-db" test pkg/ui/mac_shell_tests.blood \
         -k "UiMetalView handles growable IME" -k "blood_ui_adopt validates live handles" \
         --engine native --timeout 60 | tee "$out/$profile.log"
     grep -Fq 'executed=2 passed=2 failed=0 skipped=0 refused=0' "$out/$profile.log"

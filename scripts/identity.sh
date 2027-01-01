@@ -11,7 +11,7 @@ cat > "$out/ws/workspace.blood" <<'WORKSPACE'
 Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/abi", "pkg/color", "pkg/gpu", "pkg/motion", "pkg/verify", "engine", "fixtures/identity"] }
 WORKSPACE
 cd "$out/ws"
-"$blood" --db "$out/db" test fixtures/identity/identity_tests.blood | tee "$out/tests.txt"
+"$blood" --db "$vein_build_root/db" test fixtures/identity/identity_tests.blood | tee "$out/tests.txt"
 # Compile-negative files are staged one at a time so unrelated refusals cannot
 # mask a bypass. Require the intended compiler refusal, never a runtime trap.
 cp fixtures/identity/identity_tests.blood "$out/positive.blood"
@@ -26,7 +26,7 @@ for negative in fixtures/identity/negative/*.blood.txt; do
     esac
     cp "$negative" fixtures/identity/identity_tests.blood
     result=0
-    "$blood" --db "$out/db" test fixtures/identity/identity_tests.blood > "$out/$name.txt" 2>&1 || result=$?
+    "$blood" --db "$vein_build_root/db" test fixtures/identity/identity_tests.blood > "$out/$name.txt" 2>&1 || result=$?
     cat "$out/$name.txt"
     printf 'exit=%s\n' "$result" | tee -a "$out/$name.txt"
     [[ "$result" == 2 ]]

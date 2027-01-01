@@ -19,7 +19,7 @@ for profile in mac mac-outline mac-kit; do
     "$repo/scripts/stage-mac-field-probe27.sh" "$members"
     git apply "$nav/field-space-probe.patch"
     cat "$nav/field-space-tests.inc" >>probe/edit_tests.blood
-    "$blood" --db "$PWD-db" test probe/ --engine native --timeout 60 --show-output 2>&1 |
+    "$blood" --db "$vein_build_root/${PWD##*/}-db" test probe/ --engine native --timeout 60 --show-output 2>&1 |
         tee "$out/$profile-space.log"
     # 51 combined text tests, including the stale activation case, and twelve Space cases.
     grep -Fq 'executed=63 passed=63 failed=0 skipped=0 refused=0' "$out/$profile-space.log"

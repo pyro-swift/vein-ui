@@ -34,9 +34,9 @@ for profile in stock staged outline trace active direct; do
         direct) sample="$fixture"; expected=0 ;;
     esac
     "$repo/scripts/stage-mac-hierarchy26-sample.sh" "$sample" "$metadata"
-    "$blood" --db "$out/$profile-db" build hierarchy.main -o "$out/$profile-probe"
+    "$blood" --db "$vein_build_root/$profile-db" build hierarchy.main -o "$out/$profile-probe"
     if [[ $profile == active ]]; then
-        "$blood" --db "$out/$profile-db" test pkg/ui/a11y_tests.blood | tee "$out/a11y-tests.log"
+        "$blood" --db "$vein_build_root/$profile-db" test pkg/ui/a11y_tests.blood | tee "$out/a11y-tests.log"
     fi
     status=0
     VEIN_TRACE_ACCEPTED_FRAME=1 "$out/$profile-probe" 2>&1 | tee "$out/$profile.log" || status=${PIPESTATUS[0]}

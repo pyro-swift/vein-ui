@@ -18,7 +18,7 @@ for profile in stock ws; do
         sed '/^priv fn turn(/,$s/{ ui.WindowHost }/{ ui.WindowHost, ui.MacReceiptHost }/g' \
             "$repo/fixtures/blood26-key-queue/queue_tests.blood" >sample/queue_tests.blood
     fi
-    "$blood" --db "$out/$profile-db" test sample/ --engine native --timeout 30 --show-output | tee "$out/$profile.log"
+    "$blood" --db "$vein_build_root/$profile-db" test sample/ --engine native --timeout 30 --show-output | tee "$out/$profile.log"
 done
 
 # post_event has no timestamp parameter. Repeat only the batch in fresh copies
@@ -34,7 +34,7 @@ for profile in stock ws; do
     cd "$tied"
     [[ $(grep -Fc '.t_ns = 10000000uLL' "$shell") == 1 ]]
     echo "Profile $profile, fixed post time"
-    "$blood" --db "$tied-db" test 'key_queue.Runner consumes two queued Downs in one turn and never replays them on blur' \
+    "$blood" --db "$vein_build_root/$profile-tied-db" test 'key_queue.Runner consumes two queued Downs in one turn and never replays them on blur' \
         --engine native --timeout 30 --show-output | tee "$tied.log"
     grep -Fq 'batch actions=2 first=10000000 last=10000000' "$tied.log"
 done

@@ -46,7 +46,7 @@ for profile in stock mac mac-outline; do
     echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
     log="$out/$profile.log"
     result=0
-    "$blood" --db "$out/$profile-field-db" test probe/ "${test_args[@]}" >"$log" 2>&1 || result=$?
+    "$blood" --db "$vein_build_root/$profile-field-db" test probe/ "${test_args[@]}" >"$log" 2>&1 || result=$?
     cat "$log"
     if [[ ${2:-} == --baseline || ( ${2:-} == --ordered && $profile == stock ) ]]; then
         record=staged

@@ -21,8 +21,9 @@ source=635fdfc3b31d20361847ba01d5da6d3fd8193937
 ui_tree=e899f50c8da8e98976f5ef6e2c5a22707985cb95
 manifest=7601c4ded26900f8f0223a9a6fa65b8d715552dbe40bd9b4fd11b62ae6e5ca65
 out=$(mktemp -d "${TMPDIR:-/tmp}/vein-blood27.XXXXXX")
+source "$repo/scripts/blood-build-root.sh"
 echo "Evidence directory: $out"
-mkdir "$out/toolchain" "$out/stock"
+mkdir "$vein_build_root/toolchain" "$out/stock"
 (
     cd "$pin"
     echo "$manifest  SHA256SUMS.txt" | shasum -a 256 -c -
@@ -31,12 +32,12 @@ mkdir "$out/toolchain" "$out/stock"
     done
     [[ $(git --no-replace-objects -C source rev-parse HEAD) == "$source" ]]
     [[ $(git --no-replace-objects -C source rev-parse "$source:pkg/ui") == "$ui_tree" ]]
-    tar -xzf "$archive" -C "$out/toolchain"
+    tar -xzf "$archive" -C "$vein_build_root/toolchain"
     git --no-replace-objects -C source archive "$source" pkg/{ui,abi,color,gpu,motion,verify} | tar -xf - -C "$out/stock"
 )
-blood="$out/toolchain/blood"
-export BLOOD_TOOLCHAIN=local BLOOD_STD_STORE="$out/toolchain/std-store" BLOOD_NO_VERDICT_CACHE=1
-export BLOOD_OBJ_CACHE="$out/obj-cache" BLOOD_PKG_CACHE="$out/pkg-cache"
+blood="$vein_build_root/toolchain/blood"
+export BLOOD_TOOLCHAIN=local BLOOD_STD_STORE="$vein_build_root/toolchain/std-store" BLOOD_NO_VERDICT_CACHE=1
+export BLOOD_OBJ_CACHE="$vein_build_root/obj-cache" BLOOD_PKG_CACHE="$vein_build_root/pkg-cache"
 {
     echo "source=$source ui_tree=$ui_tree"
     grep -F "  $archive" "$pin/SHA256SUMS.txt"
@@ -54,8 +55,8 @@ members='"pkg/ui","pkg/ui/app","pkg/ui/authority","pkg/ui/doc","pkg/ui/handoff",
     cp -R "$repo/fixtures/blood27-doc" pure
     cp -R "$repo/fixtures/tracer" tracer
     echo "Workspace { members:[$members,\"pure\",\"tracer\"] }" >workspace.blood
-    "$blood" --db "$out/stock-db" test pure/ --engine vm
-    "$blood" --db "$out/stock-db" test tracer/tracer_tests.blood pkg/ui/phase0_contract_tests.blood pkg/ui/slab_tests.blood --engine native
+    "$blood" --db "$vein_build_root/stock-db" test pure/ --engine vm
+    "$blood" --db "$vein_build_root/stock-db" test tracer/tracer_tests.blood pkg/ui/phase0_contract_tests.blood pkg/ui/slab_tests.blood --engine native
 ) | tee "$out/pristine.log"
 grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/pristine.log"
 grep -Fq 'executed=48 passed=48 failed=0 skipped=0 refused=0' "$out/pristine.log"
