@@ -56,6 +56,9 @@ cp "$evidence/ordinary/surface.wasm" "$evidence/font/"
 cp "$repo/fixtures/font-roles26/fonts/Figtree.ttf" "$evidence/font/"
 for lane in ordinary font; do
     (cd "$evidence/$lane" && shasum -a 256 *) >"$evidence/$lane.sha256"
-    opts=(); [[ $lane != font ]] || opts+=(--font)
-    node "$repo/fixtures/direct-outside-web27/browser.cjs" "$evidence/$lane" "${opts[@]}" | tee "$evidence/$lane.log"
+    if [[ $lane == font ]]; then
+        node "$repo/fixtures/direct-outside-web27/browser.cjs" "$evidence/$lane" --font | tee "$evidence/$lane.log"
+    else
+        node "$repo/fixtures/direct-outside-web27/browser.cjs" "$evidence/$lane" | tee "$evidence/$lane.log"
+    fi
 done
