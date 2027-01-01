@@ -1,6 +1,7 @@
 #include "wayland_buffer_plan.h"
 #include <assert.h>
 #include <stdio.h>
+#include <math.h>
 
 static UiWlBufferPlan get(uint32_t w, uint32_t h, bool fs, bool vp, bool have,
                           uint32_t numerator, uint32_t integer) {
@@ -62,7 +63,28 @@ int main(void) {
         assert(p.width_px == ws[i] && p.height_px == hs[i]);
         assert(ui_wl_buffer_matches(&p, ws[i], hs[i]));
         assert(!ui_wl_buffer_matches(&p, ws[i] + 1u, hs[i]));
+        for (uint32_t zoom = 750; zoom <= 1600; ++zoom) {
+            UiWlProjection q;
+            assert(ui_wl_project(101, 103, n[i], zoom, 16384, &q));
+            assert(ui_wl_buffer_matches(&q.buffer, ws[i], hs[i]));
+            double x = 101.0 / ui_wl_axis_zoom(q.w16, 101, 1);
+            double y = 103.0 / ui_wl_axis_zoom(q.h16, 103, 1);
+            assert(fabs(x - round(101.0 * 16000.0 / zoom) / 16.0) < 1e-8);
+            assert(fabs(y - round(103.0 * 16000.0 / zoom) / 16.0) < 1e-8);
+            assert(fabs((double)q.effective - n[i] * (double)zoom / 120000.0) < 1e-6);
+        }
     }
+    UiWlProjection q;
+    assert(ui_wl_project(101, 103, 150, 1250, 16384, &q));
+    assert(!ui_wl_project(101, 103, 150, 1250, 128, &q));
+    assert(!ui_wl_project(101, 103, 150, 1601, 16384, &q));
+    assert(!ui_wl_project(101, 103, 960, 1250, 16384, &q));
+    assert(!ui_wl_project(101, 103, 30, 750, 16384, &q));
+    assert(!ui_wl_project(8192, 4097, 120, 1250, 16384, &q));
+    assert(!ui_wl_project(UINT32_MAX, 1, 120, 1250, 16384, &q));
+    assert(q.w16 == 1293 && q.h16 == 1318 && q.effective == 1.5625f);
+    assert(ui_wl_buffer_matches(&q.buffer, 126, 129));
+    puts("PASS 5957 density/zoom pairs, fractional endpoints, effective scale, bounds and preserved projection");
     // A compositor configured 101×103 surface-local, with app zoom 1.25.
     // Rounded engine points 81×82 followed by density*zoom would produce 127×128,
     // which is NOT the protocol's required 126×129.
