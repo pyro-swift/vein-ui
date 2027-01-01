@@ -1,0 +1,85 @@
+namespace anchor_flow27
+
+// This test requires the new optional declaration parameter.
+fn refused_draw(open:bool,mut v:ui.View<u64>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill})
+    let owner=v.open_row("owner",ui.Box{w:.Hug,h:.Hug,gap:4.0})
+    v.button_box("trigger","Open",.Fixed(48.0),.Fixed(24.0),ui.StyleId.none(),1u64)
+    if open {
+        let surface=v.style(ui.Style{overlay:true,clip_children:true})
+        let p=v.open_col("panel",ui.Box{w:.Fixed(140.0),h:.Fixed(36.0),style:surface})
+        v.button_box("action","Done",.Fill,.Fixed(24.0),ui.StyleId.none(),2u64)
+        v.end(move p)
+        let target=ui.key("root").child("owner").child("trigger")
+        let spec=ui.AnchorSpec{anchor:ui.PtRect.zero(),placement:.BottomStart,offset_main:0,offset_cross:0,margin:0,flip:true,shift:true}
+        assert !v.place_anchor(target,spec,true,.None,true)
+        assert v.decl.anchor_flow_bits.is_empty() && v.decl.anchor_flow_bits.cap()==0u64
+        assert v.place_anchor(target,spec,false)
+        assert !v.place_anchor(target,spec,false,.None,true)
+        assert v.decl.anchor_flow_bits.is_empty() && v.decl.anchor_flow_bits.cap()==0u64
+    }
+    v.end(move owner)
+    if open {
+        let style=v.style(ui.Style{overlay:true})
+        let panel=v.open_stack("outside",ui.Box{w:.Fixed(30.0),h:.Fixed(30.0),style})
+        v.end(move panel)
+        let target=ui.key("root").child("owner").child("trigger")
+        let spec=ui.AnchorSpec{anchor:ui.PtRect.zero(),placement:.BottomStart,offset_main:0,offset_cross:0,margin:0,flip:true,shift:true}
+        assert !v.place_anchor(target,spec,false,.None,true) // Column parent unsupported
+        assert v.decl.anchor_flow_bits.is_empty() && v.decl.anchor_flow_bits.cap()==0u64
+    }
+    v.end(move root)
+}
+test "Refused opt-ins do not mark an ordinary placement or allocate a flow bitset" {
+    let scene=ui.Scene.open<u64>(64,358.0,480.0)
+    defer scene.close();scene.prefer(.Instant)
+    let sh=ui.FakeShell{}
+    let _=scene.step_with(false,mut sh,ui.OutlineText{},refused_draw)
+    let .Some(before)=scene.rect_of(ui.key("root").child("owner")) else {assert false;return}
+    scene.invalidate()
+    let _=scene.step_with(true,mut sh,ui.OutlineText{},refused_draw)
+    let .Some(after)=scene.rect_of(ui.key("root").child("owner")) else {assert false;return}
+    assert after.w>before.w
+}
+
+test "Open Fill panel reflows at the actual resized context and restores geometry" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(358.0,640.0,"Resize grouped anchor",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open();defer win.close()
+        let scene=ui.Scene.open<u64>(128,358.0,640.0)
+        defer scene.close();scene.prefer(.Instant)
+        let m=Model{mode:2u8}
+        step(mut scene,mut win,m)
+        let .Some(wide_trigger)=scene.rect_of(trigger(m.mode)) else {assert false;return}
+        let .Some(wide_save)=scene.rect_of(ui.key("root").child("context").child("save")) else {assert false;return}
+        let .Some(wide_after)=scene.rect_of(ui.key("root").child("after")) else {assert false;return}
+        click(mut scene,mut m,wide_trigger.x+4.0,wide_trigger.y+4.0)
+        step(mut scene,mut win,m)
+        assert m.open && verify_rows(scene,mut win,m)
+        let .Some(wide_panel)=scene.rect_of(panel(m.mode)) else {assert false;return}
+        win.set_logical_size(240u32,640u32)
+        scene.input_with(mut m,.Resize{width:240.0,height:640.0},draw,on)
+        step(mut scene,mut win,m)
+        let .Some(narrow_trigger)=scene.rect_of(trigger(m.mode)) else {assert false;return}
+        let .Some(narrow_save)=scene.rect_of(ui.key("root").child("context").child("save")) else {assert false;return}
+        let .Some(narrow_after)=scene.rect_of(ui.key("root").child("after")) else {assert false;return}
+        let .Some(narrow_panel)=scene.rect_of(panel(m.mode)) else {assert false;return}
+        assert verify_rows(scene,mut win,m)
+        assert near(narrow_panel.w,narrow_trigger.w) && narrow_panel.w<wide_panel.w && narrow_panel.h>wide_panel.h
+        scene.input_with(mut m,.Key{key:.Escape},draw,on)
+        step(mut scene,mut win,m)
+        assert !m.open && scene.rect_of(trigger(m.mode))==.Some(narrow_trigger) &&
+            scene.rect_of(ui.key("root").child("context").child("save"))==.Some(narrow_save) &&
+            scene.rect_of(ui.key("root").child("after"))==.Some(narrow_after)
+        click(mut scene,mut m,narrow_trigger.x+4.0,narrow_trigger.y+4.0)
+        step(mut scene,mut win,m)
+        assert m.open
+        win.set_logical_size(358u32,640u32)
+        scene.input_with(mut m,.Resize{width:358.0,height:640.0},draw,on)
+        step(mut scene,mut win,m)
+        assert verify_rows(scene,mut win,m)
+        assert scene.rect_of(panel(m.mode))==.Some(wide_panel) && scene.rect_of(trigger(m.mode))==.Some(wide_trigger) &&
+            scene.rect_of(ui.key("root").child("context").child("save"))==.Some(wide_save) &&
+            scene.rect_of(ui.key("root").child("after"))==.Some(wide_after)
+    }
+}

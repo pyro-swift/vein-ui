@@ -9,6 +9,8 @@ Run `scripts/local-grid27.sh "$pin27"` for [direct and retained local reflow on 
 
 Run `scripts/panel27.sh "$pin27"` for [measured content height and the historical direct orphan-focus counterexample](../fixtures/panel27/README.md).
 
+Run `scripts/anchor-flow27.sh "$pin27"` for [explicit anchored out-of-flow sizing and native controls](../fixtures/anchor-flow27/README.md).
+
 Run `scripts/measured-lines26.sh "$pin26" --portable` for [measured labels](../docs/measured-lines26.md) and [paragraphs](../docs/paragraph26.md). Omit the flag for offscreen Metal on Apple silicon or use `--linux` for the Linux x86_64 fixture.
 
 Run gates from the repository root. Most scripts are tied to a specific Blood release. Read the script's usage and pin before running it; historical gates are not a test suite for current main.

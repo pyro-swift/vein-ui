@@ -1,0 +1,476 @@
+diff --git a/pkg/ui/slab/slab.blood b/pkg/ui/slab/slab.blood
+--- a/pkg/ui/slab/slab.blood
++++ b/pkg/ui/slab/slab.blood
+@@ -265,6 +265,9 @@
+     /// Private-tail truncation never clears it; `Decl.clear` resets it to `false`.
+     has_overlay: bool = false
+     anchors: Vec<ui.engine.AnchorAt> = []
++    // Two bits per node: excluded anchor root, and direct parent of such a root.
++    // Empty unless a declaration explicitly opts in; never retained across clear.
++    anchor_flow_bits: Vec<u64> = []
+     /// Duration scale for the Android keyboard-focus state-layer fade (`<= 0` snaps).
+     pub focus_fade_scale: f32 = 1.0
+     /// Nodes whose fixed axes participate in placement springs, in declaration order.
+@@ -337,6 +340,28 @@
+         palette: StyleIndex.new(styles_cap)
+         styles
+     }
++}
++
++@inline(always)
++@budget(max_heap_allocs: 0)
++fn Decl.anchor_flow_excluded(d: Decl, i: u64) -> bool {
++    let slot = i / 32u64
++    slot < d.anchor_flow_bits.len() && (d.anchor_flow_bits[slot] & (1u64 << (2u64 * (i % 32u64)))) != 0u64
++}
++
++@inline(always)
++@budget(max_heap_allocs: 0)
++fn Decl.has_excluded_anchor(d: Decl, i: u64) -> bool {
++    let slot = i / 32u64
++    slot < d.anchor_flow_bits.len() && (d.anchor_flow_bits[slot] & (2u64 << (2u64 * (i % 32u64)))) != 0u64
++}
++
++fn Decl.exclude_anchor_flow(mut d: Decl, node: u64, parent: u64) {
++    let slot = node / 32u64
++    let owner_slot = parent / 32u64
++    while d.anchor_flow_bits.len() <= slot { d.anchor_flow_bits.push(0u64) }
++    d.anchor_flow_bits[slot] = d.anchor_flow_bits[slot] | (1u64 << (2u64 * (node % 32u64)))
++    d.anchor_flow_bits[owner_slot] = d.anchor_flow_bits[owner_slot] | (2u64 << (2u64 * (parent % 32u64)))
+ }
+ 
+ @inline(always)
+@@ -457,6 +482,7 @@
+     d.has_routes = false
+     d.has_overlay = false
+     d.anchors.clear()
++    d.anchor_flow_bits.clear()
+     d.focus_fade_scale = 1.0
+     d.sprung.clear()
+     d.owner_gen.clear()
+diff --git a/pkg/ui/slab/layout.blood b/pkg/ui/slab/layout.blood
+--- a/pkg/ui/slab/layout.blood
++++ b/pkg/ui/slab/layout.blood
+@@ -82,6 +82,21 @@
+ pub fn is_multiline_field(decl: ui.engine.Decl, i: u64) -> bool {
+     let (is_ml, _) = field_flags(decl, i)
+     is_ml
++}
++
++/// Normal-flow traversal skips only a root explicitly marked by place_anchor.
++@inline(always)
++@budget(max_heap_allocs: 0)
++priv fn normal_child(decl: Decl, first: u64, end: u64) -> u64 {
++    let j = first
++    while j < end && decl.anchor_flow_excluded(j) { j = decl.end[j].to_u64() }
++    j
++}
++
++@inline(always)
++@budget(max_heap_allocs: 0)
++priv fn normal_next(decl: Decl, child: u64, end: u64) -> u64 {
++    normal_child(decl, decl.end[child].to_u64(), end)
+ }
+ 
+ /// First baseline below the top of node `j` at height `h`, matching painted text runs.
+@@ -115,7 +130,8 @@
+     let pad = pad_of(decl, j)
+     let pt = ui.nonneg_f32(pad.top)
+     let inner = ui.nonneg_f32(h - pad_y(pad))
+-    let c0 = j + 1
++    let c0 = normal_child(decl, j + 1, end)
++    if c0 >= end { return pt }
+     match kind {
+         ui.engine.Kind.Row { align } if row_wrap(decl, j) => {
+             let (_, line_h, up) = flow_line_cross(decl, heights, laid, j, c0, end, align, .Some(inner))
+@@ -138,7 +154,7 @@
+                 let cb = resolved_base_at(decl, heights, laid, c, ch, true)
+                 u = more(u, cb)
+                 d = more(d, ch - cb)
+-                continue(decl.end[c].to_u64())
++                continue(normal_next(decl, c, end))
+             }
+         } else {
+             let ch = clamp_h(decl, c0, across_len(heights[c0], inner, laid.nat[c0].h))
+@@ -372,7 +388,7 @@
+     let sum_hi: f64 = 0.0
+     let max_hi: f32 = 0.0
+     let any_unbounded = false
+-    loop (j: u64 = i + 1) {
++    loop (j: u64 = normal_child(decl, i + 1, end)) {
+         if j >= end { break }
+         if water_fill_bounds(decl, laid, sizes[j], j, mode) is .Some(span) {
+             sum_lo = sum_lo + span.lo.to_f64()
+@@ -383,7 +399,7 @@
+                 any_unbounded = true
+             }
+         }
+-        continue(decl.end[j].to_u64())
++        continue(normal_next(decl, j, end))
+     }
+     if sum_lo >= budget64 { return 0.0 }
+     if !any_unbounded && sum_hi <= budget64 { return max_hi }
+@@ -394,7 +410,7 @@
+     for iter in 0..128 {
+         let fixed_sum: f64 = 0.0
+         let free_count: f64 = 0.0
+-        loop (j: u64 = i + 1) {
++        loop (j: u64 = normal_child(decl, i + 1, end)) {
+             if j >= end { break }
+             if water_fill_bounds(decl, laid, sizes[j], j, mode) is .Some(span) {
+                 let lo64 = span.lo.to_f64()
+@@ -406,7 +422,7 @@
+                     free_count = free_count + 1.0
+                 }
+             }
+-            continue(decl.end[j].to_u64())
++            continue(normal_next(decl, j, end))
+         }
+         let total = fixed_sum + free_count * t
+         if total == budget64 { return t.to_f32() }
+@@ -829,13 +845,13 @@
+     let sum: f32 = 0.0
+     let max_w: f32 = 0.0
+     let count: u64 = 0u64
+-    loop (j: u64 = i + 1u64) {
++    loop (j: u64 = normal_child(decl, i + 1, end)) {
+         if j >= end { break () }
+         let value = laid.intrinsic_min[j]
+         sum += value
+         max_w = more(max_w, value)
+         count += 1u64
+-        continue(decl.end[j].to_u64())
++        continue(normal_next(decl, j, end))
+     }
+     if decl.kind[i] is .Row(_) && !row_wrap(decl, i) { sum + gaps(decl, i, count) } else { max_w }
+ }
+@@ -892,11 +908,11 @@
+         ui.engine.Kind.Row { align: _ } => {
+             let sum: f32 = 0.0
+             let count: u64 = 0
+-            loop (j: u64 = i + 1) {
++            loop (j: u64 = normal_child(decl, i + 1, end)) {
+                 if j >= end { break () } else {
+                     sum = sum + laid.nat[j].w
+                     count = count + 1
+-                    continue(decl.end[j].to_u64())
++                    continue(normal_next(decl, j, end))
+                 }
+             }
+             sum + gaps(decl, i, count) + px
+@@ -940,10 +956,10 @@
+ priv fn widest(decl: ui.engine.Decl, i: u64, laid: ui.engine.Laid) -> f32 {
+     let end = decl.end[i].to_u64()
+     let w: f32 = 0.0
+-    loop (j: u64 = i + 1) {
++    loop (j: u64 = normal_child(decl, i + 1, end)) {
+         if j >= end { break () } else {
+             w = more(w, laid.nat[j].w)
+-            continue(decl.end[j].to_u64())
++            continue(normal_next(decl, j, end))
+         }
+     }
+     w
+@@ -1051,10 +1067,10 @@
+     if decl.flow.is_empty() { return false }
+     if flow_at(decl, i) is .Some(_) { return true }
+     let end = decl.end[i].to_u64()
+-    loop (j: u64 = i + 1) {
++    loop (j: u64 = normal_child(decl, i + 1, end)) {
+         if j >= end { break false }
+         if flow_at(decl, j) is .Some(_) { break true }
+-        continue(decl.end[j].to_u64())
++        continue(normal_next(decl, j, end))
+     }
+ }
+ 
+@@ -1163,7 +1179,7 @@
+     let items = std.mem.replace(mut laid.flow_items, [])
+     items.clear()
+     defer { laid.flow_items = move items }
+-    loop (j: u64 = i + 1) {
++    loop (j: u64 = normal_child(decl, i + 1, end)) {
+         if j >= end { break () }
+         let opt = match flow_at(decl, j) { .Some(v) => v, .None => ui.FlowOptions {} }
+         let natural = if horizontal { laid.nat[j].w } else { laid.nat[j].h }
+@@ -1175,7 +1191,7 @@
+         }
+         let value = clamp_axis(decl, j, base, horizontal)
+         items.push(FlowItem { node: j, base, value, weight: 0.0, frozen: false })
+-        continue(decl.end[j].to_u64())
++        continue(normal_next(decl, j, end))
+     }
+     if items.is_empty() { return }
+     if !horizontal || !row_wrap(decl, i) {
+@@ -1231,7 +1247,7 @@
+         up = more(up, base)
+         down = more(down, h - base)
+         tall = more(tall, h)
+-        continue(decl.end[j].to_u64())
++        continue(normal_next(decl, j, end))
+     }
+     (next, if align == .Baseline { up + down } else { tall }, up)
+ }
+@@ -1242,12 +1258,12 @@
+ priv fn mirror_inline_children(decl: ui.engine.Decl, i: u64, x0: f32, room: f32, mut laid: ui.engine.Laid) {
+     if !decl.style_of(i).mirror_inline { return }
+     let end = decl.end[i].to_u64()
+-    loop (j: u64 = i + 1u64) {
++    loop (j: u64 = normal_child(decl, i + 1, end)) {
+         if j >= end { break () }
+         let r = laid.target[j]
+         let x = x0.to_f64() + room.to_f64() - (r.x.to_f64() - x0.to_f64()) - r.w.to_f64()
+         laid.target[j].x = x.to_f32()
+-        continue(decl.end[j].to_u64())
++        continue(normal_next(decl, j, end))
+     }
+ }
+ 
+@@ -1265,6 +1281,17 @@
+     let x0 = r.x + ui.nonneg_f32(pad.left)
+     let (_, max_w) = effective_bounds_axis(decl, i, true)
+     let unnarrowed = unnarrowed_w(widths[i], r.w, laid.nat[i].w, max_w)
++    if decl.has_excluded_anchor(i) {
++        loop (j: u64 = i + 1) {
++            if j >= end { break () }
++            if decl.anchor_flow_excluded(j) {
++                let natural = if widths[j] is .Fill { inner_w } else { laid.nat[j].w }
++                laid.target[j].x = x0
++                laid.target[j].w = clamp_w(decl, j, preferred_width(decl, widths, laid, i, j, inner_w, natural))
++            }
++            continue(decl.end[j].to_u64())
++        }
++    }
+     match decl.kind[i] {
+         ui.engine.Kind.Text => {
+             if text_probes_wrap(decl, widths[i], heights[i], laid, i, r.w) {
+@@ -1287,7 +1314,7 @@
+             let hugs: u64 = 0
+             let fills: u64 = 0
+             let count: u64 = 0
+-            loop (j: u64 = i + 1) {
++            loop (j: u64 = normal_child(decl, i + 1, end)) {
+                 if j >= end { break () } else {
+                     match widths[j] {
+                         ui.Sizing.Fill => {
+@@ -1307,7 +1334,7 @@
+                         }
+                     }
+                     count = count + 1
+-                    continue(decl.end[j].to_u64())
++                    continue(normal_next(decl, j, end))
+                 }
+             }
+             let gap = gap_of(decl, i)
+@@ -1330,21 +1357,21 @@
+             let base_slack = std.f64.max(hug_total.to_f64() - hug_min_total, 0.0)
+             let compact_extra: f64 = 0.0
+             if !hugs_fit && hugs > 1 && hug_cap > 0.0 {
+-                loop (j: u64 = i + 1) {
++                loop (j: u64 = normal_child(decl, i + 1, end)) {
+                     if j >= end { break }
+                     if widths[j] is .Hug && laid.nat[j].w < hug_cap {
+                         let (lo, _) = effective_bounds_axis(decl, j, true)
+                         let compact = clamp_w(decl, j, laid.nat[j].w)
+                         compact_extra = compact_extra + (compact.to_f64() - lo.to_f64())
+                     }
+-                    continue(decl.end[j].to_u64())
++                    continue(normal_next(decl, j, end))
+                 }
+             }
+             let reserve_compact = compact_extra > 0.0 && compact_extra <= base_slack
+             let hug_slack = if reserve_compact { base_slack - compact_extra } else { base_slack }
+             let x = x0.to_f64()
+             let used_children: f64 = 0.0
+-            loop (j: u64 = i + 1) {
++            loop (j: u64 = normal_child(decl, i + 1, end)) {
+                 if j >= end { break () } else {
+                     let w = match widths[j] {
+                         ui.Sizing.Fill => clamp_w(decl, j, share)
+@@ -1375,7 +1402,7 @@
+                     laid.target[j].w = w
+                     used_children = used_children + w.to_f64()
+                     x = x + w.to_f64() + gap.to_f64()
+-                    continue(decl.end[j].to_u64())
++                    continue(normal_next(decl, j, end))
+                 }
+             }
+             let justify = decl.justify[i]
+@@ -1385,11 +1412,11 @@
+                 if lead != 0.0 || extra_gap > 0.0 {
+                     let step_gap = gap.to_f64() + extra_gap
+                     let jx = x0.to_f64() + lead
+-                    loop (j: u64 = i + 1) {
++                    loop (j: u64 = normal_child(decl, i + 1, end)) {
+                         if j >= end { break () }
+                         laid.target[j].x = jx.to_f32()
+                         jx = jx + laid.target[j].w.to_f64() + step_gap
+-                        continue(decl.end[j].to_u64())
++                        continue(normal_next(decl, j, end))
+                     }
+                 }
+             }
+@@ -1476,11 +1503,11 @@
+     // Reflect direct children before descending. Each child's own direction controls
+     // its contents, including an LTR island in an RTL row.
+     if decl.styles[decl.style[i].to_u64()].direction == .RightToLeft {
+-        loop (j: u64 = i + 1) {
++        loop (j: u64 = normal_child(decl, i + 1, end)) {
+             if j >= end { break }
+             let child = laid.target[j]
+             laid.target[j].x = r.x + (r.w - child.w) - (child.x - r.x)
+-            continue(decl.end[j].to_u64())
++            continue(normal_next(decl, j, end))
+         }
+     }
+ }
+@@ -1489,7 +1516,7 @@
+ @budget(max_heap_allocs: 0)
+ priv fn stretch_w(decl: ui.engine.Decl, widths: Vec<ui.Sizing>, i: u64, x0: f32, room: f32, align: ui.Align, mut laid: ui.engine.Laid) {
+     let end = decl.end[i].to_u64()
+-    loop (j: u64 = i + 1) {
++    loop (j: u64 = normal_child(decl, i + 1, end)) {
+         if j >= end { break () } else {
+             let raw = preferred_width(decl, widths, laid, i, j, room, across_len(widths[j], room, laid.nat[j].w))
+             let cw = clamp_w(decl, j, raw)
+@@ -1500,7 +1527,7 @@
+             }
+             laid.target[j].x = x0 + off
+             laid.target[j].w = cw
+-            continue(decl.end[j].to_u64())
++            continue(normal_next(decl, j, end))
+         }
+     }
+ }
+@@ -1555,7 +1582,7 @@
+             } else { .None }
+             let total: f32 = 0.0
+             let lines: u64 = 0u64
+-            loop (j: u64 = i + 1) {
++            loop (j: u64 = normal_child(decl, i + 1, end)) {
+                 if j >= end { break () }
+                 let (next, h, _) = flow_line_cross(decl, heights, laid, i, j, end, align, room)
+                 total += h
+@@ -1568,13 +1595,13 @@
+             let up: f32 = 0.0
+             let down: f32 = 0.0
+             let tall: f32 = 0.0
+-            loop (j: u64 = i + 1) {
++            loop (j: u64 = normal_child(decl, i + 1, end)) {
+                 if j >= end { break () }
+                 let jb = if align == ui.Align.Baseline { resolved_base_at(decl, heights, laid, j, laid.nat[j].h, true) } else { laid.base[j] }
+                 up = more(up, jb)
+                 down = more(down, laid.nat[j].h - jb)
+                 tall = more(tall, laid.nat[j].h)
+-                continue(decl.end[j].to_u64())
++                continue(normal_next(decl, j, end))
+             }
+             (if align == ui.Align.Baseline { up + down } else { tall }) + py
+         }
+@@ -1600,10 +1627,10 @@
+         }
+         ui.engine.Kind.Stack => {
+             let tall: f32 = 0.0
+-            loop (j: u64 = i + 1) {
++            loop (j: u64 = normal_child(decl, i + 1, end)) {
+                 if j >= end { break () }
+                 tall = more(tall, laid.nat[j].h)
+-                continue(decl.end[j].to_u64())
++                continue(normal_next(decl, j, end))
+             }
+             tall + py
+         }
+@@ -1658,6 +1685,17 @@
+     let pad = pad_of(decl, i)
+     let inner_h = ui.nonneg_f32(r.h - pad_y(pad))
+     let y0 = r.y + ui.nonneg_f32(pad.top)
++    if decl.has_excluded_anchor(i) {
++        loop (j: u64 = i + 1) {
++            if j >= end { break () }
++            if decl.anchor_flow_excluded(j) {
++                let natural = if heights[j] is .Fill { inner_h } else { laid.nat[j].h }
++                laid.target[j].y = y0
++                laid.target[j].h = clamp_h(decl, j, percent_len(decl, heights, i, j, inner_h, false) ?? natural)
++            }
++            continue(decl.end[j].to_u64())
++        }
++    }
+     match decl.kind[i] {
+         ui.engine.Kind.Col { align: _ } => {
+             if flow_col(decl, i) { place_weighted_stack(decl, heights, i, inner_h, y0, false, mut laid) }
+@@ -1705,7 +1743,7 @@
+         }
+         ui.engine.Kind.Row { align } if row_wrap(decl, i) => {
+             let y = y0
+-            loop (first: u64 = i + 1) {
++            loop (first: u64 = normal_child(decl, i + 1, end)) {
+                 if first >= end { break () }
+                 let (next, line_h, base) = flow_line_cross(decl, heights, laid, i, first, end, align, .Some(inner_h))
+                 loop (j: u64 = first) {
+@@ -1718,7 +1756,7 @@
+                         .End => y + line_h - h
+                         .Baseline => y + base - resolved_base_at(decl, heights, laid, j, h, true)
+                     }
+-                    continue(decl.end[j].to_u64())
++                    continue(normal_next(decl, j, end))
+                 }
+                 y += line_h + cross_gap(decl, i)
+                 continue(next)
+@@ -1726,7 +1764,7 @@
+         }
+         ui.engine.Kind.Row { align } => {
+             let row_base: f32 = if align == ui.Align.Baseline { resolved_base_at(decl, heights, laid, i, r.h, false) } else { 0.0 }
+-            loop (j: u64 = i + 1) {
++            loop (j: u64 = normal_child(decl, i + 1, end)) {
+                 if j >= end { break () }
+                 let h = clamp_h(decl, j, match percent_len(decl, heights, i, j, inner_h, false) { .Some(v) => v, .None => across_len(heights[j], inner_h, laid.nat[j].h) })
+                 laid.target[j].h = h
+@@ -1736,11 +1774,11 @@
+                     ui.Align.End => y0 + inner_h - h
+                     ui.Align.Baseline => r.y + row_base - resolved_base_at(decl, heights, laid, j, h, true)
+                 }
+-                continue(decl.end[j].to_u64())
++                continue(normal_next(decl, j, end))
+             }
+         }
+         ui.engine.Kind.Stack => {
+-            loop (j: u64 = i + 1) {
++            loop (j: u64 = normal_child(decl, i + 1, end)) {
+                 if j >= end { break () } else {
+                     laid.target[j].y = y0
+                     // An explicitly sized inline owner does not supply the height
+@@ -1761,7 +1799,7 @@
+                         .Some(v) => v,
+                         .None => if anchored_hug { laid.nat[j].h } else { across_len(heights[j], inner_h, laid.nat[j].h) }
+                     })
+-                    continue(decl.end[j].to_u64())
++                    continue(normal_next(decl, j, end))
+                 }
+             }
+         }
+diff --git a/pkg/ui/view.blood b/pkg/ui/view.blood
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -3638,13 +3638,21 @@
+ 
+ 
+ /// Attach a same-frame anchor placement to the current overlay container.
+-pub fn View.place_anchor<Msg>(mut v: ui.View<Msg>, anchor: ui.Id, spec: ui.AnchorSpec, gate_only: bool, policy: Option<ui.OverlayPolicy> = .None) -> bool {
++/// `out_of_flow` excludes this root from its Row or Stack parent's normal
++/// sizing, line membership and alignment, while retaining its own layout.
++/// Gate-only anchors and other direct parent kinds cannot opt in. A missing
++/// or occluded target still uses the existing projection refusal.
++pub fn View.place_anchor<Msg>(mut v: ui.View<Msg>, anchor: ui.Id, spec: ui.AnchorSpec, gate_only: bool, policy: Option<ui.OverlayPolicy> = .None, out_of_flow: bool = false) -> bool {
+     let .Some(node) = last_scoped_node(v) else { return false }
+     if anchor.is_none() || v.decl.anchors.len() >= 32u64 || v.msg_floor != 0u64 { return false }
+     let i = node.to_u64()
+     if !v.decl.is_overlay(i) { return false }
+     for a in v.decl.anchors { if a.node == node { return false } }
++    let parent = v.decl.parent[i].to_u64()
++    if out_of_flow && (gate_only || parent >= i ||
++        !(v.decl.kind[parent] is .Row(_) || v.decl.kind[parent] is .Stack)) { return false }
+     v.decl.anchors.push(ui.engine.AnchorAt { node, anchor, spec, gate_only, policy })
++    if out_of_flow { v.decl.exclude_anchor_flow(i, parent) }
+     v.memo_edit(i)
+     // Do not capture unsupported sidecars into a regional memo.
+     if v.memo.recording is .Some(r) {
