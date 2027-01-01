@@ -124,9 +124,10 @@ xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototyp
 "$blood" --db "$out/db" build vein_desktop_gate.main -o "$out/desktop_gate_native" | tee "$out/native_build.txt"
 
 if [[ ${2:-} == --rest-routes22 ]]; then
-    VEIN_GATE_MODE=rest_routes "$out/desktop_gate_native" | tee "$out/routes.txt"
-    grep -q '^REST_ROUTES_OK ' "$out/routes.txt"
-    grep -q '^REST_TRIAL_OK ' "$out/routes.txt"
+    for mode in rest_routes rest_short_wait rest_short_wait rest_routes rest_routes rest_short_wait; do
+        VEIN_GATE_MODE="$mode" "$out/desktop_gate_native" | tee -a "$out/routes.txt"
+    done
+    python3 fixtures/desktop-gate/check_restore_timing.py "$out/routes.txt"
     exit 0
 fi
 

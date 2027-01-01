@@ -3,13 +3,13 @@
 Matched >=3-rep Mac #141 Rest & Residency Trial Runner (Metal + CPU).
 
 Compares no-trim baseline (idle_ms=0) vs 2s (idle_ms=2000) vs 10s (idle_ms=10000)
-visible-idle thresholds (Metal only, CPU repeats the no-trim control) across identical wall-clock dwell windows, sampling:
+visible-idle thresholds (Metal transient leases, CPU writer context) across identical wall-clock dwell windows, sampling:
   - proc_pid_rusage(RUSAGE_INFO_V4): rss_bytes, phys_footprint_bytes, CPU time
   - footprint: gpu_uma_dirty_bytes, gpu_uma_clean_bytes, gpu_uma_reclaimable_bytes
   - restore-to-#27 / restore-to-paint latency (ns)
 
-Adopts a visible-idle threshold ONLY on measured footprint/UMA gain without #20
-regressions; otherwise retains default (.None) and records measured NO-GO.
+Reports all candidates meeting the footprint and restore criteria. Retain the
+default until the separate #20 budgets and native ownership checks pass.
 """
 from __future__ import annotations
 
@@ -181,6 +181,14 @@ def extract_metric(trial: dict[str, Any], phase: str, domain: str, key: str) -> 
     return d.get(key)
 
 
+def wake_delta(trial: dict[str, Any], counter: str) -> int | None:
+    start = extract_metric(trial, "active", "rusage", counter)
+    end = extract_metric(trial, "restored", "rusage", counter)
+    if start is None or end is None or end < start:
+        return None
+    return end - start
+
+
 def backing_measurement(trial: dict[str, Any], phase: str, lane: str) -> int | None:
     line = trial["phases"][phase]["line"]
     if lane == "cpu":
@@ -190,8 +198,16 @@ def backing_measurement(trial: dict[str, Any], phase: str, lane: str) -> int | N
     return int(line["transient_active"]) if "transient_active" in line else None
 
 
-def observed_idle_trim(trial: dict[str, Any]) -> bool:
+def observed_idle_trim(trial: dict[str, Any], lane: str) -> bool:
     idle = trial["phases"]["visible_idle"]["line"]
+    if lane == "cpu":
+        before = trial["phases"]["active"]["line"]
+        return (int(idle.get("visible_idle_trims", 0)) == 1
+                and int(before.get("cpu_ctx_bytes", 0)) > 0
+                and int(idle.get("cpu_ctx_bytes", -1)) == 0
+                and int(before.get("cpu_img_bytes", 0)) > 0
+                and before.get("cpu_img_bytes") == idle.get("cpu_img_bytes")
+                and int(idle.get("preserved", 0)) == 1)
     active = backing_measurement(trial, "active", "metal")
     remaining = backing_measurement(trial, "visible_idle", "metal")
     return (int(idle.get("visible_idle_trims", 0)) > 0
@@ -214,6 +230,9 @@ def summarize_lane(lane: str, trials: list[dict[str, Any]]) -> dict[str, Any]:
             "cpu_pct_median": statistics.median([r["cpu_pct"] for r in rows if r["cpu_pct"] is not None]) if any(r["cpu_pct"] is not None for r in rows) else None,
             "phases": {},
         }
+        for counter in ("package_idle_wakeups", "interrupt_wakeups"):
+            counts = [wake_delta(r, counter) for r in rows]
+            arm_sum[counter + "_median"] = statistics.median(counts) if None not in counts else None
         for phase in ("active", "visible_idle", "hidden", "restored"):
             fps = [v for r in rows if (v := extract_metric(r, phase, "rusage", "phys_footprint_bytes")) is not None]
             rss = [v for r in rows if (v := extract_metric(r, phase, "rusage", "resident_bytes")) is not None]
@@ -231,48 +250,48 @@ def summarize_lane(lane: str, trials: list[dict[str, Any]]) -> dict[str, Any]:
         # Record visible-idle trim activity explicitly so OS VM noise cannot spoof a trim gain.
         arm_sum["visible_idle_trimmed_reps"] = sum(
             1 for r in rows
-            if lane == "metal" and observed_idle_trim(r)
+            if observed_idle_trim(r, lane)
         )
         by_arm[arm_name] = arm_sum
 
-    # Evaluate visible-idle adoption rule against baseline:
-    # Require actual owned backing trim activity, >= 5% AND >= 1 MiB visible_idle phys_footprint
-    # reduction across all matched reps (not VM page-compression variance), and restore_ns <= 100 ms.
+    # Evaluate every matched pair. A median can hide a regressing repetition.
+    # The fixture cannot certify the full #20 budgets or GPU residency.
     decision = "NO_GO_RETAIN_DEFAULT"
-    reason = "No visible-idle threshold achieved backed reduction + >=5%/1MiB footprint gain without #20 regression."
+    reason = "No arm met the matched footprint and restore limits."
+    candidates = []
     base = by_arm.get("baseline", {})
     base_fps = raw_idle_fps.get("baseline", [])
     if lane == "cpu":
-        reason = "CPU trials repeat the no-trim control. No visible-idle policy was exercised."
-    elif base.get("ok") and len(base_fps) == base["reps"]:
-        base_fp = base["phases"]["visible_idle"]["phys_footprint_median"]
-        for cand_name in ("idle_2s", "idle_10s"):
-            cand = by_arm.get(cand_name, {})
-            cand_fps = raw_idle_fps.get(cand_name, [])
-            if not cand.get("ok") or len(cand_fps) != cand["reps"]:
+        reason = "Releasing the CPU writer alone cannot prove memory savings while its immutable image remains installed."
+    elif (base.get("ok") and len(base_fps) == base["reps"] and base["reps"] >= 3
+          and not base["visible_idle_trimmed_reps"]):
+        for name in ("idle_2s", "idle_10s"):
+            arm = by_arm.get(name, {})
+            samples = raw_idle_fps.get(name, [])
+            if not arm.get("ok") or len(samples) != arm["reps"] or len(samples) != len(base_fps):
                 continue
-            if cand.get("visible_idle_trimmed_reps", 0) < cand["reps"]:
+            if arm["visible_idle_trimmed_reps"] != arm["reps"] or arm["restore_ns_max"] > 100_000_000:
                 continue
-            cand_fp = cand["phases"]["visible_idle"]["phys_footprint_median"]
-            restore_ok = cand["restore_ns_max"] <= 100_000_000
-            consistent_reps = len(cand_fps) == len(base_fps) and all(c < b for c, b in zip(cand_fps, base_fps))
-            if base_fp and cand_fp and restore_ok and consistent_reps:
-                saved = base_fp - cand_fp
-                if saved >= 1_048_576 and (saved / base_fp) >= 0.05:
-                    decision = f"ADOPT_{cand_name.upper()}"
-                    reason = f"{cand_name} trimmed owned backing and saved {saved} B ({saved / base_fp * 100:.2f}%) consistently across all reps with restore_max={cand['restore_ns_max']} ns <= 100 ms."
-                    break
+            if all(c > 0 and b - c >= 1_048_576 and 20 * (b - c) >= b
+                   for b, c in zip(base_fps, samples)):
+                candidates.append(name)
+        if candidates:
+            decision = "CANDIDATES_RETAIN_DEFAULT"
+            reason = "Matched footprint and restore limits passed. Full #20 qualification remains open."
     return {
         "lane": lane,
         "arms": by_arm,
         "policy_decision": decision,
+        "matched_candidates": candidates,
         "reason": reason,
     }
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run matched >=3-rep #141 Mac Rest & Residency trials")
-    ap.add_argument("--metal-bin", required=True, help="Path to compiled vein_desktop_gate binary")
+    lane_choice = ap.add_mutually_exclusive_group(required=True)
+    lane_choice.add_argument("--cpu-only", action="store_true")
+    lane_choice.add_argument("--metal-bin", help="Path to compiled vein_desktop_gate binary")
     ap.add_argument("--cpu-bin", default=None, help="Optional path to compiled cpu_rest_probe binary")
     ap.add_argument("--reps", type=int, default=3, help="Repetitions per arm (default: 3)")
     ap.add_argument("--dwell-ms", type=int, default=10500, help="Visible-idle dwell window in ms (default: 10500)")
@@ -280,6 +299,8 @@ def main() -> int:
     ap.add_argument("--json-out", default=None, help="Optional output JSON report")
     args = ap.parse_args()
 
+    if args.cpu_only and not args.cpu_bin:
+        ap.error("--cpu-only requires --cpu-bin")
     if args.dwell_ms < 10000:
         ap.error("--dwell-ms must cover the 10s threshold")
     if args.reps < 3:
@@ -287,34 +308,19 @@ def main() -> int:
 
     results: dict[str, Any] = {"reps": args.reps, "dwell_ms": args.dwell_ms, "hidden_ms": args.hidden_ms, "lanes": {}}
 
-    metal_trials = []
-    for rep in range(args.reps):
-        order = ARMS[rep % 3:] + ARMS[:rep % 3]
-        for arm_name, idle_ms in order:
-            print(f"[metal rep={rep+1}/{args.reps}] arm={arm_name} idle_ms={idle_ms}", flush=True)
-            t = run_single_trial(args.metal_bin, "metal", arm_name, idle_ms, args.dwell_ms, args.hidden_ms)
-            metal_trials.append(t)
-            if not t["ok"]:
-                print(f"FAIL metal rep={rep+1} arm={arm_name}: exit={t['exit_code']} tail={t['tail_lines']} err={t['stderr']}", file=sys.stderr)
-    results["lanes"]["metal"] = {
-        "summary": summarize_lane("metal", metal_trials),
-        "trials": metal_trials,
-    }
-
-    if args.cpu_bin:
-        cpu_trials = []
+    for lane, exe in (("metal", args.metal_bin), ("cpu", args.cpu_bin)):
+        if not exe:
+            continue
+        trials = []
         for rep in range(args.reps):
             order = ARMS[rep % 3:] + ARMS[:rep % 3]
             for arm_name, idle_ms in order:
-                print(f"[cpu rep={rep+1}/{args.reps}] arm={arm_name} idle_ms={idle_ms}", flush=True)
-                t = run_single_trial(args.cpu_bin, "cpu", arm_name, idle_ms, args.dwell_ms, args.hidden_ms)
-                cpu_trials.append(t)
+                print(f"[{lane} rep={rep+1}/{args.reps}] arm={arm_name} idle_ms={idle_ms}", flush=True)
+                t = run_single_trial(exe, lane, arm_name, idle_ms, args.dwell_ms, args.hidden_ms)
+                trials.append(t)
                 if not t["ok"]:
-                    print(f"FAIL cpu rep={rep+1} arm={arm_name}: exit={t['exit_code']} tail={t['tail_lines']} err={t['stderr']}", file=sys.stderr)
-        results["lanes"]["cpu"] = {
-            "summary": summarize_lane("cpu", cpu_trials),
-            "trials": cpu_trials,
-        }
+                    print(f"FAIL {lane} rep={rep+1} arm={arm_name}: exit={t['exit_code']} tail={t['tail_lines']} err={t['stderr']}", file=sys.stderr)
+        results["lanes"][lane] = {"summary": summarize_lane(lane, trials), "trials": trials}
 
     print("\n=== #141 MATCHED TRIAL SUMMARY ===")
     all_ok = True

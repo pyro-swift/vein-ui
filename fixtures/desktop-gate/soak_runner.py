@@ -83,6 +83,8 @@ def read_proc_rusage(pid: int) -> dict[str, int] | None:
     return {
         "user_ns": mach_ticks_to_ns(ri.words[2]),
         "sys_ns": mach_ticks_to_ns(ri.words[3]),
+        "package_idle_wakeups": int(ri.words[4]),
+        "interrupt_wakeups": int(ri.words[5]),
         "resident_bytes": int(ri.words[8]),
         "phys_footprint_bytes": int(ri.words[9]),
         "peak_phys_footprint_bytes": int(ri.words[30]),
@@ -140,9 +142,9 @@ def sample_footprint(pid: int, timeout_s: float = 1.0) -> dict[str, Any] | None:
             uma_cats[cat] = uma_cats.get(cat, 0) + dirty + clean
     return {
         "footprint_bytes": total_bytes,
-        "uma_gpu_dirty_bytes": uma_dirty,
-        "uma_gpu_clean_bytes": uma_clean,
-        "uma_gpu_reclaimable_bytes": uma_reclaim,
+        "uma_gpu_dirty_bytes": uma_dirty if uma_cats else None,
+        "uma_gpu_clean_bytes": uma_clean if uma_cats else None,
+        "uma_gpu_reclaimable_bytes": uma_reclaim if uma_cats else None,
         "uma_categories": uma_cats,
     }
 

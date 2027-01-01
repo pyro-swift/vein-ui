@@ -1,0 +1,42 @@
+REST_PHASE phase=active idle_ms=0 transient_active=4 transient_reclaimed=0 deferred_busy=2 rss_bytes=105676800
+REST_PHASE phase=visible_idle idle_ms=0 visible_idle_trims=0 soft_trims=0 transient_active=4 transient_reclaimed=0 preserved=1 rss_bytes=105676800
+REST_PHASE phase=hidden idle_ms=0 hidden_reclaims=1 transient_active=0 transient_reclaimed=4 rss_bytes=101842944
+REST_TIMING short_wait=false attempt=1 resume_ns=1905292 first_failure=dropped earlier_ns=60488416 retry_wait_ns=24790833 drain_ns=18303209 commit_ns=189583 submit_ns=182500 confirm_ns=32842333 total_ns=113911333
+REST_PHASE phase=restored idle_ms=0 restore_ns=113911333 restores=1 preserved=1 rss_bytes=101859328
+REST_ROUTES_OK hidden=closed pending=closed stale=refused fresh=committed cursor=current
+REST_TRIAL_OK idle_ms=0 restore_ns=113911333 leaked=0 warm_delta=0
+REST_PHASE phase=active idle_ms=0 transient_active=4 transient_reclaimed=0 deferred_busy=2 rss_bytes=105512960
+REST_PHASE phase=visible_idle idle_ms=0 visible_idle_trims=0 soft_trims=0 transient_active=4 transient_reclaimed=0 preserved=1 rss_bytes=105512960
+REST_PHASE phase=hidden idle_ms=0 hidden_reclaims=1 transient_active=0 transient_reclaimed=4 rss_bytes=101728256
+REST_TIMING short_wait=true attempt=1 resume_ns=3619875 first_failure=dropped earlier_ns=39444958 retry_wait_ns=21602166 drain_ns=33250 commit_ns=187292 submit_ns=173083 confirm_ns=23300667 total_ns=66759125
+REST_PHASE phase=restored idle_ms=0 restore_ns=66759125 restores=1 preserved=1 rss_bytes=101859328
+REST_ROUTES_OK hidden=closed pending=closed stale=refused fresh=committed cursor=current
+REST_TRIAL_OK idle_ms=0 restore_ns=66759125 leaked=0 warm_delta=0
+REST_PHASE phase=active idle_ms=0 transient_active=4 transient_reclaimed=0 deferred_busy=2 rss_bytes=105627648
+REST_PHASE phase=visible_idle idle_ms=0 visible_idle_trims=0 soft_trims=0 transient_active=4 transient_reclaimed=0 preserved=1 rss_bytes=105627648
+REST_PHASE phase=hidden idle_ms=0 hidden_reclaims=1 transient_active=0 transient_reclaimed=4 rss_bytes=101859328
+REST_TIMING short_wait=true attempt=1 resume_ns=3858208 first_failure=dropped earlier_ns=45847167 retry_wait_ns=20849333 drain_ns=31875 commit_ns=433667 submit_ns=395916 confirm_ns=31412334 total_ns=81979167
+REST_PHASE phase=restored idle_ms=0 restore_ns=81979167 restores=1 preserved=1 rss_bytes=101941248
+REST_ROUTES_OK hidden=closed pending=closed stale=refused fresh=committed cursor=current
+REST_TRIAL_OK idle_ms=0 restore_ns=81979167 leaked=0 warm_delta=0
+REST_PHASE phase=active idle_ms=0 transient_active=4 transient_reclaimed=0 deferred_busy=2 rss_bytes=105234432
+REST_PHASE phase=visible_idle idle_ms=0 visible_idle_trims=0 soft_trims=0 transient_active=4 transient_reclaimed=0 preserved=1 rss_bytes=105234432
+REST_PHASE phase=hidden idle_ms=0 hidden_reclaims=1 transient_active=0 transient_reclaimed=4 rss_bytes=101531648
+REST_TIMING short_wait=false attempt=1 resume_ns=2623875 first_failure=dropped earlier_ns=62931541 retry_wait_ns=27340167 drain_ns=19720042 commit_ns=508000 submit_ns=393000 confirm_ns=35802500 total_ns=121978958
+REST_PHASE phase=restored idle_ms=0 restore_ns=121978958 restores=1 preserved=1 rss_bytes=101761024
+REST_ROUTES_OK hidden=closed pending=closed stale=refused fresh=committed cursor=current
+REST_TRIAL_OK idle_ms=0 restore_ns=121978958 leaked=0 warm_delta=0
+REST_PHASE phase=active idle_ms=0 transient_active=4 transient_reclaimed=0 deferred_busy=2 rss_bytes=105480192
+REST_PHASE phase=visible_idle idle_ms=0 visible_idle_trims=0 soft_trims=0 transient_active=4 transient_reclaimed=0 preserved=1 rss_bytes=105480192
+REST_PHASE phase=hidden idle_ms=0 hidden_reclaims=1 transient_active=0 transient_reclaimed=4 rss_bytes=101777408
+REST_TIMING short_wait=false attempt=1 resume_ns=2678292 first_failure=dropped earlier_ns=50889916 retry_wait_ns=17707958 drain_ns=17595792 commit_ns=274667 submit_ns=188875 confirm_ns=35549958 total_ns=107177500
+REST_PHASE phase=restored idle_ms=0 restore_ns=107177500 restores=1 preserved=1 rss_bytes=101859328
+REST_ROUTES_OK hidden=closed pending=closed stale=refused fresh=committed cursor=current
+REST_TRIAL_OK idle_ms=0 restore_ns=107177500 leaked=0 warm_delta=0
+REST_PHASE phase=active idle_ms=0 transient_active=4 transient_reclaimed=0 deferred_busy=2 rss_bytes=105660416
+REST_PHASE phase=visible_idle idle_ms=0 visible_idle_trims=0 soft_trims=0 transient_active=4 transient_reclaimed=0 preserved=1 rss_bytes=105660416
+REST_PHASE phase=hidden idle_ms=0 hidden_reclaims=1 transient_active=0 transient_reclaimed=4 rss_bytes=101908480
+REST_TIMING short_wait=true attempt=1 resume_ns=3931542 first_failure=dropped earlier_ns=60751167 retry_wait_ns=21876917 drain_ns=33250 commit_ns=374333 submit_ns=373750 confirm_ns=34478500 total_ns=99942542
+REST_PHASE phase=restored idle_ms=0 restore_ns=99942542 restores=1 preserved=1 rss_bytes=102039552
+REST_ROUTES_OK hidden=closed pending=closed stale=refused fresh=committed cursor=current
+REST_TRIAL_OK idle_ms=0 restore_ns=99942542 leaked=0 warm_delta=0
