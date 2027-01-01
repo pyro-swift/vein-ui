@@ -1,0 +1,46 @@
+namespace vein_win_host_native
+
+test "headless text panel distinguishes UTF8, field and ghost ink from blank controls" {
+    provide { ui.WindowHost, ui.WinReceiptHost } { assert text_probe() == 0u8 }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, ui.WinReceiptHost } { text_probe() }
+}
+
+priv fn text_probe() -> u8 needs { ui.WindowHost, ui.WinReceiptHost } {
+    for theme in [ui.tokens.Theme.Dark, ui.tokens.Theme.Light] {
+        for path in 0u64..6u64 {
+            let .Some(s) = vein_host_win.WinSession.open(
+                241.0, 181.0, "Text controls", theme, ui.SurfaceMode.Headless { scale: .Scale1x }, 64u64,
+            ) else { return 1u8 }
+            defer vein_host_win.WinSession.close(move s)
+            let mode = if theme is .Light { vein_ui_engine.ThemeMode.Light } else { vein_ui_engine.ThemeMode.Dark }
+            assert s.set_environment(vein_ui_engine.Environment { theme: mode, ..s.environment() })
+            try { s.commit_nodes(0u64, text_panel())? } catch { _ => return 2u8 }
+            if path == 0u64 { assert s.step_and_present_headless() }
+            else if path == 1u64 { assert s.step_and_present_headless_dwrite() }
+            else {
+                let armed = if path == 2u64 { s.step_and_present_offscreen() }
+                    else if path == 3u64 { s.step_and_present_dwrite_offscreen() }
+                    else if path == 4u64 { s.step_and_present_a11y() }
+                    else { s.step_and_present_dwrite_a11y() }
+                assert !armed && s.last_outcome() is .Unknown { .. }
+            }
+            assert s.pending_receipt() is .None
+            let dims = s.read_pixels_size()
+            assert dims.w == 241u32 && dims.h == 181u32
+            assert !s.has_presented()
+            let size = 241u64*181u64*4u64
+            let pixels = std.buf.filled<u8>(size,0u8)
+            assert ui.WindowHost.read_pixels(s.host_handle(),mut std.buf.slice_mut<u8>(mut pixels,0u64,size)) == size
+            let .Some(title) = s.logical_rect_of(vein_ui_engine.node_id("panel","title")) else { return 1u8 }
+            let .Some(space) = s.logical_rect_of(vein_ui_engine.node_id("panel","space")) else { return 1u8 }
+            let .Some(search) = s.logical_rect_of(vein_ui_engine.node_id("panel","search")) else { return 1u8 }
+            let .Some(ghost) = s.logical_rect_of(vein_ui_engine.node_id("panel","ghost")) else { return 1u8 }
+            let .Some(empty) = s.logical_rect_of(vein_ui_engine.node_id("panel","empty")) else { return 1u8 }
+            verify_text_panel(pixels.view_of(),theme is .Light,1u64,title,space,search,ghost,empty)
+        }
+    }
+    0u8
+}
