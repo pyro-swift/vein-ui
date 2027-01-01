@@ -1,0 +1,119 @@
+namespace preview
+
+enum Msg { Edit(str), Complete, NumberEdit(str), Up, Down, NumberComplete, Older, Repeat, Clear, Hide, Show, Redraw, Status }
+struct Model {
+    draft:str="draft"
+    completed:u32=0u32
+    serial:u64=0u64
+    notice_seq:u64=0u64
+    notice:str=""
+    number:i32= -5
+    number_text:str="-2.5"
+    number_events:u32=0u32
+    number_notice:str=""
+    turns:u32=0u32
+    visible:bool=true
+    working:bool=false
+    face:u8=ui.FACE_MEDIUM
+}
+fn numeric_value(s:Model)->f32 {s.number.to_f32()*0.5}
+fn number_seq(s:Model)->u64 {if s.number_events==0u32 {0u64} else {4294967296u64+s.number_events.to_u64()}}
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let text=v.style(ui.Style{font:ui.Font.sized(14.0,s.face)})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    if s.visible {
+        v.field("query","Query",s.draft,ui.FieldSpec{h:.Fixed(32.0),w:.Fixed(220.0),style:text}){move t=>.Edit(move t)}
+        v.describe_label("Query")
+        v.describe_composite(ui.CompositeSem{role:.TextEntry,list_autocomplete:true})
+        assert v.describe_polite_notice(s.notice_seq,s.notice)
+        v.on_key(.Enter,ui.Mods{},.Complete)
+    }
+    v.field("number","Quantity",s.number_text,ui.FieldSpec{h:.Fixed(32.0),w:.Fixed(220.0),style:text}){move t=>.NumberEdit(move t)}
+    v.describe_range(numeric_value(s),-2.5,15.0,true,false)
+    assert v.describe_polite_notice(number_seq(s),s.number_notice)
+    v.on_key(.Up,ui.Mods{},.Up)
+    v.on_key(.Down,ui.Mods{},.Down)
+    v.on_key(.Enter,ui.Mods{},.NumberComplete)
+    v.button_box("status","Process",.Fixed(180.0),.Fixed(32.0),text,.Status)
+    v.describe(0u8,if s.working {"Working"} else {"Ready"})
+    v.describe_live_polite()
+    v.button_box("older","Older event",.Fixed(180.0),.Fixed(32.0),text,.Older)
+    v.button_box("repeat","Repeat event",.Fixed(180.0),.Fixed(32.0),text,.Repeat)
+    v.button_box("clear","Clear notice",.Fixed(180.0),.Fixed(32.0),text,.Clear)
+    v.button_box("hide","Hide editor",.Fixed(180.0),.Fixed(32.0),text,.Hide)
+    v.button_box("show","Show editor",.Fixed(180.0),.Fixed(32.0),text,.Show)
+    v.button_box("redraw","Unrelated frame",.Fixed(180.0),.Fixed(32.0),text,.Redraw)
+    v.text("count","Completed ${s.completed}",text)
+    v.end(move root)
+}
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Edit(t)=>{s.draft=move t}
+        .Complete=>{
+            s.serial+=1u64
+            s.completed+=1u32
+            s.notice_seq=4294967296u64+s.serial
+            s.notice="Operation completed"
+        }
+        .NumberEdit(t)=>{s.number_text=move t}
+        .Up=>{
+            if s.number<30 {s.number+=1}
+            s.number_text="${numeric_value(s)}"
+            s.number_events+=1u32;s.number_notice="Quantity adjusted"
+        }
+        .Down=>{
+            if s.number> -5 {s.number-=1}
+            s.number_text="${numeric_value(s)}"
+            s.number_events+=1u32;s.number_notice="Quantity adjusted"
+        }
+        .NumberComplete=>{s.number_events+=1u32;s.number_notice="Quantity confirmed"}
+        .Older=>{
+            if s.serial>1u64 {s.notice_seq=4294967296u64+s.serial-1u64;s.notice="Obsolete report"}
+        }
+        .Repeat=>{
+            if s.serial>0u64 {s.notice_seq=4294967296u64+s.serial;s.notice="Operation completed"}
+        }
+        .Clear=>{s.notice_seq=0u64;s.notice=""}
+        .Hide=>{s.visible=false}
+        .Show=>{s.visible=true}
+        .Redraw=>()
+        .Status=>{s.working=!s.working}
+    }
+    s.turns+=1u32
+    c
+}
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if !(value==0u32 || value==1u32 || value==16u32 || value==17u32) {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    if (value&16u32)!=0u32 {s.model.face=16u8}
+    if (value&1u32)!=0u32 {
+        s.model.serial=1u64;s.model.notice_seq=4294967297u64;s.model.notice="Initial report"
+    }
+    true
+}
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.completed*1000000u32+s.model.number_events*10000u32+s.model.turns
+}
+@export("read_surface_semantic_owners")
+pub fn read_surface_semantic_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_semantic_owners(mut out)
+}
+@export("read_surface_field_owners")
+pub fn read_surface_field_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_field_owners(mut out)
+}
+@export("read_surface_group_owners")
+pub fn read_surface_group_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_group_owners(mut out)
+}

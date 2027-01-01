@@ -56,7 +56,8 @@
     "web-ime-pointer-order",
     "web-live-status",
     "web-number-editor",
-    "polite-notice-declaration"
+    "polite-notice-declaration",
+    "web-polite-notice"
   ],
   "rebases": [
     "layout-environment",
@@ -153,7 +154,8 @@
     "web-ime-pointer-order": "49226cbe4318c528aaeb6aac71237b21cfbe2fd0e455c6de308c92ff6d1ae7ea",
     "web-live-status": "427003304d28bc6c12e468542d5dae45518173f4dd5235b1945851044adab7f6",
     "web-number-editor": "ec7633c68a454e17447caec1cc26c7cfe8edcddd2f6ac2cce957551bca7ceb70",
-    "polite-notice-declaration": "f1ddde7718ca162f119f12d805c8a8f50ba4234d813835e6f755a127fee432bd"
+    "polite-notice-declaration": "f1ddde7718ca162f119f12d805c8a8f50ba4234d813835e6f755a127fee432bd",
+    "web-polite-notice": "164c3c8636e5c376f4777c188aa2abb84ec1a3d352ade4c8ae9b4e681db8836a"
   },
   "profiles": {
     "stock": {
@@ -1755,6 +1757,22 @@
         "polite-notice-declaration"
       ],
       "sha256": "0183b067c263c778823f224211c852b7b8cb9c98ff79e8d342e5359577af9e8f"
+    },
+    "web-polite-event-notice": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order-live-status-number-editor",
+      "patches": [
+        "polite-notice-declaration",
+        "web-polite-notice"
+      ],
+      "sha256": "dd3f14de9d07e23fa10ea33dd79c40a43b409579791c318db60fa608d1f68124"
+    },
+    "web-font-polite-event-notice": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order-live-status-number-editor",
+      "patches": [
+        "polite-notice-declaration",
+        "web-polite-notice"
+      ],
+      "sha256": "20d53464078b214ceef5175025bc1134d9d9790f54cf98983cccd0e7165e9aff"
     }
   },
   "rebase_sources": {
