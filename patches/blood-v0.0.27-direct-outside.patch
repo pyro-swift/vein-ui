@@ -1,0 +1,181 @@
+--- a/pkg/ui/vein_layout_contract.blood
++++ b/pkg/ui/vein_layout_contract.blood
+@@ -718,4 +718,10 @@
+ @budget(max_heap_allocs: 0)
+ pub fn DismissStack.on_pointer_down(s: ui.DismissStack, x: i64, y: i64) -> Option<u32> {
++    s.pointer_down_except(x, y, .None)
++}
++
++// A direct host may additionally recognize a genuinely picked anchor owner.
++@budget(max_heap_allocs: 0)
++fn DismissStack.pointer_down_except(s: ui.DismissStack, x: i64, y: i64, anchor_scope: Option<u32>) -> Option<u32> {
+     let hit = s.top_hit_index(x, y)
+     let i = s.entries.len()
+@@ -724,4 +730,5 @@
+         if hit is .Some(h) && i == h { return .None }
+         let e = s.entries[i]
++        if anchor_scope == .Some(e.id) { return .None }
+         if e.dismiss_on_outside {
+             let keep = if hit is .Some(h) { s.is_branch_ancestor(e.id, h) } else { false }
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -88,4 +88,5 @@
+     for i in 0..w.bindings.len() {
+         if w.routing.displayed.block == .Some(i) || w.routing.submitted.block == .Some(i) || w.routing.pointer_frame.block == .Some(i) { continue }
++        if w.direct_outside is .Some(d) && d.block == i { continue }
+         ui.engine.capture_messages(mut w.bindings[i], mut w.slab.v, w.authority, w.members.has_key_dups)
+         w.routing.current = .Some(i)
+@@ -292,4 +293,14 @@
+     copy_vec(mut r.pointer_frame.drags, r.displayed.drags)
+     copy_vec(mut r.pointer_frame.inputs, r.displayed.inputs)
++    r.pointer_frame.keys.clear()
++    r.pointer_frame.overlay_scopes.clear()
++    r.pointer_frame.dismissals.reset()
++    if !r.displayed.dismissals.is_empty() {
++        copy_vec(mut r.pointer_frame.keys, r.displayed.keys)
++        copy_vec(mut r.pointer_frame.overlay_scopes, r.displayed.overlay_scopes)
++        for i in 0..r.displayed.dismissals.len() {
++            if r.displayed.dismissals.get(i) is .Some(entry) { r.pointer_frame.dismissals.push(entry) }
++        }
++    }
+     r.pointer_frozen = true
+ }
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -161,4 +161,14 @@
+ }
+ 
++// An accepted, unambiguous scoped shortcut retained only across capture cancellation.
++@derive(Copy)
++struct DirectOutside {
++    scope: ui.Id
++    pick: ui.authority.Pick
++    block: u64
++    message: u32
++    admitted: bool
++}
++
+ /// One window: its slab, its `Ephemera`, its moving values, and the frame its inputs have
+ /// asked for so far. `now_ns` is the next frame's present time; `shown_ns` the last painted one's.
+@@ -179,4 +189,6 @@
+     members: ui.engine.Membership
+     bindings: Vec<ui.engine.Bindings<Msg>>
++    direct_outside: Option<DirectOutside> = .None
++    direct_outside_release: bool = false
+     draft: View<Msg>
+     staged: bool = false
+@@ -2332,4 +2344,5 @@
+ struct InputDriver {
+     phase: InputPhase = .Done
++    direct_outside: bool = false
+     floor: u64 = 0u64
+     need: ui.engine.FrameKind = ui.engine.FrameKind.Idle
+@@ -2516,4 +2529,5 @@
+ /// inline `draw` or `on` unwinds mid-dispatch.
+ fn InputDriver.abort<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>) {
++    if d.direct_outside { w.direct_outside = .None }
+     let phase = d.phase
+     let was_drag_start = phase is .AfterDragDraw && (d.flags & DRV_DRAG_START) != 0u8
+@@ -3805,4 +3819,21 @@
+ /// and for the `refresh_live` draw triggered immediately after `on` + `dispatch_enqueue / InputDriver.after_on`).
+ fn InputDriver.after_draw<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<Msg>) -> Pump<Msg> {
++    let pump = d.after_draw_inner(mut w)
++    d.finish_direct_outside(mut w, move pump)
++}
++
++// The same pump completes the existing Cancel path before any outside action.
++fn InputDriver.finish_direct_outside<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<Msg>, move pump: Pump<Msg>) -> Pump<Msg> {
++    if !(pump is .Done) || !d.direct_outside { return move pump }
++    d.direct_outside = false
++    let .Some(pending) = std.mem.replace(mut w.direct_outside, .None) else { return .Done }
++    if w.quit || !ui.direct_outside_still_live(w, pending) || pending.block >= w.bindings.len()
++        || pending.message.to_u64() >= w.bindings[pending.block].msgs.len() { return .Done }
++    let msg = w.bindings[pending.block].msgs[pending.message.to_u64()].clone()
++    d = InputDriver { phase: .AfterDraw, floor: w.cmd_pending.len(), flags: DRV_SKIP }
++    .On { msg: move msg }
++}
++
++priv fn InputDriver.after_draw_inner<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<Msg>) -> Pump<Msg> {
+     match d.phase {
+         .Done | .AwaitKeyClipboard => .Done
+@@ -4535,4 +4566,80 @@
+     }
+     .None
++}
++
++// Resolve only one explicitly bound nonmodal scope. This is the same admitted
++// Escape shortcut identity used by the low-level dismissal helper, not a new hit.
++priv fn direct_outside_scope<Msg>(w: Scene<Msg>, frame: ui.engine.FrameData,
++    stamp: ui.authority.Stamp, ix: u64) -> Option<DirectOutside> {
++    if frame.overlay_scopes.len() != frame.dismissals.len() || ix >= frame.overlay_scopes.len() { return .None }
++    let scope = frame.overlay_scopes[ix]
++    let .Some(entry) = frame.dismissals.get(ix) else { return .None }
++    if scope.modal || entry.modal || !entry.dismiss_on_outside { return .None }
++    let block = frame.block?
++    let entries = w.bindings[block].keys
++    if entries.len() != frame.keys.len() { return .None }
++    let result: Option<DirectOutside> = .None
++    for i in 0..entries.len() {
++        let k = entries[i]
++        if k.binding.scope != scope.id || k.binding.key != .Escape || k.binding.mods != (ui.Mods {})
++            || !k.binding.owner.is_none() || frame.keys[i].node != entry.node || frame.keys[i].occluded { continue }
++        if result.is_some() { return .None }
++        let target = k.target?
++        let pick = ui.authority.Pick { stamp, target }
++        // A retired target still marks a formerly accepted outside gesture;
++        // consume it without dispatch rather than activate through the old panel.
++        result = .Some(DirectOutside { scope: scope.id, pick, block, message: k.binding.msg,
++            admitted: ui.authority.admit(w.authority, pick).is_some() })
++    }
++    result
++}
++
++// The accepted pick, not a guessed anchor rectangle, names the trigger's
++// mounted subtree. A different overlay or overlapping sibling cannot borrow it.
++fn direct_outside_candidate<Msg>(w: Scene<Msg>, x: f32, y: f32) -> Option<DirectOutside> {
++    if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return .None }
++    if w.routing.pointer_frozen {
++        direct_outside_candidate_in(w, w.routing.pointer_frame, w.routing.pointer_routes.stamp, x, y)
++    } else {
++        direct_outside_candidate_in(w, w.routing.displayed, w.latch.routes().stamp, x, y)
++    }
++}
++
++priv fn direct_outside_candidate_in<Msg>(w: Scene<Msg>, frame: ui.engine.FrameData,
++    stamp: ui.authority.Stamp, x: f32, y: f32) -> Option<DirectOutside> {
++    if frame.dismissals.is_empty() || frame.overlay_scopes.len() != frame.dismissals.len() { return .None }
++    let protected: Option<u32> = .None
++    if w.pick(.Control, x, y) is .Some(hit) {
++        let i = frame.overlay_scopes.len()
++        while i > 0u64 {
++            i -= 1u64
++            let scope = frame.overlay_scopes[i]
++            if scope.modal { break }
++            if w.authority.right(scope.anchor.bits) is .Some(r) && r.enabled
++                && ui.engine.in_subtree(w.members, hit.target.owner, r.target.owner) {
++                if frame.dismissals.get(i) is .Some(e) { protected = .Some(e.id) }
++                break
++            }
++        }
++    }
++    let scope_id = frame.dismissals.pointer_down_except(ui.tokens.Pt64.from_f32(x).raw, ui.tokens.Pt64.from_f32(y).raw, protected)?
++    for i in 0..frame.dismissals.len() {
++        if frame.dismissals.get(i) is .Some(e) && e.id == scope_id {
++            return direct_outside_scope(w, frame, stamp, i)
++        }
++    }
++    .None
++}
++
++// Cancellation may invoke application callbacks. Re-read the currently accepted
++// owner and the exact original target; a dropped/replaced scope cannot dismiss.
++fn direct_outside_still_live<Msg>(w: Scene<Msg>, old: DirectOutside) -> bool {
++    if !old.admitted || ui.authority.admit(w.authority, old.pick).is_none() { return false }
++    for i in 0..w.routing.displayed.overlay_scopes.len() {
++        if w.routing.displayed.overlay_scopes[i].id != old.scope { continue }
++        let .Some(now) = direct_outside_scope(w, w.routing.displayed, w.latch.routes().stamp, i) else { return false }
++        return now.admitted && now.pick.target == old.pick.target
++    }
++    false
+ }
+ 

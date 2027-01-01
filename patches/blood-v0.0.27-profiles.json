@@ -45,7 +45,10 @@
     "web-modal-authority",
     "web-presentation-gap",
     "declared-text-ellipsis",
-    "web-ordinary-groups"
+    "web-ordinary-groups",
+    "direct-outside",
+    "direct-outside-native",
+    "direct-outside-web"
   ],
   "rebases": [
     "layout-environment",
@@ -131,7 +134,10 @@
     "web-modal-authority": "8bf3171f5bfeea014bc7bdac58610f95e8949ae81acb80360231b5017b00db76",
     "web-presentation-gap": "31db7ab242511947d1f90583d57666ebf086638b85536651c110ff3a89502c56",
     "declared-text-ellipsis": "b0d12aa2499c84d670f99f1f4cbd08a898b6f5cb750b6dfc180f72a09776dbc4",
-    "web-ordinary-groups": "43ee5d29488b5ae29a17d17be8e37ba5e88d413b44d061e5d14af3b43cf05c83"
+    "web-ordinary-groups": "43ee5d29488b5ae29a17d17be8e37ba5e88d413b44d061e5d14af3b43cf05c83",
+    "direct-outside": "19c28ad7aa53cebe5ce1212181ba2cfdcba2697bf335db5aad1a4d9d656eb541",
+    "direct-outside-native": "a652db881832ee279c5db3a7fe6cc4d63ac02d34a8da8d772bdc84fc31a53033",
+    "direct-outside-web": "20202fe828b47b99367a4650e3735ee7af9fc56f4f905e72663214a4173acff1"
   },
   "profiles": {
     "stock": {
@@ -1462,6 +1468,30 @@
         "web-ordinary-groups"
       ],
       "sha256": "5e57617731b656ff7e9013734089ca6a7d4a2bf15a1a6fcabf27c680cf055a7a"
+    },
+    "mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal-preferred-fit-declared-text-ellipsis-direct-outside": {
+      "base": "mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "direct-outside",
+        "direct-outside-native"
+      ],
+      "sha256": "2cef6438df21f4aaafde6fec80285d592559ea096fd09c2afedb94a13e8824ab"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups",
+      "patches": [
+        "direct-outside",
+        "direct-outside-web"
+      ],
+      "sha256": "6ec85b7c718d9ce3cd097fe3a337435d007b4eb628d1afc0582f37e65d31c817"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups",
+      "patches": [
+        "direct-outside",
+        "direct-outside-web"
+      ],
+      "sha256": "9683a4d300ec9ef3d6db9979ce12ec0df56670b09c228bbfea5697b304b79029"
     }
   },
   "rebase_sources": {

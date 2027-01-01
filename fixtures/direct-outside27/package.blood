@@ -1,0 +1,1 @@
+Package {name:"ordinary_overlay_probe",deps:[Dep{name:"ui",allow_ffi:true},Dep{name:"ui.authority"},Dep{name:"vein_ui_engine"}]}

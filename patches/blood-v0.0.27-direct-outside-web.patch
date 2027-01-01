@@ -1,0 +1,25 @@
+--- a/pkg/ui/window/core.blood
++++ b/pkg/ui/window/core.blood
+@@ -807,4 +807,22 @@
+     let .Some(input) = decoded else { return (false, InputDriver {}, .Done) }
+     let meta = input_meta_from_host(ev, w.now_ns)
++    // Host paths provide gesture admission; the raw Scene and retained Tree
++    // explicit dismissal helpers keep their existing ownership.
++    if input is ui.Input.Down { x, y } {
++        w.direct_outside_release = false
++        if meta.button is .Left && ui.direct_outside_candidate(w, x, y) is .Some(request) {
++            w.direct_outside = .Some(request)
++            w.direct_outside_release = true
++            let (drv, pump) = InputDriver.begin_input_with_meta(mut w, .Cancel, 0u64, meta)
++            drv.direct_outside = true
++            let next = drv.finish_direct_outside(mut w, move pump)
++            return (true, move drv, move next)
++        }
++    } else if input is ui.Input.Up { .. } && meta.button is .Left && w.direct_outside_release {
++        w.direct_outside_release = false
++        return (true, InputDriver {}, .Done)
++    } else if input is ui.Input.Cancel {
++        w.direct_outside_release = false
++    }
+     let (drv, pump) = InputDriver.begin_input_with_meta(mut w, input, 0u64, meta)
+     (true, move drv, move pump)

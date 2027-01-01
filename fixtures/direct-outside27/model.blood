@@ -1,0 +1,56 @@
+namespace ordinary_overlay_probe
+
+enum Msg {Base, Pick, Dismiss, ChildDismiss, CancelCapture, Unrelated, Edit(str)}
+struct Model {open:bool=true,allow_outside:bool=true,bind_dismiss:bool=true,nested:bool=false,
+    close_on_cancel:bool=false,base:u64=0u64,picks:u64=0u64,dismissals:u64=0u64,
+    child_dismissals:u64=0u64,cancels:u64=0u64,unrelated:u64=0u64,value:str="draft",face:u8=ui.FACE_MEDIUM}
+fn root()->ui.Id {ui.key("root")}
+fn field()->ui.Id {root().child("base").child("field")}
+fn base()->ui.Id {root().child("base").child("action")}
+fn panel()->ui.Id {root().child("panel")}
+fn option()->ui.Id {panel().child("option")}
+fn draw(s:Model,mut v:ui.View<Msg>) {
+    let r=v.open_stack("root",ui.Box.fill())
+    v.key(.Escape,ui.Mods{},.Unrelated)
+    let b=v.open_col("base",ui.Box{w:.Fill,h:.Fill,gap:8.0})
+    let style=v.style(ui.Style{font:ui.Font.sized(13.0,s.face)})
+    v.button_box("action","Base ${s.base} D${s.dismissals} C${s.child_dismissals} X${s.cancels} P${s.picks} U${s.unrelated}",.Fixed(220.0),.Fixed(32.0),style,.Base)
+    v.field("field","Ordinary editor",s.value,ui.FieldSpec{w:.Fixed(180.0),h:.Fixed(32.0),style}){move t=>.Edit(move t)}
+    v.end(move b)
+    if s.open {
+        let overlay=v.style(ui.Style{overlay:true,blocks_input:true})
+        let p=v.open_col("panel",ui.Box{w:.Fixed(180.0),h:.Fixed(40.0),style:overlay})
+        if s.bind_dismiss {v.key(.Escape,ui.Mods{},.Dismiss)}
+        v.button_box("option","Panel action ${s.picks}",.Fill,.Fixed(32.0),style,.Pick)
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Up).with(.Cancel)){move e=>match e.kind {
+            .Down{..}=>.Take
+            .Up{..}=>.Send(Msg.Pick)
+            .Cancel=>.Send(Msg.CancelCapture)
+            _=>.Pass
+        }}
+        v.end(move p)
+        assert v.place_anchor(field(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,offset_cross:0,margin:0,placement:.BottomStart,flip:true,shift:true},false,
+            .Some(ui.OverlayPolicy{modal:false,dismiss_on_outside:s.allow_outside,dismiss_on_escape:true}))
+        if s.nested {
+            let child=v.open_col("child",ui.Box{w:.Fixed(100.0),h:.Fixed(32.0),style:overlay})
+            v.key(.Escape,ui.Mods{},.ChildDismiss)
+            v.button_box("action","Child action",.Fill,.Fill,style,.Pick)
+            v.end(move child)
+            assert v.place_anchor(option(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,offset_cross:0,margin:0,placement:.RightStart,flip:true,shift:true},false,
+                .Some(ui.OverlayPolicy{modal:false,dismiss_on_outside:true,dismiss_on_escape:true}))
+        }
+    }
+    v.end(move r)
+}
+fn on(mut s:Model,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move m {
+        .Base=>{s.base+=1u64}
+        .Pick=>{s.picks+=1u64}
+        .Dismiss=>{s.dismissals+=1u64;s.open=false;c.focus(field())}
+        .ChildDismiss=>{s.child_dismissals+=1u64;s.nested=false;c.focus(option())}
+        .CancelCapture=>{s.cancels+=1u64;if s.close_on_cancel {s.open=false}}
+        .Unrelated=>{s.unrelated+=1u64}
+        .Edit(t)=>{s.value=move t}
+    }
+    c
+}
