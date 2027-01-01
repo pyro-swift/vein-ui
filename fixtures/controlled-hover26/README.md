@@ -14,4 +14,24 @@ The portable and Web preimages are different because Web measured text changes s
 
 For the native gate, copy controlled_wheel_repick_tests.blood into WORKSPACE/pkg/ui/routing and run the verified 0.0.26 compiler's native tests for that file. The original package is RED on retained-row hover; the staged package must pass all four. A clamp emits the same existing model message without extra paint. Touch, held release and cancel cannot activate a recycled row.
 
-The actual Kit E01 browser reproducer is tracked in [Kit #170](https://github.com/pyro-swift/vein-ui-kit/issues/170) and [Vein #247](https://github.com/pyro-swift/vein-ui/issues/247).
+
+## Independent Web reproduction
+
+Run `scripts/controlled-hover26.sh <pin26>` on macOS arm64 with Chrome,
+Playwright Core, clang and wasm-ld. Set CHROME, PLAYWRIGHT_MODULE,
+WASM_CLANG or WASM_LD for nonstandard locations. The two builds share
+the measured Web stages and differ only by the wheel patch. Compare
+[control and candidate traces](../../evidence/controlled-hover-247/).
+
+The same two 40-point rows start with the pointer over the lower row.
+Scrolling advances one record and applies a half-point vertical offset.
+The old lower row moves to the top. A second wheel clamps at the end,
+then the reverse wheel restores the original pair. The unpatched upper
+row incorrectly retains the dark hover after the first wheel. The next
+wheel corrects it and the reverse wheel loses hover entirely. The patched
+lower row stays dark through all three events. The tracer checks actual
+compositor pixels, exported Wasm labels, no clicks and a constant pointer
+move count on WebGPU and Canvas 2D at DPR 1, 1.25 and 2. This is a
+headless browser result with no physical GPU or device claim.
+The separate four native tests use FakeShell and cover touch, capture,
+cancel and idle. No application or external component package is loaded.

@@ -1,5 +1,7 @@
 # Local verification
 
+Run `scripts/controlled-hover26.sh "$pin26"` for [stationary pointer replay](../fixtures/controlled-hover26/README.md) on WebGPU and Canvas 2D.
+
 Run `scripts/telemetry26.sh "$pin26"` for the [paired CPU and allocation comparison](../evidence/telemetry-145/README.md).
 
 Run `scripts/test-blood-build-root.sh` to verify [private build cleanup and evidence handoff](../evidence/build-lifetime/README.md).

@@ -1,0 +1,24 @@
+namespace preview
+
+@derive(Copy)
+struct Model { first:u64=0u64, clicks:u64=0u64 }
+@derive(Copy)
+enum Msg { Scroll(i64), Pick(u64) }
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let list=v.open_list("list",ui.Box {w:.Fixed(200.0),h:.Fixed(80.0)},
+        ui.ListAt {first:s.first,end:s.first+2u64,anchor:s.first,top:if s.first==0u64 {0.0} else {-0.5},sticky:.None,count:3u64})
+    let style=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(0xffffffu32,1.0)),hover_bg:.Some(ui.Color.from_rgb(0x123456u32,1.0))})
+    for n in s.first..s.first+2u64 {
+        v.button_box("row-${n}","Row ${n} clicks ${s.clicks}",.Fixed(200.0),.Fixed(40.0),style,.Pick(n))
+    }
+    v.end(move list)
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        if e.kind is .Wheel {dy,..} {if dy!=0.0 {.Send(.Scroll(if dy>0.0 {1i64} else {-1i64}))} else {.Take}}
+        else {.Pass}
+    }
+}
+pub fn on(mut s:Model,move m:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match m {.Scroll(delta)=>s.first=if delta>0i64 {1u64} else {0u64},.Pick(_)=>s.clicks+=1u64}
+    cmds
+}
