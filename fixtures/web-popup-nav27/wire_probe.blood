@@ -1,0 +1,37 @@
+namespace preview
+
+priv fn nav(s: ui.web.Surface<Msg>, id: ui.Id) -> u16 {
+    for c in s.controls {
+        if c.id == id.bits { return c.reserved >> 8u16 }
+    }
+    0u16
+}
+priv fn focus_control(mut s:ui.web.Surface<Msg>,mut model:Model,id:ui.Id,t:u64) {
+    let _=s.step_with(mut model,t,ui.engine.EV_A11Y_ACTION,ui.engine.A11Y_ACT_FOCUS,
+        id.bits.to_u32().to_i32(),(id.bits>>32u64).to_u32().to_i32(),draw,on)
+}
+priv fn key(mut s:ui.web.Surface<Msg>,mut model:Model,code:i32,t:u64) {
+    let _=s.step_with(mut model,t,ui.engine.EV_KEY,0u32,code,0,draw,on)
+}
+test "the Web navigation mask belongs only to the confirmed focused key owner" {
+    let s=ui.web.Surface.open<Msg>(360.0,500.0,true)
+    let model=Model{}
+    let _=s.step_with(mut model,1000u64,0u32,0u32,0,0,draw,on)
+    assert nav(s,trigger_id())==0u16
+    focus_control(mut s,mut model,trigger_id(),2000u64)
+    assert nav(s,trigger_id())==2u16
+    key(mut s,mut model,63233,3000u64)
+    assert model.open && nav(s,trigger_id())==0u16
+    assert nav(s,row_id(model,0u32))==15u16 && nav(s,row_id(model,2u32))==0u16
+    assert nav(s,panel_id(model).child("beta"))==0u16
+    key(mut s,mut model,63275,4000u64)
+    assert nav(s,row_id(model,0u32))==0u16 && nav(s,row_id(model,2u32))==15u16
+    key(mut s,mut model,27,5000u64)
+    assert !model.open && nav(s,trigger_id())==2u16
+    let plain=ui.key("root").child("content").child("plain")
+    focus_control(mut s,mut model,plain,6000u64)
+    assert nav(s,plain)==0u16 && nav(s,trigger_id())==0u16
+    let field=ui.key("root").child("content").child("query")
+    focus_control(mut s,mut model,field,7000u64)
+    assert nav(s,field)==0u16 && nav(s,trigger_id())==0u16
+}

@@ -1,0 +1,101 @@
+namespace preview
+
+enum Msg { Open, Close, Move(u32), Pick(u32), Replace, Plain, Edit(str), Query(str), SuggestionMove, SuggestionPick, Keep }
+
+struct Model {
+    open: bool = false
+    replaced: bool = false
+    current: u32 = 0u32
+    selected: u32 = 0u32
+    opens: u32 = 0u32
+    moves: u32 = 0u32
+    picks: u32 = 0u32
+    plain: u32 = 0u32
+    text: str = ""
+    query: str = ""
+    suggestion_active: bool = false
+}
+
+fn trigger_id() -> ui.Id { ui.key("root").child("content").child("trigger") }
+fn panel_id(s: Model) -> ui.Id { ui.key("root").child(if s.replaced {"replacement"} else {"popup"}) }
+fn row_id(s: Model, index: u32) -> ui.Id { panel_id(s).child(if index == 0u32 {"alpha"} else {"gamma"}) }
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let root = v.open_stack("root",ui.Box.fill())
+    let content = v.open_col("content",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    v.button_box("trigger","Choose",.Fixed(140.0),.Fixed(34.0),ui.StyleId.none(),if s.open {.Close} else {.Open})
+    if !s.open { v.on_key(.Down,ui.Mods{},.Open) }
+    v.describe(if s.open {ui.EXPANDED} else {0u8},"")
+    v.button_box("plain","Ordinary",.Fixed(140.0),.Fixed(34.0),ui.StyleId.none(),.Plain)
+    v.field("field","Notes",s.text,ui.FieldSpec{h:.Fixed(34.0)}){move value=>.Edit(move value)}
+    let choices=v.scope_id().child("suggestions")
+    let expanded=s.query!="" && s.query!="Amber"
+    let active=if s.suggestion_active {choices.child("item")} else {ui.Id.none()}
+    v.field("query","Query",s.query,ui.FieldSpec{h:.Fixed(34.0)}){move value=>.Query(move value)}
+    v.describe_composite(ui.CompositeSem{role:.TextEntry,expanded,active,controls:if expanded {choices} else {ui.Id.none()}})
+    v.on_input_masked(ui.InputMask.of(.Key)){move e=>
+        if e.kind is .Key { key, .. } && (e.mods == ui.Mods {}) {
+            if key is .Down | .Up {return .Send(.SuggestionMove)}
+            if key is .Enter {return .Send(.SuggestionPick)}
+        }
+        .Pass
+    }
+    if expanded {
+        let list=v.open_col("suggestions",ui.Box{w:.Fill,h:.Hug})
+        v.button("item","Amber",.SuggestionPick)
+        v.describe_composite(ui.CompositeSem{role:.Option,selected:s.suggestion_active})
+        v.end(move list)
+        v.describe_composite(ui.CompositeSem{role:.ListBox,active})
+    }
+    v.button_box("replace","Replace popup",.Fixed(140.0),.Fixed(34.0),ui.StyleId.none(),.Replace)
+    v.text("opens","Opens: ${s.opens}",ui.StyleId.none())
+    v.text("moves","Moves: ${s.moves}",ui.StyleId.none())
+    v.text("picks","Picks: ${s.picks}",ui.StyleId.none())
+    v.text("plain-count","Ordinary: ${s.plain}",ui.StyleId.none())
+    v.text("selected","Selected: ${s.selected}",ui.StyleId.none())
+    v.end(move content)
+    if s.open {
+        let ov=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xdadddf,1.0))})
+        let popup=v.open_col(if s.replaced {"replacement"} else {"popup"},ui.Box{w:.Fixed(140.0),h:.Fixed(108.0),style:ov,gap:2.0})
+        v.button_box("alpha","Alpha",.Fill,.Fixed(34.0),ui.StyleId.none(),.Pick(0u32))
+        v.describe_composite(ui.CompositeSem{role:.Option,selected:s.selected==0u32})
+        v.on_key(.Up,ui.Mods{},.Move(0u32))
+        v.on_key(.Down,ui.Mods{},.Move(2u32))
+        v.on_key(.Home,ui.Mods{},.Move(0u32))
+        v.on_key(.End,ui.Mods{},.Move(2u32))
+        v.on_key(.Escape,ui.Mods{},.Close)
+        v.button_box("beta","Beta",.Fill,.Fixed(34.0),ui.StyleId.none(),.Keep)
+        v.describe(ui.DISABLED,"")
+        v.describe_composite(ui.CompositeSem{role:.Option})
+        v.on_key(.End,ui.Mods{},.Move(2u32))
+        v.button_box("gamma","Gamma",.Fill,.Fixed(34.0),ui.StyleId.none(),.Pick(2u32))
+        v.describe_composite(ui.CompositeSem{role:.Option,selected:s.selected==2u32})
+        v.on_key(.Up,ui.Mods{},.Move(0u32))
+        v.on_key(.Down,ui.Mods{},.Move(2u32))
+        v.on_key(.Home,ui.Mods{},.Move(0u32))
+        v.on_key(.End,ui.Mods{},.Move(2u32))
+        v.on_key(.Escape,ui.Mods{},.Close)
+        v.end(move popup)
+        v.describe_composite(ui.CompositeSem{role:.ListBox,active:row_id(s,s.current)})
+        let _=v.place_anchor(trigger_id(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,
+            offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false)
+    }
+    v.end(move root)
+}
+
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Open => {if !s.open {s.open=true;s.opens+=1u32;s.current=0u32;cmds.focus(row_id(s,0u32))}}
+        .Close => {s.open=false;cmds.focus(trigger_id())}
+        .Move(index) => {if s.open {s.moves+=1u32;s.current=index;cmds.focus(row_id(s,index))}}
+        .Pick(index) => {if s.open {s.picks+=1u32;s.selected=index;s.open=false;cmds.focus(trigger_id())}}
+        .Replace => {if s.open {s.replaced=!s.replaced;s.current=0u32;cmds.focus(row_id(s,0u32))}}
+        .Plain => {s.plain+=1u32}
+        .Edit(value) => {s.text=move value}
+        .Query(value) => {s.query=move value;s.suggestion_active=false}
+        .SuggestionMove => {s.suggestion_active=true}
+        .SuggestionPick => {if s.suggestion_active {s.query="Amber";s.suggestion_active=false}}
+        .Keep => ()
+    }
+    cmds
+}
