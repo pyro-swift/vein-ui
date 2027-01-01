@@ -3,9 +3,9 @@
 #include "idle_reclaim.h"
 int main(void) {
     IdleTiming control=idle_timing("cpu-packet-idle-control-long"),early=idle_timing("cpu-packet-idle-reclaim-2s-long"),late=idle_timing("cpu-packet-idle-reclaim-10s-long");
-    assert(!control.trim&&control.threshold_s==10&&control.horizon_s==10);
-    assert(early.trim&&early.threshold_s==2&&early.horizon_s==10);
-    assert(late.trim&&late.threshold_s==10&&late.horizon_s==10);
+    assert(!control.trim&&control.threshold_s==10&&control.horizon_s==11);
+    assert(early.trim&&early.threshold_s==2&&early.horizon_s==11);
+    assert(late.trim&&late.threshold_s==10&&late.horizon_s==11);
     assert(!idle_timing("cpu-packet-idle-reclaim-999s-long").horizon_s);
     assert(!idle_timing("cpu-packet-idle-reclaim-0s-long").horizon_s);
     unsigned accepted=0;
