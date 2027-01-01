@@ -1,0 +1,127 @@
+namespace modal_probe
+
+test "accepted outside dismissal consumes one scoped action, not a background press" {
+    for dismissible in [true,false] {
+        let s=Model{open:true,dismissible,bind_dismiss:true}
+        let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        frame(mut scene,s)
+        let (ux,uy)=point(scene,upper())
+        // A pointer inside the owned upper portal is not outside its modal ancestor.
+        assert !scene.overlay_outside_pending(ux,uy)
+        let (x,y)=point(scene,base_action())
+        assert scene.overlay_outside_pending(x,y)==dismissible
+        if dismissible {
+            // The host first cancels previous capture, then consumes the outside
+            // Down through the existing scoped dismissal route, not a second hit.
+            scene.input_with(mut s,.Cancel,draw,on)
+            assert scene.dismiss_outside_with(mut s,x,y,draw,on)
+            frame(mut scene,s)
+            assert !s.open && s.dismiss_hits==1u32
+            assert !scene.overlay_outside_pending(x,y)
+            assert !scene.dismiss_outside_with(mut s,x,y,draw,on)
+            scene.input_with(mut s,.Up{x,y},draw,on)
+            assert s.base_hits==0u32 && s.dismiss_hits==1u32
+            click(mut scene,mut s,x,y)
+            assert s.base_hits==1u32
+        } else {
+            assert !scene.dismiss_outside_with(mut s,x,y,draw,on)
+            click(mut scene,mut s,x,y)
+            assert s.open && s.base_hits==0u32 && s.dismiss_hits==0u32
+            assert scene.control(modal_action()).is_some()
+        }
+    }
+}
+
+fn geometry_draw(s:Model,mut v:ui.View<Msg>) {
+    let r=v.open_stack("root",ui.Box.fill())
+    let b=v.open_col("base",ui.Box.fill())
+    v.button_box("action","Base action",.Fixed(100.0),.Fixed(32.0),ui.StyleId.none(),.Base)
+    v.end(move b)
+    if s.open {
+        let cover=v.style(ui.Style{overlay:true,blocks_input:true})
+        let m=v.open_col("modal",ui.Box{w:.Fill,h:.Fill,style:cover})
+        v.spacer("lead",.Fill,.Fixed(40.0));v.decorative()
+        v.button_box("action","Modal action",.Fixed(100.0),.Fixed(32.0),ui.StyleId.none(),.Modal)
+        v.end(move m)
+    }
+    v.end(move r)
+}
+
+test "unspecified partial and geometry-only full blockers keep the legacy scope" {
+    let s=Model{open:true,blocks:true,explicit_policy:false}
+    let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    frame(mut scene,s)
+    // No explicit modal policy, so a partial blocker has only its old geometric effects.
+    assert scene.overlay_scope_count()==2u64
+    assert scene.control(base_action()).is_some() && scene.a11y.node(base_action()).is_some()
+    let (x,y)=point(scene,base_action())
+    click(mut scene,mut s,x,y)
+    assert s.base_hits==1u32
+
+    let full=ui.Scene.open<Msg>(64,600.0,300.0)
+    defer full.close()
+    let shell=ui.FakeShell{}
+    full.prefer(.Instant)
+    let _=full.step_with(s,mut shell,ui.OutlineText{},geometry_draw)
+    // An unanchored full-viewport geometric blocker keeps its original modal behavior.
+    assert full.overlay_scope_count()==0u64
+    assert full.control(base_action()).is_none() && full.a11y.node(base_action()).is_none()
+    full.input_with(mut s,.Down{x,y},geometry_draw,on)
+    full.input_with(mut s,.Up{x,y},geometry_draw,on)
+    assert s.base_hits==1u32
+    let (mx,my)=point(full,modal_action())
+    full.input_with(mut s,.Down{x:mx,y:my},geometry_draw,on)
+    full.input_with(mut s,.Up{x:mx,y:my},geometry_draw,on)
+    assert s.modal_hits==1u32
+}
+
+test "nested modal floor follows displayed receipts, not a staged child" {
+    let s=Model{open:true}
+    let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+    defer scene.close()
+    scene.prefer(.Instant);scene.auto_confirm=false
+    let initial=submitted(mut scene,s,1u64)
+    assert scene.confirm_present(initial,.Displayed)
+    sync_displayed_access(mut scene)
+    let .Some(parent)=scene.control(modal_action()) else {assert false;return}
+    let .Some(child)=scene.control(upper()) else {assert false;return}
+    assert scene.a11y.node(modal_action()).is_some() && scene.a11y.node(upper()).is_some()
+    s.nested_modal=true;scene.invalidate()
+    let dropped=submitted(mut scene,s,2u64)
+    assert scene.control(modal_action())==.Some(parent) && scene.control(upper())==.Some(child)
+    assert scene.confirm_present(dropped,.Dropped)
+    assert scene.control(modal_action())==.Some(parent) && scene.a11y.node(modal_action()).is_some()
+    scene.invalidate()
+    let accepted=submitted(mut scene,s,3u64)
+    assert scene.control(modal_action())==.Some(parent)
+    assert scene.confirm_present(accepted,.Displayed)
+    sync_displayed_access(mut scene)
+    let .Some(scope)=scene.overlay_scope(2u64) else {assert false;return}
+    assert scope.modal && scope.id==upper_panel()
+    assert scene.control(modal_action()).is_none() && scene.control(close_action()).is_none()
+    assert scene.a11y.node(modal_action()).is_none() && scene.a11y.node(upper()).is_some()
+    scene.dispatch_pick_with(mut s,parent,draw,on)
+    let (mx,my)=point(scene,modal_action())
+    click(mut scene,mut s,mx,my)
+    assert s.modal_hits==0u32
+    let (ux,uy)=point(scene,upper())
+    click(mut scene,mut s,ux,uy)
+    assert s.upper_hits==1u32
+    scene.input_with(mut s,.Key{key:.Tab},draw,on)
+    assert scene.focused()==upper()
+
+    s.nested_modal=false;scene.invalidate()
+    let returned=submitted(mut scene,s,4u64)
+    assert scene.control(modal_action()).is_none()
+    assert scene.confirm_present(returned,.Displayed)
+    sync_displayed_access(mut scene)
+    assert scene.control(base_action()).is_none()
+    let .Some(restored)=scene.control(modal_action()) else {assert false;return}
+    assert restored.target.owner==parent.target.owner && scene.a11y.node(modal_action()).is_some()
+    click(mut scene,mut s,mx,my)
+    assert s.modal_hits==1u32
+}

@@ -1,0 +1,136 @@
+namespace modal_probe
+
+enum Msg { Base, BaseKey, Open, Close, Dismiss, Modal, Upper, Lower, CaptureDown, CaptureUp, CaptureCancel, DragStart, DragMove, DragEnd, DragCancel, Keep, Edit(str) }
+struct Model {
+    open:bool=false, modal:bool=true, blocks:bool=true
+    explicit_policy:bool=true, dismissible:bool=false, bind_dismiss:bool=false, nested_modal:bool=false
+    dismiss_hits:u32=0u32
+    base_hits:u32=0u32, base_keys:u32=0u32, modal_hits:u32=0u32, upper_hits:u32=0u32, lower_hits:u32=0u32
+    capture_down:u32=0u32, capture_up:u32=0u32, capture_cancel:u32=0u32
+    drag_start:u32=0u32, drag_move:u32=0u32, drag_end:u32=0u32, drag_cancel:u32=0u32
+    value:str="", face:u8=ui.FACE_MEDIUM
+}
+fn root()->ui.Id {ui.key("root")}
+fn base()->ui.Id {root().child("base")}
+fn base_action()->ui.Id {base().child("action")}
+fn capture()->ui.Id {base().child("capture")}
+fn drag()->ui.Id {base().child("drag")}
+fn trigger()->ui.Id {base().child("trigger")}
+fn base_entry()->ui.Id {base().child("entry")}
+fn scroll()->ui.Id {base().child("scroll")}
+fn lower_panel()->ui.Id {root().child("lower")}
+fn lower()->ui.Id {lower_panel().child("action")}
+fn modal_panel()->ui.Id {root().child("modal")}
+fn close_action()->ui.Id {modal_panel().child("close")}
+fn modal_action()->ui.Id {modal_panel().child("action")}
+fn upper_panel()->ui.Id {root().child("upper")}
+fn upper()->ui.Id {upper_panel().child("action")}
+
+fn anchor(mut v:ui.View<Msg>,id:ui.Id,placement:ui.Placement,modal:bool,
+    dismissible:bool=false, explicit_policy:bool=true) {
+    let policy: Option<ui.OverlayPolicy> = if explicit_policy {
+        .Some(ui.OverlayPolicy{modal,dismiss_on_outside:dismissible,dismiss_on_escape:dismissible})
+    } else { .None }
+    assert v.place_anchor(id,ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:8*64,
+        offset_cross:0,margin:4*64,placement,flip:true,shift:true},false,policy)
+}
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let control=v.style(ui.Style{font:ui.Font.sized(13.0,s.face)})
+    let r=v.open_stack("root",ui.Box.fill())
+    let b=v.open_col("base",ui.Box{w:.Fill,h:.Fill,gap:8.0})
+    v.button_box("action","Base action ${s.base_hits}",.Fixed(100.0),.Fixed(32.0),control,.Base)
+    v.on_key(.Down,ui.Mods{},.BaseKey)
+    let sc=v.open_scroll("scroll",ui.Box{w:.Fixed(100.0),h:.Fixed(64.0)})
+    v.spacer("lead",.Fill,.Fixed(140.0));v.decorative()
+    v.button_box("end","End",.Fill,.Fixed(32.0),control,.Keep)
+    v.end(move sc)
+    v.button_box("capture","Capture",.Fixed(100.0),.Fixed(32.0),control,.Keep)
+    v.on_input(|move e| match e.kind {
+        .Down { .. } => .Send(Msg.CaptureDown)
+        .Up { .. } => .Send(Msg.CaptureUp)
+        .Cancel => .Send(Msg.CaptureCancel)
+        _ => .Pass
+    })
+    v.button_box("drag","Drag",.Fixed(100.0),.Fixed(32.0),control,.Keep)
+    v.on_drag(|e| match e.kind {
+        .Start=>.Some(Msg.DragStart)
+        .Move=>.Some(Msg.DragMove)
+        .End=>.Some(Msg.DragEnd)
+        .Cancel=>.Some(Msg.DragCancel)
+    })
+    v.field("entry","Base input",s.value,ui.FieldSpec{h:.Fixed(32.0),style:control}){move t=>.Edit(move t)}
+    v.button_box("trigger","Open dialog",.Fixed(100.0),.Fixed(32.0),control,.Open)
+    v.end(move b)
+    if s.open {
+        let overlay=v.style(ui.Style{overlay:true,blocks_input:false})
+        let lo=v.open_col("lower",ui.Box{w:.Fixed(100.0),h:.Fixed(32.0),style:overlay})
+        v.button_box("action","Lower ${s.lower_hits}",.Fill,.Fill,control,.Lower)
+        v.end(move lo)
+        anchor(mut v,base_entry(),.BottomStart,false)
+        let panel=v.style(ui.Style{overlay:true,blocks_input:s.blocks})
+        let mo=v.open_col("modal",ui.Box{w:.Fixed(120.0),h:.Fixed(64.0),style:panel})
+        v.describe_dialog();v.describe_label("Modal options")
+        // Dismissal binds to the panel scope, not the clickable children.
+        if s.bind_dismiss { v.key(.Escape,ui.Mods{},.Dismiss) }
+        v.button_box("action","Modal action ${s.modal_hits}",.Fixed(100.0),.Fixed(32.0),control,.Modal)
+        v.button_box("close","Close dialog",.Fixed(100.0),.Fixed(32.0),control,.Close)
+        v.end(move mo)
+        anchor(mut v,base_action(),.RightStart,s.modal,s.dismissible,s.explicit_policy)
+        let up=v.open_col("upper",ui.Box{w:.Fixed(100.0),h:.Fixed(32.0),style:overlay})
+        v.button_box("action","Upper ${s.upper_hits}",.Fill,.Fill,control,.Upper)
+        v.end(move up)
+        anchor(mut v,modal_action(),.RightStart,s.nested_modal)
+    }
+    v.end(move r)
+}
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Base=>{s.base_hits+=1u32}
+        .BaseKey=>{s.base_keys+=1u32}
+        .Open=>{s.open=true;c.focus(modal_action())}
+        .Close=>{s.open=false;c.focus(trigger())}
+        .Dismiss=>{s.open=false;s.dismiss_hits+=1u32;c.focus(trigger())}
+        .Modal=>{s.modal_hits+=1u32}
+        .Upper=>{s.upper_hits+=1u32}
+        .Lower=>{s.lower_hits+=1u32}
+        .CaptureDown=>{s.capture_down+=1u32}
+        .CaptureUp=>{s.capture_up+=1u32}
+        .CaptureCancel=>{s.capture_cancel+=1u32}
+        .DragStart=>{s.drag_start+=1u32}
+        .DragMove=>{s.drag_move+=1u32}
+        .DragEnd=>{s.drag_end+=1u32}
+        .DragCancel=>{s.drag_cancel+=1u32}
+        .Keep=>()
+        .Edit(t)=>{s.value=move t}
+    }
+    c
+}
+fn frame(mut scene:ui.Scene<Msg>,s:Model) {
+    let shell=ui.FakeShell{}
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+}
+fn submitted(mut scene:ui.Scene<Msg>,s:Model,serial:u64)->ui.authority.Submission {
+    frame(mut scene,s)
+    let stamp=scene.prepared_stamp() ?? ui.authority.Stamp{window:0u64,rev:0u64}
+    let receipt=ui.authority.Submission{stamp,device_gen:1u64,fence:serial}
+    assert scene.submit_present(receipt)
+    receipt
+}
+fn point(scene:ui.Scene<Msg>,id:ui.Id)->(f32,f32) {
+    let r=scene.rect_of(id) ?? ui.Rect.zero()
+    assert r.w>0.0 && r.h>0.0
+    (r.x+r.w*0.5,r.y+r.h*0.5)
+}
+fn click(mut scene:ui.Scene<Msg>,mut s:Model,x:f32,y:f32) {
+    scene.input_with(mut s,.Down{x,y},draw,on)
+    scene.input_with(mut s,.Up{x,y},draw,on)
+}
+
+// The retained native runner publishes a11y only from its displayed
+// declaration/shown pair, never from a submitted or dropped candidate.
+fn sync_displayed_access(mut scene:ui.Scene<Msg>) {
+    let _=scene.a11y.swap_defer_sync(false)
+    scene.a11y.begin()
+    scene.a11y.sync(scene.slab.v.decl,scene.slab.shown,scene.eph,true)
+    let _=scene.a11y.swap_defer_sync(true)
+}

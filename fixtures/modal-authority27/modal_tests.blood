@@ -1,0 +1,217 @@
+namespace modal_probe
+
+test "an accepted modal floor bars base and lower layers independently of geometric cover" {
+    let failures=0u32
+    for blocks in [true,false] {
+        let s=Model{blocks}
+        let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        frame(mut scene,s)
+        let (x,y)=point(scene,base_action())
+        let (sx,sy)=point(scene,scroll())
+        scene.input_with(mut s,.Focus{id:base_entry()},draw,on)
+        assert scene.focused()==base_entry()
+        s.open=true;scene.invalidate()
+        frame(mut scene,s)
+        let held_focus=scene.focused()==base_entry()
+        let .Some(scope)=scene.overlay_scope(1u64) else {assert false;return}
+        assert scene.overlay_scope_count()==3u64 && scope.id==modal_panel() && scope.modal
+        // Real modal and later overlay actions must remain available.
+        assert scene.control(modal_action()).is_some() && scene.control(upper()).is_some()
+        let (mx,my)=point(scene,modal_action())
+        click(mut scene,mut s,mx,my)
+        frame(mut scene,s)
+        let (ux,uy)=point(scene,upper())
+        click(mut scene,mut s,ux,uy)
+        frame(mut scene,s)
+        assert s.modal_hits==1u32 && s.upper_hits==1u32
+        let admitted=scene.control(base_action()).is_some()
+        let picked=scene.pick(.Control,x,y).is_some()
+        let lower_admitted=scene.control(lower()).is_some()
+        let scroll_admitted=scene.scroll_range_of(scroll()).is_some()
+        let ax=scene.a11y.node(base_action()).is_some()
+        let before_scroll=scene.scroll_of(scroll())
+        scene.input_with(mut s,.Wheel{x:sx,y:sy,dy:48.0},draw,on)
+        frame(mut scene,s)
+        let scrolled=scene.scroll_of(scroll())!=before_scroll
+        click(mut scene,mut s,x,y)
+        let pointer_keeps_modal_focus=scene.focused()==upper()
+        scene.input_with(mut s,.Activate{id:base_action()},draw,on)
+        scene.input_with(mut s,.Activate{id:lower()},draw,on)
+        scene.input_with(mut s,.Focus{id:base_action()},draw,on)
+        let focus=scene.focused()==base_action()
+        scene.input_with(mut s,.Key{key:.Down},draw,on)
+        scene.input_with(mut s,.Focus{id:base_entry()},draw,on)
+        scene.input_with(mut s,.Commit{text:"q"},draw,on)
+        scene.input_with(mut s,.Focus{id:upper()},draw,on)
+        let tab=false
+        for _ in 0u32..4u32 {
+            scene.input_with(mut s,.Key{key:.Tab},draw,on)
+            if scene.focused()!=modal_action() && scene.focused()!=close_action() && scene.focused()!=upper() {tab=true}
+        }
+        let _=dbg("blocks=$blocks admitted=$admitted picked=$picked lower=$lower_admitted scroll=$scroll_admitted scrolled=$scrolled ax=$ax held_focus=$held_focus pointer_keeps_modal_focus=$pointer_keeps_modal_focus focus=$focus tab=$tab hits=${s.base_hits} keys=${s.base_keys} lower_hits=${s.lower_hits} value=${s.value}")
+        if admitted || picked || lower_admitted || scroll_admitted || scrolled || ax || held_focus || !pointer_keeps_modal_focus || focus || tab
+            || s.base_hits!=0u32 || s.base_keys!=0u32 || s.lower_hits!=0u32 || s.value!="" {
+            failures+=1u32
+        }
+    }
+    assert failures==0u32
+}
+
+test "displayed modal bars held base and captured pointer releases and an old pick" {
+    let failures=0u32
+    for mode in 0u32..6u32 {
+        let s=Model{}
+        let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+        defer scene.close()
+        scene.prefer(.Instant);scene.auto_confirm=false
+        let first=submitted(mut scene,s,1u64)
+        assert scene.confirm_present(first,.Displayed)
+        let custom=mode==2u32 || mode==3u32 || mode==5u32
+        let drag_case=mode==4u32
+        let id=if custom {capture()} else if drag_case {drag()} else {base_action()}
+        let .Some(old)=scene.control(id) else {assert false;return}
+        let (x,y)=point(scene,id)
+        scene.input_with(mut s,.Down{x,y},draw,on)
+        if custom {assert s.capture_down==1u32}
+        if drag_case {assert s.drag_start==1u32}
+        s.open=true;scene.invalidate()
+        let rec=submitted(mut scene,s,2u64)
+        assert scene.control(id)==.Some(old) && scene.overlay_scope_count()==0u64
+        assert scene.confirm_present(rec,.Displayed) && scene.overlay_scope_count()==3u64
+        if mode<=1u32 {assert scene.pressed().is_none()}
+        if mode==3u32 {
+            s.open=false;scene.invalidate()
+            let closed=submitted(mut scene,s,3u64)
+            assert scene.confirm_present(closed,.Displayed)
+        }
+        if mode==1u32 {scene.dispatch_pick_with(mut s,old,draw,on)}
+        else if mode==5u32 {
+            let (mx,my)=point(scene,modal_action())
+            click(mut scene,mut s,mx,my)
+            assert s.modal_hits==1u32
+        }
+        else {scene.input_with(mut s,.Up{x,y},draw,on)}
+        let focused=scene.focused()==id
+        let _=dbg("displayed mode=$mode base_hits=${s.base_hits} capture_up=${s.capture_up} cancel=${s.capture_cancel} drag_end=${s.drag_end} drag_cancel=${s.drag_cancel} retained_base_focus=$focused")
+        if s.base_hits!=0u32 || s.capture_up!=0u32 || s.drag_end!=0u32 || focused
+            || (custom && s.capture_cancel!=1u32) || (drag_case && s.drag_cancel!=1u32) {failures+=1u32}
+        scene.input_with(mut s,.Cancel,draw,on)
+    }
+    assert failures==0u32
+}
+
+test "same visible owner switches policy only on accepted receipts and reverses" {
+    let s=Model{open:true,modal:false}
+    let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+    defer scene.close()
+    scene.prefer(.Instant);scene.auto_confirm=false
+    let first=submitted(mut scene,s,1u64)
+    assert scene.confirm_present(first,.Displayed)
+    let .Some(base_pick)=scene.control(base_action()) else {assert false;return}
+    let .Some(original_modal)=scene.control(modal_action()) else {assert false;return}
+    let rect=scene.rect_of(base_action())
+    sync_displayed_access(mut scene)
+    assert scene.a11y.node(base_action()).is_some()
+    s.modal=true;scene.invalidate()
+    let dropped=submitted(mut scene,s,2u64)
+    assert scene.control(base_action())==.Some(base_pick)
+    assert scene.confirm_present(dropped,.Dropped)
+    assert scene.control(base_action())==.Some(base_pick) && scene.a11y.node(base_action()).is_some()
+    scene.invalidate()
+    let accepted=submitted(mut scene,s,3u64)
+    assert scene.control(base_action())==.Some(base_pick)
+    assert scene.confirm_present(accepted,.Displayed)
+    let blocked=scene.control(base_action()).is_none()
+    sync_displayed_access(mut scene)
+    assert scene.a11y.node(base_action()).is_none() && scene.a11y.node(upper()).is_some()
+    let .Some(current_modal)=scene.control(modal_action()) else {assert false;return}
+    assert current_modal.target.owner==original_modal.target.owner
+    s.modal=false;scene.invalidate()
+    let reopened=submitted(mut scene,s,4u64)
+    assert scene.a11y.node(base_action()).is_none()
+    assert scene.confirm_present(reopened,.Displayed)
+    sync_displayed_access(mut scene)
+    assert scene.a11y.node(base_action()).is_some()
+    let .Some(restored)=scene.control(base_action()) else {assert false;return}
+    assert restored.target.owner==base_pick.target.owner && scene.rect_of(base_action())==rect
+    scene.dispatch_pick_with(mut s,base_pick,draw,on)
+    assert s.base_hits==0u32
+    scene.dispatch_pick_with(mut s,restored,draw,on)
+    assert s.base_hits==1u32
+    let _=dbg("policy-only accepted blocked=$blocked original_owner=${base_pick.target.owner.gen} restored_owner=${restored.target.owner.gen} actual_clicks=${s.base_hits}")
+    assert blocked
+}
+
+
+test "host mid-batch snapshot cannot authorize a new action behind a displayed modal" {
+    let s=Model{}
+    let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    frame(mut scene,s)
+    let .Some(old)=scene.control(base_action()) else {assert false;return}
+    // The host uses the same snapshot operation before a mid-batch route
+    // step. Keep the old geometry/stamp while the new frame is displayed.
+    scene.routing.freeze_pointer(scene.latch.routes())
+    scene.routing.preserve_pointer=true
+    s.open=true;scene.invalidate()
+    frame(mut scene,s)
+    scene.routing.preserve_pointer=false
+    assert scene.overlay_scope_count()==3u64 && scene.routing.pointer_frozen
+    scene.dispatch_pick_with(mut s,old,draw,on)
+    scene.dispatch_pick_with(mut s,old,draw,on)
+    let (mx,my)=point(scene,modal_action())
+    click(mut scene,mut s,mx,my)
+    let frozen_hits=s.modal_hits
+    frame(mut scene,s)
+    click(mut scene,mut s,mx,my)
+    let _=dbg("frozen stamp displayed modal base_hits=${s.base_hits} frozen_modal_hits=$frozen_hits fresh_modal_hits=${s.modal_hits}")
+    assert s.base_hits==0u32 && frozen_hits==0u32 && s.modal_hits==1u32
+}
+
+test "a held upper owner remains admitted across policy-only modal confirmation" {
+    let s=Model{open:true,modal:false}
+    let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+    defer scene.close()
+    scene.prefer(.Instant);scene.auto_confirm=false
+    let first=submitted(mut scene,s,1u64)
+    assert scene.confirm_present(first,.Displayed)
+    let .Some(old)=scene.control(upper()) else {assert false;return}
+    let (x,y)=point(scene,upper())
+    scene.input_with(mut s,.Down{x,y},draw,on)
+    s.modal=true;scene.invalidate()
+    let accepted=submitted(mut scene,s,2u64)
+    assert scene.confirm_present(accepted,.Displayed)
+    let .Some(next)=scene.control(upper()) else {assert false;return}
+    assert next.target.owner==old.target.owner
+    scene.input_with(mut s,.Up{x,y},draw,on)
+    assert s.upper_hits==1u32
+}
+
+test "an old base momentum gesture cannot resume when the modal closes" {
+    let s=Model{}
+    let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    frame(mut scene,s)
+    let (x,y)=point(scene,scroll())
+    scene.input_with(mut s,.Wheel{x,y,dy:20.0,phase:.Began,precise:true},draw,on)
+    frame(mut scene,s)
+    let first=scene.scroll_of(scroll())
+    assert first>0.0
+    scene.input_with(mut s,.Wheel{x,y,dy:20.0,momentum_phase:.Began,precise:true},draw,on)
+    frame(mut scene,s)
+    let before=scene.scroll_of(scroll())
+    assert before>first
+    s.open=true;scene.invalidate();frame(mut scene,s)
+    s.open=false;scene.invalidate();frame(mut scene,s)
+    scene.input_with(mut s,.Wheel{x,y,dy:20.0,momentum_phase:.Changed,precise:true},draw,on)
+    frame(mut scene,s)
+    let after=scene.scroll_of(scroll())
+    assert after==before
+    scene.input_with(mut s,.Wheel{x,y,dy:16.0,phase:.Began,precise:true},draw,on)
+    frame(mut scene,s)
+    assert scene.scroll_of(scroll())>after
+}
