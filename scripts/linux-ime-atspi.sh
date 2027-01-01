@@ -93,6 +93,9 @@ for probe in retry143 reconnect143; do
     env -u DISPLAY -u WAYLAND_DISPLAY -u AT_SPI_BUS_ADDRESS -u DBUS_SESSION_BUS_ADDRESS \
         dbus-run-session -- "$out/$probe" 2>&1 | tee "$out/$probe.txt"
 done
+env -u DISPLAY -u WAYLAND_DISPLAY -u AT_SPI_BUS_ADDRESS -u DBUS_SESSION_BUS_ADDRESS \
+    dbus-run-session -- bash fixtures/linux-ime-atspi/registry143.sh "$out/reconnect143" 2>&1 | tee "$out/registry143.txt"
+grep -Fq 'AT-SPI registry reattachment, retained child and removal OK' "$out/registry143.txt"
 
 env -u WAYLAND_DISPLAY -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$out/rt" \
     "$blood" --db "$out/db" test pkg/ui/window_host_tests.blood | tee "$out/window_host_tests.txt"
@@ -460,7 +463,7 @@ PY
     sha256_list \
         host_linux/ime_clipboard.blood host_linux/a11y_bridge.blood \
         fixtures/linux-ime-atspi/package.blood fixtures/linux-ime-atspi/ime_atspi_tests.blood \
-        fixtures/linux-ime-atspi/native_main.blood.txt fixtures/linux-ime-atspi/{retry143,reconnect143}.c \
+        fixtures/linux-ime-atspi/native_main.blood.txt fixtures/linux-ime-atspi/{retry143.c,reconnect143.c,registry143.sh} \
         patches/blood-v0.0.22-linux-ime-atspi.patch
 ) | tee "$out/sources.sha256"
 (cd "$repo" && sha256_check "$out/sources.sha256")

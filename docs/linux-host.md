@@ -142,5 +142,16 @@ connection left status at 1. The regression requires status 0, no new open
 across 20 immediate pump/update/announcement cycles, then one reconnect
 and reception of the expected announcement from the new unique sender.
 The fallback probe keeps another connection reference alive and verifies
-path ownership across two window lifetimes. These tests cover transport.
-Registry reattachment, Orca speech and physical X11 idle CPU remain open.
+path ownership across two window lifetimes. The registry test starts a separate
+`at-spi2-registryd` in a private D-Bus session without a desktop.
+Set `VEIN_REGISTRYD` to override the default /usr/libexec path.
+An independent client calls GetChildren on the registry root and the
+application frame before and after closing the adapter connection.
+The registry must contain exactly one application under the current
+unique bus name. The retained child must survive reconnection and
+disappear after removal. A separate listener checks the announcement.
+
+The Linux x86_64 replay used Ubuntu at-spi2-core 2.60.4-0ubuntu0.1
+(package SHA256 `8de8d211ef7f517bb2182cf50bd25d36bfce546030f30519ebdfd230612cb209`).
+The daemon remained alive throughout. Restart of the broker itself,
+Orca speech and physical X11 idle CPU remain open.
