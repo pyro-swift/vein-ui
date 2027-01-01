@@ -1,0 +1,10 @@
+namespace preview
+
+// Observe the accepted model and engine focus through the existing lifecycle.
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    focus_code(s.surface.win.focused()) | (s.model.picks<<4u32) |
+        (s.model.child_picks<<8u32) | (s.model.keeps<<12u32) | (s.model.dismissed<<16u32)
+}

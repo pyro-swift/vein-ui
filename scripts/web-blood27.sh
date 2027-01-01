@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --orphan-focus ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav|--orphan-focus]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
 ld=${WASM_LD:-$(command -v wasm-ld || true)}
@@ -67,19 +67,23 @@ PY
             cp "$fixture/native_probe.blood" pkg/preview/
             if [[ $1 == candidate ]]; then cp "$fixture/wire_probe.blood" pkg/preview/; fi
             node pkg/ui/web/js/window_render_test.js
+        elif [[ $2 == orphan-focus27 ]]; then
+            python3 "$repo/scripts/stage-blood27.py" . "$4"
+            cp "$fixture/state.blood" pkg/preview/
         elif [[ $2 == web-lifecycle27 ]]; then
             python3 "$repo/scripts/stage-blood27.py" . "$4"
         else
             cp "$fixture/native_probe.blood" pkg/preview/
         fi
         sed -e '/data-example/d' -e "s/data-height=\"134\"/data-height=\"$3\"/" tools/ui-preview/index.html >"$out/$1/index.html"
+        if [[ $2 == orphan-focus27 ]]; then cp "$fixture/index.html" "$out/$1/index.html"; fi
         if [[ $1 == paint/stock ]]; then
             echo '<style>#surface{position:fixed;left:0;top:0;width:128px;margin:0;border-radius:0;outline:0;background:black}</style>' >>"$out/$1/index.html"
         fi
     fi
     export BLOOD_STD_STORE=0
     "$blood" --db "$build/db" load .
-    if [[ $1 != fonts && $1 != legacy && $2 != web-lifecycle27 && $2 != draw-measure27 ]]; then
+    if [[ $1 != fonts && $1 != legacy && $2 != web-lifecycle27 && $2 != draw-measure27 && $2 != orphan-focus27 ]]; then
         if [[ $2 == web-popup-nav27 && $1 == candidate ]]; then
             "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/preview/wire_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
             grep -Fq 'executed=28 passed=28 failed=0 skipped=0 refused=0' native.log
@@ -106,6 +110,33 @@ console.log('Verified preview imports', expected)
 JS
     copy_host . "$out/$1"
 )
+
+if [[ ${2:-} == --orphan-focus ]]; then
+    [[ $(uname -sm) == "Darwin arm64" ]] || exit 2
+    fixture="$repo/fixtures/orphan-focus27"
+    status=0
+    for profile in mac mac-orphan-portal-focus; do
+        blood27_workspace "$out/$profile" "$profile"
+        (
+            cd "$out/$profile"
+            mkdir panel
+            cp "$fixture/"{view,native_tests}.blood panel/
+            printf 'namespace preview\nfn historical()->bool {%s}\n' "$([[ $profile == mac ]] && echo true || echo false)" >panel/expect.blood
+            echo 'Package {name:"preview",deps:[Dep{name:"ui",allow_ffi:true}]}' >panel/package.blood
+            members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
+            echo "Workspace { members:[$members,\"panel\"] }" >workspace.blood
+            "$blood" --db "$out/$profile-db" test panel/native_tests.blood --engine native --show-output --timeout 60
+        ) | tee "$out/$profile.log" || status=1
+    done
+    parent=web-hover-focus-choices-lifecycle-popup-nav
+    build_preview parent orphan-focus27 240 "$parent"
+    build_preview candidate orphan-focus27 240 "$parent-orphan-portal-focus"
+    for file in host.js window.js abi.js render.js editor.js trap.js ui.wgsl; do
+        cmp "$out/parent/$file" "$out/candidate/$file"
+    done
+    echo "Orphan focus evidence: $out"
+    exit "$status"
+fi
 
 if [[ ${2:-} == --popup-nav-parent || ${2:-} == --popup-nav ]]; then
     parent=web-hover-focus-choices-lifecycle
