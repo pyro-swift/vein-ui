@@ -1,0 +1,374 @@
+--- a/pkg/ui/routing/projection.blood
++++ b/pkg/ui/routing/projection.blood
+@@ -432,7 +432,39 @@
+     node: u32, anchor: ui.Id, spec: ui.AnchorSpec, gate_only: bool
+     policy: Option<ui.OverlayPolicy> = .None
++}
++
++/// A policy belongs to the aligned, visibly presented anchor root, not to
++/// its geometric paint blocker. Routing publishes only these same scopes.
++@budget(max_heap_allocs: 0)
++fn presented_anchor_policy(d: Decl, s: Shown, a: AnchorAt) -> Option<(u32, ui.Rect, ui.OverlayPolicy)> {
++    let n = a.node.to_u64()
++    if a.gate_only || d.len() != s.exiting_from.to_u64() || n >= d.len()
++        || n >= s.live_row_len() || s.id[n] != d.id[n] { return .None }
++    let .Some(policy) = a.policy else { return .None }
++    let .Some(anchor) = d.find(a.anchor) else { return .None }
++    if anchor >= a.node || !std.f32.is_finite(s.alpha[n]) || !(s.alpha[n] > 0.0) { return .None }
++    let area = clip_to(s.clip[n], s.presented[n])
++    if !finite_rect(area) || !(area.w > 0.0 && area.h > 0.0) { return .None }
++    .Some((anchor, area, policy))
+ }
+ 
++/// The same preorder as DismissStack.hit_floor_index: the last presented
++/// explicit modal root. The projection has no second stack or hit order.
+ @budget(max_heap_allocs: 0)
++fn explicit_modal_floor(d: Decl, s: Shown) -> Option<u32> {
++    let floor: Option<u32> = .None
++    for a in d.anchors {
++        if presented_anchor_policy(d, s, a) is .Some((_, _, policy)) && policy.modal
++            && (floor.is_none() || a.node > (floor ?? 0u32)) { floor = .Some(a.node) }
++    }
++    floor
++}
++
++@budget(max_heap_allocs: 0)
++fn layer_behind_modal(floor: Option<u32>, node: u32, overlay: bool) -> bool {
++    if floor is .Some(at) { node == ui.NO_NODE || !overlay || node < at } else { false }
++}
++
++@budget(max_heap_allocs: 0)
+ priv fn fixed_rect(r: ui.Rect) -> ui.PtRect {
+     ui.PtRect {
+@@ -1312,4 +1344,5 @@
+     let n = decl.len()
+     let any_overlay = decl.has_overlay
++    let policy_floor = explicit_modal_floor(decl, shown)
+     let has_backdrop = false
+     // Marks and declarations share preorder. A disabled subtree ends at
+@@ -1341,5 +1374,5 @@
+             let interactive = clickable || right_only || k is .Scroll
+             let backdrop = any_overlay && is_modal_backdrop(decl, i)
+-            if interactive || backdrop {
++            if (interactive || backdrop) && !layer_behind_modal(policy_floor, i.to_u32(), shown.style[i].overlay) {
+                 let clipped = clip_to(clip, at)
+                 if clipped.w > 0.0 && clipped.h > 0.0 {
+@@ -1500,4 +1533,5 @@
+     }
+     if has_any_disabled(d) && is_disabled_node(d, i) { return false }
++    if layer_behind_modal(explicit_modal_floor(d, s), node, s.style[i].overlay) { return false }
+     let at = clip_to(s.clip[i], s.presented[i])
+     if !(at.w > 0.0 && at.h > 0.0) { return false }
+@@ -1513,4 +1547,5 @@
+     if !is_clickable(d, i, d.kind[i]) || s.alpha[i] != 0.0 { return .None }
+     if has_any_disabled(d) && is_disabled_node(d, i) { return .None }
++    if layer_behind_modal(explicit_modal_floor(d, s), node, s.style[i].overlay) { return .None }
+     let at = clip_to(s.clip[i], s.presented[i])
+     if !(at.w > 0.0 && at.h > 0.0) || button_covered(d, s, i, at) { return .None }
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -166,4 +166,6 @@
+     focused_input: Option<FocusedInputRoute> = .None
+     top_modal: Option<u32> = .None
++    policy_modal: Option<u32> = .None
++    policy_modal_id: ui.Id = ui.Id.none()
+     dismissals: ui.DismissStack = ui.DismissStack.with_capacity(0)
+     overlay_scopes: Vec<ui.OverlayScope> = []
+@@ -199,4 +201,6 @@
+     f.focused_input = .None
+     f.top_modal = .None
++    f.policy_modal = .None
++    f.policy_modal_id = ui.Id.none()
+     f.tabs.clear()
+     f.scrolls.clear()
+@@ -636,9 +640,41 @@
+     let live = shown.live_row_len()
+     let aligned = d.len() == shown.exiting_from.to_u64()
+-    let top_modal = if aligned && d.has_overlay {
++    let geometric_modal = if aligned && d.has_overlay {
+         collect_modal_backdrops(d, shown, mut r.backdrops)
+     } else {
+         Option<u32>.None
++    }
++    if aligned && d.anchors.len() > 0u64 {
++        // Anchor mark order can differ from declaration order, so build the stack
++        // in actual paint/hit order. The entries are staged with the route receipt.
++        for i in 0..d.len() {
++            for a in d.anchors {
++                if a.node.to_u64() != i { continue }
++                let .Some((anchor_node, area, pol)) = presented_anchor_policy(d, shown, a) else { continue }
++                let parent_id: Option<u32> = .None
++                for previous in r.staged.overlay_scopes {
++                    let .Some(parent_node) = d.find(previous.id) else { continue }
++                    if anchor_node >= parent_node && anchor_node < d.end[parent_node.to_u64()] {
++                        parent_id = .Some(parent_node)
++                    }
++                }
++                r.staged.dismissals.push(ui.DismissEntry {
++                    id: a.node, node: a.node, parent_id,
++                    bounds: fixed_rect(area), tier: if pol.modal { .Modal } else { .Popover },
++                    modal: pol.modal, dismiss_on_escape: pol.dismiss_on_escape, dismiss_on_outside: pol.dismiss_on_outside
++                })
++                r.staged.overlay_scopes.push(ui.OverlayScope { id: d.id[i], anchor: a.anchor, modal: pol.modal })
++            }
++        }
+     }
++    let policy_modal: Option<u32> = if r.staged.dismissals.hit_floor_index() is .Some(floor)
++        && r.staged.dismissals.get(floor) is .Some(entry) { .Some(entry.node) } else { Option<u32>.None }
++    let top_modal: Option<u32> = match (geometric_modal, policy_modal) {
++        (.Some(a), .Some(b)) => .Some(std.num.max<u32>(a,b))
++        (.None, policy) => policy
++        (geometric, .None) => geometric
++    }
++    r.staged.policy_modal = policy_modal
++    if policy_modal is .Some(ix) { r.staged.policy_modal_id = d.id[ix.to_u64()] }
+     let span = FrameSpan {}
+     let check_scroll_modal = r.backdrops.len() > 0 || (!aligned && d.has_overlay)
+@@ -659,4 +695,5 @@
+             field += 1u64
+         }
++        if layer_behind_modal(policy_modal, h.node, h.overlay) { continue }
+         let prev_scrolls = r.staged.scrolls.len()
+         push_region(mut r, h, m, d, laid, shown, fields, stops, mut slide)
+@@ -672,5 +709,5 @@
+             if modal.depth > 0u32 {
+                 let ix = h.node.to_u64()
+-                let hidden = !aligned || ix < modal.start || ix >= modal.end
++                let hidden = !aligned || (policy_modal.is_none() && (ix < modal.start || ix >= modal.end))
+                     || d.id[ix] != h.id || shown.id[ix] != h.id
+                     || node_occluded_by_cached(d, shown, ix, r.backdrops.view_of(), mut span)
+@@ -688,33 +725,15 @@
+     r.hover_path.reserve(r.staged.inputs.len())
+     r.published_path.reserve(r.staged.inputs.len())
+-    if focused_offscreen_field(r.window, m, d, shown, fields) is .Some((route, layer)) {
++    if focused_offscreen_field(r.window, m, d, shown, fields) is .Some((route, layer))
++        && !layer_behind_modal(policy_modal, layer.node, layer.overlay) {
+         r.staged.focused_field = .Some(route)
+         r.staged.focused_field_layer = .Some(layer)
+     }
+     r.staged.focused_input = focused_offscreen_input(r.window, m, d, shown, focus, use_m_index)
+-    if aligned && d.anchors.len() > 0u64 {
+-        // Anchor mark order can differ from declaration order, so build the stack
+-        // in actual paint/hit order. The entries are staged with the route receipt.
+-        for i in 0..d.len() {
+-            for a in d.anchors {
+-                if a.node.to_u64() != i || a.gate_only { continue }
+-                let .Some(pol) = a.policy else { continue }
+-                if !(shown.alpha[i] > 0.0) { continue }
+-                let area = clip_to(shown.clip[i], shown.presented[i])
+-                if !(area.w > 0.0 && area.h > 0.0) { continue }
+-                let parent_id: Option<u32> = .None
+-                let .Some(anchor_node) = d.find(a.anchor) else { continue }
+-                for previous in r.staged.overlay_scopes {
+-                    let .Some(parent_node) = d.find(previous.id) else { continue }
+-                    if anchor_node >= parent_node && anchor_node < d.end[parent_node.to_u64()] {
+-                        parent_id = .Some(parent_node)
+-                    }
+-                }
+-                r.staged.dismissals.push(ui.DismissEntry {
+-                    id: a.node, node: a.node, parent_id,
+-                    bounds: fixed_rect(area), tier: if pol.modal { .Modal } else { .Popover },
+-                    modal: pol.modal, dismiss_on_escape: pol.dismiss_on_escape, dismiss_on_outside: pol.dismiss_on_outside
+-                })
+-                r.staged.overlay_scopes.push(ui.OverlayScope { id: d.id[i], anchor: a.anchor, modal: pol.modal })
++    if policy_modal.is_some() {
++        if r.staged.focused_input is .Some(input) {
++            let ix = d.find(ui.Id { bits: input.target.owner.key }) ?? ui.NO_NODE
++            if ix == ui.NO_NODE || layer_behind_modal(policy_modal, ix, shown.style[ix.to_u64()].overlay) {
++                r.staged.focused_input = .None
+             }
+         }
+@@ -755,10 +774,11 @@
+         }
+     }
+-    if aligned && r.backdrops.len() > 0 {
++    if aligned && (r.backdrops.len() > 0 || policy_modal.is_some()) {
+         let bds = r.backdrops.view_of()
+         for i in 0..d.len() {
+-            if is_occlusion_target(d, i, focus) {
++            if is_occlusion_target(d, i, focus) || (policy_modal.is_some() && d.kind[i] is .Scroll) {
+                 let unaligned = i >= live || shown.id[i] != d.id[i]
+-                if unaligned || node_occluded_by_cached(d, shown, i, bds, mut span) {
++                if unaligned || layer_behind_modal(policy_modal, i.to_u32(), shown.style[i].overlay)
++                    || node_occluded_by_cached(d, shown, i, bds, mut span) {
+                     r.staged.occluded.push(d.id[i])
+                 }
+@@ -771,5 +791,6 @@
+                 if i < live && shown.id[i] == k.owner
+                     && !is_occlusion_target(d, i, focus)
+-                    && node_occluded_by_cached(d, shown, i, bds, mut span) {
++                    && (layer_behind_modal(policy_modal, ix, shown.style[i].overlay)
++                    || node_occluded_by_cached(d, shown, i, bds, mut span)) {
+                     if !r.staged.is_occluded(k.owner) {
+                         r.staged.occluded.push(k.owner)
+@@ -818,4 +839,12 @@
+     if !latch.confirm(receipt, result) { return false }
+     if result is .Displayed {
++        // A queued pointer from before a modal boundary must not be
++        // re-targeted into its new layer, even if the same key survives.
++        if r.pointer_frozen && r.displayed.policy_modal_id != r.submitted.policy_modal_id {
++            r.pointer_routes.rows.clear()
++            r.pointer_routes.fields.clear()
++            r.pointer_routes.stops.clear()
++            r.pointer_frame.clear()
++        }
+         let old = move r.displayed
+         r.displayed = move r.submitted
+@@ -875,4 +904,5 @@
+     let ok = w.routing.confirm(mut w.latch, receipt, result)
+     if ok && result is .Displayed {
++        w.note_modal_capture_revocation()
+         let proposed = w.routing.displayed.focus
+         w.routing.displayed.focus = .None
+@@ -919,5 +949,5 @@
+ 
+ @budget(max_heap_allocs: 0)
+-priv fn has_live_route(table: ui.authority.RouteTable, lane: ui.authority.Lane, target: ui.authority.Target) -> bool {
++fn has_live_route(table: ui.authority.RouteTable, lane: ui.authority.Lane, target: ui.authority.Target) -> bool {
+     for row in table.rows {
+         if row.lane == lane && row.target == .Some(target) { return true }
+--- a/pkg/ui/routing/authority.blood
++++ b/pkg/ui/routing/authority.blood
+@@ -645,4 +645,5 @@
+     let i = node.to_u64()
+     if orphaned_portal_focus(d, s, i) { return true }
++    if i < s.live_row_len() && layer_behind_modal(explicit_modal_floor(d, s), node, s.style[i].overlay) { return true }
+     let vp = backdrop_viewport(s)
+     let span = FrameSpan {}
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -755,4 +755,5 @@
+ priv struct VisWalk {
+     priv any_ov: bool
++    priv policy_floor: Option<u32> = .None
+     priv live: u64
+     priv hash: u64 = std.hash.FNV_BASIS
+@@ -812,8 +813,8 @@
+         w.clips.push_clip(shown, i, end)
+     }
+-    let occluded = w.any_ov && (
++    let occluded = layer_behind_modal(w.policy_floor, i.to_u32(), shown.style[i].overlay) || (w.any_ov && (
+         (i < w.occluded_until && !shown.style[i].overlay)
+         || a11y_covered_by_backdrop(decl, shown, overlays, i, area, mut w.span)
+-    )
++    ))
+     if occluded {
+         if is_container(k) && a11y_clips_children(decl, i) {
+@@ -836,5 +837,5 @@
+     overlays: Vec<ui.engine.OverlayBackdrop>,
+ ) -> u64 {
+-    let walk = VisWalk { any_ov: overlays.len() > 0, live: shown.live_row_len() }
++    let walk = VisWalk { any_ov: overlays.len() > 0, policy_floor: explicit_modal_floor(decl, shown), live: shown.live_row_len() }
+     for i in 0..decl.len() { let _ = walk.step(decl, shown, overlays, i) }
+     walk.hash
+@@ -1172,5 +1173,5 @@
+     a.active_owners.clear()
+     a.active_stacks.clear()
+-    let walk = VisWalk { any_ov: a.overlays.len() > 0, live: shown.live_row_len() }
++    let walk = VisWalk { any_ov: a.overlays.len() > 0, policy_floor: explicit_modal_floor(decl, shown), live: shown.live_row_len() }
+     let deco_until: u64 = 0
+     let origins = A11yOriginStack {}
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -264,4 +264,7 @@
+     input_pending_msg: Vec<Msg> = []
+     input_pending_grip: Option<ui.engine.InputGrip> = .None
++    /// A displayed explicit modal revoked a still-live pointer capture.
++    /// Drain its existing Cancel path before any later move/release.
++    modal_capture_revoked: bool = false
+     /// Targets whose `.Down` handler returned `.Pass` above the active right-button capture.
+     pub input_down_passed: Vec<ui.engine.InputTarget> = []
+@@ -1949,4 +1952,5 @@
+             let prev_stamp = w.latch.routes().stamp
+             w.routing.publish(mut w.latch)
++            if w.latch.routes().stamp != prev_stamp { w.note_modal_capture_revocation() }
+             let drag_leave_target = w.drag_cleared_leave_target
+             w.drag_cleared_leave_target = .None
+@@ -3385,4 +3389,17 @@
+         return (InputDriver { flags: DRV_SKIP }, .Done)
+     }
++    let ev = if w.modal_capture_revoked {
++        let held = w.eph.grip.is_some() || w.eph.drag.is_some() || w.eph.input_grip.is_some()
++        if !held || ev is ui.Input.Down { .. } || ev is ui.Input.Cancel {
++            // A fresh Down or explicit Cancel already uses the old-owner
++            // cancellation path. If it retired meanwhile, no probe is due.
++            w.modal_capture_revoked = false
++            ev
++        } else if ev is ui.Input.Move { .. } || (ev is ui.Input.Up { .. }
++            && (if w.eph.input_grip is .Some(ig) { serial == ig.serial } else { serial == w.eph.grip_serial })) {
++            w.modal_capture_revoked = false
++            ui.Input.Cancel
++        } else { ev }
++    } else { ev }
+     w.input_stashed = .None
+     w.input_pending_msg.clear()
+@@ -4201,4 +4218,6 @@
+     if !is_frozen && w.latch.routes().stamp != p.stamp { return .None }
+     let .Some(t) = ui.authority.admit(w.authority, p) else { return .None }
++    if w.routing.displayed.policy_modal.is_some()
++        && !ui.engine.has_live_route(w.latch.routes(), .Control, t) { return .None }
+     let .Some(b) = (if is_frozen { w.routing.pointer_frame.block } else { w.routing.displayed.block }) else { return .None }
+     let slot: Option<u32> = for action in w.bindings[b].actions {
+@@ -4445,10 +4464,5 @@
+ /// Reports whether a displayed node layer sits behind an active full-viewport modal backdrop.
+ priv fn is_behind_modal(top_modal: Option<u32>, layer: ui.engine.DisplayedKey) -> bool {
+-    match top_modal {
+-        .None => false
+-        .Some(modal_node) => {
+-            layer.node == ui.NO_NODE || !layer.overlay || layer.node < modal_node
+-        }
+-    }
++    ui.engine.layer_behind_modal(top_modal, layer.node, layer.overlay)
+ }
+ 
+@@ -4953,4 +4967,27 @@
+ }
+ 
++/// The floor changes only on a matching displayed receipt. A surviving
++/// gesture owner is not necessarily still admitted: retain its Cancel data
++/// until the input driver can notify the application, never deliver Up/Move.
++fn Scene.note_modal_capture_revocation<Msg>(mut w: Scene<Msg>) {
++    if w.routing.displayed.policy_modal.is_none() { return }
++    if (w.eph.grip is .Some(g) && w.routing.displayed.is_occluded(ui.Id { bits: g.target.owner.key }))
++        || (w.eph.drag is .Some(g) && w.routing.displayed.is_occluded(ui.Id { bits: g.owner.key }))
++        || (w.eph.input_grip is .Some(g) && w.routing.displayed.is_occluded(ui.Id { bits: g.owner.key })) {
++        if w.eph.drag.is_none() && w.eph.input_grip.is_none() {
++            if w.eph.press_to(ui.Id.none()) { w.pending = w.pending.join(.Paint) }
++        } else {
++            w.modal_capture_revoked = true
++        }
++    }
++    let target: Option<ui.authority.Target> = match w.fling {
++        .Direct(t) | .Active(t) | .Pinned(t) | .Tentative(t) | .Cancelled { target: t, .. } => .Some(t)
++        _ => .None
++    }
++    if target is .Some(t) && w.routing.displayed.is_occluded(ui.Id { bits: t.owner.key }) {
++        w.fling = .Dropped
++    }
++}
++
+ /// Clears any tracked fling when an input dispatch aborts.
+ priv fn reset_fling<Msg>(mut w: Scene<Msg>) { w.fling = .Idle }
+@@ -5215,5 +5252,4 @@
+         }
+         ui.Input.Down { x, y } => {
+-            clear_pending_focus(mut w)
+             let prev_drag = w.eph.drag
+             let prev_x = w.eph.pointer_x
+@@ -5223,4 +5259,7 @@
+             let picked = w.pick(.Control, x, y)
+             let id = if picked is .Some(p) { ui.Id { bits: p.target.owner.key } } else { ui.Id.none() }
++            // A click with no admitted modal control is not a focus transfer.
++            let keep_modal_focus = id.is_none() && w.routing.displayed.policy_modal.is_some()
++            if !keep_modal_focus { clear_pending_focus(mut w) }
+             let keep = ui.engine.prior_field_sel(w, id)
+             w.eph.grip = picked
+@@ -5228,6 +5267,6 @@
+             let pressed = w.eph.press_to(id)
+             let was_ptr = w.eph.pointer_focus
+-            let focused = focus_button(mut w.eph, id)
+-            w.eph.pointer_focus = !id.is_none()
++            let focused = if keep_modal_focus { false } else { focus_button(mut w.eph, id) }
++            if !keep_modal_focus { w.eph.pointer_focus = !id.is_none() }
+             let modality = w.eph.pointer_focus != was_ptr
+             let placed = if id.is_none() { false } else { ui.engine.place_field_hit(mut w, id, x, keep) }

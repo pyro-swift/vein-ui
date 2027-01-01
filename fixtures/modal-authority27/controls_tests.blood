@@ -1,0 +1,48 @@
+namespace modal_probe
+
+test "nonmodal retains actual base and all independent overlay actions" {
+    let s=Model{open:true,modal:false}
+    let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    frame(mut scene,s)
+    assert scene.overlay_semantics_current() && scene.overlay_scope_count()==3u64
+    for id in [base_action(),lower(),modal_action(),upper()] {
+        assert scene.control(id).is_some()
+        let (x,y)=point(scene,id)
+        click(mut scene,mut s,x,y)
+        frame(mut scene,s)
+    }
+    assert s.base_hits==1u32 && s.lower_hits==1u32 && s.modal_hits==1u32 && s.upper_hits==1u32
+    scene.input_with(mut s,.Focus{id:base_action()},draw,on)
+    scene.input_with(mut s,.Key{key:.Down},draw,on)
+    assert s.base_keys==1u32
+    assert scene.scroll_range_of(scroll()).is_some()
+}
+
+test "a dropped new modal retains the displayed base pick and held release" {
+    for mode in 0u32..3u32 {
+        let s=Model{}
+        let scene=ui.Scene.open<Msg>(64,600.0,300.0)
+        defer scene.close()
+        scene.prefer(.Instant);scene.auto_confirm=false
+        let first=submitted(mut scene,s,1u64)
+        assert scene.confirm_present(first,.Displayed)
+        let id=if mode==1u32 {capture()} else if mode==2u32 {drag()} else {base_action()}
+        let .Some(old)=scene.control(id) else {assert false;return}
+        let (x,y)=point(scene,id)
+        scene.input_with(mut s,.Down{x,y},draw,on)
+        if mode==1u32 {assert s.capture_down==1u32}
+        if mode==2u32 {assert s.drag_start==1u32}
+        s.open=true;scene.invalidate()
+        let rec=submitted(mut scene,s,2u64)
+        assert scene.control(id)==.Some(old) && scene.overlay_scope_count()==0u64
+        assert scene.confirm_present(rec,.Dropped) && !scene.confirm_present(rec,.Displayed)
+        assert scene.control(id)==.Some(old) && scene.overlay_scope_count()==0u64
+        scene.input_with(mut s,.Up{x,y},draw,on)
+        let _=dbg("dropped mode=$mode base_hits=${s.base_hits} capture_up=${s.capture_up} cancel=${s.capture_cancel} drag_end=${s.drag_end} drag_cancel=${s.drag_cancel}")
+        if mode==1u32 {assert s.capture_up==1u32 && s.capture_cancel==0u32}
+        else if mode==2u32 {assert s.drag_end==1u32 && s.drag_cancel==0u32}
+        else {assert s.base_hits==1u32}
+    }
+}
