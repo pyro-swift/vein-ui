@@ -595,11 +595,11 @@
       "sha256": "d3c9365ba044baa09f21f622a34e87ae8f9936c9bf2639887f52e4f86a483519"
     },
     "mac-orphan-portal-focus": {
-      "base": "mac",
+      "base": "mac-field-focus",
       "patches": [
         "orphan-portal-focus"
       ],
-      "sha256": "7ad6d5e701400a4cc4aaecf34b7fe0e336cbb9cad374af3c3f3c941f656e4958"
+      "sha256": "99559953ace7b23e153daad9a463a3a63b07446ffc2eb0d4e2f6cc08a3aea96f"
     },
     "web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus": {
       "base": "web-hover-focus-choices-lifecycle-popup-nav",

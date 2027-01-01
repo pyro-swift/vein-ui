@@ -2,17 +2,19 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --orphan-focus ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav|--orphan-focus]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --orphan-focus || $2 == --orphan-focus-mac ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav|--orphan-focus|--orphan-focus-mac]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
-clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
-ld=${WASM_LD:-$(command -v wasm-ld || true)}
-if [[ ! -x "$ld" ]] && command -v rustc >/dev/null; then
-    ld="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/^host:/ {print $2}')/bin/gcc-ld/wasm-ld"
+if [[ ${2:-} != --orphan-focus-mac ]]; then
+    clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
+    ld=${WASM_LD:-$(command -v wasm-ld || true)}
+    if [[ ! -x "$ld" ]] && command -v rustc >/dev/null; then
+        ld="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/^host:/ {print $2}')/bin/gcc-ld/wasm-ld"
+    fi
+    [[ -x "$clang" && -x "$ld" ]] || { echo 'Set WASM_CLANG and WASM_LD to installed executables' >&2; exit 2; }
+    { node --version; "$ld" --version; shasum -a 256 "$clang" "$ld"; } | tee -a "$out/pin.txt"
+    git --no-replace-objects -C "$pin/source" archive "$source" std tools/ui-preview | tar -xf - -C "$out/stock"
 fi
-[[ -x "$clang" && -x "$ld" ]] || { echo 'Set WASM_CLANG and WASM_LD to installed executables' >&2; exit 2; }
-{ node --version; "$ld" --version; shasum -a 256 "$clang" "$ld"; } | tee -a "$out/pin.txt"
-git --no-replace-objects -C "$pin/source" archive "$source" std tools/ui-preview | tar -xf - -C "$out/stock"
 
 copy_host() {
     cp "$1/pkg/ui/web/js/"{abi,editor,host,render,trap,window}.js "$2/"
@@ -111,23 +113,28 @@ JS
     copy_host . "$out/$1"
 )
 
-if [[ ${2:-} == --orphan-focus ]]; then
+if [[ ${2:-} == --orphan-focus || ${2:-} == --orphan-focus-mac ]]; then
     [[ $(uname -sm) == "Darwin arm64" ]] || exit 2
     fixture="$repo/fixtures/orphan-focus27"
     status=0
-    for profile in mac mac-orphan-portal-focus; do
+    for profile in mac-field-focus mac-orphan-portal-focus; do
         blood27_workspace "$out/$profile" "$profile"
         (
             cd "$out/$profile"
             mkdir panel
             cp "$fixture/"{view,native_tests}.blood panel/
-            printf 'namespace preview\nfn historical()->bool {%s}\n' "$([[ $profile == mac ]] && echo true || echo false)" >panel/expect.blood
+            printf 'namespace preview\nfn historical()->bool {%s}\n' "$([[ $profile == mac-field-focus ]] && echo true || echo false)" >panel/expect.blood
             echo 'Package {name:"preview",deps:[Dep{name:"ui",allow_ffi:true}]}' >panel/package.blood
             members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
             echo "Workspace { members:[$members,\"panel\"] }" >workspace.blood
             "$blood" --db "$out/$profile-db" test panel/native_tests.blood --engine native --show-output --timeout 60
         ) | tee "$out/$profile.log" || status=1
+        grep -Fq 'executed=2 passed=2 failed=0 skipped=0 refused=0' "$out/$profile.log" || status=1
     done
+    if [[ $2 == --orphan-focus-mac ]]; then
+        echo "Orphan focus Mac evidence: $out"
+        exit "$status"
+    fi
     parent=web-hover-focus-choices-lifecycle-popup-nav
     build_preview parent orphan-focus27 240 "$parent"
     build_preview candidate orphan-focus27 240 "$parent-orphan-portal-focus"

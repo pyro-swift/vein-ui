@@ -18,7 +18,7 @@ existing authority path.
 
 The two qualified leaves are:
 
-- `mac-orphan-portal-focus` from `mac`.
+- `mac-orphan-portal-focus` from `mac-field-focus`.
 - `web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus`
   from the ordinary `web-hover-focus-choices-lifecycle-popup-nav` leaf.
 
@@ -36,6 +36,8 @@ access, a local Chrome executable and Playwright module.
 scripts/web-blood27.sh "$pin27" --orphan-focus
 # Set out to the printed evidence directory.
 CHROME="$chrome" PLAYWRIGHT_MODULE="$playwright" node fixtures/orphan-focus27/browser.cjs "$out"
+# To replay only the native parent/child pair:
+scripts/web-blood27.sh "$pin27" --orphan-focus-mac
 ```
 
 A common scene keeps the popup declaration alive across a viewport resize
@@ -83,10 +85,18 @@ are byte-identical across parent and candidate.
 
 | Artifact | SHA-256 |
 |---|---|
-| Mac candidate UI | `7ad6d5e701400a4cc4aaecf34b7fe0e336cbb9cad374af3c3f3c941f656e4958` |
+| Mac parent (field/focus) UI | `d4e42757ee053aef036fa335cec9f15e1bfe4573b4f32f9bc9205fe8e41f8bb4` |
+| Mac candidate UI | `99559953ace7b23e153daad9a463a3a63b07446ffc2eb0d4e2f6cc08a3aea96f` |
 | Web candidate UI | `fae37c20957febd5c81d8a4dc7ee65e643b22e7467b203c2ca45c33dffb6157b` |
 | Parent Wasm | `bc5d9102d5648d755b117556720be881da81071ad43e3e902c12af3e47fd740f` |
 | Candidate Wasm | `18bdd41f27504fd743e5c95a5d3f98d790a01d56ec5261eeab5ebc252cfa6944` |
+
+The first native replay at `010bbf2` used plain `mac` (then-candidate
+digest `7ad6d5e701400a4cc4aaecf34b7fe0e336cbb9cad374af3c3f3c941f656e4958`).
+The native leaf now uses the existing field/focus parent to preserve its
+already qualified behavior. The Web replay and hashes above are unchanged;
+only the Mac parent/child pair was rerun. This does not certify new field
+or IME behavior.
 
 Scope: no changes to intrinsic layout, native font resolution or
 component sizing. No real device keyboard/IME session, native onscreen
