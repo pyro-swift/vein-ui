@@ -1,0 +1,78 @@
+namespace vein_mac_inspector
+
+priv fn chrome_nodes(enabled:bool) -> Vec<vein_ui_engine.Node> {
+    [vein_ui_engine.Node {key:"clip", kind:.Column, layout:ui.Box.fixed(100.0,50.0), paint:vein_ui_engine.NodePaint {clip_children:true}, children:[
+        vein_ui_engine.Node {key:"row", kind:.Row, layout:ui.Box.fixed(100.0,30.0),
+            focus_region:.Some(vein_ui_engine.FocusRegion {previous:11u64,next:12u64,enabled}),
+            paint:vein_ui_engine.NodePaint {bg:.Some(ui.Color.from_rgb(0x000000u32,1.0)),hover_bg:.Some(ui.Color.from_rgb(0xff0000u32,0.5)),
+                focus_ring:.Some(vein_ui_engine.FocusRingPaint {color:ui.Color.from_rgb(0x00ff00u32,0.5),width:2.0,offset:1.0})},
+            children:[vein_ui_engine.Node {key:"child",kind:.Button {label:"X",action:13u64,enabled},layout:ui.Box.fixed(40.0,30.0)}]}
+    ]}]
+}
+priv fn chrome_hover(sh:MacInspectorHost)->bool {
+    for q in sh.window.core.fb.quads {
+        let f=std.simd.f16x4.to_array(q.fill)
+        let r=std.simd.f32x4.to_array(q.rect)
+        if r[2u64]==100.0 && r[3u64]==30.0 && f[1u64].to_f32()==0.0 && f[2u64].to_f32()==0.0 &&
+            f[0u64].to_f32()==0.5 && f[3u64].to_f32()==0.5 { return true }
+    }
+    false
+}
+priv fn chrome_ring(sh:MacInspectorHost)->bool {
+    for q in sh.window.core.fb.quads {
+        let ink=std.simd.f16x4.to_array(q.second_ink)
+        let r=std.simd.f32x4.to_array(q.rect)
+        let b=std.simd.f16x4.to_array(q.border)
+        let c=std.simd.f32x4.to_array(q.clip)
+        if ink[0u64].to_f32()==0.0 && ink[2u64].to_f32()==0.0 &&
+            ink[1u64].to_f32()==0.5 && ink[3u64].to_f32()==0.5 &&
+            r[2u64]==106.0 && r[3u64]==36.0 && b[0u64].to_f32()==2.0 &&
+            c[2u64]==100.0 && c[3u64]==50.0 { return true }
+    }
+    false
+}
+
+priv fn live_interaction_frame(mut s:MacInspectorHost,hover:bool,ring:bool)->bool
+    needs {ui.WindowHost,ui.MacReceiptHost,std.sys.Stdio} {
+    let ev=[ui.engine.HostEvent {kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64};32]
+    if !s.step_and_present_coretext() {return false}
+    let .Some(p)=s.pending else {return false}
+    let h=chrome_hover(s)
+    let r=chrome_ring(s)
+    let .Some(ns)=pump_until_promoted(mut s,mut ev) else {return false}
+    log_out("INTERACTION_FRAME serial=${p.submit_serial} ns=$ns hover=$h ring=$r")
+    h==hover && r==ring && ns>0u64 && s.tree.presented_stamp()==p.stamp && s.last_finalized_serial==p.submit_serial
+}
+
+pub fn interaction_trace()->u8 needs {ui.WindowHost,ui.MacReceiptHost,std.sys.Stdio} fails {vein_ui_engine.KeyError} {
+    let .Some(s)=MacInspectorHost.open(320.0,180.0,"Vein interaction") else {return 10u8}
+    defer MacInspectorHost.close(move s)
+    let _=s.sync_backing()
+    let id=vein_ui_engine.group_id("clip").child("row")
+    let ready=false
+    for _ in 0u64..6u64 {
+        let ct=vein_host_mac.MacCoreTextSystem.capture(s.window,s.tree)
+        s.tree.commit_nodes(s.tree.revision(),chrome_nodes(true),mut s.window,ct)?
+        let .Some(stamp)=s.tree.prepared_stamp() else {return 11u8}
+        if !(s.tree.route_input(stamp,.PointerMove {x:10.0,y:10.0}) is .Rejected {reason:.Unconfirmed}) {return 12u8}
+        let dropped=s.dropped_count
+        if live_interaction_frame(mut s,false,false) {ready=true;break}
+        if s.dropped_count!=dropped+1u64 || s.last_status!=ui.MAC_RECEIPT_DROPPED || s.pending.is_some() {return 13u8}
+    }
+    if !ready {return 14u8}
+    let accepted=s.tree.presented_stamp()
+    let .Some(box)=s.tree.presented_rect_of(id) else {return 15u8}
+    if !s.tree.route_input(accepted,.PointerMove {x:box.x+10.0,y:box.y+10.0}).is_delivered() {return 16u8}
+    if !live_interaction_frame(mut s,true,false) {return 17u8}
+    if s.tree.route_input(accepted,.PointerMove {x:140.0,y:70.0}).is_delivered() {return 18u8}
+    if !(s.tree.request_focus(s.tree.presented_stamp(),id) is .Focused {..}) {return 19u8}
+    if !live_interaction_frame(mut s,true,true) {return 20u8}
+    let _=s.tree.route_input(s.tree.presented_stamp(),.PointerMove {x:140.0,y:70.0})
+    if !live_interaction_frame(mut s,false,true) || s.tree.focused()!=id {return 21u8}
+    let ct=vein_host_mac.MacCoreTextSystem.capture(s.window,s.tree)
+    s.tree.commit_nodes(s.tree.revision(),chrome_nodes(false),mut s.window,ct)?
+    if !live_interaction_frame(mut s,false,false) {return 22u8}
+    if !(s.tree.request_focus(s.tree.presented_stamp(),id) is .Rejected {..}) || s.tree.take_action().is_some() {return 23u8}
+    log_out("INTERACTION_OK receipts=${s.promoted_count} drops=${s.dropped_count}")
+    0u8
+}

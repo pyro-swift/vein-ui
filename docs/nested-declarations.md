@@ -117,3 +117,17 @@ unconfirmed/stale/foreign stamps, disabled and replaced owners fail closed.
 This does not qualify physical host display, native input, browser pointer
 focus overlay parity or assistive technology. A passive whole-row hover hit
 without a current descendant control remains outside this slice.
+
+### AppKit interaction receipt replay
+
+Use `scripts/run-mac-onscreen-gates.sh <pin22> --interaction` on macOS
+arm64. The [native consumer](../fixtures/mac-inspector/interaction.blood)
+uses the qualified frozen engine and an owned window. It checks the
+encoded half-alpha red ancestor fill and clipped two-point green ring
+with one-point gap against each matching display receipt. The
+[recorded run](../evidence/mac-interaction-177/interaction.txt) has
+two startup drops and five confirmed frames covering neutral, descendant
+hover, simultaneous focus and hover, focus after pointer exit, and
+disabled. Unconfirmed and stale moves cannot advance the trace.
+These are synthetic input and submitted quad checks. They do not sample
+onscreen pixels or validate an assistive technology client.

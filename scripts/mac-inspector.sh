@@ -2,7 +2,7 @@
 # A local, network-free 10k-node virtualized Mac inspector gate against Blood v0.0.22.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# -lt 1 || $# -gt 2 || ( $# == 2 && $2 != --task-table ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--task-table]" >&2; exit 2; fi
+if [[ $# -lt 1 || $# -gt 2 || ( $# == 2 && $2 != --task-table && $2 != --interaction ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--task-table|--interaction]" >&2; exit 2; fi
 pin=$(cd "$1" && pwd)
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'BLOCKED: mac-inspector requires an arm64 Mac' >&2; exit 2; }
 archive=blood-0.0.22-macos-arm64.tar.gz
@@ -68,6 +68,12 @@ xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototyp
 "$blood" --db "$out/db" test fixtures/mac-inspector/inspector_10k_tests.blood | tee "$out/inspector_10k_tests.txt"
 "$blood" --db "$out/db" build vein_mac_inspector.main -o "$out/mac_inspector_native" | tee "$out/native_build.txt"
 
+if [[ ${2:-} == --interaction ]]; then
+    VEIN_INSPECTOR_SCENARIO=interaction "$out/mac_inspector_native" | tee "$out/interaction.txt"
+    grep -q '^INTERACTION_OK receipts=5 ' "$out/interaction.txt"
+    verify_inputs
+    exit 0
+fi
 if [[ ${2:-} == --task-table ]]; then
     "$blood" --db "$out/db" test fixtures/mac-inspector/table_tracer.blood | tee "$out/table-tracer-tests.txt"
     VEIN_INSPECTOR_SCENARIO=task-queue "$out/mac_inspector_native" | tee "$out/task-queue.txt"
