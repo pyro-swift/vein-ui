@@ -52,7 +52,7 @@ if [[ -n $native ]]; then
         "$compiler" -std=c23 -Wall -Wextra -Wshadow -Werror "${cppflags[@]}" -fsyntax-only "pkg/ui/linux/$file"
     done
     "$compiler" -std=c23 -Wall -Wextra -Wshadow -Werror -ffunction-sections -fdata-sections \
-        -I . "${cppflags[@]}" "$repo/fixtures/linux-dpi/actual_wayland_plan.c" -Wl,--gc-sections -lm -o actual-plan
+        -I . "${cppflags[@]}" "$repo/fixtures/linux-dpi/actual_wayland_plan.c" -Wl,--gc-sections -lm -lxkbcommon -o actual-plan
     ./actual-plan
 fi
 if [[ $native == --gpu ]]; then

@@ -25,3 +25,14 @@ stub when only the shared library was mounted. The GPU gate now checks
 for both WebGPU headers before linking. With the matching v29 headers
 and the shared library digest above, all seven readbacks and the return
 to integer resizing passed on llvmpipe.
+
+### Stationary pointer regression
+
+The original log predates the pointer correction. In the native callback
+test, motion at (99.75, 101.25) precedes a change to 125% zoom and a
+101 × 103 destination. No subsequent motion is sent. On cbe863d the press
+still used the old horizontal coordinate of 1596 sixteenths. The corrected
+adapter stores surface coordinates and projects on delivery. Both left
+button transitions now match the new 1293 × 1318 logical endpoints.
+The offline clang-23 replay also passed all seven llvmpipe readbacks.
+This exercises protocol callbacks directly, without physical mouse input.

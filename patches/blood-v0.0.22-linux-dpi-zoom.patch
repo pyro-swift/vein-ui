@@ -208,37 +208,59 @@ index 96be311..37f92ed 100644
 +    return points16 && surface > 0 ? (double)surface * 16.0 / (double)points16 : (double)fallback;
 +}
 diff --git a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
-index f196327..bd2062f 100644
+index f196327..90ab971 100644
 --- a/pkg/ui/linux/wayland_linux.c
 +++ b/pkg/ui/linux/wayland_linux.c
-@@ -545,7 +545,6 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
+@@ -538,4 +538,12 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
+ }
+ 
++// Button events have no coordinates. Store surface units until dispatch so
++// a stationary pointer follows a new viewport or application zoom.
++static void push_wayland_point(LinuxShell *s, uint32_t kind, uint32_t mods) {
++    double zx = ui_wl_axis_zoom(s->wl_projection.w16, s->wl_destination_w, ui_scale_of(s));
++    double zy = ui_wl_axis_zoom(s->wl_projection.h16, s->wl_destination_h, ui_scale_of(s));
++    push_point(s, kind, mods, s->ptr_x / zx, s->ptr_y / zy);
++}
++
+ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {
+     (void)p;
+@@ -545,7 +553,6 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
      s->ptr_inside = true;
      (void)apply_cursor(s, s->cur_kind);
 -    double us = (double)ui_scale_of(s);
 -    s->ptr_x = wl_fixed_to_double(x) / us;
 -    s->ptr_y = wl_fixed_to_double(y) / us;
-+    s->ptr_x = wl_fixed_to_double(x) / ui_wl_axis_zoom(s->wl_projection.w16, s->wl_destination_w, ui_scale_of(s));
-+    s->ptr_y = wl_fixed_to_double(y) / ui_wl_axis_zoom(s->wl_projection.h16, s->wl_destination_h, ui_scale_of(s));
++    s->ptr_x = wl_fixed_to_double(x);
++    s->ptr_y = wl_fixed_to_double(y);
  }
  // Nothing is under a pointer that has left: the scene sees it move outside the window. As on macOS,
-@@ -566,7 +565,6 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x,
+@@ -566,8 +573,7 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x,
      (void)p; (void)t;
      LinuxShell *s = d;
 -    double us = (double)ui_scale_of(s);
 -    s->ptr_x = wl_fixed_to_double(x) / us;
 -    s->ptr_y = wl_fixed_to_double(y) / us;
-+    s->ptr_x = wl_fixed_to_double(x) / ui_wl_axis_zoom(s->wl_projection.w16, s->wl_destination_w, ui_scale_of(s));
-+    s->ptr_y = wl_fixed_to_double(y) / ui_wl_axis_zoom(s->wl_projection.h16, s->wl_destination_h, ui_scale_of(s));
-     push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+-    push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
++    s->ptr_x = wl_fixed_to_double(x);
++    s->ptr_y = wl_fixed_to_double(y);
++    push_wayland_point(s, EV_MOVE, xkb_mods(s->xkb_st));
  }
-@@ -671,5 +669,5 @@ static void wayland_refresh_backing(LinuxShell *s) {
+ // A press and a release carry the point they happened at, so the host can tell a click from a drag.
+@@ -578,5 +584,5 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+     if (button == 0x110u) {
+         s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+-        push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
++        push_wayland_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st));
+     }
+ }
+@@ -671,5 +677,5 @@ static void wayland_refresh_backing(LinuxShell *s) {
      if (previous_scale != s->scale || previous_buffer_scale != s->wl_buffer_scale ||
          previous_w != s->wl_destination_w || previous_h != s->wl_destination_h) {
 -        ui_linux_push(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)(s->w_pt * 16u), .b = (int32_t)(s->h_pt * 16u), .t_ns = mono_ns() });
 +        ui_linux_push(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)shell_w16(s), .b = (int32_t)shell_h16(s), .t_ns = mono_ns() });
          ui_linux_request_repaint(s);
      }
-@@ -1184,12 +1182,7 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
+@@ -1184,12 +1190,7 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
      if (!s->gpu) goto fail;
      s->kind = UI_SURFACE_WAYLAND;
 -    // The size above assumed the largest limit; a smaller one can break its fit to buffer_scale.
@@ -254,7 +276,7 @@ index f196327..bd2062f 100644
 +    resize_gpu_for_shell(s);
      return true;
  fail:
-@@ -1374,12 +1367,13 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
+@@ -1374,12 +1375,13 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
      if (!s->ti) return 0u;
      if (next.active != 0u) {
 -        float ui_sc = ui_scale_of(s);

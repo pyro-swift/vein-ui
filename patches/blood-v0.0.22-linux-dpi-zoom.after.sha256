@@ -2,5 +2,5 @@
 38e72afe1b27aa00eee8752ac2bdc378456d2530416fbe3f1fc75609c06c3fb2  pkg/ui/linux/shell_linux.h
 5e2a2538d251ba18ffe7f06d5389c90207179201bbd462d605fa2e098e9091be  pkg/ui/linux/ui_linux.h
 743b47c803a18c149b68029198d903051b9d5106bcf6fbba0c3bf55949c0809d  pkg/ui/linux/wayland_buffer_plan.h
-139d62c7d52dde175f365910436f978eaf821a25d48ed3b7829fd7731ed2c8f4  pkg/ui/linux/wayland_linux.c
+7292747abc2ef565cdd0322e6a8a3b37ca6b82e93b22c492fa59d0327e569b96  pkg/ui/linux/wayland_linux.c
 11edf0686b08c0c4dfdab8df9ead54b200ac25542068f7bbbc2b4a8e37ee0e43  pkg/ui/linux/wgpu_linux.c
