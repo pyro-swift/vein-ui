@@ -1,0 +1,45 @@
+namespace preview
+
+priv fn route(s:ui.web.Surface<Msg>,id:ui.Id)->ui.engine.A11yNode {
+    for c in s.controls {if c.id==id.bits {return c}}
+    assert false
+    s.controls[0]
+}
+test "autocomplete capability follows its admitted field, not the list witness" {
+    let s=ui.web.Surface.open<Msg>(358.0,340.0,true)
+    let model=Model{}
+    let field=ui.key("root").child("query")
+    let plain=ui.key("root").child("plain")
+    let select=ui.key("root").child("select")
+    let h=s.step_with(mut model,1000u64,0u32,0u32,0,0,draw,on)
+    assert h.controls==4u32 && h.semantic_owners==1u32 && h.field_owners==1u32
+    let c=route(s,field)
+    assert c.reserved==32768u16 && c.pad==0u32
+    assert route(s,plain).reserved==0u16 && route(s,select).reserved==0u16
+    model.text="a"
+    s.win.invalidate()
+    let open=s.step_with(mut model,2000u64,0u32,0u32,0,0,draw,on)
+    assert open.controls==5u32
+    let c=route(s,field)
+    assert c.reserved==32769u16 && c.pad>0u32
+    model.text="ax"
+    s.win.invalidate()
+    let empty=s.step_with(mut model,3000u64,0u32,0u32,0,0,draw,on)
+    assert empty.controls==4u32
+    assert (route(s,field).reserved & 32768u16)!=0u16
+    model.swapped=true
+    model.text=""
+    s.win.invalidate()
+    let replaced=s.step_with(mut model,4000u64,0u32,0u32,0,0,draw,on)
+    assert replaced.controls==4u32
+    for c in s.controls {assert c.id!=field.bits}
+    assert route(s,ui.key("root").child("replacement")).reserved==32768u16
+}
+
+test "explicit suggestion flag leaves the old semantic signature intact" {
+    let old=ui.CompositeSem{role:.TextEntry}
+    let legacy=10u64
+    for _ in 0..5 {legacy=legacy.wrapping_mul(std.hash.FNV_PRIME)}
+    assert !old.list_autocomplete && old.signature()==legacy
+    assert ui.CompositeSem{role:.TextEntry,list_autocomplete:true}.signature()!=legacy
+}
