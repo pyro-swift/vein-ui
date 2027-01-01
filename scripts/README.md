@@ -22,6 +22,8 @@ Run `scripts/web-blood27.sh "$pin27" --inline-measure` for [inline anchored Hug,
 
 Run `scripts/web-full-reveal27.sh "$pin27"` for [whole-field focus reveal on the exact editable Web profiles](../fixtures/web-full-reveal27/README.md).
 
+Run `scripts/dialog-policy27.sh "$pin27"` for [accepted dialog modality on the grouped Web profiles](../fixtures/dialog-projection27/README.md).
+
 | Entry point | Scope |
 |---|---|
 | [check-invariants.sh](check-invariants.sh) | Repository checks, no Blood toolchain |

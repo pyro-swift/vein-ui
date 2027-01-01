@@ -1,0 +1,41 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -335,6 +335,29 @@
+     }
+ }
+ 
++/// Suppress geometric modal inference only for the exact accepted nonmodal
++/// blocker. Unspecified and independently modal blockers keep their behavior.
++priv fn accepted_nonmodal_blocker<Msg>(win: ui.Scene<Msg>, node: u64) -> bool {
++    if !win.overlay_semantics_current() { return false }
++    let decl = win.slab.v.decl
++    let anchor = ui.Id.none()
++    for a in decl.anchors {
++        if a.node.to_u64() == node && !a.gate_only && a.policy is .Some(p) && !p.modal {
++            anchor = a.anchor
++            break
++        }
++    }
++    if anchor.is_none() { return false }
++    let found = false
++    for i in 0..win.overlay_scope_count() {
++        let .Some(scope) = win.overlay_scope(i) else { continue }
++        if scope.id != decl.id[node] { continue }
++        if found || scope.anchor != anchor || scope.modal { return false }
++        found = true
++    }
++    found
++}
++
+ /// True when a visible semantic `Role.Dialog` node sits inside an active modal backdrop
+ /// (`ui.engine.modal_backdrop_cover`: declared overlay container with `blocks_input`,
+ /// finite positive alpha, and non-empty clipped bounds).
+@@ -345,7 +368,7 @@
+     let n = std.num.min<u64>(decl.len(), shown.live_row_len())
+     let k = 0u64
+     while k < n {
+-        if ui.engine.modal_backdrop_cover(decl, shown, k) is .None {
++        if ui.engine.modal_backdrop_cover(decl, shown, k) is .None || accepted_nonmodal_blocker(win, k) {
+             k = k + 1u64
+             continue
+         }
