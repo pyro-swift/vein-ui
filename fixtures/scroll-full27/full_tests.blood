@@ -1,0 +1,183 @@
+namespace scroll_focus27
+
+// A normal update turn: use the same public focus command as the append
+// action, with no consumer scroll state or geometry.
+fn request_last(mut s:State,move _msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    if s.count>0u64 {c.focus(field(s,s.count-1u64))}
+    c
+}
+fn remount_without_focus(mut s:State,move _msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    s.count+=1u64
+    c
+}
+
+test "fully clipped appended field reveals before pointer admission and scroll stays independent" {
+    provide {ui.WindowHost} {
+        let s=State{count:5u64}
+        let window=ui.Window.open(340.0,300.0,"Full field reveal",.Light,.Headless{scale:.Scale1x})
+        assert window.is_open() && window.window_display().is_none()
+        defer window.close()
+        let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+        defer scene.close();scene.prefer(.Full)
+        frame(mut scene,mut window,s)
+        // Append through the public message update; the old Append button is
+        // already offscreen and must not receive a manufactured pointer hit.
+        assert scene.control(body(s).child("append")).is_none()
+        ui.dispatch_with(mut scene,mut s,.Append,draw,update)
+        let id=field(s,5u64)
+        assert s.count==6u64 && scene.focused()!=id && scene.control(id).is_none()
+        frame(mut scene,mut window,s)
+        assert show(scene,s,5u64) && scene.scroll_of(body(s))==96.0
+        check_target(scene,s,5u64)
+        let old=bounds(scene,id)
+        assert field_pixel(window,old)
+        scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:-200.0},draw,update)
+        frame(mut scene,mut window,s)
+        assert scene.focused()==id && scene.control(id).is_none() && scene.scroll_of(body(s))==0.0
+        assert !field_pixel(window,old)
+        scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:12.3},draw,update)
+        frame(mut scene,mut window,s)
+        scene.invalidate();frame(mut scene,mut window,s)
+        assert scene.focused()==id && scene.scroll_of(body(s))==12.3
+        tab(mut scene,mut window,mut s,true)
+        assert show(scene,s,4u64) && (scene.scroll_of(body(s))-30.0).abs()<0.0001
+        // A fractional accepted offset is authoritative, not inferred from
+        // rounded screen coordinates. If a wheel intervenes before the hidden
+        // Tab is presented, decline the reveal without stealing current focus.
+        scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:-100.0},draw,update)
+        frame(mut scene,mut window,s)
+        scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:12.3},draw,update)
+        frame(mut scene,mut window,s)
+        assert scene.scroll_of(body(s))==12.3 && scene.focused()==field(s,4u64)
+        scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:10.0},draw,update)
+        scene.input_with(mut s,.Key{key:.Tab},draw,update)
+        frame(mut scene,mut window,s)
+        assert scene.focused()==field(s,4u64) && (scene.scroll_of(body(s))-22.3).abs()<0.0001
+        let _=dbg("FRACTIONAL declined on intervening wheel; offset=${scene.scroll_of(body(s))}, existing focus retained")
+        tab(mut scene,mut window,mut s,false)
+        assert show(scene,s,5u64) && (scene.scroll_of(body(s))-96.0).abs()<0.0001
+        check_target(scene,s,5u64)
+    }
+}
+
+test "a new fully clipped deferred target reveals only after identity receipt and activates only on visible receipt" {
+    let s=State{count:5u64}
+    let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+    defer scene.close();scene.prefer(.Full);scene.auto_confirm=false
+    let shell=ui.FakeShell{}
+    let initial=stage(mut scene,mut shell,s,1u64)
+    assert scene.confirm_present(initial,.Displayed)
+    ui.dispatch_with(mut scene,mut s,.Append,draw,update)
+    let id=field(s,5u64)
+    assert s.count==6u64 && scene.control(id).is_none()
+    let dropped=stage(mut scene,mut shell,s,2u64)
+    assert scene.scroll_of(body(s))==0.0 && scene.focused()!=id
+    assert scene.confirm_present(dropped,.Dropped)
+    assert scene.scroll_of(body(s))==0.0 && scene.focused()!=id && scene.control(id).is_none()
+    let _=dbg("DROPPED_CANDIDATE no scroll, focus or hit")
+    // A late Displayed receipt must also reject an owner retired after submit.
+    ui.dispatch_with(mut scene,mut s,.Ignore,draw,request_last)
+    let retired=stage(mut scene,mut shell,s,3u64)
+    ui.dispatch_with(mut scene,mut s,.Remove,draw,update)
+    assert s.count==5u64
+    // Reuse the same key before the old receipt returns, without replacing the
+    // submitted focus request. Only the new incarnation may later be admitted.
+    ui.dispatch_with(mut scene,mut s,.Ignore,draw,remount_without_focus)
+    assert s.count==6u64
+    assert scene.confirm_present(retired,.Displayed)
+    assert scene.focused()!=id && scene.control(id).is_none() && scene.scroll_of(body(s))==0.0
+    let _=dbg("RETIRED_REUSED no scroll, focus or hit")
+    ui.dispatch_with(mut scene,mut s,.Remove,draw,update)
+    assert s.count==5u64
+    let removed=stage(mut scene,mut shell,s,4u64)
+    assert scene.confirm_present(removed,.Displayed)
+    // Reappend the key as a new live incarnation. The first Displayed receipt
+    // establishes the candidate, not the hit; visible projection must follow.
+    ui.dispatch_with(mut scene,mut s,.Append,draw,update)
+    assert s.count==6u64
+    let candidate=stage(mut scene,mut shell,s,5u64)
+    assert scene.scroll_of(body(s))==0.0 && scene.focused()!=id
+    assert scene.confirm_present(candidate,.Displayed)
+    assert scene.scroll_of(body(s))==0.0 && scene.focused()!=id && scene.control(id).is_none()
+    let _=dbg("HIDDEN_DISPLAYED no scroll, focus or hit until next paint")
+    let revealed=stage(mut scene,mut shell,s,6u64)
+    assert scene.scroll_of(body(s))==96.0 && scene.focused()!=id && scene.control(id).is_none()
+    assert scene.confirm_present(revealed,.Dropped)
+    assert scene.focused()!=id && scene.control(id).is_none()
+    let _=dbg("DROPPED_REVEAL no focus or hit")
+    // The pending repaint drop must not activate the owner. Retry focus on the
+    // same live identity; only a visible receipt can activate it.
+    ui.dispatch_with(mut scene,mut s,.Ignore,draw,request_last)
+    let visible=stage(mut scene,mut shell,s,7u64)
+    assert scene.focused()!=id && scene.control(id).is_none()
+    assert scene.confirm_present(visible,.Displayed)
+    assert show(scene,s,5u64) && scene.scroll_of(body(s))==96.0
+    check_target(scene,s,5u64)
+}
+
+@derive(Copy)
+struct GuardState { disabled:bool=false, covered:bool=false, scale:f32=1.0, clip:bool=false, oversized:bool=false }
+fn guard_body()->ui.Id {ui.key("root").child("pane")}
+fn guarded_field()->ui.Id {guard_body().child("offscreen")}
+fn guard_draw(s:GuardState,mut v:ui.View<Msg>) {
+    let root_style=v.style(ui.Style{scale:s.scale,anchor_x:0.0,anchor_y:0.0})
+    let root=v.open_stack("root",ui.Box{w:.Fill,h:.Fill,style:root_style})
+    let scroll=v.open_scroll("pane",ui.Box.fill())
+    v.field("first","First","",ui.FieldSpec{h:.Fixed(32.0)},|move _text| .Ignore)
+    v.spacer("room",.Fill,.Fixed(340.0));v.decorative()
+    if s.clip {
+        // Deliberate zero-height clip: this field may not become a reveal candidate.
+        let clip=v.style(ui.Style{clip_children:true})
+        let hidden=v.open_col("hidden",ui.Box{w:.Fill,h:.Fixed(0.0),style:clip})
+        v.field("field","Hidden","",ui.FieldSpec{h:.Fixed(32.0)},|move _text| .Ignore)
+        v.end(move hidden)
+    } else {
+        v.field("offscreen","Offscreen","",ui.FieldSpec{h:.Fixed(if s.oversized {350.0} else {32.0})},|move _text| .Ignore)
+        if s.disabled {v.describe(ui.DISABLED,"")}
+    }
+    v.button_box("ordinary","Ordinary",.Fill,.Fixed(32.0),ui.StyleId.none(),.Ignore)
+    v.end(move scroll)
+    if s.covered {
+        let overlay=v.style(ui.Style{overlay:true,blocks_input:true})
+        let cover=v.open_col("cover",ui.Box{w:.Fill,h:.Fill,style:overlay})
+        v.button_box("other","Other",.Fill,.Fixed(32.0),ui.StyleId.none(),.Ignore)
+        v.end(move cover)
+    }
+    v.end(move root)
+}
+fn guard_focus(mut s:GuardState,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    if msg is .Append {c.focus(guard_body().child("ordinary"))}
+    else if s.clip {c.focus(guard_body().child("hidden").child("field"))}
+    else {c.focus(guarded_field())}
+    c
+}
+fn guard_stage(mut scene:ui.Scene<Msg>,mut shell:ui.FakeShell,s:GuardState) {
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},guard_draw)
+}
+
+test "disabled covered non-scroll clipped and transformed targets obtain no hidden focus or scroll" {
+    let cases=[GuardState{disabled:true},GuardState{covered:true},GuardState{scale:0.8},GuardState{clip:true},GuardState{oversized:true}]
+    for item in cases {
+        let s=item.clone()
+        let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+        defer scene.close();scene.prefer(.Instant)
+        let shell=ui.FakeShell{}
+        guard_stage(mut scene,mut shell,s)
+        let target=if s.clip {guard_body().child("hidden").child("field")} else {guarded_field()}
+        assert scene.control(target).is_none() && scene.scroll_of(guard_body())==0.0
+        ui.dispatch_with(mut scene,mut s,.Ignore,guard_draw,guard_focus)
+        guard_stage(mut scene,mut shell,s)
+        assert scene.focused()!=target && scene.control(target).is_none() && scene.scroll_of(guard_body())==0.0
+        ui.dispatch_with(mut scene,mut s,.Append,guard_draw,guard_focus)
+        guard_stage(mut scene,mut shell,s)
+        assert scene.focused()!=guard_body().child("ordinary") && scene.control(guard_body().child("ordinary")).is_none()
+        assert scene.scroll_of(guard_body())==0.0
+        for _ in 0u64..3u64 {
+            scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_focus)
+            guard_stage(mut scene,mut shell,s)
+            assert scene.focused()!=target && scene.focused()!=guard_body().child("ordinary") && scene.scroll_of(guard_body())==0.0
+            if !s.covered {assert scene.focused()==guard_body().child("first")}
+        }
+        let _=dbg("HIDDEN_REFUSED disabled=${s.disabled} covered=${s.covered} scale=${s.scale} clip=${s.clip} oversized=${s.oversized}")
+    }
+}
