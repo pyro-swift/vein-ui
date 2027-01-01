@@ -927,6 +927,82 @@
       ],
       "sha256": "e81531d43891b08e6860cca41f1ce15d2042bb366d679126023b0af4f3941955"
     },
+    "portable-focus-roles-input-inline-hug": {
+      "base": "portable-focus-roles-input",
+      "patches": [
+        "inline-anchor-hug"
+      ],
+      "sha256": "6e7241b453bef17594e202a198ad0272001a8fd7fd002e9967664918d56308c3"
+    },
+    "mac-focus-roles-input-inline-hug": {
+      "base": "mac-focus-roles-input",
+      "patches": [
+        "inline-anchor-hug"
+      ],
+      "sha256": "7b69b820291f087a9d876c8ebbac32c9392bc8001a31ce812b8ccd2c9b9cedee"
+    },
+    "mac-image-focus-roles-input-inline-hug": {
+      "base": "mac-image-focus-roles-input",
+      "patches": [
+        "inline-anchor-hug"
+      ],
+      "sha256": "2e23a0b54dc52f050cca6f2978a74f0c22300b2d6f8bad26c4f02383cec1204e"
+    },
+    "mac-font-focus-roles-input-inline-hug": {
+      "base": "mac-font-focus-roles-input",
+      "patches": [
+        "inline-anchor-hug"
+      ],
+      "sha256": "2934e39a2d0c0ac186b01887d1bfa38f4b899204fd081411efcdd02559ec1c27"
+    },
+    "win-d3d11-focus-roles-input-inline-hug": {
+      "base": "win-d3d11-focus-roles-input",
+      "patches": [
+        "inline-anchor-hug"
+      ],
+      "sha256": "4bb5e7b13b920b9c629624a62d0bdcae5efd0abbfdd70ff63b6932c155a14fb7"
+    },
+    "mac-outline-focus-roles-input-inline-hug": {
+      "base": "mac-focus-roles-input-inline-hug",
+      "patches": [
+        "mac-hierarchy-roles",
+        "mac-active",
+        "mac-outline-posts"
+      ],
+      "sha256": "bf83dce1cd87cdaf24dc5e9dd56f8785e9dc5d23d4b7a4551327d25bd0def944"
+    },
+    "mac-outline-field-focus-roles-input-inline-hug": {
+      "base": "mac-outline-focus-roles-input-inline-hug",
+      "patches": [
+        "mac-field-unmark-accept",
+        "mac-field-range",
+        "mac-field-ordered",
+        "mac-field-unmark-bind"
+      ],
+      "sha256": "566c46cce7b72b582424ea283fe178fecb6ec437730fb55d9a0230078af48ba9"
+    },
+    "mac-trace-focus-roles-input-inline-hug": {
+      "base": "mac-focus-roles-input-inline-hug",
+      "patches": [
+        "mac-accepted-frame"
+      ],
+      "sha256": "8ecfac227f491a448aa8bbcd77c2f77894dbc72f1e2a31b0f9c61b9e485919bd"
+    },
+    "mac-active-trace-focus-roles-input-inline-hug": {
+      "base": "mac-trace-focus-roles-input-inline-hug",
+      "patches": [
+        "mac-hierarchy-roles",
+        "mac-active"
+      ],
+      "sha256": "adba77e410ea20f115b6e24f7b0881f94e8f7a9ddaf45baaac6d6c07a9bc4ddd"
+    },
+    "mac-outline-trace-focus-roles-input-inline-hug": {
+      "base": "mac-outline-focus-roles-input-inline-hug",
+      "patches": [
+        "mac-accepted-frame"
+      ],
+      "sha256": "1516e060fb72710416ee9c71fa60efb2e705dca510d8f19666c4fcaaa9c4097e"
+    },
     "mac-field-focus-roles-input": {
       "base": "mac-orphan-portal-focus-multiple-lists-inline-anchor-hug-select-only-fields-full-reveal",
       "patches": [

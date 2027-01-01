@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Qualify the shared declaration source without launching a native window.
+# Qualify shared declarations and optional inline Hug on an offscreen Mac window.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-usage() { echo "usage: $0 <Blood-0.0.27-pin> [--input] [verified-win-d3d11-workspace]" >&2; exit 2; }
+usage() { echo "usage: $0 <Blood-0.0.27-pin> [--input|--inline-hug] [verified-win-d3d11-workspace]" >&2; exit 2; }
 [[ $# -ge 1 && $# -le 3 ]] || usage
 pin=$(cd "$1" && pwd -P)
 shift
 suffix=
-if [[ ${1:-} == --input ]]; then suffix=-input; shift; fi
+inline=0
+case "${1:-}" in
+    --input) suffix=-input; shift ;;
+    --inline-hug) suffix=-input-inline-hug; inline=1; shift ;;
+esac
 [[ $# -le 1 ]] || usage
 win_root=
 if [[ $# == 1 ]]; then win_root=$(cd "$1" && pwd -P); fi
@@ -30,6 +34,8 @@ fi
 if [[ -n "$win_root" ]]; then profiles+=(win-d3d11-focus-roles); fi
 for base in "${profiles[@]}"; do
     profile="$base$suffix"
+    # Ordinary field already carries the same inline layout patch.
+    if [[ $inline == 1 && $base == mac-field-focus-roles ]]; then profile="$base-input"; fi
     ws="$out/$profile"
     if [[ $base == win-d3d11-focus-roles ]]; then
         mkdir "$ws"
@@ -68,6 +74,15 @@ for base in "${profiles[@]}"; do
         if [[ $base == portable-focus-roles || ( $base == "$mac_probe" && $(uname -sm) == 'Darwin arm64' ) ]]; then
             "$blood" --db "$out/$profile-db" test probe/direct.blood --engine native | tee "$out/$profile.direct.log"
             grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/$profile.direct.log"
+        fi
+        if [[ $inline == 1 && $(uname -sm) == 'Darwin arm64' &&
+              ( $base == mac-outline-field-focus-roles || $base == mac-field-focus-roles ) ]]; then
+            cp -R "$repo/fixtures/inline-anchor-hug27" inline_probe
+            printf 'namespace inline_anchor_hug\nfn historical()->bool {false}\n' >inline_probe/expect.blood
+            echo "Workspace { members:[$members,\"probe\",\"inline_probe\"] }" >workspace.blood
+            "$blood" --db "$out/$profile-db" test inline_probe/tests.blood --engine native --show-output --timeout 60 2>&1 | tee "$out/$profile.inline.log"
+            grep -Fq 'executed=3 passed=3 failed=0 skipped=0 refused=0' "$out/$profile.inline.log"
+            python3 -B inline_probe/pixels.py . "$out/$profile.inline.log"
         fi
     )
 done
