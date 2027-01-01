@@ -16,6 +16,22 @@ measure the retained scene and submission buffers beside CPU/layout timing on
 the same revision and backend; do not estimate a missing category from RSS.
 #140 remains open.
 
+## Per-window residency scheduling (#141)
+
+Feed the scheduler monotonic dispatch times from a single window lifetime.
+An older tick cannot authorize a reclaim after a newer busy observation.
+The untimed host suspend and resume wrappers use zero for visibility changes
+and the synchronous hidden tick. These calls preserve the last observed
+time. Never treat zero as a delayed timer callback. Repeated notifications
+for an unchanged visibility state advance the clock without rearming a trim. A delayed restore older
+than the most recent hidden observation cannot reopen the window.
+
+The [portable tests](../fixtures/resource-gauges/gauge_tests.blood) exercise
+100 two-window cycles with scaled timestamps, resize and GPU deferral,
+stale activity and duplicate notifications. The counters describe policy
+decisions. Only the native owner can verify release or measure footprint.
+Visible-idle trim stays disabled by default pending matched measurements.
+
 ## Portable ledger
 
 The first slice is an opt-in, allocation-free observation of the existing

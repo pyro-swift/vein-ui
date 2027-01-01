@@ -231,3 +231,71 @@ test "reopening a backing ledger never reauthorizes a released token" {
     assert next.gpu_gauge().uploaded_image_bytes == 16u64
     assert next.end_release(live)
 }
+
+test "stale activity and repeated visibility callbacks cannot rearm residency" {
+    let cfg = vein_ui_engine.ResidencyConfig { visible_idle_threshold_ns: .Some(10u64) }
+    let r = vein_ui_engine.ResidencyStateMachine.new(cfg, 100u64)
+    assert r.evaluate_tick(110u64, false, false) is .VisibleIdleTrim
+    r.note_activity(105u64)
+    assert r.evaluate_tick(116u64, false, false) is .None
+    r.note_hidden(120u64)
+    assert r.evaluate_tick(119u64, false, false) is .None
+    assert r.evaluate_tick(120u64, false, true) is .DeferredBusy
+    r.note_restored(118u64)
+    assert r.evaluate_tick(121u64, false, false) is .HiddenReclaim
+    r.note_hidden(122u64)
+    assert r.evaluate_tick(123u64, false, false) is .None
+    r.note_restored(124u64)
+    r.note_hidden(121u64)
+    r.note_restored(129u64)
+    assert r.evaluate_tick(134u64, false, false) is .VisibleIdleTrim
+    assert r.stats.restores == 1u64 && r.stats.hidden_reclaims == 1u64
+}
+
+test "untimed host visibility transitions do not rewind idle time" {
+    let cfg = vein_ui_engine.ResidencyConfig { visible_idle_threshold_ns: .Some(10u64) }
+    let r = vein_ui_engine.ResidencyStateMachine.new(cfg, 100u64)
+    r.note_hidden(0u64)
+    assert r.evaluate_tick(0u64, false, false) is .HiddenReclaim
+    r.note_restored(0u64)
+    assert r.evaluate_tick(101u64, false, false) is .None
+    assert r.evaluate_tick(110u64, false, false) is .VisibleIdleTrim
+}
+
+test "one hundred idle hide restore cycles isolate a continuously active sibling" {
+    let cfg = vein_ui_engine.ResidencyConfig { soft_trim_ns: 30u64, visible_idle_threshold_ns: .Some(10u64) }
+    let a = vein_ui_engine.ResidencyStateMachine.new(cfg, 0u64)
+    let b = vein_ui_engine.ResidencyStateMachine.new(cfg, 0u64)
+    for cycle in 0u64..100u64 {
+        let start = cycle * 30u64
+        a.note_activity(start)
+        assert a.evaluate_tick(start+10u64, true, false) is .DeferredBusy
+        assert a.evaluate_tick(start+11u64, false, false) is .VisibleIdleTrim
+        a.note_hidden(start+12u64)
+        assert a.evaluate_tick(start+12u64, false, true) is .DeferredBusy
+        assert a.evaluate_tick(start+13u64, false, false) is .HiddenReclaim
+        a.note_restored(start+29u64)
+        assert a.evaluate_tick(start+30u64, false, false) is .None
+        b.note_activity(start+29u64)
+        assert b.evaluate_tick(start+30u64, false, false) is .SoftTrim
+    }
+    assert a.stats.restores == 100u64 && a.stats.deferred_busy_trims == 200u64
+    assert a.stats.hidden_reclaims == 100u64 && a.stats.visible_idle_trims == 100u64
+    assert a.stats.soft_trims == 0u64 && b.stats.soft_trims == 100u64
+    assert b.stats.hidden_reclaims == 0u64 && b.stats.visible_idle_trims == 0u64
+}
+
+test "duplicate visibility observations fence older transitions without resetting trim" {
+    let r = vein_ui_engine.ResidencyStateMachine.new(vein_ui_engine.ResidencyConfig {}, 100u64)
+    r.note_hidden(110u64)
+    r.note_hidden(130u64)
+    r.note_restored(120u64)
+    assert r.evaluate_tick(131u64, false, false) is .HiddenReclaim
+    r.note_hidden(135u64)
+    assert r.evaluate_tick(136u64, false, false) is .None
+    r.note_restored(140u64)
+    r.note_restored(160u64)
+    r.note_hidden(150u64)
+    assert r.evaluate_tick(161u64, false, false) is .None
+    assert r.stats.restores == 1u64 && r.stats.hidden_reclaims == 1u64
+}

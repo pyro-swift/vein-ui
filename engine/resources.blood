@@ -1702,6 +1702,7 @@ pub struct ResidencyStateMachine {
     config: ResidencyConfig = ResidencyConfig {}
     stats: ResidencyStats = ResidencyStats {}
     last_activity_ns: u64 = 0u64
+    observed_ns: u64 = 0u64
     hidden_since_ns: u64 = 0u64
     is_hidden: bool = false
     visible_idle_trimmed: bool = false
@@ -1714,6 +1715,7 @@ pub fn ResidencyStateMachine.new(config: ResidencyConfig, now_ns: u64) -> Reside
         config
         stats: ResidencyStats { last_trim_ns: now_ns, ..ResidencyStats {} }
         last_activity_ns: now_ns
+        observed_ns: now_ns
     }
 }
 
@@ -1724,25 +1726,32 @@ pub fn ResidencyStateMachine.set_config(mut r: ResidencyStateMachine, config: Re
 
 @budget(max_heap_allocs: 0)
 pub fn ResidencyStateMachine.note_activity(mut r: ResidencyStateMachine, now_ns: u64) {
-    if now_ns > r.last_activity_ns {
-        r.last_activity_ns = now_ns
-    }
+    if r.is_hidden || now_ns < r.observed_ns || now_ns <= r.last_activity_ns { return }
+    r.observed_ns = now_ns
+    r.last_activity_ns = now_ns
     r.visible_idle_trimmed = false
 }
 
 @budget(max_heap_allocs: 0)
 pub fn ResidencyStateMachine.note_hidden(mut r: ResidencyStateMachine, now_ns: u64) {
+    // Untimed suspend/resume calls use zero. Preserve the monotonic clock.
+    if now_ns != 0u64 && now_ns < r.observed_ns { return }
+    if now_ns != 0u64 { r.observed_ns = now_ns }
+    if r.is_hidden { return }
     r.is_hidden = true
-    r.hidden_since_ns = now_ns
+    r.hidden_since_ns = r.observed_ns
     r.hidden_reclaimed = false
 }
 
 @budget(max_heap_allocs: 0)
 pub fn ResidencyStateMachine.note_restored(mut r: ResidencyStateMachine, now_ns: u64) {
+    if now_ns != 0u64 && now_ns < r.observed_ns { return }
+    if now_ns != 0u64 { r.observed_ns = now_ns }
+    if !r.is_hidden { return }
     r.is_hidden = false
     r.hidden_reclaimed = false
     r.visible_idle_trimmed = false
-    r.last_activity_ns = now_ns
+    r.last_activity_ns = r.observed_ns
     r.stats.restores += 1u64
 }
 
@@ -1753,6 +1762,8 @@ pub fn ResidencyStateMachine.evaluate_tick(
     resizing: bool,
     gpu_busy: bool,
 ) -> ResidencyTrimAction {
+    if now_ns < r.observed_ns && !(now_ns == 0u64 && r.is_hidden) { return .None }
+    if now_ns > r.observed_ns { r.observed_ns = now_ns }
     let want_hidden = r.is_hidden && r.config.reclaim_hidden_targets && !r.hidden_reclaimed
     let want_idle = !r.is_hidden && match r.config.visible_idle_threshold_ns {
         .Some(idle_ns) => idle_ns > 0u64 && !r.visible_idle_trimmed && now_ns >= r.last_activity_ns && (now_ns - r.last_activity_ns) >= idle_ns
@@ -1770,7 +1781,7 @@ pub fn ResidencyStateMachine.evaluate_tick(
     if want_hidden {
         r.hidden_reclaimed = true
         r.stats.hidden_reclaims += 1u64
-        r.stats.last_trim_ns = now_ns
+        r.stats.last_trim_ns = r.observed_ns
         r.stats.last_action = .HiddenReclaim
         return .HiddenReclaim
     }
