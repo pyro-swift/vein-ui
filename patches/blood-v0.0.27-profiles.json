@@ -44,7 +44,8 @@
     "modal-scope-authority-after-hidden-action",
     "web-modal-authority",
     "web-presentation-gap",
-    "declared-text-ellipsis"
+    "declared-text-ellipsis",
+    "web-ordinary-groups"
   ],
   "rebases": [
     "layout-environment",
@@ -129,7 +130,8 @@
     "modal-scope-authority-after-hidden-action": "7f3b0f39a1d73a59006635642b8b03be84124e03a484a9a8a6f09e1e41c1dbba",
     "web-modal-authority": "8bf3171f5bfeea014bc7bdac58610f95e8949ae81acb80360231b5017b00db76",
     "web-presentation-gap": "31db7ab242511947d1f90583d57666ebf086638b85536651c110ff3a89502c56",
-    "declared-text-ellipsis": "b0d12aa2499c84d670f99f1f4cbd08a898b6f5cb750b6dfc180f72a09776dbc4"
+    "declared-text-ellipsis": "b0d12aa2499c84d670f99f1f4cbd08a898b6f5cb750b6dfc180f72a09776dbc4",
+    "web-ordinary-groups": "43ee5d29488b5ae29a17d17be8e37ba5e88d413b44d061e5d14af3b43cf05c83"
   },
   "profiles": {
     "stock": {
@@ -1446,6 +1448,20 @@
         "declared-text-ellipsis"
       ],
       "sha256": "4262b2df08b7ebfcc9e1ed9dba69f3e6e8faceb1bb97c7d8e62dab4f57ebeef7"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "web-ordinary-groups"
+      ],
+      "sha256": "00e986cc94a0ce2e836c115ce754aee9e23894717f1d8fba3d87ec8804af7ec0"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis",
+      "patches": [
+        "web-ordinary-groups"
+      ],
+      "sha256": "5e57617731b656ff7e9013734089ca6a7d4a2bf15a1a6fcabf27c680cf055a7a"
     }
   },
   "rebase_sources": {
