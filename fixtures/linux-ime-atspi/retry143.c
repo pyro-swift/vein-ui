@@ -1,0 +1,47 @@
+// Link against the staged adapter. Never contact a desktop session.
+#define _POSIX_C_SOURCE 200809L
+#include "pkg/ui/linux/ui_linux.h"
+#include <assert.h>
+#include <dbus/dbus.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+static unsigned probes;
+static bool unavailable;
+DBusConnection *__real_dbus_bus_get(DBusBusType, DBusError *);
+DBusConnection *__wrap_dbus_bus_get(DBusBusType type, DBusError *err) {
+    assert(type == DBUS_BUS_SESSION);
+    ++probes;
+    if (unavailable) {
+        dbus_set_error_const(err, DBUS_ERROR_NO_SERVER, "offline");
+        return NULL;
+    }
+    return __real_dbus_bus_get(type, err);
+}
+
+int main(void) {
+    assert(getenv("DBUS_SESSION_BUS_ADDRESS"));
+    unsetenv("AT_SPI_BUS_ADDRESS");
+    unavailable = true;
+    UiLinuxA11y *a = ui_linux_a11y_create("idle");
+    assert(a && ui_linux_a11y_bus_status(a) == 0);
+    fprintf(stderr, "offline probes=%u\n", probes);
+    assert(probes == 1);
+    ui_linux_a11y_pump(a);
+    assert(probes == 1);
+    struct timespec delay = {0, 550000000};
+    assert(nanosleep(&delay, NULL) == 0);
+    ui_linux_a11y_pump(a);
+    assert(probes == 2 && ui_linux_a11y_bus_status(a) == 0);
+    unavailable = false;
+    // Exercise fallback without activating the desktop accessibility broker.
+    assert(setenv("AT_SPI_BUS_ADDRESS", "unix:path=/dev/null/not-a-bus", 1) == 0);
+    assert(nanosleep(&delay, NULL) == 0);
+    ui_linux_a11y_pump(a);
+    assert(probes == 3 && ui_linux_a11y_bus_status(a) == 1);
+    const uint8_t msg[] = "ready";
+    assert(ui_linux_a11y_announce(a, msg, sizeof(msg)-1, true));
+    ui_linux_a11y_destroy(a);
+    puts("single offline lookup, throttled pump, late session fallback and announcement OK");
+}

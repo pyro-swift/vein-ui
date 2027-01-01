@@ -49,7 +49,7 @@ index e52ddef..9ba3992 100644
  
  /// Queries the linked platform host's capability bitmask without opening a window.
 diff --git a/pkg/ui/linux/a11y_linux.c b/pkg/ui/linux/a11y_linux.c
-index 6985d9f..76b8724 100644
+index 6985d9f..0f50c0e 100644
 --- a/pkg/ui/linux/a11y_linux.c
 +++ b/pkg/ui/linux/a11y_linux.c
 @@ -1,8 +1,7 @@
@@ -1128,7 +1128,7 @@ index 6985d9f..76b8724 100644
 +                }
 +            }
 +            dbus_connection_unref(sess);
-+        }
++        } else return false; // No session bus for fallback. Retry on the next probe.
 +    }
 +
 +    DBusConnection *conn = NULL;
