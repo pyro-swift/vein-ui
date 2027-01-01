@@ -52,7 +52,8 @@
     "composed-action-reveal",
     "dialog-trigger",
     "web-dialog-trigger",
-    "web-ordinary-lists"
+    "web-ordinary-lists",
+    "web-ime-pointer-order"
   ],
   "rebases": [
     "layout-environment",
@@ -145,7 +146,8 @@
     "composed-action-reveal": "867c9856e5e02fd3c71d1a7c3ca8fd8140606f83496ac0d3e8cfa12e6141d1eb",
     "dialog-trigger": "40bc52df4637833daa6ec255e33d0769a550051f312b202c4247f97c2bc49fd3",
     "web-dialog-trigger": "fab48c5d2e13853dcec2b2afaf47cef7b136de8ae7373ddb69ea334c95ac0011",
-    "web-ordinary-lists": "9487e689900b7be4cc3d084d8fe265e8757818876f51d710fc9723a4922b140c"
+    "web-ordinary-lists": "9487e689900b7be4cc3d084d8fe265e8757818876f51d710fc9723a4922b140c",
+    "web-ime-pointer-order": "49226cbe4318c528aaeb6aac71237b21cfbe2fd0e455c6de308c92ff6d1ae7ea"
   },
   "profiles": {
     "stock": {
@@ -1558,6 +1560,20 @@
         "web-ordinary-lists"
       ],
       "sha256": "605346073e7805901c0f17653212afb005d8d46d440e93a71b356bca316c746e"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists",
+      "patches": [
+        "web-ime-pointer-order"
+      ],
+      "sha256": "57ec614f227b77c7d79ce60026ed723766200eaeadf13817c5f0684a86dc6011"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists",
+      "patches": [
+        "web-ime-pointer-order"
+      ],
+      "sha256": "f44098584edcb6555e77bd0e2aa55cabf3cfb21f6faabac5c3e8e86d220cba7f"
     }
   },
   "rebase_sources": {
