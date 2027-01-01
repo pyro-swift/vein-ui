@@ -1,0 +1,105 @@
+namespace input323
+
+priv extern service Probe {
+    @target(os="macos") priv fn step() -> u64 = "step323";
+    @target(os="macos") priv fn mark(kind: u64) -> u64 = "mark323";
+}
+@derive(Eq, Show)
+priv enum Msg { Edit(str, bool), A, B, C, Step(u64) }
+priv struct State {
+    text: str = ""
+    change: u64 = 0
+    tick: u64 = 0
+    edits: u64 = 0
+    replaced: u64 = 0
+    a: u64 = 0
+    b: u64 = 0
+    c: u64 = 0
+}
+
+priv fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    let root = v.open_col("root", ui.Box.fill())
+    if s.change == 2 {
+        v.field("draft", "Draft", s.text, ui.FieldSpec {}, |move text| .Edit(move text, true))
+    } else {
+        v.field("draft", "Draft", s.text, ui.FieldSpec {}, |move text| .Edit(move text, false))
+    }
+    if s.change == 1 { v.button("b", "Second", .B) }
+    if s.change == 3 { v.button("c", "Replacement", .C) }
+    else { v.button("a", "First", .A) }
+    if s.change != 1 { v.button("b", "Second", .B) }
+    v.text("status", "Refresh ${s.tick}", ui.StyleId.none())
+    v.end(move root)
+}
+
+priv fn update(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    match m {
+        .Edit(text, replacement) => {
+            s.text = text.clone()
+            s.edits += 1
+            if replacement { s.replaced += 1 }
+        }
+        .A => s.a += 1
+        .B => s.b += 1
+        .C => s.c += 1
+        .Step(n) => {
+            if n == 1 || n == 5 { cmds.focus(ui.key("root").child("draft")) }
+            if n == 2 || n == 4 { cmds.focus(ui.key("root").child("a")) }
+            if n >= 10 {
+                s.tick += 1
+                if n < 20 { s.change = n - 10 }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { ui.WindowHost, Probe } {
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        r.set_idle_wait_ms(5u64)
+        let s = State {}
+        let last = 99u64
+        let total = 0u64
+        while true {
+            assert r.next(mut s, |_s, mut shell| {
+                shell.window(ui.app.MAIN, "Input323", 400.0, 280.0)
+            }, draw, update)
+            if r.window_handle(ui.app.MAIN) == 0 { continue }
+            let .Some(slot) = r.take_slot(0u64) else { continue }
+            let f = slot.session.scene.focused()
+            let root = ui.key("root")
+            let id = if f == root.child("draft") { 1u64 } else if f == root.child("a") { 2u64 } else if f == root.child("b") { 3u64 } else if f == root.child("c") { 4u64 } else { 0u64 }
+            r.restore_slot(0u64, move slot)
+            if id != last {
+                let _ = Probe.mark(100u64 + id)
+                last = id
+            }
+            let count = s.a + s.b + s.c + s.edits
+            if count != total {
+                let _ = Probe.mark(50u64)
+                total = count
+            }
+            let n = Probe.step()
+            if n == 30 { break }
+            if n > 0 {
+                if n == 14 {
+                    assert r.send(mut s, ui.app.MAIN, .Step(4), update)
+                    if r.window_handle(ui.app.MAIN) != 0 {
+                        let .Some(mid) = r.take_slot(0u64) else { assert false; break }
+                        if mid.session.scene.focused() == ui.key("root").child("a") {
+                            let _ = Probe.mark(102)
+                            last = 2
+                        }
+                        r.restore_slot(0u64, move mid)
+                    }
+                    assert r.send(mut s, ui.app.MAIN, .Step(5), update)
+                }
+                assert r.send(mut s, ui.app.MAIN, .Step(n), update)
+                let _ = Probe.mark(n)
+            }
+        }
+        std.sys.Stdio.eprintln("RESULT ${s.a} ${s.b} ${s.c} ${s.edits} ${s.replaced} [${s.text}]")
+        r.close()
+    }
+    0u8
+}

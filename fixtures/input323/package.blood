@@ -1,0 +1,14 @@
+Package {
+    name: "input323"
+    entry: "input323.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.app", allow_ffi: true }, Dep { name: "ui.authority" }]
+    ffi: Ffi {
+        symbols: ["step323", "mark323"]
+        macos: Link {
+            c_sources: ["driver.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "Metal", "QuartzCore"]
+        }
+    }
+}

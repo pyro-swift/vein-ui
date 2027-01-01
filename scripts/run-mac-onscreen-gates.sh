@@ -9,6 +9,7 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
   echo "       $0 <path-to-blood-v0.0.26-pin> --accepted-frame|--image-retirement|--hierarchy|--active|--outline-posts|--focus-repaint|--navigation|--visibility|--cover" >&2
   echo "       $0 <path-to-blood-v0.0.27-pin> --blood27|--field-route27|--field-route27-control|--field-route27-candidate" >&2
   echo "       $0 <E01-control-evidence-directory> --navigation27" >&2
+  echo "       $0 <input323-build-directory> --input323" >&2
   exit 2
 fi
 
@@ -57,6 +58,8 @@ elif [[ ${2:-} == --navigation ]]; then
   GATES=(scripts/mac-navigation26.sh)
 elif [[ ${2:-} == --navigation27 ]]; then
   GATES=(scripts/mac-navigation27.sh)
+elif [[ ${2:-} == --input323 ]]; then
+  GATES=(fixtures/input323/serial.py)
 elif [[ ${2:-} == --cover ]]; then
   GATES=(scripts/mac-cover26.sh)
 elif [[ ${2:-} == --visibility ]]; then
