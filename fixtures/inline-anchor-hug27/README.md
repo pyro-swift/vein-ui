@@ -81,3 +81,52 @@ pre-existing profile definitions and patch hashes compare identically.
 
 No browser leaf, physical display, OS keyboard/IME or screen-reader
 certification is included.
+
+## Shared native declaration profiles
+
+The same fixed-owner inline Hug patch is available after the common input
+declarations, without changes to existing profiles or patch bytes. Append
+`-inline-hug` to the following leaves:
+
+| Existing input profile | New opt-in starts from |
+| --- | --- |
+| portable, mac, mac-image, mac-font, win-d3d11 | Their respective `*-focus-roles-input` |
+| mac-outline, mac-trace | `mac-focus-roles-input-inline-hug` |
+| mac-active-trace | `mac-trace-focus-roles-input-inline-hug` |
+| mac-outline-field, mac-outline-trace | `mac-outline-focus-roles-input-inline-hug` |
+
+The Mac trace and outline host suffixes are unchanged. The ordinary
+`mac-field-focus-roles-input` and current Web profiles already include the
+patch, so they need no new variant. This changes only the fixed-owner anchored
+Hug height behavior, not general out-of-flow allocation, orphan-focus policy,
+or host receipt/accessibility mechanisms. Restore the preceding profiles for
+rollback.
+
+Run the shared staging and declaration checks, with the existing offscreen
+pixel and hit fixture on Mac:
+
+```sh
+scripts/common-roles27.sh "$pin" --inline-hug
+scripts/common-roles27.sh "$pin" --inline-hug "$win_d3d11_workspace"
+```
+
+The second command requires an already verified `win-d3d11` workspace.
+It evaluates Windows source on the local compiler, not a Windows renderer.
+
+Observed on arm64 Mac using Blood 0.0.27:
+
+- All ten new complete UI digests match independent postimages obtained by
+  applying the existing inline patch to each original input leaf. The checked
+  staging chain also matches these digests, including incremental outline and
+  trace descendants and the verified D3D11 starting workspace.
+- Ten VM declaration replays and one portable native logical Scene replay
+  pass. This is source and logical behavior, not Windows rendering.
+- The unchanged inline fixture passes 3/3 on the historical outline-field
+  control (explicitly expecting its 24 pt clamp), 3/3 on the new outline-field
+  profile, and 3/3 on the existing ordinary field profile. Both positive
+  profiles measure the same natural 93.46875 pt height, 109.953125 pt at
+  160 pt width, and an action clipped to 15.535156 logical pt in a 77 pt
+  panel. Both pixel checks see 24 full and 16 clipped fill rows. Explicit
+  height, edge flip, focus return, stale pick rejection and the original
+  sibling flow controls pass. No physical display, OS input or accessibility
+  certification is implied.
