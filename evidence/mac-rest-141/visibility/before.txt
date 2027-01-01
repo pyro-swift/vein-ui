@@ -1,0 +1,1 @@
+RESOURCE_LIFETIME_NATIVE_FAIL code=38 active=0 pending=0 flights=0 alloc=2 reclaim=2 gpu_up=2 gpu_rel=2 errs=1 warm_alloc=0

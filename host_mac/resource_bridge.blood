@@ -729,6 +729,7 @@ pub fn MacResourceBridge.suspend_at(
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
+    if br.is_gpu_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
     // Clear native marked text before the view relinquishes focus. The
     // retained field survives, but its previous candidate rect cannot.
     let _ = s.window.set_ime_cursor(ui.ImeCursor.inactive())
@@ -737,7 +738,6 @@ pub fn MacResourceBridge.suspend_at(
     if !s.tree.set_environment(env) {
         return .Err(br.record_err(.SurfaceUnavailable))
     }
-    retire_pending_for_bridge(mut s)
     let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
     for dead in dead_list {
         s.window.release_image(ui.ImageId { raw: dead.slot })
@@ -766,6 +766,7 @@ pub fn MacResourceBridge.resume_at(
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
+    if br.is_gpu_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
     s.window.set_visible(true)
     s.sync_identity()
     let env = vein_ui_engine.Environment { visible: true, ..s.tree.environment() }

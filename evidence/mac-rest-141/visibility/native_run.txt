@@ -1,0 +1,8 @@
+RESOURCE_LIVE_1 dgen=1 lgen=1 slot=1 presented_ns=2181528836907376
+RESIZE_REPLACE_2 lgen=2 old_reclaimed=1 new_slot=2 presented_ns=2181528970240292
+HIDE_SUSPEND_3 encodes_during_suspend=0 presented_ns=2181529103573334
+ADOPT_RECREATE_4 lgen=3 presented_ns=2181529178573084
+WINDOW_RECREATE_5 dgen=2 slot=1 presented_ns=2181529261906167
+SIM_DEVICE_LOSS_6 dgen=3 slot=1 presented_ns=2181529870237959 state_preserved=1
+TEARDOWN_ZERO_LEAKS_7 allocated=4 reclaimed=4 gpu_uploads=4 gpu_reclaimed=4 warm_alloc_delta=0 explicit_errors=16
+RESOURCE_LIFETIME_NATIVE_OK
