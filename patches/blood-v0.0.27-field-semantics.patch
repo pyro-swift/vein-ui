@@ -1,0 +1,34 @@
+--- a/pkg/ui/sem.blood
++++ b/pkg/ui/sem.blood
+@@ -19,6 +19,11 @@
+     selected: bool = false
+     expanded: bool = false
+     multiple: bool = false
++    /// TextEntry state belongs to the editor, independently of any visible message.
++    required: bool = false
++    invalid: bool = false
++    /// An advisory message in addition to the description, not an error.
++    status: ui.Id = ui.Id.none()
+     checked: ui.CheckState = .Unset
+     range: Option<ui.RangeSem> = .None
+ }
+@@ -28,6 +33,9 @@
+     let checked = match s.checked { .Unset => 0u64, .Off => 1u64, .On => 2u64, .Mixed => 3u64 }
+     let h = role | (checked << 8u64) | (if s.selected { 1024u64 } else { 0u64 }) | (if s.expanded { 2048u64 } else { 0u64 })
+     if s.multiple { h = h | 4096u64 }
++    if s.required { h = h | 8192u64 }
++    if s.invalid { h = h | 16384u64 }
++    if !s.status.is_none() { h = (h ^ s.status.bits).wrapping_mul(std.hash.FNV_PRIME) }
+     for x in [s.label.bits, s.description.bits, s.error.bits, s.controls.bits, s.active.bits] { h = (h ^ x).wrapping_mul(std.hash.FNV_PRIME) }
+     if s.range is .Some(r) {
+         h = (h ^ 1u64).wrapping_mul(std.hash.FNV_PRIME)
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -1020,6 +1020,7 @@
+             let c = value
+             if !c.label.is_none() && t.find(c.label) is .None { c.label = ui.Id.none() }
+             if !c.description.is_none() && t.find(c.description) is .None { c.description = ui.Id.none() }
++            if !c.status.is_none() && t.find(c.status) is .None { c.status = ui.Id.none() }
+             if !c.error.is_none() && t.find(c.error) is .None { c.error = ui.Id.none() }
+             if !c.controls.is_none() && t.find(c.controls) is .None { c.controls = ui.Id.none() }
+             if !c.active.is_none() && t.find(c.active) is .None { c.active = ui.Id.none() }

@@ -1,0 +1,10 @@
+namespace preview
+
+fn describe(mut v:ui.View<Msg>,owner:ui.Id,home:bool,text:str) {
+    let open=!home && text=="a"
+    v.describe_composite(ui.CompositeSem{
+        role:.TextEntry, description:owner.child("hint"),
+        error:if text=="" {owner.child("feedback")} else {ui.Id.none()},
+        expanded:open, controls:if open {owner.child("choices")} else {ui.Id.none()}
+    })
+}
