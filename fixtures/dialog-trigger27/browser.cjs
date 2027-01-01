@@ -4,6 +4,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core')
 const site=path.resolve(process.argv[2]),registered=process.argv.includes('--font')
 const loc=(page,name)=>page.locator('#surface [aria-label="'+name+'"]')
 const requirements=process.argv.includes('--require-name')||process.argv.includes('--require-trigger')
+const typed=process.argv.includes('--typed')
+const diagnose=process.argv.includes('--diagnose-mode3')
+const hostOverride=process.argv.includes('--host-override')?path.resolve(process.argv[process.argv.indexOf('--host-override')+1]):null
 async function click(page,name){
   const b=await loc(page,name).boundingBox()
   assert(b&&b.width>0&&b.height>0)
@@ -22,7 +25,7 @@ async function snapshot(page,cdp){
   }))
   const {nodes}=await cdp.send('Accessibility.getFullAXTree')
   return {dom,ax:nodes.filter(n=>!n.ignored&&n.name?.value).map(n=>({
-    name:n.name.value,role:n.role?.value,properties:Object.fromEntries((n.properties??[]).filter(p=>['expanded','hasPopup','controls','modal'].includes(p.name)).map(p=>[p.name,p.value?.value??p.value?.relatedNodes?.map(x=>x.idref)]))
+    name:n.name.value,role:n.role?.value,nodeId:n.nodeId,parentId:n.parentId,properties:Object.fromEntries((n.properties??[]).filter(p=>['expanded','hasPopup','controls','modal'].includes(p.name)).map(p=>[p.name,p.value?.value??p.value?.relatedNodes?.map(x=>x.idref)]))
   }))}
 }
 const find=(s,name)=>s.dom.nodes.find(n=>n.name===name)
@@ -46,6 +49,7 @@ async function run(browser,backend,mode){
     const {origin,pathname}=new URL(route.request().url())
     if(origin!=='http://127.0.0.1')return route.abort()
     if(pathname==='/')return route.fulfill({path:path.join(site,'index.html')})
+    if(pathname==='/host.js'&&hostOverride)return route.fulfill({path:hostOverride})
     if(pathname.endsWith('.ttf'))fonts.push(pathname)
     if(!/^\/[\w-]+\.(js|wasm|wgsl|ttf)$/.test(pathname))return route.abort()
     return route.fulfill({path:path.join(site,pathname)})
@@ -58,13 +62,103 @@ async function run(browser,backend,mode){
     assert.deepEqual(fonts,registered?['/Figtree.ttf']:[])
     assert.equal(await page.evaluate(()=>[...document.fonts].some(f=>f.status==='loaded'&&f.family.includes('BloodFace'))),registered)
     const cdp=await page.context().newCDPSession(page)
+    if(typed&&mode===3){
+      const config=loc(page,'Configure')
+      await page.evaluate(()=>{window.originalTrigger=document.querySelector('button[aria-label="Configure"]')})
+      assert.equal(await config.getAttribute('aria-haspopup'),'dialog')
+      // The same control becomes an open select-only combo in one accepted
+      // frame. Its new list relation must survive dialog attribute cleanup.
+      const initial=diagnose?await snapshot(page,cdp):null
+      await click(page,'Details')
+      if(diagnose){
+        await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+        const actual=await snapshot(page,cdp)
+        const wires=await page.evaluate(async(registered)=>{
+          const {openWindow,loadTextFonts}=await import('./window.js')
+          const {EV,A11Y_ACT}=await import('./abi.js')
+          const {semantics}=await import('./host.js')
+          const bytes=await(await fetch('./surface.wasm')).arrayBuffer()
+          const fonts=registered?await loadTextFonts([{face:16,url:'Figtree.ttf',weight:500,range:[300,900]}]):null
+          const ui=registered?await openWindow(bytes,600,300,true,fonts,19):await openWindow(bytes,600,300,true,3)
+          const sync=semantics(document.createElement('div'),document.createElement('div'),()=>{},()=>{})
+          try{
+            const first=ui.step(1000,EV.tick),detail=first.controls.find(c=>c.name==='Details').id
+            const next=ui.step(1001,EV.a11yAction,A11Y_ACT.press,Number(detail&0xffffffffn),Number(detail>>32n))
+            const summarize=f=>({
+              semanticOwners:f.semanticOwners,groupOwners:f.groupOwners,
+              controls:f.controls.map(c=>({id:c.id,name:c.name,role:c.role,flags:c.flags,list:c.list,choice:c.choice,parent:c.parent}))
+            })
+            const plan=sync.prepare(next)
+            return JSON.parse(JSON.stringify({first:summarize(first),next:summarize(next),
+              acceptedSelect:[...(plan.triggers??new Map()).keys()],acceptedDialog:[...(plan.dialogTriggers??new Map()).keys()]},
+              (_,v)=>typeof v==='bigint'?v.toString():v))
+          }finally{sync.destroy();ui.close()}
+        },registered)
+        console.log(JSON.stringify({initial,actual,wires,status:await page.locator('#status').textContent(),error:await page.locator('#error').textContent(),errors}))
+        return null
+      }
+      await page.waitForFunction(()=>originalTrigger.role==='combobox'&&originalTrigger.getAttribute('aria-expanded')==='true')
+      const combo=await snapshot(page,cdp),trigger=find(combo,'Configure')
+      assert.equal(trigger.popup,null)
+      assert(trigger.controls&&combo.dom.nodes.some(n=>n.id===trigger.controls&&n.role==='listbox'))
+      assert(ax(combo,'combobox','Configure')&&ax(combo,'option','One'))
+      assert.equal(await page.evaluate(()=>originalTrigger===document.querySelector('button[aria-label="Configure"]')),true)
+      await click(page,'One')
+      await page.waitForFunction(()=>originalTrigger.role==='combobox'&&originalTrigger.getAttribute('aria-expanded')==='false')
+      assert.equal(await config.getAttribute('aria-controls'),null)
+      await click(page,'Details')
+      await page.waitForFunction(()=>originalTrigger.getAttribute('role')===null&&originalTrigger.getAttribute('aria-expanded')==='true')
+      assert.equal(await config.getAttribute('aria-controls'),null)
+      assert.equal(await config.getAttribute('aria-haspopup'),null)
+      assert.equal(await page.locator('[role=listbox]').count(),0)
+      await click(page,'Details')
+      await page.waitForFunction(()=>originalTrigger.getAttribute('aria-haspopup')==='dialog'&&originalTrigger.getAttribute('aria-expanded')==='false')
+      assert.equal(await config.getAttribute('aria-controls'),null)
+      assert.equal(await page.evaluate(()=>originalTrigger===document.querySelector('button[aria-label="Configure"]')),true)
+      // An ordinary named dialog with only a composite editor is not a valid
+      // owner witness. It must keep the actual editor and not reject the frame.
+      await click(page,'Configure')
+      const input=page.locator('#surface input[aria-label="Suggestions"]')
+      await input.waitFor({state:'visible'})
+      await page.waitForFunction(()=>document.activeElement?.ariaLabel==='Suggestions')
+      assert.equal(await input.getAttribute('aria-autocomplete'),'list')
+      assert.equal(await input.getAttribute('aria-expanded'),'false')
+      await page.keyboard.type('abc')
+      await page.waitForFunction(()=>document.querySelector('input[aria-label="Suggestions"]')?.value==='abc')
+      await page.evaluate(()=>{window.originalEditor=document.querySelector('input[aria-label="Suggestions"]')})
+      const editor=await snapshot(page,cdp)
+      assert(ax(editor,'combobox','Suggestions')&&!editor.ax.some(n=>n.role==='dialog'))
+      assert.equal(find(editor,'Configure').popup,null)
+      assert.equal(find(editor,'Configure').controls,null)
+      await click(page,'Review')
+      await page.waitForFunction(()=>!originalEditor.isConnected&&document.activeElement?.ariaLabel==='Suggestions')
+      assert.equal(await input.inputValue(),'abc')
+      assert.equal(await input.getAttribute('aria-autocomplete'),'list')
+      await click(page,'Review')
+      await page.waitForFunction(()=>document.activeElement?.ariaLabel==='Review')
+      assert.equal(await input.count(),0)
+      assert.equal(await loc(page,'Review').getAttribute('aria-haspopup'),'dialog')
+      assert.equal(await loc(page,'Review').getAttribute('aria-expanded'),'false')
+      assert.equal(await page.locator('#error').isVisible(),false)
+      assert.deepEqual(errors,[])
+      console.log('PASS composite-only fallback and same-control popup-role transition',backend,registered?'font':'ordinary')
+      return null
+    }
     const closed=await snapshot(page,cdp)
     for(const n of ['Configure','Review','Details']) assert(ax(closed,'button',n))
     assert.equal(find(closed,'Details').expanded,'true')
     assert.equal(find(closed,'Details').popup,null)
     assert.equal(find(closed,'Details').controls,null)
     assert(!closed.ax.some(n=>n.role==='dialog'))
-    await click(page,'Configure')
+    if(typed){
+      assert(ax(closed,'button','Invalid popup'))
+      assert.equal(find(closed,'Invalid popup').popup,null)
+      assert.equal(find(closed,'Invalid popup').controls,null)
+      assert.notEqual(find(closed,'Invalid popup').expanded,'true')
+    }
+    // A normal keyboard entry uses the existing real trigger action.
+    if(typed){await loc(page,'Configure').focus();await page.keyboard.press('Enter')}
+    else await click(page,'Configure')
     await loc(page,'Done').waitFor({state:'attached'})
     await page.waitForFunction(()=>document.activeElement?.ariaLabel==='Done')
     const opened=await snapshot(page,cdp)
@@ -105,7 +199,14 @@ async function run(browser,backend,mode){
     await page.waitForFunction(()=>document.activeElement?.ariaLabel==='Done')
     const reopened=await snapshot(page,cdp)
     assert(!ax(reopened,'dialog','Review settings'))
-    await click(page,'Done')
+    if(typed&&mode===2){
+      const actual=page.locator('#surface button[aria-label="Adjust settings"]')
+      assert.equal(await actual.count(),1)
+      await actual.focus()
+      await page.keyboard.press('Enter')
+      await loc(page,'Done after panel').waitFor({state:'attached'})
+      await click(page,'Done after panel')
+    }else await click(page,'Done')
     await page.waitForFunction(()=>document.activeElement?.ariaLabel==='Configure')
     const reclosed=await snapshot(page,cdp)
     assert(!reclosed.ax.some(n=>n.role==='dialog'))
@@ -116,6 +217,15 @@ async function run(browser,backend,mode){
       (mode===1||(genuine(opened,'Configure',true)&&related(opened,'Configure','Adjust settings')&&genuine(opened,'Review',false)&&
         genuine(replaced,'Configure',false)&&genuine(replaced,'Review',true)&&related(replaced,'Review','Review settings')&&
         genuine(reopened,'Configure',true)&&related(reopened,'Configure','Adjust settings')))
+    if(typed)for(const [state,name] of [[opened,'Adjust settings'],[replaced,'Review settings'],[reopened,'Adjust settings']]){
+      const dialog=state.ax.find(n=>n.role==='dialog'&&n.name===name)
+      assert(dialog)
+      const children=state.ax.filter(n=>n.parentId===dialog.nodeId)
+      assert(children.some(n=>n.name==='Done'||n.name==='Done after panel')&&children.some(n=>n.name==='Replace'))
+      assert(!children.some(n=>n.role==='dialog'))
+      if(mode===2)assert.equal(children.filter(n=>n.role==='button'&&n.name===name).length,1)
+      else assert(!children.some(n=>n.name===name))
+    }
     const nameOK=ax(opened,'dialog','Adjust settings')&&opened.ax.filter(n=>n.role==='dialog').length===1&&
       ax(replaced,'dialog','Review settings')&&replaced.ax.filter(n=>n.role==='dialog').length===1&&
       ax(reopened,'dialog','Adjust settings')&&reopened.ax.filter(n=>n.role==='dialog').length===1
@@ -130,7 +240,11 @@ async function main(){
   const results=[]
   try{
     console.log(browser.version())
-    for(const backend of ['Canvas 2D','WebGPU'])for(const mode of [0,1,2])results.push(await run(browser,backend,mode))
+    if(diagnose)await run(browser,'Canvas 2D',3)
+    else for(const backend of ['Canvas 2D','WebGPU']){
+      for(const mode of [0,1,2])results.push(await run(browser,backend,mode))
+      if(typed)await run(browser,backend,3)
+    }
   }finally{await browser.close()}
   console.log('Declared name requirements',results.filter(x=>x.nameOK).length,'/',results.length)
   console.log('Typed trigger requirements',results.filter(x=>x.genuineOK).length,'/',results.length)

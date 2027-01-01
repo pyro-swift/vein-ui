@@ -1,0 +1,84 @@
+--- a/pkg/ui/sem.blood
++++ b/pkg/ui/sem.blood
+@@ -3,7 +3,7 @@
+ 
+ /// Portable semantic extension. Never alter the host ABI role ordinals or flags.
+ @derive(Copy, Eq)
+-pub enum CompositeRole { ListBox, Option, TabList, Tab, TabPanel, Range, Checkbox, Radio, Alert, TextEntry, SelectOnlyComboBox }
++pub enum CompositeRole { ListBox, Option, TabList, Tab, TabPanel, Range, Checkbox, Radio, Alert, TextEntry, SelectOnlyComboBox, DialogTrigger }
+ @derive(Copy, Eq)
+ pub enum CheckState { Unset, Off, On, Mixed }
+ @derive(Copy, Eq)
+@@ -31,7 +31,7 @@
+ }
+ @budget(max_heap_allocs: 0)
+ pub fn CompositeSem.signature(s: ui.CompositeSem) -> u64 {
+-    let role = match s.role { .ListBox => 1u64, .Option => 2u64, .TabList => 3u64, .Tab => 4u64, .TabPanel => 5u64, .Range => 6u64, .Checkbox => 7u64, .Radio => 8u64, .Alert => 9u64, .TextEntry => 10u64, .SelectOnlyComboBox => 11u64 }
++    let role = match s.role { .ListBox => 1u64, .Option => 2u64, .TabList => 3u64, .Tab => 4u64, .TabPanel => 5u64, .Range => 6u64, .Checkbox => 7u64, .Radio => 8u64, .Alert => 9u64, .TextEntry => 10u64, .SelectOnlyComboBox => 11u64, .DialogTrigger => 12u64 }
+     let checked = match s.checked { .Unset => 0u64, .Off => 1u64, .On => 2u64, .Mixed => 3u64 }
+     let h = role | (checked << 8u64) | (if s.selected { 1024u64 } else { 0u64 }) | (if s.expanded { 2048u64 } else { 0u64 })
+     if s.multiple { h = h | 4096u64 }
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -1018,10 +1018,33 @@
+     next_disabled
+ }
+ 
+-priv fn prune_composite_relations(mut t: ui.engine.SemTree) {
++// A popup type is explicit, not inferred from a plain expanded flag.
++priv fn dialog_trigger_current(decl: ui.engine.Decl, t: ui.engine.SemTree, n: ui.engine.Sem, c: ui.CompositeSem) -> bool {
++    if !(n.role is .Button) || n.label_len == 0u32 || t.index.duplicates {return false}
++    if !c.expanded {return true}
++    if c.controls.is_none() || n.id == c.controls {return false}
++    let .Some(ix)=t.find(c.controls) else {return false}
++    if !(t.nodes[ix].role is .Dialog) || !unique_choice_pair(decl,n.id,c.controls) {return false}
++    let count=0u64
++    for a in decl.anchors {
++        if !a.gate_only && a.anchor == n.id && a.node.to_u64() < decl.len() &&
++            decl.id[a.node.to_u64()] == c.controls && a.policy.is_some() {count+=1u64}
++    }
++    count==1u64
++}
++
++priv fn prune_composite_relations(decl: ui.engine.Decl, mut t: ui.engine.SemTree) {
+     for j in 0..t.nodes.len() {
+         if t.nodes[j].composite is .Some(value) {
+             let c = value
++            if c.role is .DialogTrigger {
++                if !dialog_trigger_current(decl,t,t.nodes[j],c) {
++                    t.nodes[j].composite = .None
++                    t.nodes[j].flags &= 255u8 ^ ui.EXPANDED
++                    continue
++                }
++                if !c.expanded {c.controls=ui.Id.none()}
++            }
+             if !c.label.is_none() && t.find(c.label) is .None { c.label = ui.Id.none() }
+             if !c.description.is_none() && t.find(c.description) is .None { c.description = ui.Id.none() }
+             if !c.status.is_none() && t.find(c.status) is .None { c.status = ui.Id.none() }
+@@ -1321,7 +1344,7 @@
+         else if (flags & ui.DISABLED) != 0 { disabled_until = decl.end[i].to_u64() }
+         let seat: Seat = if is_heading { .Header } else if a.seat.len() == 0 { .Plain } else { a.seat[i] }
+         let action_click = non_scroll_routes && decl.msg[i] is .Some
+-        if composite is .Some(c) && c.role is .SelectOnlyComboBox && !action_click && (flags & ui.DISABLED) == 0u8 { composite = .None }
++        if composite is .Some(c) && (c.role is .SelectOnlyComboBox | .DialogTrigger) && !action_click && (flags & ui.DISABLED) == 0u8 { composite = .None }
+         let raw_llen = if k is .Text || k is .Button { decl.text_len[i] } else { 0u32 }
+         let (label_at, label_len) = explicit_label
+             ?? (field_label ?? (alt_label ?? (decl.text_at[i], raw_llen)))
+@@ -1502,7 +1525,7 @@
+             let s = a.was.nodes[value]
+             if !offscreen_row(decl, shown, a.curr, s) {
+                 seal(mut a.curr)
+-                if has_composite { prune_composite_relations(mut a.curr) }
++                if has_composite { prune_composite_relations(decl,mut a.curr) }
+                 if has_choice_owner { finish_choice_owners(decl,a.choice_modal,mut a.curr) }
+                 return walk.hash
+             }
+@@ -1518,7 +1541,7 @@
+         }
+     }
+     seal(mut a.curr)
+-    if has_composite { prune_composite_relations(mut a.curr) }
++    if has_composite { prune_composite_relations(decl,mut a.curr) }
+     if has_choice_owner { finish_choice_owners(decl,a.choice_modal,mut a.curr) }
+     walk.hash
+ }

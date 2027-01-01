@@ -2,7 +2,7 @@
 # Scoped dialog-name and trigger capability witness; not a modal-policy replay.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 2 && $(uname -sm) == 'Darwin arm64' ]] || { echo "usage: $0 <Blood-0.0.27-pin> <new evidence directory> (arm64 Mac)" >&2; exit 2; }
+[[ ( $# == 2 || ( $# == 3 && $3 == --typed ) || ( $# == 4 && $3 == --typed && $4 == --web-only ) ) && $(uname -sm) == 'Darwin arm64' ]] || { echo "usage: $0 <Blood-0.0.27-pin> <new evidence directory> [--typed [--web-only]] (arm64 Mac)" >&2; exit 2; }
 evidence="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
 mkdir "$evidence"
 scratch_parent=$(cd "${TMPDIR:-/tmp}" && pwd -P)
@@ -14,22 +14,41 @@ export TMPDIR="$scratch" PYTHONDONTWRITEBYTECODE=1
 source "$repo/scripts/prepare-blood27.sh" "$1"
 cp "$out/pin.txt" "$out/pristine.log" "$evidence/"
 fixture="$repo/fixtures/dialog-trigger27"
-blood27_workspace "$out/native" mac-field-focus-roles-input-anchor-flow-action-reveal-groups-modal-authority | tee "$evidence/native.stage.txt"
-set +e
-(
+native=mac-field-focus-roles-input-anchor-flow-action-reveal-groups-modal-authority
+ordinary=web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit
+font=web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit
+browser_flags=()
+if [[ ${3:-} == --typed ]]; then
+    native=mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal-preferred-fit-declared-text-ellipsis-direct-outside-composed-action-reveal-dialog-trigger
+    ordinary=web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger
+    font=web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger
+    browser_flags=(--require-name --require-trigger --typed)
+fi
+
+native_rc=0
+if [[ ${4:-} == --web-only ]]; then
+    echo "Native typed replay not requested; use the independent paired native runner." >"$evidence/native.skipped"
+else
+    blood27_workspace "$out/native" "$native" | tee "$evidence/native.stage.txt"
+    set +e
+    (
+        set -e
+        cd "$out/native"
+        mkdir pkg/preview
+        cp "$fixture/"{model,native_tests}.blood pkg/preview/
+        if [[ ${3:-} == --typed ]]; then
+            cp "$fixture/typed_trigger.blood" pkg/preview/
+            python3 -B "$fixture/prepare_typed.py" pkg/preview --nonmodal
+        fi
+        echo 'Package {name:"preview",deps:[Dep{name:"ui",allow_ffi:true},Dep{name:"ui.authority"}]}' >pkg/preview/package.blood
+        member_list=$(echo "$members" | sed 's|,"pkg/ui/app"||')
+        echo "Workspace { members:[$member_list,\"pkg/preview\"] }" >workspace.blood
+        "$blood" --db "$out/native-db" test pkg/preview/native_tests.blood --engine native --show-output --timeout 45
+    ) 2>&1 | tee "$evidence/native.log"
+    native_rc=$?
     set -e
-    cd "$out/native"
-    mkdir pkg/preview
-    cp "$fixture/"{model,native_tests}.blood pkg/preview/
-    echo 'Package {name:"preview",deps:[Dep{name:"ui",allow_ffi:true},Dep{name:"ui.authority"}]}' >pkg/preview/package.blood
-    member_list=$(echo "$members" | sed 's|,"pkg/ui/app"||')
-    echo "Workspace { members:[$member_list,\"pkg/preview\"] }" >workspace.blood
-    "$blood" --db "$out/native-db" test pkg/preview/native_tests.blood --engine native --show-output --timeout 45
-) | tee "$evidence/native.log"
-native_rc=$?
-set -e
-if [[ $native_rc == 0 ]]; then grep -Fq 'executed=2 passed=2 failed=0 skipped=0 refused=0' "$evidence/native.log"; else echo "Native fixture result $native_rc; independent Web witness continues"; fi
-ordinary=web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit; font=web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit
+    if [[ $native_rc == 0 ]]; then grep -Fq 'executed=2 passed=2 failed=0 skipped=0 refused=0' "$evidence/native.log"; else echo "Native fixture result $native_rc; independent Web witness continues"; fi
+fi
 blood27_workspace "$out/web" "$ordinary" | tee "$evidence/ordinary.stage.txt"
 blood27_workspace "$out/font" "$font" | tee "$evidence/font.stage.txt"
 python3 -B - "$out/web/pkg" "$out/font/pkg" <<'PY'
@@ -55,6 +74,10 @@ mkdir "$out/site" "$out/font-site"
     cd "$out/web"
     mkdir pkg/preview bc
     cp tools/ui-preview/{frame,package}.blood "$fixture/"{model,view}.blood pkg/preview/
+    if [[ ${3:-} == --typed ]]; then
+        cp "$fixture/typed_trigger.blood" pkg/preview/
+        python3 -B "$fixture/prepare_typed.py" pkg/preview
+    fi
     member_list=$(echo "$members" | sed 's|,"pkg/ui/app"||')
     echo "Workspace { members:[$member_list,\"pkg/ui/app\",\"std\",\"pkg/ui/web\",\"pkg/preview\"] }" >workspace.blood
     python3 -B - <<'PY'
@@ -105,10 +128,21 @@ fonts="$repo/fixtures/font-roles26/fonts"
 cp "$fonts/Figtree.ttf" "$out/font-site/"
 for site in "$out/site" "$out/font-site"; do (cd "$site" && shasum -a 256 *) >"$evidence/$(basename "$site").sha256"; done
 cp -R "$out/site" "$out/font-site" "$evidence/"
-node "$fixture/browser.cjs" "$evidence/site" | tee "$evidence/ordinary.log"
-node "$fixture/browser.cjs" "$evidence/font-site" --font | tee "$evidence/font.log"
+node "$fixture/browser.cjs" "$evidence/site" ${browser_flags[@]+"${browser_flags[@]}"} | tee "$evidence/ordinary.log"
+node "$fixture/browser.cjs" "$evidence/font-site" --font ${browser_flags[@]+"${browser_flags[@]}"} | tee "$evidence/font.log"
 for lane in ordinary font; do
     [[ $(grep -c '^PASS actual controls' "$evidence/$lane.log") == 6 ]]
 done
+
+if [[ ${3:-} == --typed ]]; then
+    # Exact predecessor JS only, no second Wasm compilation.
+    mkdir "$evidence/previous-host"
+    blood27_workspace "$out/previous-web" "${ordinary%-dialog-trigger}" | tee "$evidence/previous-web.stage.txt"
+    blood27_workspace "$out/previous-font" "${font%-dialog-trigger}" | tee "$evidence/previous-font.stage.txt"
+    cp "$out/previous-web/pkg/ui/web/js/host.js" "$evidence/previous-host/web.js"
+    cp "$out/previous-font/pkg/ui/web/js/host.js" "$evidence/previous-host/font.js"
+    (cd "$evidence/previous-host" && shasum -a 256 web.js font.js) >"$evidence/previous-host.sha256"
+    node "$fixture/compat.cjs" "$evidence" | tee "$evidence/compat.log"
+fi
 
 exit "$native_rc"

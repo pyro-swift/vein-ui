@@ -49,7 +49,9 @@
     "direct-outside",
     "direct-outside-native",
     "direct-outside-web",
-    "composed-action-reveal"
+    "composed-action-reveal",
+    "dialog-trigger",
+    "web-dialog-trigger"
   ],
   "rebases": [
     "layout-environment",
@@ -139,7 +141,9 @@
     "direct-outside": "19c28ad7aa53cebe5ce1212181ba2cfdcba2697bf335db5aad1a4d9d656eb541",
     "direct-outside-native": "a652db881832ee279c5db3a7fe6cc4d63ac02d34a8da8d772bdc84fc31a53033",
     "direct-outside-web": "20202fe828b47b99367a4650e3735ee7af9fc56f4f905e72663214a4173acff1",
-    "composed-action-reveal": "867c9856e5e02fd3c71d1a7c3ca8fd8140606f83496ac0d3e8cfa12e6141d1eb"
+    "composed-action-reveal": "867c9856e5e02fd3c71d1a7c3ca8fd8140606f83496ac0d3e8cfa12e6141d1eb",
+    "dialog-trigger": "40bc52df4637833daa6ec255e33d0769a550051f312b202c4247f97c2bc49fd3",
+    "web-dialog-trigger": "fab48c5d2e13853dcec2b2afaf47cef7b136de8ae7373ddb69ea334c95ac0011"
   },
   "profiles": {
     "stock": {
@@ -1515,6 +1519,29 @@
         "composed-action-reveal"
       ],
       "sha256": "5381d0515a193a1de4df013c191b265d0d1f9e56870a895f8e0436496611c7dd"
+    },
+    "mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal-preferred-fit-declared-text-ellipsis-direct-outside-composed-action-reveal-dialog-trigger": {
+      "base": "mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal-preferred-fit-declared-text-ellipsis-direct-outside-composed-action-reveal",
+      "patches": [
+        "dialog-trigger"
+      ],
+      "sha256": "790b6b0b22c1f7af3297ec83c85525a4074cdbfe33971aaa0a9d15a49196f95e"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal",
+      "patches": [
+        "dialog-trigger",
+        "web-dialog-trigger"
+      ],
+      "sha256": "bcea97e3fc3478d5144fff42cf1350e4a9fa39f02ebb35d2f1540587b70c350e"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal",
+      "patches": [
+        "dialog-trigger",
+        "web-dialog-trigger"
+      ],
+      "sha256": "46af10dbde3f2e5270deaba80acd25fa1caed637a820ed1ef205ad94c543872a"
     }
   },
   "rebase_sources": {
