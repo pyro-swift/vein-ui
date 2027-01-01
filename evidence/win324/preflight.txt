@@ -1,0 +1,26 @@
+**********************************************************************
+** Visual Studio 2022 Developer Command Prompt v17.14.47
+** Copyright (c) 2025 Microsoft Corporation
+**********************************************************************
+[vcvarsall.bat] Environment initialized for: 'x64'
+bootstrap: linked blood0.exe from 82 objects
+bootstrap: linked blood0.exe from 82 objects
+hs324 0
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+OWN_D3D11_ADAPTER software_warp=1
+he324 0
+hs324 0
