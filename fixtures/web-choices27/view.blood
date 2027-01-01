@@ -1,0 +1,52 @@
+namespace preview
+
+enum Msg { Edit { text: str }, Move, Pick, Toggle, Keep }
+
+struct Model {
+    text: str = ""
+    active: bool = false
+    checked: bool = false
+}
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let root = v.open_col("root", ui.Box.fill())
+    let panel = v.scope_id().child("options")
+    let active = if s.active { panel.child("item") } else { ui.Id.none() }
+    let open = s.text != "" && s.text != "Amber"
+    v.field("query", "Query", s.text, ui.FieldSpec { h: .Fixed(36.0) }) { move text => .Edit { text: move text } }
+    v.describe_composite(ui.CompositeSem { role: .TextEntry, expanded: open, controls: if open { panel } else { ui.Id.none() }, active })
+    v.on_input_masked(ui.InputMask.of(.Key)) { move e =>
+        if e.kind is .Key { key, .. } && (e.mods == ui.Mods {}) {
+            if key is .Down | .Up { return .Send(.Move) }
+            if key is .Enter { return .Send(.Pick) }
+        }
+        .Pass
+    }
+    if open {
+        let group = v.open_col("options", ui.Box { w: .Fill, h: .Hug })
+        v.button("item", "Amber", .Pick)
+        v.describe_composite(ui.CompositeSem { role: .Option, selected: s.active })
+        v.end(move group)
+        v.on_click(.Keep)
+        v.describe_composite(ui.CompositeSem { role: .ListBox, active })
+    }
+    v.field("plain", "Plain", "", ui.FieldSpec { h: .Fixed(36.0) }) { move _text => .Keep }
+    let colors = v.open_col("colors", ui.Box { w: .Fill, h: .Hug })
+    v.button("blue", "Blue", .Toggle)
+    v.describe_composite(ui.CompositeSem { role: .Option, checked: if s.checked { .On } else { .Off } })
+    v.end(move colors)
+    v.on_click(.Keep)
+    v.describe_composite(ui.CompositeSem { role: .ListBox, multiple: true })
+    v.end(move root)
+}
+
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Edit { text } => { s.text = move text; s.active = false }
+        .Move => { s.active = !s.active }
+        .Pick => { if s.active { s.text = "Amber"; s.active = false } }
+        .Toggle => s.checked = !s.checked
+        .Keep => ()
+    }
+    cmds
+}

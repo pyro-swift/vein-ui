@@ -8,7 +8,8 @@
     "srgb-blend",
     "mac-srgb-blend",
     "shadow-layers",
-    "mac-shadow-layers"
+    "mac-shadow-layers",
+    "web-choices"
   ],
   "rebases": [
     "layout-environment",
@@ -50,7 +51,8 @@
     "srgb-blend": "8bdbddeeefb546729ed1a557f39a302f2bf63b8bf12a57f242435ded4309374f",
     "mac-srgb-blend": "f226f6698a8bb3e742653f1ddfd55a45b78d6cbe16fd63fa1574a32644951de6",
     "shadow-layers": "d6f37071f93b6eb50d1aa14d2fe30d5d3670b6549c9dab30867c570d290a5a41",
-    "mac-shadow-layers": "7d523a49bfd65b668a3de776fa26d080af5e0d8d2064ebfe5ccc0351cb50b707"
+    "mac-shadow-layers": "7d523a49bfd65b668a3de776fa26d080af5e0d8d2064ebfe5ccc0351cb50b707",
+    "web-choices": "6c4d3dd7f0df1e285728aa66ea3c9d25898121929f7075fee10457fa214a2a56"
   },
   "profiles": {
     "stock": {
@@ -539,6 +541,20 @@
         "mac-shadow-layers"
       ],
       "sha256": "0332ba60347adbbc72ac9307251c7819cc215cfd85d4b46a317fd0f738a661d0"
+    },
+    "web-hover-focus-choices": {
+      "base": "web-hover-focus",
+      "patches": [
+        "web-choices"
+      ],
+      "sha256": "fbfdcb67ddf769cedfe21beab2fe164d9b3470685e0ab6716925436757769e2c"
+    },
+    "web-font-hover-focus-choices": {
+      "base": "web-font-hover-focus",
+      "patches": [
+        "web-choices"
+      ],
+      "sha256": "fdf26f12b38d1e0caba04385732eca5b3be709636b19a34c5c3178184fcc851e"
     }
   }
 }

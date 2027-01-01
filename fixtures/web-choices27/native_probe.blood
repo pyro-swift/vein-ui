@@ -1,0 +1,20 @@
+namespace preview
+
+priv fn passive(_s: Model, mut v: ui.View<Msg>) {
+    let group = v.open_col("colors", ui.Box.fill())
+    v.button("blue", "Blue", .Toggle)
+    v.describe_composite(ui.CompositeSem { role: .Option, checked: .Off })
+    v.end(move group)
+    v.describe_composite(ui.CompositeSem { role: .ListBox, multiple: true })
+}
+
+test "a passive list keeps semantic membership without adding a focusable hit" {
+    let surface = ui.web.Surface.open<Msg>(320.0, 240.0, true)
+    let model = Model {}
+    let h = surface.step_with(mut model, 1000u64, 0u32, 0u32, 0, 0, passive, on)
+    assert h.controls == 1u32
+    let row = surface.controls[0]
+    assert row.id == ui.key("colors").child("blue").bits
+    assert row.parent == ui.key("colors").bits
+    assert row.pad != 0u32 && (row.reserved & 4u16) != 0u16
+}

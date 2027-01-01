@@ -1,0 +1,187 @@
+--- a/pkg/ui/sem.blood
++++ b/pkg/ui/sem.blood
+@@ -18,6 +18,7 @@
+     active: ui.Id = ui.Id.none()
+     selected: bool = false
+     expanded: bool = false
++    multiple: bool = false
+     checked: ui.CheckState = .Unset
+     range: Option<ui.RangeSem> = .None
+ }
+@@ -26,6 +27,7 @@
+     let role = match s.role { .ListBox => 1u64, .Option => 2u64, .TabList => 3u64, .Tab => 4u64, .TabPanel => 5u64, .Range => 6u64, .Checkbox => 7u64, .Radio => 8u64, .Alert => 9u64, .TextEntry => 10u64 }
+     let checked = match s.checked { .Unset => 0u64, .Off => 1u64, .On => 2u64, .Mixed => 3u64 }
+     let h = role | (checked << 8u64) | (if s.selected { 1024u64 } else { 0u64 }) | (if s.expanded { 2048u64 } else { 0u64 })
++    if s.multiple { h = h | 4096u64 }
+     for x in [s.label.bits, s.description.bits, s.error.bits, s.controls.bits, s.active.bits] { h = (h ^ x).wrapping_mul(std.hash.FNV_PRIME) }
+     if s.range is .Some(r) {
+         h = (h ^ 1u64).wrapping_mul(std.hash.FNV_PRIME)
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -329,6 +329,26 @@
+             }
+             if sem.role is .TextField { s.field_control_nodes.push(hit.node) }
+             let node = sem.to_abi(sem.label_at, sem.value_at)
++            // Only this Web projection uses the spare words. Bind each control to
++            // a list in this exact semantic tree, never a string or a prior frame.
++            if sem.composite is .Some(c) {
++                let owner = match c.role {
++                    .ListBox => sem.id
++                    .Option => sem.parent
++                    .TextEntry => if c.expanded && sem.role is .TextField { c.controls } else { ui.Id.none() }
++                    _ => ui.Id.none()
++                }
++                if !owner.is_none() && s.win.a11y.curr.find(owner) is .Some(ix)
++                    && s.win.a11y.node(owner) is .Some(parent) && parent.composite is .Some(list) && list.role is .ListBox {
++                    node.pad = clamp_u32(ix + 1)
++                    node.reserved = if c.role is .TextEntry { 1u16 }
++                        else if c.role is .ListBox { if list.multiple { 3u16 } else { 2u16 } }
++                        else {
++                            let state = if c.checked is .On | .Off { 8u16 } else { 0u16 }
++                            4u16 | state | (if list.active == sem.id { 16u16 } else { 0u16 })
++                        }
++                }
++            }
+             node.x = hit.at.x
+             node.y = hit.at.y
+             node.w = hit.at.w
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -287,6 +287,8 @@
+       controls.push({
+         id: d.getBigUint64(A11Y.id, true),
+         role: d.getUint8(A11Y.role),
++        choice: d.getUint16(A11Y.reserved, true),
++        list: d.getUint32(A11Y.pad, true),
+         flags,
+         overlay: !!(flags & CTRL_OVERLAY),
+         posInSet: d.getUint32(A11Y.posInSet, true),
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -310,6 +310,7 @@
+     for (let i = 0; i < ctrls.length; i++) {
+       const c = ctrls[i]
+       mix(Number(c.id & 0xffffffffn)); mix(Number((c.id >> 32n) & 0xffffffffn))
++      if (c.choice) { mix(c.choice); mix(c.list) }
+       mix(c.role); mix(c.flags); mix(c.posInSet || 0); mix(c.setSize || 0)
+       mixF32(c.rect[0]); mixF32(c.rect[1]); mixF32(c.rect[2]); mixF32(c.rect[3])
+       mixStr(c.name); mixStr(c.value)
+@@ -339,6 +340,33 @@
+   : typeof key === 'string' && key.length === 1 ? key.codePointAt(0)
+   : 0
+ 
++// Web-only projection of TextEntry, ListBox and direct Option relations.
++// Never bind an editor to a list omitted from the accepted control plane.
++let nextScope = 0
++const EDITOR = 1, LIST = 2, MULTIPLE = 3, OPTION = 4, CHECKABLE = 8, ACTIVE = 16
++function setChoiceAttribute(b, key, value) {
++  if (b.getAttribute(key) === value) return
++  if (value === null) b.removeAttribute(key)
++  else b.setAttribute(key, value)
++}
++
++function choiceLists(controls, idFor) {
++  let lists
++  for (const c of controls) {
++    if (!c.list || (c.choice !== LIST && c.choice !== MULTIPLE)) continue
++    lists ??= new Map()
++    lists.set(c.list, { id: idFor(c), children: [], active: null, disabled: c.flags & A11Y_FLAG.disabled })
++  }
++  if (lists) for (const c of controls) {
++    if (!(c.choice & OPTION)) continue
++    const list = lists.get(c.list)
++    if (!list) continue
++    list.children.push(idFor(c))
++    if ((c.choice & ACTIVE) && !(c.flags & A11Y_FLAG.disabled)) list.active = idFor(c)
++  }
++  return lists
++}
++
+ // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
+ // (`#access-overlay`) containers. Pointer hits are resolved inside Window.input, even when
+ // controls cross in the middle of a spring.
+@@ -348,6 +376,9 @@
+   const containers = accessOverlay ? [access, accessOverlay] : [access]
+   const nodes = new Map()
+   const compositeNavigation = new WeakSet()
++  const scope = ++nextScope
++  const idFor = c => 'blood-choice-' + scope + '-' + c.id.toString(16)
++  let suggestionOwner = null
+   const pendingMoves = new Map()
+   const pendingBlurDrops = new Map()
+   const parked = new Set()
+@@ -627,7 +658,11 @@
+         noteTab(false)
+         return
+       }
+-      const forward = inAccess(e.target) && (
++      const arrow = !e.shiftKey && suggestionOwner === e.target && document.activeElement === e.target
++        && nodes.get(lastFocus) === e.target && !e.target.disabled && !e.target.readOnly
++        && (!modalOpen || accessOverlay?.contains(e.target))
++        ? (e.key === 'ArrowUp' ? 63232 : e.key === 'ArrowDown' ? 63233 : 0) : 0
++      const forward = inAccess(e.target) && (arrow ||
+         (e.key === 'Escape' && isEditableTarget(e.target)) ||
+         (e.key === 'Enter' && isInputElement(e.target))
+       )
+@@ -635,7 +670,7 @@
+         noteTab(false)
+         e.preventDefault()
+         setClass('pointer-focus', false)
+-        if (!e.repeat) send(ev.key, e.shiftKey ? 2 : 0, keyCode(e.key))
++        if (!e.repeat) send(ev.key, e.shiftKey ? 2 : 0, arrow || keyCode(e.key))
+         else if (wasPointer) send(ev.key, 0, 0)
+         return
+       }
+@@ -708,6 +743,8 @@
+       if (pointerFocus) setClass('pointer-focus', true)
+       else if (getPointerMode || frame.pointerFocus === false || frame.ring || !frame.focus) setClass('pointer-focus', false)
+       const live = new Set()
++      suggestionOwner = null
++      const lists = choiceLists(frame.controls, idFor)
+       let baseIx = 0, ovIx = 0
+       for (const c of frame.controls) {
+         live.add(c.id)
+@@ -740,18 +777,40 @@
+         else compositeNavigation.delete(b)
+         if (b.ariaLabel !== c.name) b.ariaLabel = c.name
+         if (input) b.syncEditor(c, frame)
+-        const isPlainButton = !input && c.role !== ROLE.switch
++        const list = lists?.get(c.list)
++        const isPlainButton = !input && c.role !== ROLE.switch && !list
+         if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
+         else b.removeAttribute('aria-pressed')
+         // Only emit aria-expanded="true" on plain buttons: the 6-bit A11Y_FLAG ABI has no EXPANDABLE
+         // bit, and ARIA 1.2 disallows aria-expanded on textbox/switch (and aria-posinset/aria-setsize
+         // on button/switch/checkbox/textbox; posInSet/setSize stay decoded for Phase 1 set roles).
+-        if (isPlainButton && (c.flags & A11Y_FLAG.expanded)) b.setAttribute('aria-expanded', 'true')
++        if ((list && c.choice === EDITOR) || (isPlainButton && (c.flags & A11Y_FLAG.expanded))) b.setAttribute('aria-expanded', 'true')
+         else b.removeAttribute('aria-expanded')
+         b.removeAttribute('aria-posinset')
+         b.removeAttribute('aria-setsize')
+         const isMixedSwitch = c.role === ROLE.switch && c.value === 'mixed'
+-        if (c.role === ROLE.switch) {
++        const role = !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
++        if (b.role && b.role !== role && (role || ['combobox', 'listbox', 'option'].includes(b.role))) {
++          for (const attr of ['role', 'aria-controls', 'aria-activedescendant', 'aria-owns',
++            'aria-multiselectable', 'aria-selected', 'aria-checked', 'id']) b.removeAttribute(attr)
++        }
++        if (role) {
++          if (b.role !== role) b.role = role
++          if (role === 'combobox') {
++            setChoiceAttribute(b, 'aria-controls', list.id)
++            setChoiceAttribute(b, 'aria-activedescendant', list.active)
++            if (lastFocus === c.id && !list.disabled) suggestionOwner = b
++          } else if (role === 'listbox') {
++            setChoiceAttribute(b, 'id', list.id)
++            setChoiceAttribute(b, 'aria-multiselectable', String(c.choice === MULTIPLE))
++            setChoiceAttribute(b, 'aria-owns', list.children.join(' ') || null)
++          } else {
++            setChoiceAttribute(b, 'id', idFor(c))
++            const checkable = c.choice & CHECKABLE
++            setChoiceAttribute(b, 'aria-checked', checkable ? String(!!(c.flags & A11Y_FLAG.checked)) : null)
++            setChoiceAttribute(b, 'aria-selected', checkable ? null : String(!!(c.flags & A11Y_FLAG.selected)))
++          }
++        } else if (c.role === ROLE.switch) {
+           const wantRole = isMixedSwitch ? 'checkbox' : 'switch'
+           const checked = isMixedSwitch ? 'mixed' : String(!!(c.flags & A11Y_FLAG.checked))
+           if (b.role !== wantRole) b.role = wantRole
