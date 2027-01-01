@@ -1,0 +1,29 @@
+Staged patch flow cleanly.
+Staged patch anchors cleanly.
+Staged patch planned-grid cleanly.
+Staged patch composite cleanly.
+Staged patch environment cleanly.
+Staged patch wheel-residual cleanly.
+Staged patch live-resize cleanly.
+Staged patch win-host cleanly.
+Staged patch win-present-witness cleanly.
+Staged patch win-uia-ime cleanly.
+Staged patch win-input-authority cleanly.
+ACTUAL_RENDER_RESCUE_AND_GATED_RESIZE_OK
+ACTUAL_READBACK_GATE_NO_CPU_BYTES_OK
+ACTUAL_UPLOAD_CLOSE_CUSTODY_PEER_ISOLATION_OK
+CLOSE_SLOTS_REMAINING=0
+NATIVE_RELEASE_PENDING_RETAINS_EXACT_TEXTURE_OK
+NATIVE_RELEASE_ACK_EXACT_ONCE_OK
+NATIVE_RELEASE_STALE_REBIND_REFUSED_OK
+CLOSE_SLOTS_REMAINING=0
+NATIVE_FRAME_PRE_EXECUTE_ADMISSION_EXACT_ACK_OK
+FRAME_EXIT=0
+HWND_PARTIAL_CUSTODY_OK
+DCOMP_PARTIAL_CUSTODY_OK
+EXACT_READY_SHELL_CLOSE_ACK_OK
+SHELL_EXIT=0
+BLOOD_STRICT_PHASE=0
+BLOOD_STRICT_TREE_NATIVE_RETIREMENT_ACK_OK
+STRICT_BLOOD_EXIT=0
+WIN_RETIREMENT_NATIVE_GATE_OK

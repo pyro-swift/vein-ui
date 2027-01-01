@@ -71,20 +71,38 @@ function Apply-VerifiedPatch {
     Write-Host "Staged patch $PatchName cleanly."
 }
 
-foreach ($p in @("flow", "anchors", "planned-grid", "composite", "environment", "wheel-residual", "live-resize", "win-host", "win-present-witness", "win-uia-ime", "win-input-authority")) {
-    Apply-VerifiedPatch -PatchName $p
+$PreviousCeiling = $env:GIT_CEILING_DIRECTORIES
+try {
+    $env:GIT_CEILING_DIRECTORIES = (Resolve-Path $WorkRoot).Path
+    foreach ($p in @("flow", "anchors", "planned-grid", "composite", "environment", "wheel-residual", "live-resize", "win-host", "win-present-witness", "win-uia-ime", "win-input-authority")) {
+        Apply-VerifiedPatch -PatchName $p
+    }
+} finally {
+    $env:GIT_CEILING_DIRECTORIES = $PreviousCeiling
 }
 
-Copy-Item -Recurse -Force (Join-Path $Repo "engine") (Join-Path $Ws "engine")
+$EnginePin = "d9ca396dce89a8abe72f283d24856e9f27085314"
+git -C $Repo archive --format=tar -o $SrcTar $EnginePin engine
+if ($LASTEXITCODE -ne 0) { throw "engine archive failed" }
+tar -xf $SrcTar -C $Ws
+if ($LASTEXITCODE -ne 0) { throw "engine extraction failed" }
+Set-Content -Encoding ascii -Path (Join-Path $Out "engine-revision.txt") -Value $EnginePin
 Copy-Item -Recurse -Force (Join-Path $Repo "host_win") (Join-Path $Ws "host_win")
 New-Item -ItemType Directory -Force -Path (Join-Path $Ws "fixtures") | Out-Null
-Copy-Item -Recurse -Force (Join-Path $Repo "fixtures\win-host") (Join-Path $Ws "fixtures\win-host")
+$NativeTests = Join-Path $Ws "fixtures\win-host"
+New-Item -ItemType Directory -Force -Path $NativeTests | Out-Null
+foreach ($Kind in @("fault", "release", "frame", "shell")) {
+    Copy-Item -LiteralPath (Join-Path $Repo "fixtures\win-host\retirement_native_${Kind}_test.c") -Destination $NativeTests
+}
 Copy-Item -Recurse -Force (Join-Path $Repo "fixtures\win-strict-session") (Join-Path $Ws "fixtures\win-strict-session")
 
 # Enable the 4 diagnostic macros strictly in this scratch workspace's pkg/ui/package.blood
 # for compiling vein_win_strict_session.main (never in tracked repo patches).
 $UiPkgPath = Join-Path $Ws "pkg\ui\package.blood"
 $UiPkg = [System.IO.File]::ReadAllText($UiPkgPath)
+if ([regex]::Matches($UiPkg, [regex]::Escape('"-DCOBJMACROS"]')).Count -ne 1) {
+    throw "Unexpected Windows compiler flags in pinned package"
+}
 $UiPkg = $UiPkg.Replace('"-DCOBJMACROS"]', '"-DCOBJMACROS", "-DUI_WIN_TEST", "-DUI_WIN_RETIREMENT_HEADLESS_TEST", "-DUI_WIN_RETIREMENT_FAULT_TEST", "-DUI_WIN_RETIREMENT_SHELL_TEST"]')
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [System.IO.File]::WriteAllText($UiPkgPath, $UiPkg, $Utf8NoBom)

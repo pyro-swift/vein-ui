@@ -2,6 +2,14 @@
 #include <assert.h>
 #include <stdio.h>
 
+// The Blood service transports these states as u64, without enum metadata.
+_Static_assert(UI_WIN_FRAME_EMPTY == 0 && UI_WIN_FRAME_RESERVED == 1 &&
+               UI_WIN_FRAME_ARMED == 2 && UI_WIN_FRAME_RECORDING == 3 &&
+               UI_WIN_FRAME_EXECUTED == 4 && UI_WIN_FRAME_NOT_EXECUTED == 5 &&
+               UI_WIN_FRAME_PENDING == 6 && UI_WIN_FRAME_UNFENCED == 7 &&
+               UI_WIN_FRAME_RETIRED == 8 && UI_WIN_FRAME_REMOVED == 9,
+               "WinStrictSession receipt ABI changed");
+
 int main(void) {
     UiWinFrameMailbox m={0}; UiWinRetireKey owner={10,20};
     UiWinFrameKey a,b;

@@ -16,6 +16,7 @@ For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [quali
 | [Linux text](../evidence/linux-text-161/README.md) | `scripts/linux-host.sh <0.0.22-pin> --headless-text22` checks ink and strict submission |
 | [Linux backing scale](../docs/linux-dpi-buffer-plan.md) | `scripts/linux-dpi-plan.sh <0.0.22-pin> --x11` runs [isolated X11 scale changes](../evidence/linux-x11-77/README.md). Use `--strict-x11`, `--weston` or `--sway` for [strict submission and resize](../docs/linux-dpi-buffer-plan.md#strict-submission-and-resize-77-and-125). |
 | [win-inbox.sh](win-inbox.sh) | [Windows queue metadata](../evidence/win-input-authority/inbox.md) on the native 0.0.22 pin. Add `--adapter` for retained resize and text tests. No desktop required |
+| [win-host-portable.sh](win-host-portable.sh) `<0.0.22-pin>` | [Strict retirement and texture custody](../docs/windows-signal-retirement-design.md#texture-lifetime-regression) without Win32. Use `win-retirement-native.ps1` on Windows for hidden WARP diagnostics. |
 | [Windows text](../evidence/win-text-161/README.md) | `scripts/win-host.ps1 -Pin <pin> -HeadlessText22` runs native text readback with the default adapter and forced WARP |
 | [identity.sh](identity.sh) | Blood 0.0.26 portable identity and ownership |
 | [keyed-collection.sh](keyed-collection.sh) | Blood 0.0.26 portable layout, collections, environment, semantics and resource gauges |
