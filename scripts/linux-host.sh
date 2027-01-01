@@ -4,7 +4,7 @@
 # 100% portable, and avoids WSLg wayland-0/:0 hangs via isolated Weston & Xvfb probes.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# != 1 && ( $# != 2 || $2 != --sway-tree22 ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--sway-tree22]" >&2; exit 2; fi
+if [[ $# != 1 && ( $# != 2 || $2 != --headless-text22 && $2 != --sway-tree22 ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--headless-text22|--sway-tree22]" >&2; exit 2; fi
 pin=$(cd "$1" && pwd)
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'BLOCKED: linux-host requires x86_64 Linux' >&2; exit 2; }
 
@@ -85,7 +85,7 @@ cp -R "$repo/host_linux" "$out/ws/host_linux"
 cp -R "$repo/fixtures/linux-host" "$out/ws/fixtures/linux-host"
 if [[ ${2:-} == --sway-tree22 ]]; then
     cp "$repo/fixtures/linux-dpi/tree.blood.in" "$out/ws/fixtures/linux-host/native_main.blood"
-else
+elif [[ ${2:-} != --headless-text22 ]]; then
     cp "$out/ws/fixtures/linux-host/native_main.blood.txt" "$out/ws/fixtures/linux-host/native_main.blood"
 fi
 cat > "$out/ws/workspace.blood" <<'WORKSPACE'
@@ -100,6 +100,20 @@ if [[ ${2:-} == --sway-tree22 ]]; then
     bash "$repo/fixtures/linux-dpi/run-sway.sh"
     grep -Fxq "TREE_PASS strict unconfirmed input refused" wire.log
     sha256_check tree-staged.sha256
+    exit 0
+fi
+if [[ ${2:-} == --headless-text22 ]]; then
+    cat "$repo/fixtures/native-text/"{linux.blood.in,panel.blood.inc} > "$out/ws/fixtures/linux-host/text_probe.blood"
+    env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$out/rt" \
+        "$blood" --db "$out/text-db" test --engine native fixtures/linux-host/text_probe.blood | tee "$out/text-tests.txt"
+    grep -Fq 'picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/text-tests.txt"
+    # The x86_64 test runner can execute without caching a standalone ELF.
+    # Build and run the same probe explicitly so evidence identifies a replayable binary.
+    "$blood" --db "$out/text-db" build vein_linux_host.main -o "$out/text-probe"
+    (cd "$out" && sha256_list ws/fixtures/linux-host/text_probe.blood text-probe) > "$out/text-staged.sha256"
+    env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$out/rt" "$out/text-probe"
+    echo LINUX_TEXT_PROBE_OK | tee -a "$out/text-tests.txt"
+    sha256_list engine/*.blood host_linux/*.blood pkg/ui/linux/{shell,wgpu,text}_linux.c > "$out/text-sources.sha256"
     exit 0
 fi
 CC="$BLOOD_CC" bash "$repo/fixtures/linux-presentation/check-staged-receipt.sh" "$out/ws" | tee "$out/receipt.txt"

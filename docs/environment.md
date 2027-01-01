@@ -124,3 +124,21 @@ line-height controls, rich spans, or paragraph layout. Backend-specific run
 and text budgets still apply (notably the optional Windows CPU lane's
 single-line, 128-run limit). Do not translate a successful portable encoder
 packet into a backend display receipt.
+
+### Windows resize ordering (#76)
+
+The tagged Windows poll stream assigns a per-window sequence to resize
+and input records. Resize itself revokes the input generation, so generation
+zero is expected on a legitimate resize. The adapter accepts only positive
+extents from the same host with a sequence newer than the last accepted
+resize or input. A newer resize with unchanged logical dimensions still
+requests a new backing observation on a Tree with exact backing enabled.
+The host must continue to call `sync_backing()` after resize.
+
+`scripts/win-inbox.sh <0.0.22-pin> --adapter` tests the retained adapter
+with the frozen native engine. It uses simulated confirmations at 100%,
+125%, 150%, 175%, 200%, 300% and back to 100% on a 101 × 103 logical
+surface. Duplicate events must leave the confirmed inverse transform
+available and the next frame idle. This checks ordering at the adapter.
+Actual PMv2 suggested rectangles, physical client extents and mixed-monitor
+transitions still require native Windows evidence.

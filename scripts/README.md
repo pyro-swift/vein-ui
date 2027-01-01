@@ -8,12 +8,17 @@ For the [Blood 0.0.27 candidate](../docs/blood27.md), start with [qualify-blood2
 |---|---|
 | [check-invariants.sh](check-invariants.sh) | Repository checks, no Blood toolchain |
 | [linux-host.sh](linux-host.sh) `<0.0.22-pin> --sway-tree22` | [Retained scale and unconfirmed input](../docs/linux-dpi-buffer-plan.md#retained-window-scale) under private Sway |
+| [Linux text](../evidence/linux-text-161/README.md) | `scripts/linux-host.sh <0.0.22-pin> --headless-text22` checks ink and strict submission |
 | [Linux backing scale](../docs/linux-dpi-buffer-plan.md) | `scripts/linux-dpi-plan.sh <0.0.22-pin> --x11` runs [isolated X11 scale changes](../evidence/linux-x11-77/README.md). Use `--strict-x11`, `--weston` or `--sway` for [strict submission and resize](../docs/linux-dpi-buffer-plan.md#strict-submission-and-resize-77-and-125). |
+| [win-inbox.sh](win-inbox.sh) | [Windows queue metadata](../evidence/win-input-authority/inbox.md) on the native 0.0.22 pin. Add `--adapter` for retained resize and text tests. No desktop required |
+| [Windows text](../evidence/win-text-161/README.md) | `scripts/win-host.ps1 -Pin <pin> -HeadlessText22` runs native text readback with the default adapter and forced WARP |
 | [identity.sh](identity.sh) | Blood 0.0.26 portable identity and ownership |
 | [keyed-collection.sh](keyed-collection.sh) | Blood 0.0.26 portable layout, collections, environment, semantics and resource gauges |
 | [prepare-blood26-portable.sh](prepare-blood26-portable.sh), [stage-blood26-portable.sh](stage-blood26-portable.sh) | Verified toolchain setup and portable compatibility stage |
 | [stage-blood26-mac-host.sh](stage-blood26-mac-host.sh), [mac-accepted-frame.sh](mac-accepted-frame.sh) | Optional Metal receipt stage and native tracer |
 | [stage-blood26-mac-image-retirement.sh](stage-blood26-mac-image-retirement.sh), [mac-image-retirement.sh](mac-image-retirement.sh) | Optional ordinary Mac accepted image retirement stage and native gate |
+| [Mac text](../evidence/mac-text-161/README.md) | `mac-a11y.sh <pin> --headless-text22` and `run-mac-onscreen-gates.sh <pin> --live-text22` on 0.0.22 |
+| [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --live-scale22` | [Window zoom and input recovery](../evidence/mac-scale-76/README.md) on Blood 0.0.22 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --visibility` | [Ordinary window visibility](../docs/mac-visibility26.md) and [one-shot restore wake](../docs/mac-restore26.md) by lifetime on Blood 0.0.26 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --cover` | [Covered windows](../docs/mac-cover26.md) on stock, receipts and a test-only probe for Blood 0.0.26 |
 | [run-mac-onscreen-gates.sh](run-mac-onscreen-gates.sh) `<pin> --hierarchy` | [Ordinary Runner virtual rows](../docs/mac-hierarchy26.md) and native AX actions on Blood 0.0.26 |
