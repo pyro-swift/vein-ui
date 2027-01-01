@@ -1,0 +1,255 @@
+namespace panel_probe
+
+@derive(Copy)
+priv struct State {
+    width: f32
+    bottom: bool
+    fixed: bool
+    clicks: u64 = 0u64
+    side: ui.Placement = .BottomStart
+    right: bool = false
+    visible: bool = true
+    anchor: bool = true
+    dismissed: u64 = 0u64
+    sample: u64 = 0u64
+}
+
+priv fn sample_text(sample: u64) -> str {
+    if sample == 1u64 { return "abcdef abcdef abcdef abcdef" }
+    if sample == 2u64 { return "中文换行测试 中文换行测试 中文换行测试 中文换行测试" }
+    if sample == 3u64 { return "👋👋👋👋👋👋 👋👋👋👋👋👋 👋👋👋👋👋👋 👋👋👋👋👋👋" }
+    if sample == 4u64 { return "one\ntwo\nthree" }
+    "A narrow panel with several words and more text.\n中文换行测试 👋👋"
+}
+
+priv fn panel_draw(s: State, mut v: ui.View<u64>) {
+    let root = v.open_stack("root", ui.Box.fill())
+    let base = v.open_col("base", ui.Box.fill())
+    if s.bottom { v.rect("space", ui.Box.fixed(1.0, 540.0)) }
+    let row = v.open_row("row", ui.Box { w: .Fill, h: .Fixed(20.0) })
+    if s.right { v.rect("lead", ui.Box.fixed(340.0, 1.0)) }
+    if s.anchor { v.button_box("trigger", "Open", .Fixed(60.0), .Fixed(20.0), ui.StyleId.none(), 1u64) }
+    v.end(move row)
+    v.end(move base)
+    if !s.visible { v.end(move root); return }
+    let id = ui.key("root").child("base").child("row").child("trigger")
+    let spec = ui.AnchorSpec { anchor: ui.PtRect.zero(), offset_main: 0, offset_cross: 0, margin: 0,
+        placement: s.side, flip: true, shift: true }
+    let gate = v.open_stack("gate", ui.Box { style: v.style(ui.Style { overlay: true }), w: .Fill, h: .Fill })
+    let style = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true })
+    let height: ui.Sizing = if s.fixed { .Fixed(90.0) } else { .Hug }
+    let panel = v.open_col("panel", ui.Box { style, w: .Fixed(s.width), h: height })
+    v.describe_dialog()
+    v.key(.Escape, ui.Mods {}, 3u64)
+    v.text_box("text", sample_text(s.sample), .Fill, .Hug, ui.StyleId.none())
+    v.button_box("done", "Done", .Fill, .Fixed(24.0), ui.StyleId.none(), 2u64)
+    v.end(move panel)
+    assert v.place_anchor(id, spec, false, .Some(ui.OverlayPolicy {}))
+    v.end(move gate)
+    assert v.place_anchor(id, spec, true)
+    v.end(move root)
+}
+
+priv fn on_click(mut s: State, move action: u64, move cmds: ui.Cmds<u64>) -> ui.Cmds<u64> {
+    if action == 3u64 {
+        s.visible = false
+        s.dismissed += 1u64
+        cmds.focus(ui.key("root").child("base").child("row").child("trigger"))
+        return cmds
+    }
+    assert action == 2u64
+    s.clicks += 1u64
+    cmds
+}
+
+test "anchored panel hugs mixed text and restores width" {
+    let scene = ui.Scene.open<u64>(64, 400.0, 600.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let panel = ui.key("root").child("gate").child("panel")
+    for bottom in [false, true] {
+        for fixed in [false, true] {
+            let wide_h = 0.0f32
+            for width in [240.0f32, 120.0, 240.0] {
+                scene.invalidate()
+                let state = State { width, bottom, fixed }
+                let _ = scene.step_with(state, mut shell, ui.OutlineText {}, panel_draw)
+                let .Some(p) = scene.rect_of(panel) else { assert false; return }
+                let .Some(t) = scene.rect_of(panel.child("text")) else { assert false; return }
+                let .Some(d) = scene.rect_of(panel.child("done")) else { assert false; return }
+                assert scene.overlay_semantics_current()
+                let .Some(sem) = scene.a11y.node(panel.child("done")) else { assert false; return }
+                assert sem.parent == panel
+                assert sem.bounds.y == d.y - p.y
+                assert sem.bounds.w == d.w
+                let available = p.y + p.h - d.y
+                let clipped = if available < d.h { available } else { d.h }
+                assert sem.bounds.h == clipped
+                assert p.w == width
+                if width == 120.0 { assert t.h > wide_h } else if wide_h == 0.0 { wide_h = t.h } else { assert t.h == wide_h }
+                if fixed { assert p.h == 90.0 } else { assert p.h == t.h + 24.0 }
+                assert d.y == t.y + t.h
+                let x = d.x + 10.0
+                let y = d.y + 12.0
+                scene.input_with(mut state, .Down { x, y }, panel_draw, on_click)
+                scene.input_with(mut state, .Up { x, y }, panel_draw, on_click)
+                if fixed && width == 120.0 { assert y >= p.y + p.h }
+                let expected = if y < p.y + p.h { 1u64 } else { 0u64 }
+                assert state.clicks == expected
+                if fixed && width == 120.0 {
+                    assert clipped == 10.0 && state.clicks == 0u64
+                    let inside = d.y + sem.bounds.h / 2.0
+                    scene.input_with(mut state, .Down { x, y: inside }, panel_draw, on_click)
+                    scene.input_with(mut state, .Up { x, y: inside }, panel_draw, on_click)
+                    assert state.clicks == 1u64
+                }
+                if bottom { assert p.y + p.h == 540.0 } else { assert p.y == 20.0 }
+            }
+        }
+    }
+}
+
+test "edge placements flip toward free space" {
+    let scene = ui.Scene.open<u64>(64, 400.0, 600.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let panel = ui.key("root").child("gate").child("panel")
+    for side in [ui.Placement.TopStart, .BottomStart, .LeftStart, .RightStart] {
+        for fixed in [true, false] {
+            scene.invalidate()
+            let state = State { width: 240.0, bottom: side == .BottomStart, fixed, side, right: side == .RightStart }
+            let _ = scene.step_with(state, mut shell, ui.OutlineText {}, panel_draw)
+            let .Some(p) = scene.rect_of(panel) else { assert false; return }
+            assert p.w == 240.0
+            let .Some(t) = scene.rect_of(panel.child("text")) else { assert false; return }
+            if fixed { assert p.h == 90.0 } else { assert p.h == t.h + 24.0 && p.h > 20.0 }
+            if side == .TopStart { assert p.y == 20.0 }
+            if side == .BottomStart { assert p.y + p.h == 540.0 }
+            if side == .LeftStart { assert p.x == 60.0 }
+            if side == .RightStart { assert p.x + p.w == 340.0 }
+        }
+    }
+}
+
+test "narrow viewport compares fixed and caller-bounded panel" {
+    let scene = ui.Scene.open<u64>(64, 120.0, 600.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let panel = ui.key("root").child("gate").child("panel")
+    let initial = 0.0f32
+    for width in [240.0f32, 120.0, 240.0] {
+        scene.invalidate()
+        let state = State { width, bottom: false, fixed: false }
+        let _ = scene.step_with(state, mut shell, ui.OutlineText {}, panel_draw)
+        let .Some(p) = scene.rect_of(panel) else { assert false; return }
+        let .Some(t) = scene.rect_of(panel.child("text")) else { assert false; return }
+        assert p.x == 0.0
+        assert p.w == 120.0
+        assert t.w == 120.0
+        assert p.h == t.h + 24.0
+        if initial == 0.0 { initial = t.h } else { assert t.h == initial }
+    }
+}
+
+test "viewport resize rewraps a constant declaration and moves the hit target" {
+    let scene = ui.Scene.open<u64>(64, 400.0, 600.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let panel = ui.key("root").child("gate").child("panel")
+    let state = State { width: 240.0, bottom: false, fixed: false }
+    let wide = 0.0f32
+    for width in [400.0f32, 120.0, 400.0] {
+        scene.input_with(mut state, .Resize { width, height: 600.0 }, panel_draw, on_click)
+        let _ = scene.step_with(state, mut shell, ui.OutlineText {}, panel_draw)
+        let .Some(p) = scene.rect_of(panel) else { assert false; return }
+        let .Some(t) = scene.rect_of(panel.child("text")) else { assert false; return }
+        let .Some(d) = scene.rect_of(panel.child("done")) else { assert false; return }
+        let expected = if width == 120.0 { 120.0f32 } else { 240.0f32 }
+        assert p.w == expected && t.w == expected && d.w == expected
+        assert p.h == t.h + 24.0 && d.y == t.y + t.h
+        if width == 120.0 {
+            assert d.y > wide + 12.0
+            scene.input_with(mut state, .Down { x: 10.0, y: wide + 12.0 }, panel_draw, on_click)
+            scene.input_with(mut state, .Up { x: 10.0, y: wide + 12.0 }, panel_draw, on_click)
+            assert state.clicks == 1u64
+        } else if wide == 0.0 { wide = d.y } else { assert d.y == wide }
+        scene.input_with(mut state, .Down { x: 10.0, y: d.y + 12.0 }, panel_draw, on_click)
+        scene.input_with(mut state, .Up { x: 10.0, y: d.y + 12.0 }, panel_draw, on_click)
+    }
+    assert state.clicks == 3u64
+}
+
+test "direct dismissal restores explicit focus and removed anchors hide routes" {
+    let trigger = ui.key("root").child("base").child("row").child("trigger")
+    let panel = ui.key("root").child("gate").child("panel")
+    let done = panel.child("done")
+    for mode in [0u64, 1u64, 2u64, 3u64] {
+        let scene = ui.Scene.open<u64>(64, 400.0, 600.0)
+        scene.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let s = State { width: 240.0, bottom: false, fixed: false, visible: false }
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}, panel_draw)
+        scene.input_with(mut s, .Focus { id: trigger }, panel_draw, on_click)
+        assert scene.focused() == trigger
+        s.visible = true
+        scene.invalidate()
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}, panel_draw)
+        let .Some(d) = scene.rect_of(done) else { assert false; return }
+        assert scene.overlay_scope_count() == 1u64
+        scene.input_with(mut s, .Focus { id: done }, panel_draw, on_click)
+        assert scene.focused() == done
+        let x = d.x + 10.0
+        let y = d.y + 12.0
+        assert !scene.overlay_outside_pending(x, y)
+        if mode == 0u64 {
+            scene.input_with(mut s, .Key { key: .Escape }, panel_draw, on_click)
+        } else if mode == 1u64 {
+            assert scene.overlay_outside_pending(390.0, 590.0)
+            scene.input_with(mut s, .Cancel, panel_draw, on_click)
+            assert scene.dismiss_outside_with(mut s, 390.0, 590.0, panel_draw, on_click)
+        } else {
+            if mode == 3u64 {
+                scene.input_with(mut s, .Focus { id: ui.Id.none() }, panel_draw, on_click)
+            }
+            s.anchor = false
+            scene.invalidate()
+        }
+        let _ = scene.step_with(s, mut sh, ui.OutlineText {}, panel_draw)
+        assert scene.overlay_scope_count() == 0u64
+        assert scene.a11y.node(done) is .None
+        if s.anchor {
+            assert s.dismissed == 1u64
+            assert scene.focused() == trigger
+        } else {
+            assert s.dismissed == 0u64
+            assert scene.focused().is_none()
+            scene.input_with(mut s, .Key { key: .Enter }, panel_draw, on_click)
+            assert s.clicks == 0u64
+        }
+        scene.input_with(mut s, .Down { x, y }, panel_draw, on_click)
+        scene.input_with(mut s, .Up { x, y }, panel_draw, on_click)
+        assert s.clicks == 0u64
+    }
+}
+
+test "OutlineText line boxes follow the final panel width" {
+    let scene = ui.Scene.open<u64>(64, 400.0, 600.0)
+    scene.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let panel = ui.key("root").child("gate").child("panel")
+    for sample in [1u64, 2u64, 3u64, 4u64] {
+        for width in [240.0f32, 120.0, 240.0] {
+            scene.invalidate()
+            let s = State { width, bottom: false, fixed: false, sample }
+            let _ = scene.step_with(s, mut sh, ui.OutlineText {}, panel_draw)
+            let .Some(p) = scene.rect_of(panel) else { assert false; return }
+            let .Some(t) = scene.rect_of(panel.child("text")) else { assert false; return }
+            let .Some(d) = scene.rect_of(panel.child("done")) else { assert false; return }
+            let height = if sample == 4u64 { 48.0f32 } else if width == 120.0 { 32.0f32 } else { 16.0f32 }
+            assert t.w == width
+            assert t.h == height
+            assert p.h == height + 24.0
+            assert d.y == p.y + height
+        }
+    }
+}

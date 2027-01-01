@@ -1,0 +1,4 @@
+Package {
+    name: "panel_probe"
+    deps: [Dep { name: "ui", allow_ffi: true }]
+}

@@ -87,3 +87,29 @@ real external keyboard/IME or assistive-technology qualification is claimed.
 The original desktop #6/#7/#8/#13/#27 and integrated framework #56 remain the
 actual native acceptance path. The portable tests use FakeShell, OutlineText,
 and synthetic submission/display receipts only.
+
+## Content height at the final width (#299, #302)
+
+Run `scripts/panel26.sh "$pin26"` for the [Stable comparison](../evidence/panel-302/).
+It stages source `5e39bf1df33b6f948a10ad29dc8060682bf0233d` from the
+verified 0.0.26 pin. Use a root portal for content that must outgrow
+a short trigger. Keep the text width at Fill and let height hug the
+wrapped lines. Existing APIs cover this case.
+
+| Case | Observation |
+| --- | --- |
+| [Inline stack](../fixtures/panel26/inline.inc) on stock and staged Blood | At 120 pt wide the panel is 104 pt tall with enough room. A 20 pt parent limits it to 20 pt even with ancestor clipping disabled. The hidden button does not activate. |
+| [Direct View](../fixtures/panel26/panel_tests.blood) on staged Blood | A 240 pt panel flips away from each occupied edge. Narrowing the viewport to 120 pt rewraps the text and moves the button. Its old center stops activating. Widening restores the original position. |
+| [Retained Tree](../fixtures/panel26/retained.inc) on staged Blood | The 120 pt content panel reserves 80 pt of text plus a 24 pt button. The confirmed semantic parent is the panel. Each current click emits one action. Escape or outside dismissal restores the surviving trigger after removal. Old picks cannot activate a removed panel. |
+
+For the direct fixed-height control, 90 pt leaves 10 pt of the button
+visible. The semantic bounds match that intersection. Its visible portion
+accepts a click and the clipped center rejects one. The direct handler
+explicitly focuses the trigger on dismissal. Losing the trigger clears
+panel focus even without an explicit focus reset.
+
+The synthetic OutlineText samples for Latin, CJK and emoji each use
+16 → 32 → 16 pt of height as width changes from 240 → 120 → 240 pt.
+Three hard-separated lines stay at 48 pt. These are logical bounds
+with FakeShell. They do not qualify native ink or window input.
+Revert this test commit to remove the replay without changing the runtime.
