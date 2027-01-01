@@ -36,6 +36,7 @@ bash "$repo/fixtures/win-input-authority/check-inbox.sh" "$ws/pkg/ui" "$vein_bui
 cp -R "$repo/host_win" "$ws/"
 # Keep the private reducer test out of the native build.
 cat "$repo/fixtures/win-host/retirement_lease.blood.inc" >> "$ws/host_win/strict_session.blood"
+cat "$repo/fixtures/win-host/resource_capacity.blood.inc" >> "$ws/host_win/resource_bridge.blood"
 mkdir -p "$ws/fixtures"
 cp -R "$repo/fixtures/win-strict-session" "$ws/fixtures/"
 cd "$ws"
@@ -44,5 +45,5 @@ Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handof
 WORKSPACE
 shasum -a 256 host_win/*.blood engine/*.blood fixtures/win-strict-session/*.blood > "$out/sources.sha256"
 "$blood" --db "$vein_build_root/db" check host_win/input_bridge.blood fixtures/win-strict-session/main.blood
-"$blood" --db "$vein_build_root/db" test host_win/strict_session.blood host_win/resize_order.blood host_win/frame_text.blood | tee "$out/tests.txt"
-grep -Fq 'picked=10 executed=10 passed=10 failed=0 skipped=0 refused=0' "$out/tests.txt"
+"$blood" --db "$vein_build_root/db" test host_win/resource_bridge.blood host_win/strict_session.blood host_win/resize_order.blood host_win/frame_text.blood | tee "$out/tests.txt"
+grep -Fq 'picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0' "$out/tests.txt"

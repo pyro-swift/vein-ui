@@ -100,3 +100,30 @@ for current interactive compatibility. The standalone #128 wl_shm fixture
 proves exact protocol feedback only for its own direct surface commits, not
 Vulkan's internally managed commit. X11 Present association and compositor clock
 conversion remain open. No production #125 or physical presentation GO.
+
+## Measured single-line reflow on Blood 0.0.22
+
+For bounded ASCII labels with built-in faces, use
+`accept_prepared_measured` for the declaration. After changing font scale,
+call `step_and_present_measured` or `step_and_present_measured_offscreen`.
+Both remeasure the committed label, face and effective point size against
+the live window. Poll the pending receipt before another submission.
+An unsupported declaration or unstable backing prevents this step.
+The general FreeType entry points retain their original default-size
+capture and can produce different widths for explicit font sizes.
+
+The measured regression in [host_tests.blood](../fixtures/linux-host/host_tests.blood)
+uses a strict headless window and 18 pt labels. At 125% the legacy step
+missed the measured width of `WWWW` by 40.54 logical points on software
+Vulkan. The measured step checks both 125% and restored 100% within
+0.1 point, rejects overlapping submissions and leaves offscreen receipts
+unconfirmed. This test does not establish physical display timing.
+
+When a frame also uses textures, call
+`LinuxResourceBridge.step_and_present_measured_with` with its leases.
+A pending receipt or unsettled flight returns `InFlightBusy`. Exceeding
+the configured number of distinct textures per submission returns
+`CapacityExhausted` before encoding. Repeated uses of one texture share
+a slot. Settle through `poll_and_settle` before another submission.
+In strict mode a submission alone cannot advance the accessibility
+snapshot. Call `sync_confirmed_a11y` only after confirmed presentation.

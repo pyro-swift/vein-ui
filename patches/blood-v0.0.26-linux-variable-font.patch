@@ -1,0 +1,253 @@
+diff --git a/pkg/ui/linux/hb_linux.h b/pkg/ui/linux/hb_linux.h
+--- a/pkg/ui/linux/hb_linux.h
++++ b/pkg/ui/linux/hb_linux.h
+@@ -9,6 +9,40 @@
+ #include <stdbool.h>
+ #include <stddef.h>
+ #include <stdint.h>
++
++#include FT_MULTIPLE_MASTERS_H
++#include FT_TRUETYPE_TABLES_H
++
++// Explicit file registrations only. Zero preserves system/Fontconfig selection.
++// A variable font uses the requested weight and the other axes' defaults.
++static inline bool ui_file_weight(FT_Library library, FT_Face face, uint32_t requested) {
++    if (!requested) return true;
++    if (requested < 400u || requested > 700u) return false;
++    if (!FT_HAS_MULTIPLE_MASTERS(face)) {
++        const TT_OS2 *os = FT_Get_Sfnt_Table(face, ft_sfnt_os2);
++        return os && os->version != 0xffff && os->usWeightClass == requested;
++    }
++    FT_MM_Var *axes = NULL;
++    if (FT_Get_MM_Var(face, &axes) || !axes) return false;
++    FT_Fixed coord[16], actual[16];
++    bool found = false;
++    if (axes->num_axis <= 16) {
++        for (FT_UInt i = 0; i < axes->num_axis; ++i) {
++            const FT_Var_Axis *axis = &axes->axis[i];
++            coord[i] = axis->def;
++            if (axis->tag != FT_MAKE_TAG('w','g','h','t')) continue;
++            coord[i] = (FT_Fixed)requested * 65536;
++            found = coord[i] >= axis->minimum && coord[i] <= axis->maximum;
++        }
++        if (found) {
++            found = !FT_Set_Var_Design_Coordinates(face, axes->num_axis, coord) &&
++                    !FT_Get_Var_Design_Coordinates(face, axes->num_axis, actual);
++            for (FT_UInt i = 0; found && i < axes->num_axis; ++i) found = coord[i] == actual[i];
++        }
++    }
++    FT_Done_MM_Var(library, axes);
++    return found;
++}
+ 
+ // Clears 'buf', adds 'len' UTF-8 bytes from 's' with monotone-character clusters, guesses segment
+ // properties, and shapes with 'hb'.
+diff --git a/pkg/ui/linux/text_linux.c b/pkg/ui/linux/text_linux.c
+--- a/pkg/ui/linux/text_linux.c
++++ b/pkg/ui/linux/text_linux.c
+@@ -50,6 +50,7 @@
+ typedef struct {
+     char path[PATH_CAP];
+     int  index;
++    uint32_t file_weight;
+     bool set;
+ } FaceFile;
+ 
+@@ -220,9 +221,22 @@
+     return true;
+ }
+ 
++static void reset_user_face(UiText *t, uint32_t face) {
++    // Whatever the slot held before, no glyph or sized face made from it is used again.
++    for (uint32_t i = 0; i < FONT_CACHE; i++) {
++        if (t->fonts[i].used && (t->fonts[i].key >> 16) == face) drop_font(&t->fonts[i]);
++    }
++    t->atlas_full = true;
++    forget_shapes(t);
++    t->faces[face] = (FaceFile){0};
++}
++
+ bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
+-    if (!t || face < UI_FACE_USER || face >= UI_FACE_SLOTS || !spec || spec_len == 0 || spec_len >= PATH_CAP) return false;
+-    if (memchr(spec, 0, (size_t)spec_len) != NULL) return false;
++    if (!t || face < UI_FACE_USER || face >= UI_FACE_SLOTS) return false;
++    if (!spec || spec_len == 0 || spec_len >= PATH_CAP || memchr(spec, 0, (size_t)spec_len)) {
++        reset_user_face(t,face);
++        return false;
++    }
+     char name[PATH_CAP];
+     memcpy(name, spec, (size_t)spec_len);
+     name[spec_len] = 0;
+@@ -231,9 +245,12 @@
+         // A spec with a slash is a font file; it counts only when FreeType opens a face in it.
+         FT_Face probe = NULL;
+         if (FT_New_Face(t->ft, name, 0, &probe) == 0) {
++            if (weight <= 3u && ui_file_weight(t->ft, probe, 400u + 100u * weight)) {
++                found.file_weight = 400u + 100u * weight;
++                snprintf(found.path, sizeof(found.path), "%s", name);
++                found.set = true;
++            }
+             FT_Done_Face(probe);
+-            snprintf(found.path, sizeof(found.path), "%s", name);
+-            found.set = true;
+         }
+     } else {
+         int w = fc_weight(weight > 3 ? 3 : weight);
+@@ -241,12 +258,7 @@
+             found.set = true;
+         }
+     }
+-    // Whatever the slot held before, no glyph or sized face made from it is used again.
+-    for (uint32_t i = 0; i < FONT_CACHE; i++) {
+-        if (t->fonts[i].used && (t->fonts[i].key >> 16) == face) drop_font(&t->fonts[i]);
+-    }
+-    t->atlas_full = true;
+-    forget_shapes(t);
++    reset_user_face(t,face);
+     t->faces[face] = found;
+     return found.set;
+ }
+@@ -287,7 +299,8 @@
+     if (f->used) drop_font(f);
+     FT_Face face = NULL;
+     if (FT_New_Face(t->ft, ff->path, ff->index, &face) != 0) return NULL;
+-    if (FT_Set_Char_Size(face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
++    if (!ui_file_weight(t->ft, face, ff->file_weight) ||
++        FT_Set_Char_Size(face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
+         FT_Done_Face(face);
+         return NULL;
+     }
+diff --git a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -22,7 +22,7 @@
+ #endif
+ 
+ #if UI_LINUX_HAS_WGPU && UI_LINUX_MEASURE_DIRECT_HB
+-static void ui_measure_note_face(const UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight, bool registered);
++static bool ui_measure_note_face(const UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight, bool registered);
+ static void ui_measure_forget_text(const UiText *t);
+ #endif
+ 
+@@ -935,7 +935,11 @@
+     if (!g) return false;
+     bool ok = ui_text_register_face(g->text, face, spec, spec_len, weight);
+ #if UI_LINUX_MEASURE_DIRECT_HB
+-    ui_measure_note_face(g->text, face, spec, spec_len, weight, ok);
++    if (!ui_measure_note_face(g->text, face, spec, spec_len, weight, ok)) {
++        // A full measurement registry must not leave a paint-only binding.
++        if (ok) (void)ui_text_register_face(g->text, face, NULL, 0, 0);
++        return false;
++    }
+ #endif
+     return ok;
+ }
+@@ -2253,6 +2257,7 @@
+     char     path[MEASURE_PATH_CAP];
+     uint64_t path_hash;
+     int      face_ix;
++    uint32_t file_weight;
+     bool     set;
+ } MeasureFaceFile;
+ 
+@@ -2268,6 +2273,7 @@
+     char       path[MEASURE_PATH_CAP];
+     uint64_t   path_hash;
+     int        face_ix;
++    uint32_t   file_weight;
+     uint32_t   px_q4;
+     FT_Face    ft;
+     hb_font_t *hb;
+@@ -2368,7 +2374,7 @@
+     uint32_t cold = MEASURE_FONT_CAP;
+     for (uint32_t i = 0; i < MEASURE_FONT_CAP; i++) {
+         MeasureSizedFont *e = &g_measure.fonts[i];
+-        if (e->used && e->px_q4 == px_q4 && e->face_ix == ff->face_ix &&
++        if (e->used && e->px_q4 == px_q4 && e->face_ix == ff->face_ix && e->file_weight == ff->file_weight &&
+             e->path_hash == ff->path_hash && strcmp(e->path, ff->path) == 0) {
+             e->last_use = ++g_measure.clock;
+             return e;
+@@ -2387,6 +2393,10 @@
+     }
+     FT_Face ft_face = NULL;
+     if (FT_New_Face(g_measure.ft, ff->path, ff->face_ix, &ft_face) != 0) return NULL;
++    if (!ui_file_weight(g_measure.ft, ft_face, ff->file_weight)) {
++        FT_Done_Face(ft_face);
++        return NULL;
++    }
+     if (FT_Set_Char_Size(ft_face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) != 0) {
+         bool selected = false;
+         if (ft_face->num_fixed_sizes > 0 && ft_face->available_sizes) {
+@@ -2412,6 +2422,7 @@
+     memcpy(slot->path, ff->path, sizeof(slot->path));
+     slot->path_hash = ff->path_hash;
+     slot->face_ix = ff->face_ix;
++    slot->file_weight = ff->file_weight;
+     slot->px_q4 = px_q4;
+     slot->ft = ft_face;
+     slot->hb = hb;
+@@ -2441,8 +2452,9 @@
+     }
+ }
+ 
+-static void ui_measure_note_face(const UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight, bool registered) {
+-    if (!t || face < UI_FACE_USER || face >= UI_FACE_SLOTS) return;
++static bool ui_measure_note_face(const UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight, bool registered) {
++    if (!t || face < UI_FACE_USER || face >= UI_FACE_SLOTS) return false;
++    bool accepted = false;
+     pthread_mutex_lock(&g_measure_mu);
+     uint32_t slot = MEASURE_REG_CAP;
+     uint32_t free_ix = MEASURE_REG_CAP;
+@@ -2459,7 +2471,7 @@
+     if (!registered || !spec || spec_len == 0 || spec_len >= MEASURE_PATH_CAP || memchr(spec, 0, (size_t)spec_len) != NULL) {
+         if (slot < MEASURE_REG_CAP) memset(&g_measure.reg_faces[slot], 0, sizeof(g_measure.reg_faces[slot]));
+         pthread_mutex_unlock(&g_measure_mu);
+-        return;
++        return false;
+     }
+     if (ui_measure_ensure_init_locked()) {
+         char name[MEASURE_PATH_CAP];
+@@ -2467,6 +2479,7 @@
+         name[spec_len] = '\0';
+         MeasureFaceFile ff;
+         if (ui_measure_resolve_spec(g_measure.ft, name, (size_t)spec_len, weight, &ff)) {
++            if (memchr(name, '/', (size_t)spec_len)) ff.file_weight = 400u + 100u * weight;
+             uint32_t dst_ix = slot < MEASURE_REG_CAP ? slot : free_ix;
+             if (dst_ix < MEASURE_REG_CAP) {
+                 uint64_t id = ++g_measure.next_reg_id;
+@@ -2476,12 +2489,14 @@
+                 g_measure.reg_faces[dst_ix].face = (uint8_t)face;
+                 g_measure.reg_faces[dst_ix].used = true;
+                 g_measure.reg_faces[dst_ix].file = ff;
++                accepted = true;
+             }
+         } else if (slot < MEASURE_REG_CAP) {
+             memset(&g_measure.reg_faces[slot], 0, sizeof(g_measure.reg_faces[slot]));
+         }
+     }
+     pthread_mutex_unlock(&g_measure_mu);
++    return accepted;
+ }
+ 
+ static void ui_measure_forget_text(const UiText *t) {
+@@ -2569,7 +2584,7 @@
+         return 0.0f;
+     }
+     if (fb && (!fb->used || fb->px_q4 != px_q4 || fb->path_hash != g_measure.fallback.path_hash ||
+-               fb->face_ix != g_measure.fallback.face_ix || strcmp(fb->path, g_measure.fallback.path) != 0)) {
++               fb->file_weight != g_measure.fallback.file_weight || fb->face_ix != g_measure.fallback.face_ix || strcmp(fb->path, g_measure.fallback.path) != 0)) {
+         fb = NULL;
+     }
+     if (fb == f) fb = NULL;
+@@ -2600,6 +2615,11 @@
+                 w_px += (double)fb->ft->glyph->advance.x / 64.0;
+                 continue;
+             }
++        }
++        // A .notdef advance cannot qualify a registered file for measured layout.
++        if (ff->file_weight && info[i].codepoint == 0u) {
++            pthread_mutex_unlock(&g_measure_mu);
++            return 0.0f;
+         }
+         w_px += (double)pos[i].x_advance / 64.0;
+     }

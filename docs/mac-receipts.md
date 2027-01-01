@@ -65,3 +65,16 @@ bash scripts/web-preview.sh <Blood-v0.0.22-directory> --vein-tree
 ```
 
 `fixtures/mac-receipts/receipt_tests.blood` exercises the private `ReceiptTestSeam` (`blood_mac_receipt_test_inject`) for foreign handle/window, wrong `device_gen`/`layer_gen`, stale `stamp_rev`/`submit_serial`, duplicate serial, `presented_ns == 0`, `.Dropped`, `.Unknown`, offscreen submit, `adopt()`, mailbox overflow (>64 entries), headless session, and post-close injection rejection. `fixtures/mac-receipts/native_main.blood` drives an owned `SurfaceMode.Standard` window through initial `MTLDrawable` presentation, `set_logical_size` resize (`layer_gen` bump), `Wheel` scroll, and keyed node reorder with strictly increasing real `presented_ns` timestamps.
+
+### Initial measured texture submission
+
+For a new resource bridge, call `step_and_present_measured_with` and
+settle using `poll_and_settle`. If settlement returns `PresentFailed`
+and the session reports `Dropped` for its first submission, the caller
+may immediately invoke `retry_first_measured` with the original leases
+in order. The bridge keeps at most `max_textures` entries for this check.
+A longer list remains ineligible for automatic recovery by this method.
+An unknown outcome, changed model revision or different environment cannot
+authorize the retry. The original dropped stamp loses presentation authority.
+The replacement submission must receive its own positive display timestamp.
+Continue routing events while waiting. Never repeat a failed recovery.

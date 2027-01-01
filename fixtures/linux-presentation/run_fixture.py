@@ -38,8 +38,64 @@ def check_owned_compositor(receipt):
     assert receipt["socket_removed"] is True and receipt["owned_process_group_gone"] is True
 
 
-def check_report(result, cpu_packet=False, mapping_gauge=False, idle_reclaim=False, idle_compare=False):
-    modes = {m["mode"]: m for m in result["modes"] if m["mode"] not in IDLE_COMPARE}
+def check_process_memory(samples, phases=("active","threshold","idle","wake","close")):
+    assert isinstance(samples,list) and len(samples)==len(phases)
+    for phase, sample in zip(phases,samples):
+        assert isinstance(sample,dict) and set(sample)=={"phase","rss_kib","private_kib"}
+        assert sample["phase"]==phase
+        rss, private = sample["rss_kib"], sample["private_kib"]
+        if rss is None and private is None:
+            continue
+        assert type(rss) is int and type(private) is int and rss>0 and 0<=private<=rss
+
+
+HIDDEN = "cpu-packet-hidden"
+
+
+def check_hidden(mode):
+    rows, gauge, cycles = mode["rows"], mode["mapping_gauge"], mode["hidden"]
+    check_process_memory(mode["process_memory"], ["hidden", "restore"] * 3 + ["close"])
+    rows=sorted(rows,key=lambda f:f["serial"])
+    assert len(cycles)==3 and len(rows)==5
+    assert [f["serial"] for f in rows]==[1,2,3,4,5]
+    # Linux clock IDs are part of the saved report, even on a macOS replay.
+    assert rows[0]["clock_id"] in (1, 4)
+    for f in rows:
+        assert all(type(f[k]) is int and f[k] > 0 for k in (
+            "serial", "surface", "geometry_gen", "feedback_id", "clock_id",
+            "commit_ns", "presented_ns", "width", "height", "raw_presented"))
+        assert f["mode"] == HIDDEN and f["surface"] == gauge["owner"]
+        assert f["clock_id"] == rows[0]["clock_id"] and f["invalidated"] is False
+        assert f["raw_discarded"] == 0
+        assert all(f[k] is True for k in ("submitted", "frame_called", "cpu_packet_checked", "buffer_released"))
+    assert all(a["presented_ns"] <= b["commit_ns"] for a,b in zip(rows, rows[1:]))
+    assert all(f["status"]=="DISPLAYED" and f["raw_presented"]==1
+               and f["presented_ns"]>=f["commit_ns"]>0 for f in rows)
+    assert gauge["balanced"] and gauge["valid"] and gauge["closed"] and gauge["mapped_bytes"]==0
+    assert gauge["acquired"]==gauge["released"]==5
+    check_scratch_gauge(rows,mode["scratch_gauge"],gauge)
+    size = rows[0]["width"]*rows[0]["height"]*4
+    assert gauge["before_disconnect_bytes"]==cycles[-1]["restored"]
+    assert gauge["peak_mapped_bytes"]==max([2*size]+[c["restored"] for c in cycles])
+    for i,cycle in enumerate(cycles):
+        frame=rows[i+2]
+        scale=(1,2,1)[i]
+        assert all(type(v) is int and v >= 0 for v in cycle.values())
+        assert int(cycle["retained"] > 0) <= cycle["held"] <= 2
+        assert cycle["scale"]==scale and cycle["latency_ns"]>0 and cycle["pump_calls"]>0
+        assert cycle["before"]==(cycles[i-1]["restored"] if i else 2*size)
+        assert cycle["retained"] in (0,(1,1,4)[i]*size)
+        assert cycle["restored"]==cycle["retained"]+size*scale*scale
+        assert frame["geometry_gen"]>rows[i+1]["geometry_gen"]
+        assert frame["width"]==rows[0]["width"]*scale and frame["height"]==rows[0]["height"]*scale
+
+
+def check_report(result, cpu_packet=False, mapping_gauge=False, idle_reclaim=False, idle_compare=False, hidden=False):
+    modes = {m["mode"]: m for m in result["modes"] if m["mode"] not in IDLE_COMPARE and m["mode"] != HIDDEN}
+    hidden_runs=[m for m in result["modes"] if m["mode"] == HIDDEN]
+    assert [m["trial"] for m in hidden_runs]==([1,2,3] if hidden else [])
+    for mode in hidden_runs:
+        check_hidden(mode)
     trials=[m for m in result["modes"] if m["mode"] in IDLE_COMPARE]
     assert {(m["mode"],m["trial"]) for m in trials}==({(name,trial) for name in IDLE_COMPARE for trial in (1,2,3)} if idle_compare else set())
     assert len(trials)==(9 if idle_compare else 0)
@@ -50,7 +106,7 @@ def check_report(result, cpu_packet=False, mapping_gauge=False, idle_reclaim=Fal
         expected.update(("cpu-packet-idle-control","cpu-packet-idle-reclaim"))
     assert set(modes) == expected
     assert all(m["exit"] == 0 for m in result["modes"])
-    if idle_compare:
+    if idle_compare or hidden:
         assert result["compositor_scope"]=="one owned compositor per mode"
         assert result["compositor_receipts"]==[mode["compositor"] for mode in result["modes"]]
         for mode in result["modes"]:
@@ -76,7 +132,9 @@ def check_report(result, cpu_packet=False, mapping_gauge=False, idle_reclaim=Fal
     assert destroyed["invalidated"] and destroyed["buffer_released"]
     if mapping_gauge:
         for mode in result["modes"]:
+            if mode["mode"]==HIDDEN: continue
             if mode["mode"].startswith("cpu-packet-idle-"):
+                check_process_memory(mode.get("process_memory"))
                 rows,gauge,rest=mode["rows"],mode["mapping_gauge"],mode["idle_reclaim"]
                 assert len(rows)==2+rest["restored"] and [r["serial"] for r in rows]==list(range(1,len(rows)+1))
                 assert all(r["submitted"] and r["status"]=="DISPLAYED" and r["cpu_packet_checked"] for r in rows)
@@ -85,7 +143,7 @@ def check_report(result, cpu_packet=False, mapping_gauge=False, idle_reclaim=Fal
                 assert gauge["acquired"]==gauge["released"]==len(rows)
                 assert rest["trim"]==("reclaim" in mode["mode"] and "control" not in mode["mode"])
                 expected_threshold=10 if mode["mode"] in (IDLE_COMPARE[0],IDLE_COMPARE[2]) else 2
-                expected_horizon=10 if mode["mode"] in IDLE_COMPARE else 2
+                expected_horizon=11 if mode["mode"] in IDLE_COMPARE else 2
                 assert rest["threshold_s"]==expected_threshold and rest["horizon_s"]==expected_horizon
                 assert rest["threshold_elapsed_ns"]>=expected_threshold*10**9 and rest["idle_elapsed_ns"]>=expected_horizon*10**9
                 assert rest["idle_cpu_ns"]>=0 and rest["idle_pump_calls"]>0
@@ -163,7 +221,11 @@ def run_mode(binary,out,mode,trial,mapping_gauge,env):
                 row["scratch_gauge"]=json.loads(tags[0]) if len(tags)==1 else None
             except json.JSONDecodeError:
                 row["scratch_gauge"]=None
-    if mode.startswith("cpu-packet-idle-"):
+    if mode==HIDDEN:
+        row["hidden"]=[json.loads(line.split(" ",1)[1]) for line in cp.stderr.splitlines() if line.startswith("HIDDEN_JSON ")]
+    if mode.startswith("cpu-packet-idle-") or mode==HIDDEN:
+        prefix="PROCESS_MEMORY_JSON "
+        row["process_memory"]=[json.loads(line[len(prefix):]) for line in cp.stderr.splitlines() if line.startswith(prefix)]
         prefix="IDLE_RECLAIM_JSON "
         tags=[line[len(prefix):] for line in cp.stderr.splitlines() if line.startswith(prefix)]
         row["idle_reclaim"]=json.loads(tags[0]) if len(tags)==1 else None
@@ -230,8 +292,12 @@ def main():
     ap.add_argument("--idle-reclaim", action="store_true", help="opt-in 2s visible-idle control/reclaim and fresh redraw")
     ap.add_argument("--cpu-core-source", type=Path, help="existing pinned Blood Git source; opt-in actual CPU packet witness")
     ap.add_argument("--protocol-root", type=Path, default=Path("/usr/share/wayland-protocols/stable"))
+    ap.add_argument("--hidden-reclaim", action="store_true", help="three private Weston trials with three unmap/remap cycles")
     args = ap.parse_args()
-    if (args.idle_reclaim or args.idle_compare) and not (args.mapping_gauge and args.cpu_core_source):
+    isolated = args.idle_compare or args.hidden_reclaim
+    if args.hidden_reclaim and (args.idle_reclaim or args.idle_compare):
+        ap.error("run hidden restore separately from visible idle")
+    if (args.idle_reclaim or isolated) and not (args.mapping_gauge and args.cpu_core_source):
         ap.error("idle fixture requires --mapping-gauge and --cpu-core-source")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -265,7 +331,7 @@ def main():
     if gauge_stdout.strip()!="WAYLAND_MAPPING_GAUGE_OK real_maps=6 owners=2 stale_duplicate_overflow=1 failure_retained=1 disabled=1":
         raise RuntimeError("mapping gauge receipt mismatch")
     (out/"mapping_gauge.stdout").write_text(gauge_stdout)
-    if args.idle_reclaim or args.idle_compare:
+    if args.idle_reclaim or isolated:
         sp.run(common+["-pedantic",str(SOURCE/"idle_reclaim_test.c"),"-o",str(out/"idle_reclaim_test")],check=True)
         pure=sp.check_output([str(out/"idle_reclaim_test")],text=True,timeout=5)
         assert pure.strip()=="WAYLAND_IDLE_RECLAIM_OK cases=8192 accepted=1"
@@ -289,13 +355,13 @@ def main():
     (out / "geometry.stdout").write_text(geometry)
     print(geometry.rstrip())
     metadata = {"binary_sha256": sha(binary), "protocol_sha256": {p.name: sha(p) for p in xmls},
-                "source_sha256": {p.name: sha(p) for p in (SOURCE/"receipt125.h",SOURCE/"receipt_test.c",SOURCE/"presentation_fixture.c",SOURCE/"content_admission_test.c", SOURCE/"mapping_gauge_test.c", SOURCE/"scratch_receipt_test.py", SOURCE/"run_fixture.py")}}
+                "source_sha256": {p.name: sha(p) for p in (SOURCE/"receipt125.h",SOURCE/"receipt_test.c",SOURCE/"presentation_fixture.c",SOURCE/"process_memory.h",SOURCE/"content_admission_test.c", SOURCE/"mapping_gauge_test.c", SOURCE/"scratch_receipt_test.py", SOURCE/"run_fixture.py")}}
     native = SOURCE.parents[1]/"host_linux/native"
     metadata["content_owner_sha256"] = {name: sha(native/name) for name in ("wayland_content_commit.h","wayland_content_admission.h","wayland_content_receipt.h","wayland_mapping_gauge.h")}
     if cpu_packet:
         metadata["cpu_core_headers_sha256"] = cpu_headers
         metadata["source_sha256"].update({name: sha(SOURCE/name) for name in ("cpu_packet.h","cpu_packet_test.c")})
-    if args.idle_reclaim or args.idle_compare:
+    if args.idle_reclaim or isolated:
         metadata["source_sha256"].update({name:sha(SOURCE/name) for name in ("idle_reclaim.h","idle_reclaim_test.c")})
     (out / "build.json").write_text(json.dumps(metadata, indent=2) + "\n")
     if args.build_only:
@@ -307,33 +373,35 @@ def main():
         # Each trial has a fresh owned compositor; rotation avoids order confounding.
         runs += [(IDLE_COMPARE[(i+trial-1)%3],trial) for trial in (1,2,3) for i in range(3)]
         resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    if args.hidden_reclaim:
+        runs += [(HIDDEN,trial) for trial in (1,2,3)]
     result = {"environment": "WSL/Linux isolated Weston headless Pixman, not physical output", "modes": []}
-    if args.idle_compare:
+    if isolated:
         result["compositor_scope"]="one owned compositor per mode"
     receipts=[]
     try:
-        batches=[[run] for run in runs] if args.idle_compare else [runs]
+        batches=[[run] for run in runs] if isolated else [runs]
         for batch in batches:
             mode,trial=batch[0]
             label=mode+(f"-trial-{trial}" if trial else "")
             receipt={}
             begin=len(result["modes"])
             try:
-                run_owned_batch(binary,out,batch,args.mapping_gauge,args.idle_compare,label,result["modes"],receipt)
+                run_owned_batch(binary,out,batch,args.mapping_gauge,isolated,label,result["modes"],receipt)
             finally:
                 receipts.append(receipt)
-                if args.idle_compare:
+                if isolated:
                     for row in result["modes"][begin:]:
                         row["compositor"]=receipt
             check_owned_compositor(receipt)
     finally:
-        if args.idle_compare: result["compositor_receipts"]=receipts
+        if isolated: result["compositor_receipts"]=receipts
         result["weston_exit"]=next((r["weston_exit"] for r in receipts if r.get("weston_exit") != 0),0) if receipts and all("weston_exit" in r for r in receipts) else None
         result["socket_removed"]=bool(receipts) and all(r.get("socket_removed") is True for r in receipts)
         result["owned_process_group_gone"]=bool(receipts) and all(r.get("owned_process_group_gone") is True for r in receipts)
         (out / "native_report.json").write_text(json.dumps(result, indent=2)+"\n")
         print(json.dumps(result, indent=2))
-    check_report(result,cpu_packet,args.mapping_gauge,args.idle_reclaim,args.idle_compare)
+    check_report(result,cpu_packet,args.mapping_gauge,args.idle_reclaim,args.idle_compare,args.hidden_reclaim)
 
 if __name__ == "__main__":
     main()

@@ -41,7 +41,7 @@ struct WcOwner {
     int width,height,buffer_scale;
     WcSlot *active;
     WcMappingGauge *mapping_gauge;
-    bool bound,poisoned,closing,transaction,proxies_destroyed,mapping_started;
+    bool bound,poisoned,closing,transaction,proxies_destroyed,mapping_started,hidden;
     WcSlot slots[WC_SLOT_COUNT];
 };
 static inline bool wc_supported_clock(int32_t id) {
@@ -71,7 +71,7 @@ static inline bool wc_bind(WcOwner *o,struct wl_display *display,struct wl_surfa
 /* Diagnostic opt-in before any backing or content submission. Caller keeps
  * the ledger alive on this thread through wc_after_disconnect. */
 static inline bool wc_enable_mapping_gauge(WcOwner *o,WcMappingGauge *g) {
-    if(!wc_on_thread(o)||!wc_content_admissible(true,o->closing,o->poisoned,o->transaction,o->active!=NULL)||
+    if(!wc_on_thread(o)||o->hidden||!wc_content_admissible(true,o->closing,o->poisoned,o->transaction,o->active!=NULL)||
        o->last_serial||o->mapping_gauge||o->mapping_started)return false;
     for(unsigned i=0;i<WC_SLOT_COUNT;i++)
         if(o->slots[i].pixels||o->slots[i].buffer||o->slots[i].prepared)return false;
@@ -137,7 +137,7 @@ static inline bool wc_reclaim(WcOwner *o,WcSlot *f) {
  * must not retain any mutable pointer after submit. */
 static inline uint32_t *wc_prepare(WcOwner *o,unsigned index,int w,int h,int buffer_scale,size_t *bytes) {
     if(bytes)*bytes=0;
-    if(!wc_on_thread(o)||!wc_content_admissible(true,o->closing,o->poisoned,o->transaction,o->active!=NULL)||
+    if(!wc_on_thread(o)||o->hidden||!wc_content_admissible(true,o->closing,o->poisoned,o->transaction,o->active!=NULL)||
        index>=WC_SLOT_COUNT||!bytes||
        !wc_backing_matches(w,h,buffer_scale,o->width,o->height,o->buffer_scale))return NULL;
     for(unsigned i=0;i<WC_SLOT_COUNT;i++)if(o->slots[i].prepared)return NULL;
@@ -173,7 +173,7 @@ static inline bool wc_cancel_prepared(WcOwner *o,unsigned index) {
  * requests. Once a next-commit callback request is emitted, failures poison
  * this role: no subsequent content or state-only commit may consume it. */
 static inline bool wc_submit(WcOwner *o,unsigned index,FrameKey key,bool feedback) {
-    if(!wc_on_thread(o)||!wc_content_admissible(true,o->closing,o->poisoned,o->transaction,o->active!=NULL)||
+    if(!wc_on_thread(o)||o->hidden||!wc_content_admissible(true,o->closing,o->poisoned,o->transaction,o->active!=NULL)||
        index>=WC_SLOT_COUNT||!wc_key_admissible(o->identity,o->geometry_gen,o->last_serial,key)||
        (feedback&&(!o->presentation||!wc_supported_clock(o->clock_id))))return false;
     WcSlot *f=&o->slots[index];
@@ -216,7 +216,7 @@ static inline bool wc_state_commit_allowed(const WcOwner *o) {
 /* On configure/scale/remap the caller advances generation before any state
  * commit. A prepared buffer for the old geometry must not be submitted. */
 static inline bool wc_geometry_changed(WcOwner *o,uint64_t gen,int w,int h,int buffer_scale) {
-    if(!wc_state_commit_allowed(o)||
+    if(!wc_state_commit_allowed(o)||o->hidden||
        !wc_advance_geometry(&o->geometry_gen,gen,o->active?&o->active->r:NULL))return false;
     /* Suspend prepare/submit until a valid backing is installed. */
     o->width=o->height=o->buffer_scale=0;
@@ -225,6 +225,30 @@ static inline bool wc_geometry_changed(WcOwner *o,uint64_t gen,int w,int h,int b
     if(!wc_backing_admissible(w,h,buffer_scale))return false;
     o->width=w;o->height=h;o->buffer_scale=buffer_scale;return true;
 }
+/* Detach on the binding thread. Revocation never authorizes reuse. Native
+ * release, feedback and frame callbacks still belong to their original slot. */
+static inline bool wc_hide(WcOwner *o,uint64_t gen) {
+    if(!wc_state_commit_allowed(o)||o->hidden||
+       !wc_advance_geometry(&o->geometry_gen,gen,o->active?&o->active->r:NULL))return false;
+    o->hidden=true;
+    o->width=o->height=o->buffer_scale=0;
+    for(unsigned i=0;i<WC_SLOT_COUNT;i++)
+        if(o->slots[i].prepared&&!wc_cancel_prepared(o,i))return false;
+    wl_surface_attach(o->surface,NULL,0,0);
+    wl_surface_commit(o->surface);
+    if(wl_display_get_error(o->display)){o->poisoned=true;return false;}
+    return true;
+}
+
+/* The caller owns role recreation and must acknowledge the new configure
+ * before resume. Reject stale geometry without opening the content path. */
+static inline bool wc_resume(WcOwner *o,uint64_t gen,int w,int h,int scale) {
+    if(!wc_state_commit_allowed(o)||!o->hidden||o->active||
+       !wc_backing_admissible(w,h,scale)||!wc_advance_geometry(&o->geometry_gen,gen,NULL))return false;
+    o->width=w;o->height=h;o->buffer_scale=scale;o->hidden=false;
+    return true;
+}
+
 /* At most one receipt outstanding. Timeout settles UNKNOWN, never display;
  * native buffer release is still independently required for reuse. */
 static inline bool wc_finish(WcOwner *o,bool expired) {

@@ -1,0 +1,272 @@
+namespace vein_ui_engine
+
+/// One synchronous measurement transaction. No renderer handles, fonts or
+/// borrowed layout bytes survive acceptance. The adapter supplies the current
+/// font registration revision at both boundaries.
+@derive(Copy, Eq)
+pub enum LineError { Unsupported, Budget, Incomplete, InvalidMetrics, Stale }
+
+priv struct MeasuredSpan {
+    text: str
+    font: ui.Font
+    ink: ui.engine.GlyphMetrics = ui.engine.GlyphMetrics {w:0.0,h:0.0,base:0.0,cap:0.0}
+}
+
+priv struct LineTable { entries: Vec<MeasuredSpan> = [], probes: u64 = 0u64 }
+
+pub linear struct LinePlan {
+    priv permit: Permit
+    priv environment: Environment
+    priv backing: u64
+    priv font_revision: u64
+    priv table: LineTable
+    priv cursor: u64 = 0u64
+    priv invalid: bool = false
+}
+
+priv fn same_line_font(a: ui.Font, b: ui.Font) -> bool {
+    a.face==b.face && a.effective_pt().to_bits()==b.effective_pt().to_bits()
+}
+
+priv fn LineTable.add(mut table: LineTable, text: str, font: ui.Font) -> bool {
+    if table.probes>=4096u64 {return false}
+    table.probes+=1u64
+    for e in table.entries {
+        if same_line_font(e.font,font) && e.text==text {return true}
+    }
+    if table.entries.len()>=512u64 {return false}
+    table.entries.push(MeasuredSpan {text:text.clone(),font})
+    true
+}
+
+priv fn LineTable.include_line(mut table: LineTable, label: str, font: ui.Font) -> bool {
+    // Empty lines supply vertical metrics. Min-content probes can ask for
+    // individual words and spaces even when the final label is single-line.
+    if !table.add("",font) || !table.add(label,font) {return false}
+    let start=0u64
+    for i in 0u64..label.len+1u64 {
+        if i==label.len || label.byte(i)==32u8 {
+            if i>start && !table.add(label[start..i].clone(),font) {return false}
+            if i<label.len && !table.add(" ",font) {return false}
+            start=i+1u64
+        }
+    }
+    true
+}
+
+pub fn Tree.plan_lines(t: Tree, move permit: Permit, font_revision: u64) -> LinePlan fails { LineError } {
+    t.build_line_plan(move permit,font_revision,false)?
+}
+
+priv fn Tree.build_line_plan(t: Tree, move permit: Permit, font_revision: u64, shaped: bool) -> LinePlan fails {LineError} {
+    if permit.window!=t.window || permit.revision!=t.revision() {
+        Permit.cancel(move permit)
+        fail LineError.Stale
+    }
+    if !t.environment().visible || (t.pending_backing is .Some(_)) {
+        Permit.cancel(move permit)
+        fail LineError.Unsupported
+    }
+    let spans: Vec<(str,ui.Font)> = []
+    if !pending_line_spans(permit.nodes,t.environment().font_scale,mut spans,512u64,shaped) {
+        let over=spans.len()>=512u64
+        Permit.cancel(move permit)
+        if over {fail LineError.Budget}
+        fail LineError.Unsupported
+    }
+    let env=t.environment()
+    let table=LineTable {}
+    let _=table.add("",ui.Font {scale:env.font_scale})
+    for (s,font) in spans {
+        // Reject clamping and sub-quantum sizes rather than measuring a
+        // different size from the one encoded in the native TextRun.
+        let pt=font.effective_pt()
+        if pt<6.0 || std.f32.floor(pt*64.0)!=pt*64.0 {
+            Permit.cancel(move permit)
+            fail LineError.Unsupported
+        }
+        if !table.include_line(s,font) {
+            Permit.cancel(move permit)
+            fail LineError.Budget
+        }
+    }
+    LinePlan {permit:move permit,environment:env,backing:t.backing_generation,font_revision,table:move table}
+}
+
+pub fn LinePlan.cancel(move p: LinePlan) {
+    let LinePlan {permit,..}=move p
+    Permit.cancel(move permit)
+}
+
+pub fn LinePlan.next(p: LinePlan) -> Option<(str,ui.Font)> {
+    if p.invalid || p.cursor>=p.table.entries.len() {return .None}
+    let e=p.table.entries[p.cursor]
+    .Some((e.text.clone(),e.font))
+}
+
+/// A rejected sample poisons the transaction. Zero width is valid only for
+/// the metrics-only query. Bound all derived values before scene mutation.
+pub fn LinePlan.record(mut p: LinePlan, width: f32, metrics: ui.FontMetrics) -> bool {
+    if p.invalid || p.cursor>=p.table.entries.len() {p.invalid=true;return false}
+    let e=p.table.entries[p.cursor]
+    let h=metrics.line_h()
+    if !metrics.valid() || !std.f32.is_finite(h) || h>1000000.0 || metrics.cap_height>h ||
+       !std.f32.is_finite(width) || width<0.0 || width>1000000.0 || (width==0.0)!=(e.text.len==0u64) {
+        p.invalid=true
+        return false
+    }
+    let ink=metrics.ink(width,1u64)
+    for i in 0u64..p.cursor {
+        let prior=p.table.entries[i]
+        if same_line_font(e.font,prior.font) &&
+           (prior.ink.h!=ink.h || prior.ink.base!=ink.base || prior.ink.cap!=ink.cap) {
+            p.invalid=true
+            return false
+        }
+    }
+    p.table.entries[p.cursor].ink=ink
+    p.cursor+=1u64
+    true
+}
+
+priv fn LineTable.lookup(t: LineTable, font: ui.Font, slice: [u8]) -> ui.engine.GlyphMetrics {
+    for e in t.entries {
+        if same_line_font(e.font,font) && e.text.len==slice.len {
+            let matches=true
+            for i in 0u64..slice.len {
+                if slice[i]!=e.text.byte(i) {matches=false;break}
+            }
+            if matches {return e.ink}
+        }
+    }
+    ui.engine.GlyphMetrics {w:0.0,h:0.0,base:0.0,cap:0.0}
+}
+
+impl ui.engine.TextSystem for LineTable {
+    fn line(t: LineTable, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
+        let lo=at.to_u64()
+        let hi=lo+len.to_u64()
+        if hi>bytes.len() {return ui.engine.GlyphMetrics {w:0.0,h:0.0,base:0.0,cap:0.0}}
+        t.lookup(font,bytes.view_of()[lo..hi])
+    }
+    fn wrap(t: LineTable, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, width: f32) -> ui.engine.GlyphMetrics {
+        t.line(font,bytes,at,len)
+    }
+    fn empty(t: LineTable, font: ui.Font) -> ui.engine.GlyphMetrics {
+        t.lookup(font,[])
+    }
+}
+
+pub fn Tree.accept_lines<S: ui.engine.Backend>(mut t: Tree, move plan: LinePlan, mut shell: S, font_revision: u64) fails { LineError } {
+    let LinePlan {permit,environment,backing,font_revision:expected,table,cursor,invalid}=move plan
+    if invalid || cursor!=table.entries.len() {
+        Permit.cancel(move permit)
+        if invalid {fail LineError.InvalidMetrics}
+        fail LineError.Incomplete
+    }
+    if expected!=font_revision || t.environment()!=environment || t.backing_generation!=backing || (t.pending_backing is .Some(_)) {
+        Permit.cancel(move permit)
+        fail LineError.Stale
+    }
+    try {t.accept(move permit,mut shell,table)?} catch {_=>fail LineError.Stale}
+}
+
+/// Registration evidence supplied by the adapter after verifying the file,
+/// selected face and weight. Artifact IDs are local to its pinned manifest.
+@derive(Copy)
+pub struct LineFace {
+    role: NodeFace
+    artifact: u64
+    slot: u8
+    weight: u16
+}
+
+pub struct LineProfile {
+    priv owner: u64
+    priv revision: u64
+    priv faces: Vec<LineFace>
+}
+
+priv fn role_weight(role: NodeFace) -> u16 {
+    match role {
+        .Light => 300u16
+        .Medium => 500u16
+        .Semibold => 600u16
+        .Bold => 700u16
+        _ => 400u16
+    }
+}
+
+pub fn Tree.line_profile(t: Tree, revision: u64, move faces: Vec<LineFace>) -> LineProfile fails {LineError} {
+    if revision==0u64 || faces.len()==0u64 || faces.len()>7u64 {fail LineError.Unsupported}
+    for i in 0u64..faces.len() {
+        let f=faces[i]
+        if f.artifact==0u64 || f.slot<ui.FACE_USER || f.weight!=role_weight(f.role) {fail LineError.Unsupported}
+        for j in 0u64..i {
+            if faces[j].role==f.role || faces[j].slot==f.slot {fail LineError.Unsupported}
+        }
+    }
+    LineProfile {owner:t.window,revision,faces:move faces}
+}
+
+pub fn LineProfile.resolve(p: LineProfile, role: NodeFace) -> Option<LineFace> {
+    for face in p.faces {
+        if face.role==role {return .Some(face)}
+    }
+    .None
+}
+
+priv fn bind_line_roles(mut nodes: Vec<Node>, profile: LineProfile) -> bool {
+    for node in mut nodes {
+        if node.typography is .Some(style) {
+            let .Some(face)=profile.resolve(style.face) else {return false}
+            node.typography=.Some(NodeTypography {resolved:.Some(ResolvedFace {slot:face.slot}),..style})
+        }
+        if !bind_line_roles(mut node.children,profile) || !bind_line_roles(mut node.wide_children,profile) {return false}
+    }
+    true
+}
+
+/// Bind before collecting probes so layout and paint read the same face.
+/// The validated declaration is still private to the consumed permit.
+pub fn Tree.plan_registered_lines(t: Tree, move permit: Permit, profile: LineProfile, revision: u64) -> LinePlan fails {LineError} {
+    t.bind_and_plan(move permit,profile,revision,false)?
+}
+
+/// Opt-in for a host which shapes the original UTF-8 line including fallback
+/// and preserves its byte order through paint. No paragraph or Field support.
+pub fn Tree.plan_shaped_lines(t: Tree, move permit: Permit, profile: LineProfile, revision: u64) -> LinePlan fails {LineError} {
+    t.bind_and_plan(move permit,profile,revision,true)?
+}
+
+priv fn Tree.bind_and_plan(t: Tree, move permit: Permit, profile: LineProfile, revision: u64, shaped: bool) -> LinePlan fails {LineError} {
+    if profile.owner!=t.window || profile.revision!=revision || permit.window!=t.window || permit.revision!=t.revision() {
+        Permit.cancel(move permit)
+        fail LineError.Stale
+    }
+    let Permit {nodes,window,revision:model_revision}=move permit
+    if !bind_line_roles(mut nodes,profile) {fail LineError.Unsupported}
+    t.build_line_plan(Permit {nodes:move nodes,window,revision:model_revision},revision,shaped)?
+}
+
+// Match Blood's ASCII-space min-content probes. A space joined to the
+// adjacent grapheme would split that cluster, so refuse it before probing.
+priv fn valid_shaped_label(s: str) -> bool {
+    let bytes=std.bytes.of_str(s)
+    let view=bytes.view_of()
+    let start=0u64
+    while start<view.len {
+        let end=ui.next_utf8_cluster(view,start,view.len)
+        if end<=start || end>view.len {return false}
+        let at=start
+        while at<end {
+            let (cp,n)=ui.utf8_scalar(view,at,end)
+            if n==0u64 || (cp==65533u32 && n==1u64) || cp<32u32 ||
+               (cp>=127u32 && cp<=159u32) || cp==8232u32 || cp==8233u32 ||
+               (cp==32u32 && end-start!=1u64) {return false}
+            at+=n
+        }
+        start=end
+    }
+    true
+}

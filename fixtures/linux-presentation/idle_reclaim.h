@@ -7,9 +7,9 @@ typedef struct {unsigned threshold_s,horizon_s;bool trim;} IdleTiming;
 static inline IdleTiming idle_timing(const char *mode) {
     if(!strcmp(mode,"cpu-packet-idle-control"))return (IdleTiming){2,2,false};
     if(!strcmp(mode,"cpu-packet-idle-reclaim"))return (IdleTiming){2,2,true};
-    if(!strcmp(mode,"cpu-packet-idle-control-long"))return (IdleTiming){10,10,false};
-    if(!strcmp(mode,"cpu-packet-idle-reclaim-2s-long"))return (IdleTiming){2,10,true};
-    if(!strcmp(mode,"cpu-packet-idle-reclaim-10s-long"))return (IdleTiming){10,10,true};
+    if(!strcmp(mode,"cpu-packet-idle-control-long"))return (IdleTiming){10,11,false};
+    if(!strcmp(mode,"cpu-packet-idle-reclaim-2s-long"))return (IdleTiming){2,11,true};
+    if(!strcmp(mode,"cpu-packet-idle-reclaim-10s-long"))return (IdleTiming){10,11,true};
     return (IdleTiming){0};
 }
 static inline bool idle_reclaim_admissible(bool owner_thread,bool closing,bool poisoned,

@@ -231,8 +231,16 @@ pub fn LinuxSession.accept_prepared_measured(mut s: LinuxSession, move permit: v
     let .Some(spans)=s.tree.pending_single_line_spans(permit) else {
         vein_ui_engine.Permit.cancel(move permit); return false
     }
-    if s.closed || !s.window.is_open() || !s.tree.environment().visible || (s.pending is .Some(_)) {
+    let .Some(ft)=s.capture_measured_spans(spans) else {
         vein_ui_engine.Permit.cancel(move permit); return false
+    }
+    try { s.tree.accept(move permit,mut s.window,ft)?; true } catch { _ => false }
+}
+
+// Both initial layout and reflow must sample the same live owner and backing.
+priv fn LinuxSession.capture_measured_spans(mut s: LinuxSession, spans: Vec<(str,ui.Font)>) -> Option<LinuxFreeTypeTextSystem> needs { ui.WindowHost, ui.LinuxHost } {
+    if s.closed || !s.window.is_open() || !s.tree.environment().visible || (s.pending is .Some(_)) {
+        return .None
     }
     s.sync_identity()
     let dg=s.device_gen
@@ -241,26 +249,31 @@ pub fn LinuxSession.accept_prepared_measured(mut s: LinuxSession, move permit: v
     let pw=s.pixel_w
     let ph=s.pixel_h
     if s.device_lost || dg==0u64 || lg==0u64 || !std.f32.is_finite(scale) || !(scale>0.0) || pw==0u32 || ph==0u32 {
-        vein_ui_engine.Permit.cancel(move permit); return false
+        return .None
     }
     let .Some(ft)=capture_pending_lines(s.window,spans,s.tree.environment().font_scale) else {
-        vein_ui_engine.Permit.cancel(move permit); return false
+        return .None
     }
     s.sync_identity()
     if s.device_lost || s.device_gen!=dg || s.layer_gen!=lg || s.window.ui_scale()!=scale || s.pixel_w!=pw || s.pixel_h!=ph {
-        vein_ui_engine.Permit.cancel(move permit); return false
+        return .None
     }
-    try { s.tree.accept(move permit,mut s.window,ft)?; true } catch { _ => false }
+    .Some(ft)
 }
 
 priv fn LinuxSession.step_and_present_freetype_with(
     mut s: LinuxSession,
     offscreen: bool,
+    measured: bool,
 ) -> bool needs { ui.WindowHost, ui.LinuxHost } {
     if s.closed || !s.window.is_open() { return false }
     s.sync_identity()
     if s.device_lost { return false }
-    let ft = LinuxFreeTypeTextSystem.capture(s.window, s.tree)
+    let ft = if measured {
+        let .Some(spans)=s.tree.current_single_line_spans() else { return false }
+        let .Some(value)=s.capture_measured_spans(spans) else { return false }
+        value
+    } else { LinuxFreeTypeTextSystem.capture(s.window, s.tree) }
     let kind = s.tree.step_frame(mut s.window, ft)
     if s.strict_receipts { clear_staged_window_a11y(mut s.window) }
     if kind is .Idle && !s.window.has_pending_submit() { return false }
@@ -297,12 +310,22 @@ priv fn LinuxSession.step_and_present_freetype_with(
 
 /// Steps `Tree` using live Linux FreeType/HarfBuzz metrics and submits a receipt-armed frame.
 pub fn LinuxSession.step_and_present_freetype(mut s: LinuxSession) -> bool needs { ui.WindowHost, ui.LinuxHost } {
-    s.step_and_present_freetype_with(false)
+    s.step_and_present_freetype_with(false,false)
 }
 
 /// Offscreen variant of `step_and_present_freetype`.
 pub fn LinuxSession.step_and_present_freetype_offscreen(mut s: LinuxSession) -> bool needs { ui.WindowHost, ui.LinuxHost } {
-    s.step_and_present_freetype_with(true)
+    s.step_and_present_freetype_with(true,false)
+}
+
+/// Reflow a bounded single-line declaration after an environment change.
+pub fn LinuxSession.step_and_present_measured(mut s: LinuxSession) -> bool needs { ui.WindowHost, ui.LinuxHost } {
+    s.step_and_present_freetype_with(false,true)
+}
+
+/// Offscreen submissions retain the session's normal receipt policy.
+pub fn LinuxSession.step_and_present_measured_offscreen(mut s: LinuxSession) -> bool needs { ui.WindowHost, ui.LinuxHost } {
+    s.step_and_present_freetype_with(true,true)
 }
 
 pub fn LinuxSession.has_ime_cap(s: LinuxSession) -> bool {

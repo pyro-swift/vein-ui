@@ -7,6 +7,7 @@
 #include "cpu_packet.h"
 #endif
 #include "idle_reclaim.h"
+#include "process_memory.h"
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
@@ -80,7 +81,7 @@ static void top_configure(void *d,struct xdg_toplevel *t,int32_t w,int32_t h,str
     if(w>0&&h>0&&(a->width!=w||a->height!=h)) {
         if(w>2048||h>2048){a->closed=true;return;}
         a->width=w;a->height=h;a->geometry_gen++;
-        if(a->owner.bound&&!wc_geometry_changed(&a->owner,a->geometry_gen,w,h,1))a->closed=true;
+        if(a->owner.bound&&!a->owner.hidden&&!wc_geometry_changed(&a->owner,a->geometry_gen,w,h,1))a->closed=true;
     }
 }
 static void top_close(void *d,struct xdg_toplevel *t){App *a=d;(void)t;a->closed=true;}
@@ -120,13 +121,14 @@ static bool init_frame(App *a,unsigned i,uint32_t color,bool cpu_packet,bool gau
 #ifndef VEIN125_CPU_PACKET
     (void)gauge;
 #endif
+    int w=a->owner.width,h=a->owner.height;
     size_t bytes=0;
-    uint32_t *pix=wc_prepare(&a->owner,i,a->width,a->height,1,&bytes);
+    uint32_t *pix=wc_prepare(&a->owner,i,w,h,a->owner.buffer_scale,&bytes);
     if(!pix)return false;
     if(cpu_packet){
 #ifdef VEIN125_CPU_PACKET
         VpScratchGauge *scratch=gauge?&a->scratch_gauge:NULL;
-        if(!vp_fixture_observed(pix,bytes,a->width,a->height,color==0x0000c080u,scratch,&a->owner)){
+        if(!vp_fixture_observed(pix,bytes,w,h,color==0x0000c080u,scratch,&a->owner)){
             (void)wc_cancel_prepared(&a->owner,i);return false;
         }
         // The scratch must have returned before any backing is submitted.
@@ -143,10 +145,22 @@ static bool init_frame(App *a,unsigned i,uint32_t color,bool cpu_packet,bool gau
     a->frames_drawn++;
     return true;
 }
-static void destroy_surface(App *a) {
-    if(a->owner.bound)(void)wc_begin_close(&a->owner);
+static bool create_role(App *a) {
+    a->configured=false;
+    a->xdg=xdg_wm_base_get_xdg_surface(a->wm,a->surface);
+    if(!a->xdg||xdg_surface_add_listener(a->xdg,&surface_listener,a)<0)return false;
+    a->top=xdg_surface_get_toplevel(a->xdg);
+    if(!a->top||xdg_toplevel_add_listener(a->top,&top_listener,a)<0)return false;
+    xdg_toplevel_set_title(a->top,"Vein #125 owned presentation fixture");
+    return true;
+}
+static void destroy_role(App *a) {
     if(a->top){xdg_toplevel_destroy(a->top);a->top=NULL;}
     if(a->xdg){xdg_surface_destroy(a->xdg);a->xdg=NULL;}
+}
+static void destroy_surface(App *a) {
+    if(a->owner.bound)(void)wc_begin_close(&a->owner);
+    destroy_role(a);
     if(a->surface){wl_surface_destroy(a->surface);a->surface=NULL;}
 }
 static void draw_record(const char *mode,const WcSlot *f,bool packet_checked) {
@@ -184,19 +198,87 @@ static int geometry_test(void) {
     puts("WAYLAND_INVALID_BACKING_REVOKED");
     return 0;
 }
+#ifdef VEIN125_CPU_PACKET
+// Keep one wl_surface and renew its xdg role. After unmap, an empty
+// commit requests a new initial xdg configure before content can resume.
+static bool hidden_cycles(App *a, const char *mode, unsigned *extra, uint64_t *scratch_peak) {
+    WcOwner *o=&a->owner;
+    for(unsigned cycle=0;cycle<3;cycle++){
+        uint64_t old=o->geometry_gen, before=a->mapping_gauge.mapped_bytes;
+        unsigned frames=a->frames_drawn, held=0;
+        destroy_role(a);
+        if(!wc_hide(o,++a->geometry_gen)||wc_hide(o,a->geometry_gen+1))return false;
+        size_t bytes=0;
+        if(wc_prepare(o,0,a->width,a->height,1,&bytes)||bytes)return false;
+        for(unsigned i=0;i<WC_SLOT_COUNT;i++){
+            WcSlot *f=&o->slots[i];
+            if(f->buffer&&!f->r.buffer_released){
+                ++held;
+                if(wc_reclaim(o,f))return false;
+            }
+        }
+        if(a->mapping_gauge.mapped_bytes!=before)return false;
+        // A compositor may retain the last buffer until replacement.
+        // Reap released slots only, and leave the busy mapping untouched.
+        unsigned calls=0;
+        if(!idle_wait(a,mono()+100000000ull,&calls)||a->frames_drawn!=frames)return false;
+        unsigned free_slot=WC_SLOT_COUNT;
+        for(unsigned i=0;i<WC_SLOT_COUNT;i++){
+            WcSlot *f=&o->slots[i];
+            if(f->buffer&&f->r.buffer_released){
+                if(!wc_reusable(f)||f->r.status!=DISPLAYED)return false;
+                draw_record(mode,f,true);
+                if(!wc_reclaim(o,f))return false;
+            }
+            if(!f->pixels)free_slot=i;
+        }
+        if(free_slot==WC_SLOT_COUNT||!a->mapping_gauge.valid||a->closed)return false;
+        uint64_t retained=a->mapping_gauge.mapped_bytes;
+        process_memory("hidden");
+        uint64_t start=mono();
+        if(!create_role(a))return false;
+        wl_surface_commit(a->surface);
+        while(!a->configured&&!a->closed&&mono()-start<2000000000ull)if(!pump(a,20))return false;
+        if(!a->configured||a->closed)return false;
+        int scale=cycle==1?2:1;
+        int w=a->width*scale,h=a->height*scale;
+        if(wc_resume(o,old,w,h,scale)||wc_resume(o,a->geometry_gen+1,0,h,scale)||
+           !wc_resume(o,++a->geometry_gen,w,h,scale))return false;
+        FrameKey key=o->identity;
+        key.serial=key.revision=frames+1;
+        key.geometry_gen=old;
+        if(!init_frame(a,free_slot,0x00204080u,true,true)||wc_submit(o,free_slot,key,true))return false;
+        WcSlot *f=&o->slots[free_slot];
+        if(f->size>*scratch_peak)*scratch_peak=f->size;
+        key.geometry_gen=a->geometry_gen;
+        if(!wc_submit(o,free_slot,key,true))return false;
+        ++*extra;
+        while(mono()-start<3000000000ull&&(f->r.status==PENDING||!f->r.frame_called))
+            if(!pump(a,20))return false;
+        if(!wc_finish(o,false)||f->r.status!=DISPLAYED||!key_equal(f->r.key,key))return false;
+        uint64_t latency=mono()-start;
+        process_memory("restore");
+        fprintf(stderr,"HIDDEN_JSON {\"held\":%u,\"retained\":%llu,\"before\":%llu,\"restored\":%llu,\"scale\":%d,\"latency_ns\":%llu,\"pump_calls\":%u}\n",
+                held,(unsigned long long)retained,(unsigned long long)before,(unsigned long long)a->mapping_gauge.mapped_bytes,
+                scale,(unsigned long long)latency,calls);
+    }
+    return true;
+}
+#endif
 int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"geometry-test"))return geometry_test();
     bool gauge=argc==3&&!strcmp(argv[2],"--mapping-gauge");
     if(argc!=2&&!gauge)return 2;
     const char *mode=argv[1];
+    bool hidden=!strcmp(mode,"cpu-packet-hidden");
     bool cpu_packet=false;
     IdleTiming timing=idle_timing(mode);
     bool idle=timing.horizon_s!=0,trim=timing.trim;
 #ifdef VEIN125_CPU_PACKET
-    cpu_packet=!strcmp(mode,"cpu-packet")||idle;
+    cpu_packet=!strcmp(mode,"cpu-packet")||idle||hidden;
 #endif
     bool positive=!strcmp(mode,"presented")||cpu_packet,unknown=!strcmp(mode,"no-feedback"),kill=!strcmp(mode,"destroy");
-    if((!positive&&!unknown&&!kill)||(idle&&(!gauge||!cpu_packet)))return 2;
+    if((!positive&&!unknown&&!kill)||((idle||hidden)&&(!gauge||!cpu_packet)))return 2;
     App a={.clock_id=-1,.width=240,.height=180,.geometry_gen=1};
     int rc=1;unsigned count=0;
     uint64_t expected_mapped=0,before_disconnect=0;
@@ -215,11 +297,7 @@ int main(int argc,char **argv) {
        !a.compositor||!a.wm||!a.shm||!a.format_ok)goto out;
     if((positive||kill)&&(!a.presentation||!wc_supported_clock(a.clock_id))) {rc=77;goto out;}
     a.surface=wl_compositor_create_surface(a.compositor);
-    a.xdg=xdg_wm_base_get_xdg_surface(a.wm,a.surface);
-    xdg_surface_add_listener(a.xdg,&surface_listener,&a);
-    a.top=xdg_surface_get_toplevel(a.xdg);
-    xdg_toplevel_add_listener(a.top,&top_listener,&a);
-    xdg_toplevel_set_title(a.top,"Vein #125 owned presentation fixture");
+    if(!create_role(&a))goto out;
     wl_surface_commit(a.surface);
     uint64_t deadline=mono()+3000000000ull;
     while(!a.configured&&!a.closed&&mono()<deadline)if(!pump(&a,50))goto out;
@@ -273,6 +351,7 @@ int main(int argc,char **argv) {
     if(idle){
         /* One deadline on the existing event pump. No draws, commits or new timer
          * while waiting. The compositor may legitimately retain current buffers. */
+        process_memory("active");
         idle_start=mono();uint64_t cpu_start=process_cpu_ns();
         if(!idle_start||!cpu_start||
            !idle_wait(&a,idle_start+(uint64_t)timing.threshold_s*1000000000ull,&idle_pumps))goto out;
@@ -296,8 +375,10 @@ int main(int argc,char **argv) {
             }
         }
         idle_after=a.mapping_gauge.mapped_bytes;
+        process_memory("threshold");
         if(idle_before!=expected_mapped||idle_after+idle_reclaimed!=idle_before)goto out;
         if(!idle_wait(&a,idle_start+(uint64_t)timing.horizon_s*1000000000ull,&idle_pumps))goto out;
+        process_memory("idle");
         uint64_t wake_start=mono(),cpu_end=process_cpu_ns();
         if(!wake_start||cpu_end<cpu_start)goto out;
         idle_elapsed=wake_start-idle_start;idle_cpu=cpu_end-cpu_start;
@@ -335,6 +416,10 @@ int main(int argc,char **argv) {
             restored=1;wake_elapsed=mono()-wake_start;
         }
     }
+#ifdef VEIN125_CPU_PACKET
+    if(hidden&&!hidden_cycles(&a,mode,&restored,&expected_scratch_peak))goto out;
+#endif
+    if(idle)process_memory("wake");
     rc=0;
 out:
     if(a.display) {
@@ -344,7 +429,10 @@ out:
             bool held=false;for(unsigned i=0;i<count;i++)if(a.owner.slots[i].buffer&&!a.owner.slots[i].r.buffer_released)held=true;
             if(!held||!pump(&a,20))break;
         }
-        if(old_receipts){
+        if(hidden){
+            for(unsigned i=0;i<count;i++)if(a.owner.slots[i].buffer)draw_record(mode,&a.owner.slots[i],true);
+        }
+        else if(old_receipts){
             for(unsigned i=0;i<count;i++) draw_record(mode,&saved[i],true);
             if(restored)for(unsigned i=0;i<count;i++)if(a.owner.slots[i].r.key.serial==3)
                 draw_record(mode,&a.owner.slots[i],true);
@@ -352,7 +440,7 @@ out:
         if(a.owner.bound)(void)wc_destroy_proxies(&a.owner);
         if(gauge){
             before_disconnect=a.mapping_gauge.mapped_bytes;
-            if(!a.mapping_gauge.valid||(!idle&&(before_disconnect!=expected_mapped||a.mapping_gauge.released)))rc=1;
+            if(!a.mapping_gauge.valid||(!idle&&!hidden&&(before_disconnect!=expected_mapped||a.mapping_gauge.released)))rc=1;
         }
 #ifdef VEIN125_CPU_PACKET
         if(gauge&&cpu_packet)scratch_before_disconnect=a.scratch_gauge.bytes;
@@ -365,11 +453,12 @@ out:
         wl_display_disconnect(a.display);
     }
     if(a.owner.bound)wc_after_disconnect(&a.owner);
+    if(idle||hidden)process_memory("close");
     if(gauge){
         const WcMappingGauge *g=&a.mapping_gauge;
         bool balanced=wc_mapping_gauge_balanced(g);
         if(!balanced||g->acquired!=count+restored||g->released!=count+restored||
-            (!idle&&g->peak_mapped_bytes!=expected_mapped))rc=1;
+            (!idle&&!hidden&&g->peak_mapped_bytes!=expected_mapped))rc=1;
         if(idle)fprintf(stderr,"IDLE_RECLAIM_JSON {\"trim\":%s,\"before_bytes\":%llu,\"after_bytes\":%llu,\"reclaimed_bytes\":%llu,\"reclaimed_at_wake_bytes\":%llu,\"restored\":%u,\"threshold_s\":%u,\"horizon_s\":%u,\"threshold_elapsed_ns\":%llu,\"idle_elapsed_ns\":%llu,\"idle_cpu_ns\":%llu,\"idle_pump_calls\":%u,\"wake_to_receipt_ns\":%llu,\"end_idle_bytes\":%llu,\"eligible_at_threshold_bytes\":%llu}\n",
             trim?"true":"false",(unsigned long long)idle_before,(unsigned long long)idle_after,
             (unsigned long long)idle_reclaimed,(unsigned long long)reclaimed_at_wake,restored,

@@ -1,0 +1,136 @@
+namespace vein_environment
+
+priv fn measure_plan(sh: ui.Window, mut plan: vein_ui_engine.LinePlan) -> bool needs {ui.WindowHost} {
+    while plan.next() is .Some(pair) {
+        let (text,font)=pair
+        let .Some(fm)=sh.font_metrics(font.effective_pt(),font.face) else {return false}
+        if !plan.record(sh.measure_text(text,font.effective_pt(),font.face,""),fm) {return false}
+    }
+    true
+}
+
+test "real window metrics drive retained Tree geometry, stamped bytes and offscreen ink" {
+    provide {ui.WindowHost} {
+        for registered in [false,true] {
+            for density in [ui.BackingScale.Scale1x,ui.BackingScale.Retina2x] {
+                let sh=ui.Window.open(320.0,80.0,"Measured Tree",.Light,.Headless {scale:density})
+                defer sh.close()
+                assert sh.is_open() && sh.window_display().is_none()
+                let t=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+                defer vein_ui_engine.Tree.close(move t)
+                let profile=if registered {
+                    assert sh.font(16u8,"./Figtree.ttf",0u8)
+                    assert sh.font(17u8,"./InstrumentSans.ttf",1u8)
+                    assert sh.font(18u8,"./IBMPlexMono-Regular.ttf",0u8)
+                    assert sh.font(19u8,"./Figtree.ttf",3u8)
+                    Option<vein_ui_engine.LineProfile>.Some(t.line_profile(sh.host_text().fontset_rev,[
+                        vein_ui_engine.LineFace {role:.Regular,artifact:1u64,slot:16u8,weight:400u16},
+                        vein_ui_engine.LineFace {role:.Medium,artifact:2u64,slot:17u8,weight:500u16},
+                        vein_ui_engine.LineFace {role:.Mono,artifact:3u64,slot:18u8,weight:400u16},
+                        vein_ui_engine.LineFace {role:.Bold,artifact:1u64,slot:19u8,weight:700u16}
+                    ])?)
+                } else {Option<vein_ui_engine.LineProfile>.None}
+                let px=sh.pixel_size()
+                let n=px.w.to_u64()*px.h.to_u64()*4u64
+                let pixels=Vec.filled<u8>(n,0u8)
+                for scale in [1.0f32,1.25f32] {
+                    assert t.set_environment(vein_ui_engine.Environment {font_scale:scale,..t.environment()})
+                    for i in 0u64..4u64 {
+                        let pt=if i==0u64 {12.0} else if i==1u64 {13.0} else if i==2u64 {22.0} else {28.0}
+                        let face=if i==0u64 {vein_ui_engine.NodeFace.Regular} else if i==1u64 {vein_ui_engine.NodeFace.Medium} else if i==2u64 {vein_ui_engine.NodeFace.Mono} else {vein_ui_engine.NodeFace.Bold}
+                        let slot=if registered {16u8+i.to_u8()} else if i==0u64 {ui.FACE_REGULAR} else if i==1u64 {ui.FACE_MEDIUM} else if i==2u64 {ui.FACE_MONO} else {ui.FACE_BOLD}
+                        let narrow=0.0f32
+                        for label in ["111 ms","WWW ms","中文 12","שלום 42","👩‍💻 8","e\u{0301} 12","中文","שלום","👩‍💻","e\u{0301}"] {
+                            let mixed=label!="111 ms" && label!="WWW ms"
+                            if mixed && !registered {continue}
+                            let prior=t.revision()
+                            let old_stamp=t.prepared_stamp()
+                            let p=t.prepare_nodes(prior,[
+                                vein_ui_engine.Node {key:"value",kind:.Text {label:label.clone()},
+                                    layout:ui.Box {w:.Hug,h:.Fixed(pt*scale*1.75)},
+                                    typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(pt),face}),
+                                    paint:vein_ui_engine.NodePaint {color:.Some(ui.Color.from_rgb(0xffffffu32,1.0))}}
+                            ])?
+                            let plan=if profile is .Some(bound) {
+                                if mixed {t.plan_shaped_lines(move p,bound,sh.host_text().fontset_rev)?}
+                                else {t.plan_registered_lines(move p,bound,sh.host_text().fontset_rev)?}
+                            } else {t.plan_lines(move p,sh.host_text().fontset_rev)?}
+                            let unsupported=try {vein_window_lines.commit(mut t,mut sh,move plan)?;false} catch {
+                                vein_ui_engine.LineError.Unsupported=>true,_=>{assert false;false}
+                            }
+                            if unsupported {
+                                assert std.os.target_os()==0u8 && registered
+                                assert label=="中文" || label=="中文 12" || label=="👩‍💻" || label=="👩‍💻 8"
+                                assert sh.measure_text(label,pt*scale,slot,"")==0.0
+                                assert t.revision()==prior && t.prepared_stamp()==old_stamp
+                                let _=dbg("UNSUPPORTED px=${px.w} pt=${pt} scale=${scale} slot=${slot} label=${label}")
+                                continue
+                            }
+                            let .Some(stamp)=t.prepared_stamp() else {assert false;return}
+                            let .Some(box)=t.rect_of(vein_ui_engine.group_id("value")) else {assert false;return}
+                            let expected=sh.measure_text(label,pt*scale,slot,"")
+                            assert expected>0.0 && std.f32.abs(box.w-expected)<0.01
+                            if label=="111 ms" {narrow=expected}
+                            else if !mixed {
+                                if face==vein_ui_engine.NodeFace.Mono {assert expected==narrow}
+                                else {assert expected>narrow}
+                            }
+                            assert sh.core.fb.runs.len()==1u64
+                            let run=sh.core.fb.runs[0u64]
+                            assert run.face==slot && run.size_milli==(pt*scale*64.0).to_u16()
+                            assert std.f32.abs(std.simd.f32x4.to_array(run.rect)[2]-expected)<0.01
+                            let bytes:Vec<u8> = []
+                            assert t.resolve_prepared_frame_text(stamp,sh.core.fb,mut bytes)
+                            let at=run.byte_off.to_u64()
+                            let original=std.bytes.of_str(label)
+                            assert std.bytes.eq(bytes.view_of()[at..at+run.byte_len.to_u64()],original.view_of())
+                            assert t.label(vein_ui_engine.group_id("value"))=="${label}, text"
+                            assert sh.flush_offscreen(bytes.view_of(),.Paint,false)>0u64
+                            assert sh.read_pixels(mut pixels.view_of_mut())==n
+                            let ink=0u64
+                            let ratio=px.w.to_f32()/320.0
+                            for j in 0u64..n/4u64 {
+                                if pixels[j*4u64]!=pixels[n-4u64] {
+                                    let x=(j%px.w.to_u64()).to_f32()+0.5
+                                    let y=(j/px.w.to_u64()).to_f32()+0.5
+                                    assert x>=box.x*ratio-1.0 && x<=(box.x+box.w)*ratio+1.0
+                                    assert y>=box.y*ratio-1.0 && y<=(box.y+box.h)*ratio+1.0
+                                    ink+=1u64
+                                }
+                            }
+                            assert ink>0u64
+                            let _=dbg("MEASURED px=${px.w} pt=${pt} scale=${scale} slot=${slot} label=${label} advance=${expected} ink=${ink}")
+                        }
+                    }
+                }
+                // A stale plan must leave the most recent prepared frame intact.
+                let prior_rev=t.revision()
+                let prior_stamp=t.prepared_stamp()
+                let stale_permit=t.prepare_nodes(prior_rev,[vein_ui_engine.Node {key:"value",kind:.Text {label:"stale"},
+                    layout:ui.Box {w:.Hug,h:.Fixed(22.0)}}])?
+                let stale_plan=t.plan_lines(move stale_permit,sh.host_text().fontset_rev+1u64)?
+                assert (try {vein_window_lines.commit(mut t,mut sh,move stale_plan)?;false} catch {
+                    vein_ui_engine.LineError.Stale=>true,_=>false
+                })
+                assert t.revision()==prior_rev && t.prepared_stamp()==prior_stamp
+                if profile is .Some(bound) {
+                    let before=t.revision()
+                    let p=t.prepare_nodes(before,[vein_ui_engine.Node {key:"value",kind:.Text {label:"Wi"},
+                        layout:ui.Box {w:.Hug,h:.Fixed(22.0)},typography:.Some(vein_ui_engine.NodeTypography {})}])?
+                    let plan=t.plan_registered_lines(move p,bound,sh.host_text().fontset_rev)?
+                    if !measure_plan(sh,mut plan) {
+                        vein_ui_engine.LinePlan.cancel(move plan)
+                        assert false
+                        return
+                    }
+                    assert !sh.font(16u8,"/nonexistent/vein-font.ttf",0u8)
+                    let changed=sh.host_text().fontset_rev
+                    assert (try {t.accept_lines(move plan,mut sh,changed)?;false} catch {
+                        vein_ui_engine.LineError.Stale=>true,_=>false
+                    })
+                    assert t.revision()==before
+                }
+            }
+        }
+    }
+}

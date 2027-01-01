@@ -79,6 +79,43 @@ pub fn FrameReceipt.presentation(r: FrameReceipt) -> Option<ui.authority.Present
     }
 }
 
+/// Byte ranges in the owned spoken string. They come from the original
+/// accessibility record, never from parsing punctuation or translated text.
+@derive(Copy)
+pub struct PresentedSpeech {
+    role: ui.engine.Role
+    flags: u8
+    label_len: u64
+    value_at: u64
+    value_len: u64
+    pos_in_set: u64
+    set_size: u64
+}
+
+priv fn snapshot_speech(raw: [u8], sem: ui.engine.Sem) -> (str,PresentedSpeech) {
+    let spoken=slice_utf8(raw,sem.label_at,sem.label_len)
+    let label_len=spoken.len
+    if label_len>0u64 {spoken.push(", ")}
+    spoken.push(sem.role.name())
+    if sem.value_len>0u32 {spoken.push(", ")}
+    let value_at=spoken.len
+    if sem.value_len>0u32 {spoken.push(slice_utf8(raw,sem.value_at,sem.value_len))}
+    let value_len=spoken.len-value_at
+    if (sem.flags & ui.CHECKED)!=0u8 {spoken.push(", checked")}
+    if (sem.flags & ui.EXPANDED)!=0u8 {spoken.push(", expanded")}
+    if (sem.flags & ui.SELECTED)!=0u8 {spoken.push(", selected")}
+    if (sem.flags & ui.DISABLED)!=0u8 {spoken.push(", dimmed")}
+    if (sem.flags & ui.READ_ONLY)!=0u8 {spoken.push(", read-only")}
+    if sem.set_size>0u64 {
+        spoken.push(", ")
+        spoken.push_u64(sem.pos_in_set)
+        spoken.push(" of ")
+        spoken.push_u64(sem.set_size)
+    }
+    (move spoken,PresentedSpeech {role:sem.role,flags:sem.flags,label_len,value_at,value_len,
+        pos_in_set:sem.pos_in_set,set_size:sem.set_size})
+}
+
 @derive(Copy)
 pub struct PresentedNode {
     id: ui.Id
@@ -100,6 +137,7 @@ pub struct PresentedNode {
     ancestor_scroll_y: f32 = 0.0
     node_end: u32 = 0u32
     has_sem: bool
+    speech: Option<PresentedSpeech> = .None
     sem_parent: ui.Id
     composite: Option<ui.CompositeSem>
 }
@@ -226,12 +264,19 @@ fn capture_snapshot<Msg>(scene: ui.Scene<Msg>, env: Environment, stamp: ui.autho
             if declared_grid.get_cloned(id.bits) is .Some(g) { grid.insert(id.bits,g) }
         }
         let at = nodes.len()
+        let speech=if sem is .Some(record) {
+            let (spoken,info)=snapshot_speech(scene.a11y.curr.name_bytes(),record)
+            labels.push(move spoken)
+            Option<PresentedSpeech>.Some(info)
+        } else {
+            labels.push("")
+            Option<PresentedSpeech>.None
+        }
         nodes.push(PresentedNode {
             id, kind, laid, rect, clip, clip_radii, alpha, enter_dy, state, overlay,
             blocks_input, disabled, owner, focus_region:input_owner && (owner is .Some(_)) && (kind is .Row { .. } | .Col { .. } | .Stack | .Grid { .. }), tab_scope:input_owner && (owner is .Some(_)) && tab_scopes.contains(id.bits), own_scroll_y, ancestor_scroll_y, node_end,
-            has_sem, sem_parent, composite
+            has_sem, speech, sem_parent, composite
         })
-        labels.push(scene.a11y.speak(id))
         index.insert(id.bits, at)
         if kind is ui.engine.Kind.Scroll {
             scroll_keys.push(id.bits)

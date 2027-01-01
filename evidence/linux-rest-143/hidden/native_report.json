@@ -1,0 +1,881 @@
+{
+  "environment": "WSL/Linux isolated Weston headless Pixman, not physical output",
+  "modes": [
+    {
+      "mode": "presented",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "presented",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424328737029585,
+          "presented_ns": 424328763743210,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480
+        },
+        {
+          "mode": "presented",
+          "serial": 2,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 14,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424328764345544,
+          "presented_ns": 424328789582210,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480
+        }
+      ],
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 2457600,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 2457600,
+        "acquired": 2,
+        "released": 2,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      },
+      "compositor": {
+        "weston_exit": 0,
+        "socket_removed": true,
+        "owned_process_group_gone": true
+      }
+    },
+    {
+      "mode": "no-feedback",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "no-feedback",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 0,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "UNKNOWN",
+          "commit_ns": 424328871349377,
+          "presented_ns": 0,
+          "raw_presented": 0,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480
+        }
+      ],
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 1228800,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 1228800,
+        "acquired": 1,
+        "released": 1,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      },
+      "compositor": {
+        "weston_exit": 0,
+        "socket_removed": true,
+        "owned_process_group_gone": true
+      }
+    },
+    {
+      "mode": "destroy",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "destroy",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DROPPED",
+          "commit_ns": 424328955988960,
+          "presented_ns": 0,
+          "raw_presented": 0,
+          "raw_discarded": 1,
+          "frame_called": false,
+          "buffer_released": true,
+          "invalidated": true,
+          "flags": 0,
+          "width": 640,
+          "height": 480
+        }
+      ],
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 1228800,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 1228800,
+        "acquired": 1,
+        "released": 1,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      },
+      "compositor": {
+        "weston_exit": 0,
+        "socket_removed": true,
+        "owned_process_group_gone": true
+      }
+    },
+    {
+      "mode": "cpu-packet",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "cpu-packet",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424329042167877,
+          "presented_ns": 424329068821210,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet",
+          "serial": 2,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 14,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424329074605919,
+          "presented_ns": 424329094546960,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        }
+      ],
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 2457600,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 2457600,
+        "acquired": 2,
+        "released": 2,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      },
+      "scratch_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 0,
+        "bytes": 0,
+        "peak_bytes": 1228800,
+        "acquired": 2,
+        "released": 2,
+        "valid": true,
+        "balanced": true
+      },
+      "compositor": {
+        "weston_exit": 0,
+        "socket_removed": true,
+        "owned_process_group_gone": true
+      }
+    },
+    {
+      "mode": "cpu-packet-hidden",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424329174093544,
+          "presented_ns": 424329200793669,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 2,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 14,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424329206897252,
+          "presented_ns": 424329226682752,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 3,
+          "surface": 3,
+          "geometry_gen": 4,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424329336616710,
+          "presented_ns": 424329362286169,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 5,
+          "surface": 3,
+          "geometry_gen": 8,
+          "feedback_id": 12,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424329643275669,
+          "presented_ns": 424329669246627,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 4,
+          "surface": 3,
+          "geometry_gen": 6,
+          "feedback_id": 11,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424329500697544,
+          "presented_ns": 424329527728627,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 1280,
+          "height": 960,
+          "cpu_packet_checked": true
+        }
+      ],
+      "trial": 1,
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 6144000,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 6144000,
+        "acquired": 5,
+        "released": 5,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      },
+      "scratch_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 0,
+        "bytes": 0,
+        "peak_bytes": 4915200,
+        "acquired": 5,
+        "released": 5,
+        "valid": true,
+        "balanced": true
+      },
+      "hidden": [
+        {
+          "held": 1,
+          "retained": 1228800,
+          "before": 2457600,
+          "restored": 2457600,
+          "scale": 1,
+          "latency_ns": 32745917,
+          "pump_calls": 1
+        },
+        {
+          "held": 1,
+          "retained": 1228800,
+          "before": 2457600,
+          "restored": 6144000,
+          "scale": 2,
+          "latency_ns": 64023351,
+          "pump_calls": 1
+        },
+        {
+          "held": 1,
+          "retained": 4915200,
+          "before": 6144000,
+          "restored": 6144000,
+          "scale": 1,
+          "latency_ns": 39753158,
+          "pump_calls": 1
+        }
+      ],
+      "process_memory": [
+        {
+          "phase": "hidden",
+          "rss_kib": 7012,
+          "private_kib": 2796
+        },
+        {
+          "phase": "restore",
+          "rss_kib": 8352,
+          "private_kib": 2856
+        },
+        {
+          "phase": "hidden",
+          "rss_kib": 7168,
+          "private_kib": 2872
+        },
+        {
+          "phase": "restore",
+          "rss_kib": 11968,
+          "private_kib": 2872
+        },
+        {
+          "phase": "hidden",
+          "rss_kib": 10768,
+          "private_kib": 2872
+        },
+        {
+          "phase": "restore",
+          "rss_kib": 11968,
+          "private_kib": 2872
+        },
+        {
+          "phase": "close",
+          "rss_kib": 5988,
+          "private_kib": 2892
+        }
+      ],
+      "idle_reclaim": null,
+      "compositor": {
+        "weston_exit": 0,
+        "socket_removed": true,
+        "owned_process_group_gone": true
+      }
+    },
+    {
+      "mode": "cpu-packet-hidden",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424329762710586,
+          "presented_ns": 424329790061627,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 2,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 14,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424329797387211,
+          "presented_ns": 424329815819961,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 3,
+          "surface": 3,
+          "geometry_gen": 4,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424329932215877,
+          "presented_ns": 424329957927877,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 5,
+          "surface": 3,
+          "geometry_gen": 8,
+          "feedback_id": 12,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424330245211836,
+          "presented_ns": 424330271053753,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 4,
+          "surface": 3,
+          "geometry_gen": 6,
+          "feedback_id": 11,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424330101758169,
+          "presented_ns": 424330128769878,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 1280,
+          "height": 960,
+          "cpu_packet_checked": true
+        }
+      ],
+      "trial": 2,
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 6144000,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 6144000,
+        "acquired": 5,
+        "released": 5,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      },
+      "scratch_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 0,
+        "bytes": 0,
+        "peak_bytes": 4915200,
+        "acquired": 5,
+        "released": 5,
+        "valid": true,
+        "balanced": true
+      },
+      "hidden": [
+        {
+          "held": 1,
+          "retained": 1228800,
+          "before": 2457600,
+          "restored": 2457600,
+          "scale": 1,
+          "latency_ns": 36776405,
+          "pump_calls": 1
+        },
+        {
+          "held": 1,
+          "retained": 1228800,
+          "before": 2457600,
+          "restored": 6144000,
+          "scale": 2,
+          "latency_ns": 69155444,
+          "pump_calls": 1
+        },
+        {
+          "held": 1,
+          "retained": 4915200,
+          "before": 6144000,
+          "restored": 6144000,
+          "scale": 1,
+          "latency_ns": 41080559,
+          "pump_calls": 1
+        }
+      ],
+      "process_memory": [
+        {
+          "phase": "hidden",
+          "rss_kib": 7012,
+          "private_kib": 2796
+        },
+        {
+          "phase": "restore",
+          "rss_kib": 8352,
+          "private_kib": 2856
+        },
+        {
+          "phase": "hidden",
+          "rss_kib": 7168,
+          "private_kib": 2872
+        },
+        {
+          "phase": "restore",
+          "rss_kib": 11968,
+          "private_kib": 2872
+        },
+        {
+          "phase": "hidden",
+          "rss_kib": 10768,
+          "private_kib": 2872
+        },
+        {
+          "phase": "restore",
+          "rss_kib": 11968,
+          "private_kib": 2872
+        },
+        {
+          "phase": "close",
+          "rss_kib": 5988,
+          "private_kib": 2892
+        }
+      ],
+      "idle_reclaim": null,
+      "compositor": {
+        "weston_exit": 0,
+        "socket_removed": true,
+        "owned_process_group_gone": true
+      }
+    },
+    {
+      "mode": "cpu-packet-hidden",
+      "exit": 0,
+      "rows": [
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 1,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424330360791628,
+          "presented_ns": 424330387654461,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 2,
+          "surface": 3,
+          "geometry_gen": 2,
+          "feedback_id": 14,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424330394635169,
+          "presented_ns": 424330413387253,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 3,
+          "surface": 3,
+          "geometry_gen": 4,
+          "feedback_id": 13,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424330530975461,
+          "presented_ns": 424330556776836,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 5,
+          "surface": 3,
+          "geometry_gen": 8,
+          "feedback_id": 12,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424330823685003,
+          "presented_ns": 424330849515878,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 640,
+          "height": 480,
+          "cpu_packet_checked": true
+        },
+        {
+          "mode": "cpu-packet-hidden",
+          "serial": 4,
+          "surface": 3,
+          "geometry_gen": 6,
+          "feedback_id": 11,
+          "clock_id": 4,
+          "submitted": true,
+          "status": "DISPLAYED",
+          "commit_ns": 424330685590461,
+          "presented_ns": 424330712186753,
+          "raw_presented": 1,
+          "raw_discarded": 0,
+          "frame_called": true,
+          "buffer_released": true,
+          "invalidated": false,
+          "flags": 0,
+          "width": 1280,
+          "height": 960,
+          "cpu_packet_checked": true
+        }
+      ],
+      "trial": 3,
+      "mapping_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 6144000,
+        "mapped_bytes": 0,
+        "peak_mapped_bytes": 6144000,
+        "acquired": 5,
+        "released": 5,
+        "valid": true,
+        "closed": true,
+        "balanced": true
+      },
+      "scratch_gauge": {
+        "owner": 3,
+        "before_disconnect_bytes": 0,
+        "bytes": 0,
+        "peak_bytes": 4915200,
+        "acquired": 5,
+        "released": 5,
+        "valid": true,
+        "balanced": true
+      },
+      "hidden": [
+        {
+          "held": 1,
+          "retained": 1228800,
+          "before": 2457600,
+          "restored": 2457600,
+          "scale": 1,
+          "latency_ns": 37634794,
+          "pump_calls": 1
+        },
+        {
+          "held": 1,
+          "retained": 1228800,
+          "before": 2457600,
+          "restored": 6144000,
+          "scale": 2,
+          "latency_ns": 53880315,
+          "pump_calls": 1
+        },
+        {
+          "held": 1,
+          "retained": 4915200,
+          "before": 6144000,
+          "restored": 6144000,
+          "scale": 1,
+          "latency_ns": 36101105,
+          "pump_calls": 1
+        }
+      ],
+      "process_memory": [
+        {
+          "phase": "hidden",
+          "rss_kib": 7012,
+          "private_kib": 2796
+        },
+        {
+          "phase": "restore",
+          "rss_kib": 8352,
+          "private_kib": 2856
+        },
+        {
+          "phase": "hidden",
+          "rss_kib": 7168,
+          "private_kib": 2872
+        },
+        {
+          "phase": "restore",
+          "rss_kib": 11968,
+          "private_kib": 2872
+        },
+        {
+          "phase": "hidden",
+          "rss_kib": 10768,
+          "private_kib": 2872
+        },
+        {
+          "phase": "restore",
+          "rss_kib": 11968,
+          "private_kib": 2872
+        },
+        {
+          "phase": "close",
+          "rss_kib": 5988,
+          "private_kib": 2892
+        }
+      ],
+      "idle_reclaim": null,
+      "compositor": {
+        "weston_exit": 0,
+        "socket_removed": true,
+        "owned_process_group_gone": true
+      }
+    }
+  ],
+  "compositor_scope": "one owned compositor per mode",
+  "compositor_receipts": [
+    {
+      "weston_exit": 0,
+      "socket_removed": true,
+      "owned_process_group_gone": true
+    },
+    {
+      "weston_exit": 0,
+      "socket_removed": true,
+      "owned_process_group_gone": true
+    },
+    {
+      "weston_exit": 0,
+      "socket_removed": true,
+      "owned_process_group_gone": true
+    },
+    {
+      "weston_exit": 0,
+      "socket_removed": true,
+      "owned_process_group_gone": true
+    },
+    {
+      "weston_exit": 0,
+      "socket_removed": true,
+      "owned_process_group_gone": true
+    },
+    {
+      "weston_exit": 0,
+      "socket_removed": true,
+      "owned_process_group_gone": true
+    },
+    {
+      "weston_exit": 0,
+      "socket_removed": true,
+      "owned_process_group_gone": true
+    }
+  ],
+  "weston_exit": 0,
+  "socket_removed": true,
+  "owned_process_group_gone": true
+}

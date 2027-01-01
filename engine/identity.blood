@@ -95,10 +95,14 @@ pub struct NodePaint {
     shadow: Option<SpatialShadow> = .None
 }
 
-/// Portable, built-in face roles. Registered host font slots are not part of
-/// this contract until their per-host registration and metrics are attested.
+/// Portable face roles. A measured transaction can bind explicit roles to
+/// slots attested by the owner. Ordinary declarations use built-in faces.
 @derive(Copy, Eq)
 pub enum NodeFace { Regular, Medium, Semibold, Bold, Mono, Light, TabularMono }
+
+/// Constructed only while consuming a validated measured permit.
+@derive(Copy)
+pub struct ResolvedFace { priv slot: u8 }
 
 /// Optional logical point size, before the environment accessibility scale.
 /// Alignment is within the text box, not the parent's layout alignment.
@@ -107,6 +111,7 @@ pub struct NodeTypography {
     size_pt: Option<f32> = .None
     face: NodeFace = .Regular
     align: ui.TextAlign = .Left
+    resolved: Option<ResolvedFace> = .None
 }
 
 priv fn NodeTypography.font(t: NodeTypography, scale: f32) -> ui.Font {
@@ -120,7 +125,7 @@ priv fn NodeTypography.font(t: NodeTypography, scale: f32) -> ui.Font {
         .Light => ui.FACE_LIGHT
         .TabularMono => ui.FACE_TABULAR_MONO
     }
-    ui.Font.aligned(pt * scale, face, t.align)
+    ui.Font.aligned(pt * scale, if t.resolved is .Some(f) {f.slot} else {face}, t.align)
 }
 
 @derive(Copy)
@@ -687,6 +692,7 @@ priv fn validate_node(n: Node, parent: ui.Id, depth: u64, mut budget: DeclBudget
         if r.sequential_scope && (r.left is .None || r.right is .None) { fail KeyError.Invalid }
     }
     if n.typography is .Some(t) {
+        if t.resolved is .Some(_) {fail KeyError.Invalid}
         // Editable field alignment needs separate caret/IME qualification.
         if !(n.kind is .Text { .. } || n.kind is .Button { .. }) { fail KeyError.Invalid }
         if t.size_pt is .Some(pt) {
@@ -1101,7 +1107,11 @@ pub fn Tree.scroll_offset(t: Tree, id: ui.Id) -> f32 { t.scene.scroll_of(id) }
 /// compatibility with pre-receipt logical tests; for receipt-confirmed geometry,
 /// use `Tree.presented_geometry(id)`).
 pub fn Tree.rect_of(t: Tree, id: ui.Id) -> Option<ui.Rect> { if t.model.environment.visible { t.scene.rect_of(id) } else { .None } }
-pub fn Tree.label(t: Tree, id: ui.Id) -> str { t.scene.a11y.speak(id) }
+pub fn Tree.label(t: Tree, id: ui.Id) -> str {
+    let .Some(sem)=t.scene.a11y.node(id) else {return ""}
+    let (spoken,_)=snapshot_speech(t.scene.a11y.curr.name_bytes(),sem)
+    spoken
+}
 /// Logical semantic relation in the generated frame, not a host screen-reader receipt.
 pub fn Tree.logical_semantic_parent(t: Tree, id: ui.Id) -> Option<ui.Id> {
     if t.scene.a11y.node(id) is .Some(sem) { .Some(sem.parent) } else { .None }
@@ -1442,9 +1452,9 @@ pub fn Tree.take_action(mut t: Tree) -> Option<u64> { std.mem.replace(mut t.mode
 
 pub fn Tree.take_semantic_action(mut t: Tree) -> Option<SemanticAction> { std.mem.replace(mut t.model.semantic, .None) }
 
-/// First measured lane supports bounded Latin single-line labels, not fields,
-/// paragraph layout or unqualified fallback glyphs.
-priv fn pending_line_spans(nodes: Vec<Node>, scale: f32, mut out: Vec<(str,ui.Font)>) -> bool {
+/// Legacy consumers only admit ASCII. Shaped input requires an explicit
+/// registered role and an adapter that measures the entire line.
+priv fn pending_line_spans(nodes: Vec<Node>, scale: f32, mut out: Vec<(str,ui.Font)>, limit: u64, shaped: bool) -> bool {
     for n in nodes {
         let label: Option<str> = match n.kind {
             .Text { label } => .Some(label.clone())
@@ -1453,11 +1463,15 @@ priv fn pending_line_spans(nodes: Vec<Node>, scale: f32, mut out: Vec<(str,ui.Fo
             _ => .None
         }
         if label is .Some(s) {
-            if s.len > 512u64 { return false }
-            for i in 0u64..s.len {
-                if s.byte(i) < 32u8 || s.byte(i) > 126u8 { return false }
-            }
+            if out.len()>=limit || s.len > 512u64 { return false }
             let font = if n.typography is .Some(t) { t.font(scale) } else { ui.Font { scale } }
+            if shaped && font.face>=ui.FACE_USER {
+                if !valid_shaped_label(s) {return false}
+            } else {
+                for i in 0u64..s.len {
+                    if s.byte(i) < 32u8 || s.byte(i) > 126u8 { return false }
+                }
+            }
             let .Fixed { pt: height } = n.layout.h else { return false }
             // The native packet quantizes points to 1/16. Floor conservatively
             // so a borderline run cannot cross the renderer's wrap threshold.
@@ -1466,7 +1480,7 @@ priv fn pending_line_spans(nodes: Vec<Node>, scale: f32, mut out: Vec<(str,ui.Fo
             if height>max_height || n.layout.min_h>max_height || (n.flow is .Some(_)) { return false }
             out.push((s,font))
         }
-        if !pending_line_spans(n.children,scale,mut out) || !pending_line_spans(n.wide_children,scale,mut out) { return false }
+        if !pending_line_spans(n.children,scale,mut out,limit,shaped) || !pending_line_spans(n.wide_children,scale,mut out,limit,shaped) { return false }
     }
     true
 }
@@ -1476,7 +1490,7 @@ priv fn pending_line_spans(nodes: Vec<Node>, scale: f32, mut out: Vec<(str,ui.Fo
 pub fn Tree.pending_single_line_spans(t: Tree, p: Permit) -> Option<Vec<(str,ui.Font)>> {
     if p.window != t.window || p.revision != t.model.rev || (t.pending_backing is .Some(_)) { return .None }
     let out: Vec<(str,ui.Font)> = []
-    if !pending_line_spans(p.nodes,t.model.environment.font_scale,mut out) { return .None }
+    if !pending_line_spans(p.nodes,t.model.environment.font_scale,mut out,MAX_NODES,false) { return .None }
     .Some(out)
 }
 
@@ -1485,6 +1499,6 @@ pub fn Tree.pending_single_line_spans(t: Tree, p: Permit) -> Option<Vec<(str,ui.
 pub fn Tree.current_single_line_spans(t: Tree) -> Option<Vec<(str,ui.Font)>> {
     if t.pending_backing is .Some(_) { return .None }
     let out: Vec<(str,ui.Font)> = []
-    if !pending_line_spans(t.model.nodes,t.model.environment.font_scale,mut out) { return .None }
+    if !pending_line_spans(t.model.nodes,t.model.environment.font_scale,mut out,MAX_NODES,false) { return .None }
     .Some(out)
 }

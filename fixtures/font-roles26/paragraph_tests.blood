@@ -1,0 +1,119 @@
+namespace vein_environment
+
+// Exhaustive only for this tiny specimen. Never substitute an estimated
+// width if the layout kernel asks for an unmeasured substring.
+priv struct WordWidth {word:str,weight:u16,width:i64}
+priv struct ParagraphProbe {regular:ui.tokens.RichFontMetrics,bold:ui.tokens.RichFontMetrics,words:Vec<WordWidth> = []}
+
+impl ui.tokens.RichMeasurer for ParagraphProbe {
+    fn measure_text(m:ParagraphProbe,text:view str,style:ui.tokens.TextStyle)->i64 {
+        if text.len==0u64 {return 0i64}
+        for e in m.words {
+            if e.weight==style.weight && e.word==text {return e.width}
+        }
+        assert false
+        0i64
+    }
+    fn metrics(m:ParagraphProbe,style:ui.tokens.TextStyle)->ui.tokens.RichFontMetrics {
+        if style.weight==700u16 {m.bold} else {m.regular}
+    }
+}
+
+priv fn raw_pt(x:f32)->i64 {ui.tokens.Pt64.from_f32(x).raw}
+
+priv fn probe_metrics(sh:ui.Window,pt:f32,slot:u8)->ui.tokens.RichFontMetrics needs {ui.WindowHost} {
+    let .Some(m)=sh.font_metrics(pt,slot) else {assert false;return ui.tokens.RichFontMetrics {}}
+    assert m.valid()
+    ui.tokens.RichFontMetrics {ascent:raw_pt(m.ascent),descent:raw_pt(m.descent),
+        leading:raw_pt(m.leading),cap_height:raw_pt(m.cap_height)}
+}
+
+test "registered paragraph preserves source order and paints both weights across reflow" {
+    provide {ui.WindowHost} {
+        for density in [ui.BackingScale.Scale1x,ui.BackingScale.Retina2x] {
+            let sh=ui.Window.open(200.0,120.0,"Paragraph",.Dark,.Headless {scale:density})
+            defer sh.close()
+            assert sh.is_open() && sh.window_display().is_none()
+            assert sh.font(16u8,"./Figtree.ttf",0u8) && sh.font(19u8,"./Figtree.ttf",3u8)
+            let t=vein_ui_engine.Tree.open(16u64,200.0,120.0)
+            defer vein_ui_engine.Tree.close(move t)
+            let rev=sh.host_text().fontset_rev
+            let profile=t.line_profile(rev,[
+                vein_ui_engine.LineFace {role:.Regular,artifact:1u64,slot:16u8,weight:400u16},
+                vein_ui_engine.LineFace {role:.Bold,artifact:1u64,slot:19u8,weight:700u16}
+            ])?
+            let src="Blue sky\nDay"
+            let bytes=std.bytes.of_str(src)
+            let px=sh.pixel_size()
+            let n=px.w.to_u64()*px.h.to_u64()*4u64
+            let pixels=Vec.filled<u8>(n,0u8)
+            for scale in [1.0f32,1.25f32] {
+                assert t.set_environment(vein_ui_engine.Environment {font_scale:scale,..t.environment()})
+                let pt=16.0*scale
+                let m=ParagraphProbe {regular:probe_metrics(sh,pt,16u8),bold:probe_metrics(sh,pt,19u8)}
+                for slot in [16u8,19u8] {
+                    for a in 0u64..src.len {
+                        for b in a+1u64..src.len+1u64 {
+                            if src.byte(b-1u64)==10u8 {break}
+                            let word=std.text.from_utf8_lossy(bytes.view_of()[a..b])
+                            let w=sh.measure_text(word,pt,slot,"")
+                            assert w>0.0
+                            m.words.push(WordWidth {word:word.clone(),weight:if slot==16u8 {400u16} else {700u16},width:raw_pt(w)})
+                        }
+                    }
+                }
+                for width in [160.0f32,48.0f32,160.0f32] {
+                    let p=vein_ui_engine.Paragraph {text:src.clone(),line_height:26.0,max_lines:3u16,spans:[
+                        vein_ui_engine.InlineStyle {start:0u32,end:5u32,size:16.0},
+                        vein_ui_engine.InlineStyle {start:5u32,end:8u32,size:16.0,role:.Bold},
+                        vein_ui_engine.InlineStyle {start:8u32,end:12u32,size:16.0}
+                    ]}
+                    let layout=t.layout_paragraph(profile,sh.host_text().fontset_rev,move p,width,m)?
+                    let lines=if width==48.0 {3u64} else {2u64}
+                    assert layout.source.text==src && layout.geometry.lines.len()==lines
+                    sh.core.fb.clear()
+                    for r in layout.geometry.runs {
+                        let style=layout.source.styles[r.style_ix.to_u64()]
+                        let .App(slot)=style.font else {assert false;return}
+                        let line=layout.geometry.lines[r.line.to_u64()]
+                        let x=4.0+r.x.to_f32()/64.0
+                        let y=4.0+line.y.to_f32()/64.0
+                        let word=std.text.from_utf8_lossy(bytes.view_of()[r.byte_start.to_u64()..(r.byte_start+r.byte_len).to_u64()])
+                        assert raw_pt(sh.measure_text(word,pt,slot,""))==r.width
+                        sh.core.fb.runs.push(ui.engine.TextRun {
+                            rect:std.simd.f32x4.from_array([x,y,r.width.to_f32()/64.0,line.height.to_f32()/64.0]),
+                            clip:std.simd.f32x4.from_array([0.0,0.0,200.0,120.0]),
+                            byte_off:r.byte_start,byte_len:r.byte_len,size_milli:style.size.raw.to_u16(),
+                            face:slot,align:0u8,rgba:if slot==19u8 {[0u8,255u8,0u8,255u8]} else {[255u8,255u8,255u8,255u8]},
+                            shift:std.simd.f32x2.from_array([0.0,0.0]),loose:0.0,fade_y:0.0
+                        })
+                    }
+                    assert sh.flush_offscreen(bytes.view_of(),.Paint,false)>0u64
+                    assert sh.read_pixels(mut pixels.view_of_mut())==n
+                    assert pixels[n-3u64]<128u8
+                    let ratio=px.w.to_f32()/200.0
+                    for j in 0u64..lines {
+                        let line=layout.geometry.lines[j]
+                        let baseline=4.0+line.baseline_y.to_f32()/64.0
+                        let top=4.0+line.y.to_f32()/64.0
+                        let bottom=top+line.height.to_f32()/64.0
+                        let white=0u64
+                        let green=0u64
+                        let below=0u64
+                        for k in 0u64..n/4u64 {
+                            let y=(k/px.w.to_u64()).to_f32()/ratio
+                            if y<top || y>=bottom || pixels[k*4u64+1u64]<128u8 {continue}
+                            assert (k%px.w.to_u64()).to_f32()/ratio<=5.0+width
+                            if pixels[k*4u64]<64u8 {green+=1u64} else {white+=1u64}
+                            if y>=baseline+1.0 {below+=1u64}
+                        }
+                        let sky=if lines==2u64 {0u64} else {1u64}
+                        assert (green>0u64)==(j==sky) && (white>0u64)==(lines==2u64 || j!=sky)
+                        assert below>0u64 || (lines==3u64 && j==0u64)
+                        let _=dbg("PARAGRAPH px=${px.w} scale=${scale} width=${width} line=${j} baseline=${baseline} regular=${white} bold=${green} below=${below}")
+                    }
+                }
+            }
+        }
+    }
+}

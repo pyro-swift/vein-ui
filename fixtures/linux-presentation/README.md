@@ -156,3 +156,45 @@ the pure receipt parser regressions; the existing mapping and CPU
 scratch portable scripts cover actual allocator boundaries. This combined
 native mode still needs an approved isolated compositor test; no native
 run or owner-visible window is part of the source-only change.
+
+## Visible idle memory comparison (#143)
+
+Use the pinned .22 Blood Git checkout and an unused output directory outside
+the repository. The runner starts one private Weston per mode. A full
+comparison includes four protocol checks and nine rotated trials.
+
+```sh
+python3 fixtures/linux-presentation/run_fixture.py --out "$OUT" \
+  --mapping-gauge --cpu-core-source "$BLOOD_SOURCE" --idle-compare
+python3 fixtures/linux-presentation/idle_summary.py "$OUT/native_report.json"
+python3 fixtures/linux-presentation/scratch_receipt_test.py
+```
+
+The common horizon is 11 seconds. Control samples at 10 seconds without
+trimming. Early and late trim sample immediately after release checks at
+2 and 10 seconds respectively. Five /proc/self/smaps_rollup reads cover
+active, threshold, end of idle, wake and post-disconnect. The private
+metric adds Private_Clean and Private_Dirty. These process metrics include
+the fixture and allocator. They exclude the compositor and cannot establish
+GPU retirement. Measurement overhead during idle contributes to process
+CPU. A failed read produces null for both fields. If any trial lacks a
+phase's process measurement, its group median for that phase stays null.
+The summary refuses incomplete restores and mixed clocks or dimensions.
+Keep the raw report when a comparison fails.
+
+## Hidden Wayland restore (#143)
+
+Run from the repository root on Linux with the same prerequisites as visible idle.
+
+```sh
+python3 fixtures/linux-presentation/run_fixture.py --mapping-gauge \
+  --cpu-core-source "$PIN22/source" --hidden-reclaim --out "$NEW_OUTPUT"
+python3 -B fixtures/linux-presentation/hidden_receipt_test.py
+```
+
+The second command replays the checked-in evidence and negative controls.
+The live test uses three private compositors for the restore trials. Each trial
+submits two frames, then detaches and recreates the xdg role three times on
+the same wl_surface. The caller acknowledges configure before resume.
+Only released mappings are eligible for reuse. Each remap rejects an old
+generation before accepting a new CPU packet with presentation feedback.

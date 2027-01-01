@@ -28,6 +28,10 @@ priv struct UploadedBackingBinding {
 /// `ResourcePool` and `SurfaceLifecycle` (`#17`), guaranteeing retire-after-in-flight
 /// Metal texture release, explicit typed recovery errors, and zero leaked leases.
 pub struct MacResourceBridge {
+    priv first_measured: Option<vein_ui_engine.ResourceFlight> = .None
+    priv first_revision: u64 = 0u64
+    priv first_environment: vein_ui_engine.Environment = vein_ui_engine.Environment {}
+    priv first_leases: Vec<vein_ui_engine.ResourceLease> = []
     pool: vein_ui_engine.ResourcePool
     lifecycle: vein_ui_engine.SurfaceLifecycle
     simulated_no_adapter: bool = false
@@ -142,6 +146,7 @@ pub fn MacResourceBridge.open_for_with_residency(
         pool
         lifecycle
         residency
+        first_leases: Vec.with_capacity<vein_ui_engine.ResourceLease>(max_textures)
         transient_leases: Vec.with_capacity<vein_ui_engine.ResourceLease>(max_textures)
     }
 }
@@ -170,6 +175,7 @@ pub fn MacResourceBridge.enable_backing_gauge(
     s: MacSession,
     enabled: bool,
 ) -> bool {
+    if !br.owns_session(s) { return false }
     if !br.backing_ledger.is_closed_balanced() { return false }
     let cap = br.pool.stats().max_textures + 16u64
     let owner = if s.window_id != 0u64 { s.window_id } else { 1u64 }
@@ -264,6 +270,7 @@ pub fn MacResourceBridge.is_gpu_busy(
     br: MacResourceBridge,
     s: MacSession,
 ) -> bool needs { ui.WindowHost } {
+    if !br.owns_session(s) { return true }
     if br.pool.stats().in_flight_count > 0u64 { return true }
     if s.pending_receipt() is .Some(_) { return true }
     if !s.closed && s.window.is_open() {
@@ -281,6 +288,12 @@ pub fn MacResourceBridge.lifecycle(br: MacResourceBridge) -> vein_ui_engine.Surf
 
 pub fn MacResourceBridge.set_simulated_no_adapter(mut br: MacResourceBridge, absent: bool) {
     br.simulated_no_adapter = absent
+}
+
+// Window identity survives surface recreation. The native handle must also
+// match the current binding before touching the session or reading receipts.
+pub fn MacResourceBridge.owns_session(br: MacResourceBridge, s: MacSession) -> bool {
+    br.lifecycle.window_id==s.window_id && br.lifecycle.host_handle==s.host_handle
 }
 
 priv fn MacResourceBridge.record_err(
@@ -311,6 +324,7 @@ pub fn MacResourceBridge.can_present(
     mut br: MacResourceBridge,
     s: MacSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_no_adapter {
         return .Err(br.record_err(.NoAdapter))
     }
@@ -389,6 +403,7 @@ pub fn MacResourceBridge.retire_transient_leases(
     mut br: MacResourceBridge,
     mut s: MacSession,
 ) -> u64 needs { ui.WindowHost } {
+    if !br.owns_session(s) { return 0u64 }
     if br.transient_leases.len() == 0u64 { return 0u64 }
     if br.is_gpu_busy(s) || (br.lifecycle.state is .Resizing) { return 0u64 }
     let i: u64 = br.transient_leases.len()
@@ -410,6 +425,7 @@ pub fn MacResourceBridge.tick_residency(
     mut s: MacSession,
     now_ns: u64,
 ) -> vein_ui_engine.ResidencyTrimAction needs { ui.WindowHost } {
+    if !br.owns_session(s) { return .None }
     let resizing = (br.lifecycle.state is .Resizing) || (s.tree.backing_request() is .Some(_))
     let gpu_busy = br.is_gpu_busy(s)
     let action = br.residency.evaluate_tick(now_ns, resizing, gpu_busy)
@@ -472,6 +488,7 @@ pub fn MacResourceBridge.retire_image(
     mut s: MacSession,
     lease: vein_ui_engine.ResourceLease,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     match br.pool.retire(lease) {
         .Ok(()) => {
             let _ = br.reclaim_retired(mut s)
@@ -486,6 +503,7 @@ pub fn MacResourceBridge.reclaim_retired(
     mut br: MacResourceBridge,
     mut s: MacSession,
 ) -> u64 needs { ui.WindowHost } {
+    if !br.owns_session(s) { return 0u64 }
     let released: u64 = 0u64
     while br.pool.reclaim_one() is .Some(dead) {
         if !s.closed && s.window.is_open() {
@@ -505,24 +523,90 @@ pub fn MacResourceBridge.step_and_present_with(
     mut s: MacSession,
     leases: [vein_ui_engine.ResourceLease],
 ) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    br.submit_labels(mut s,leases,false)
+}
+
+/// Reflow bounded single-line labels with the same window that paints them.
+pub fn MacResourceBridge.step_and_present_measured_with(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+    leases: [vein_ui_engine.ResourceLease],
+) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    br.submit_labels(mut s,leases,true)
+}
+
+/// Opt in immediately after poll_and_settle reports the first drawable
+/// dropped. Supply the original leases. A successful retry still requires
+/// a fresh receipt and cannot itself grant presentation authority.
+pub fn MacResourceBridge.retry_first_measured(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+    leases: [vein_ui_engine.ResourceLease],
+) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    if !br.owns_session(s) {
+        return .Err(br.record_err(.WrongWindow))
+    }
+    let .Dropped {receipt}=s.last_outcome() else {return .Err(br.record_err(.NotSubmitted))}
+    let .Some(first)=br.first_measured else {return .Err(br.record_err(.NotSubmitted))}
+    let stats=s.stats()
+    if stats.armed!=1u64 || stats.dropped!=1u64 || s.has_presented() ||
+       br.pool.stats().dropped_flights!=1u64 || receipt.device_gen!=s.device_gen ||
+       receipt.layer_gen!=s.layer_gen || receipt.host_handle!=s.host_handle ||
+       receipt.stamp!=first.stamp || receipt.submit_serial!=first.submit_serial ||
+       first.device_gen!=s.device_gen || first.layer_gen!=s.layer_gen ||
+       s.revision()!=br.first_revision || s.tree.environment()!=br.first_environment ||
+       leases.len!=br.first_leases.len() {
+        return .Err(br.record_err(.StaleHandle))
+    }
+    for i in 0u64..leases.len {
+        if leases[i]!=br.first_leases[i] {return .Err(br.record_err(.StaleHandle))}
+    }
+    br.first_measured=.None
+    br.first_leases.clear()
+    br.step_and_present_measured_with(mut s,leases)
+}
+
+priv fn MacResourceBridge.submit_labels(
+    mut br: MacResourceBridge,
+    mut s: MacSession,
+    leases: [vein_ui_engine.ResourceLease],
+    measured: bool,
+) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
     match br.can_present(s) {
         .Ok(()) => ()
         .Err(e) => return .Err(e)
     }
+    let limits=br.pool.stats()
+    if s.pending_receipt() is .Some(_) || limits.in_flight_count!=0u64 {
+        return .Err(br.record_err(.InFlightBusy))
+    }
+    if limits.max_flights==0u64 {return .Err(br.record_err(.CapacityExhausted))}
     for i in 0u64..leases.len {
         match br.pool.validate_lease(leases[i]) {
             .Ok(()) => ()
             .Err(e) => return .Err(br.record_err(e))
         }
     }
-    if !s.step_and_present() {
+    if !texture_uses_fit(leases,limits.max_uses) {
+        return .Err(br.record_err(.CapacityExhausted))
+    }
+    let submitted=if measured {s.step_and_present_measured()} else {s.step_and_present()}
+    if !submitted {
         return .Err(br.record_err(.PresentFailed))
     }
     let .Some(pending) = s.pending_receipt() else {
         return .Err(br.record_err(.PresentFailed))
     }
     match br.pool.submit_frame(pending.stamp, pending.submit_serial, leases) {
-        .Ok(flight) => .Ok(flight)
+        .Ok(flight) => {
+            if measured && s.stats().armed==1u64 && leases.len<=limits.max_textures {
+                br.first_measured=.Some(flight)
+                br.first_revision=s.revision()
+                br.first_environment=s.tree.environment()
+                for i in 0u64..leases.len {br.first_leases.push(leases[i])}
+            }
+            .Ok(flight)
+        }
         .Err(e) => .Err(br.record_err(e))
     }
 }
@@ -533,6 +617,7 @@ pub fn MacResourceBridge.poll_and_settle(
     mut br: MacResourceBridge,
     mut s: MacSession,
 ) -> Result<ReceiptOutcome, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_no_adapter {
         return .Err(br.record_err(.NoAdapter))
     }
@@ -541,6 +626,10 @@ pub fn MacResourceBridge.poll_and_settle(
     }
     let pre_pending = s.pending_receipt()
     let out = s.poll_receipts()
+    if br.first_measured is .Some(_) && !(out is .None || out is .Dropped {..}) {
+        br.first_measured=.None
+        br.first_leases.clear()
+    }
     match out {
         .Promoted { receipt } => {
             let a0 = std.perf.heap_allocs()
@@ -591,6 +680,7 @@ pub fn MacResourceBridge.begin_resize(
     w_pt: u32,
     h_pt: u32,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     br.lifecycle.begin_resize()
@@ -612,6 +702,7 @@ pub fn MacResourceBridge.finish_resize(
     mut br: MacResourceBridge,
     mut s: MacSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss { return .Err(br.record_err(.DeviceLost)) }
     if !s.sync_backing() {
         return .Err(br.record_err(.BlockedOnResize))
@@ -636,6 +727,7 @@ pub fn MacResourceBridge.suspend_at(
     mut s: MacSession,
     now_ns: u64,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     // Clear native marked text before the view relinquishes focus. The
     // retained field survives, but its previous candidate rect cannot.
@@ -671,6 +763,7 @@ pub fn MacResourceBridge.resume_at(
     mut s: MacSession,
     now_ns: u64,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.MacReceiptHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     s.window.set_visible(true)
@@ -696,6 +789,7 @@ pub fn MacResourceBridge.adopt_surface(
     theme: ui.tokens.Theme,
     mode: ui.SurfaceMode,
 ) -> (MacSession, Result<(), vein_ui_engine.RecoveryError>) needs { ui.WindowHost, ui.MacReceiptHost } {
+    if !br.owns_session(s) { return (move s, .Err(br.record_err(.WrongWindow))) }
     br.lifecycle.begin_recreate()
     br.adopts += 1u64
     let adopted = s.adopt(theme, mode)
@@ -731,6 +825,11 @@ pub fn MacResourceBridge.recreate_window(
     theme: ui.tokens.Theme,
     mode: ui.SurfaceMode,
 ) -> Option<MacSession> needs { ui.WindowHost, ui.MacReceiptHost } {
+    // Option carries the live session back to the caller on owner mismatch.
+    if !br.owns_session(s) {
+        let _=br.record_err(.WrongWindow)
+        return .Some(move s)
+    }
     br.lifecycle.begin_recreate()
     let MacSession {
         window, tree, host_handle: _, window_id, device_gen: _, layer_gen: _,
@@ -797,6 +896,7 @@ pub fn MacResourceBridge.simulate_device_loss(
     mut br: MacResourceBridge,
     mut s: MacSession,
 ) needs { ui.WindowHost } {
+    if !br.owns_session(s) { return }
     br.simulated_loss = true
     br.lifecycle.mark_device_lost(.DeviceLost)
     retire_pending_for_bridge(mut s)
@@ -822,6 +922,11 @@ pub fn MacResourceBridge.recover_from_device_loss(
     theme: ui.tokens.Theme,
     mode: ui.SurfaceMode,
 ) -> Option<MacSession> needs { ui.WindowHost, ui.MacReceiptHost } {
+    // Option carries the live session back to the caller on owner mismatch.
+    if !br.owns_session(s) {
+        let _=br.record_err(.WrongWindow)
+        return .Some(move s)
+    }
     br.simulated_loss = false
     let MacSession {
         window, tree, host_handle: _, window_id, device_gen: _, layer_gen: _,
@@ -885,6 +990,7 @@ pub fn MacResourceBridge.teardown(
     mut br: MacResourceBridge,
     mut s: MacSession,
 ) needs { ui.WindowHost } {
+    if !br.owns_session(s) { return }
     retire_pending_for_bridge(mut s)
     let dead_list = br.pool.invalidate_for_recovery(0u64, 0u64, true)
     for dead in dead_list {
@@ -896,4 +1002,21 @@ pub fn MacResourceBridge.teardown(
     }
     br.transient_leases.clear()
     br.lifecycle.mark_closed()
+}
+
+// Blood records each distinct texture once per flight. Check before flush.
+priv fn texture_uses_fit(leases: [vein_ui_engine.ResourceLease], limit: u64) -> bool {
+    if leases.len<=limit {return true}
+    let uses=0u64
+    for i in 0u64..leases.len {
+        let seen=false
+        for j in 0u64..i {
+            if leases[j].texture==leases[i].texture {seen=true;break}
+        }
+        if !seen {
+            uses+=1u64
+            if uses>limit {return false}
+        }
+    }
+    true
 }

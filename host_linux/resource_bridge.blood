@@ -109,6 +109,12 @@ pub fn LinuxResourceBridge.set_simulated_no_adapter(mut br: LinuxResourceBridge,
     br.simulated_no_adapter = absent
 }
 
+// Window identity survives surface recreation. The native handle must also
+// match the current binding before touching the session or reading receipts.
+pub fn LinuxResourceBridge.owns_session(br: LinuxResourceBridge, s: LinuxSession) -> bool {
+    br.lifecycle.window_id==s.window_id && br.lifecycle.host_handle==s.host_handle
+}
+
 priv fn LinuxResourceBridge.record_err(
     mut br: LinuxResourceBridge,
     err: vein_ui_engine.RecoveryError,
@@ -138,6 +144,7 @@ pub fn LinuxResourceBridge.can_present(
     mut br: LinuxResourceBridge,
     s: LinuxSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_no_adapter {
         return .Err(br.record_err(.NoAdapter))
     }
@@ -236,6 +243,7 @@ pub fn LinuxResourceBridge.retire_image(
     mut s: LinuxSession,
     lease: vein_ui_engine.ResourceLease,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     match br.pool.retire(lease) {
         .Ok(()) => {
             let _ = br.reclaim_retired(mut s)
@@ -249,6 +257,7 @@ pub fn LinuxResourceBridge.reclaim_retired(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
 ) -> u64 needs { ui.WindowHost } {
+    if !br.owns_session(s) { return 0u64 }
     let released: u64 = 0u64
     while br.pool.reclaim_one() is .Some(dead) {
         if !s.closed && s.window.is_open() {
@@ -265,7 +274,7 @@ pub fn LinuxResourceBridge.step_and_present_with(
     mut s: LinuxSession,
     leases: [vein_ui_engine.ResourceLease],
 ) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
-    br.step_and_present_using(mut s, leases, false)
+    br.step_and_present_using(mut s, leases, .Outline)
 }
 
 /// Same resource-flight semantics with the native FreeType text encoder.
@@ -274,19 +283,37 @@ pub fn LinuxResourceBridge.step_and_present_freetype_with(
     mut s: LinuxSession,
     leases: [vein_ui_engine.ResourceLease],
 ) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
-    br.step_and_present_using(mut s, leases, true)
+    br.step_and_present_using(mut s, leases, .FreeType)
 }
+
+/// Reflow declared single-line labels while retaining the frame's textures.
+pub fn LinuxResourceBridge.step_and_present_measured_with(
+    mut br: LinuxResourceBridge,
+    mut s: LinuxSession,
+    leases: [vein_ui_engine.ResourceLease],
+) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
+    br.step_and_present_using(mut s, leases, .Measured)
+}
+
+priv enum TextEncoder { Outline, FreeType, Measured }
 
 priv fn LinuxResourceBridge.step_and_present_using(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
     leases: [vein_ui_engine.ResourceLease],
-    freetype: bool,
+    encoder: TextEncoder,
 ) -> Result<vein_ui_engine.ResourceFlight, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
     match br.can_present(s) {
         .Ok(()) => ()
         .Err(e) => return .Err(e)
     }
+    // The session owns a single pending receipt. Do not invalidate the
+    // layer or encode again until its resource flight has settled.
+    let limits=br.pool.stats()
+    if s.pending_receipt() is .Some(_) || limits.in_flight_count!=0u64 {
+        return .Err(br.record_err(.InFlightBusy))
+    }
+    if limits.max_flights==0u64 {return .Err(br.record_err(.CapacityExhausted))}
     if s.device_gen == br.lifecycle.device_gen && (s.layer_gen != br.lifecycle.layer_gen || s.layer_gen != br.synced_pool_layer_gen) && s.layer_gen != 0u64 {
         let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
         for dead in dead_list {
@@ -303,7 +330,26 @@ priv fn LinuxResourceBridge.step_and_present_using(
             .Err(e) => return .Err(br.record_err(e))
         }
     }
-    let submitted = if freetype { s.step_and_present_freetype() } else { s.step_and_present() }
+    // record_submission counts distinct textures. Mirror that rule before
+    // flushing so a capacity error cannot leave an untracked submission.
+    if leases.len>limits.max_uses {
+        let uses=0u64
+        for i in 0u64..leases.len {
+            let seen=false
+            for j in 0u64..i {
+                if leases[j].texture==leases[i].texture {seen=true;break}
+            }
+            if !seen {
+                uses+=1u64
+                if uses>limits.max_uses {return .Err(br.record_err(.CapacityExhausted))}
+            }
+        }
+    }
+    let submitted = match encoder {
+        .Outline => s.step_and_present()
+        .FreeType => s.step_and_present_freetype()
+        .Measured => s.step_and_present_measured()
+    }
     if !submitted {
         return .Err(br.record_err(.PresentFailed))
     }
@@ -320,6 +366,7 @@ pub fn LinuxResourceBridge.poll_and_settle(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
 ) -> Result<ReceiptOutcome, vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_no_adapter {
         return .Err(br.record_err(.NoAdapter))
     }
@@ -387,6 +434,7 @@ pub fn LinuxResourceBridge.begin_resize(
     w_pt: u32,
     h_pt: u32,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss || s.device_lost { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     br.lifecycle.begin_resize()
@@ -404,6 +452,7 @@ pub fn LinuxResourceBridge.finish_resize(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss || s.device_lost { return .Err(br.record_err(.DeviceLost)) }
     if !s.sync_backing() {
         return .Err(br.record_err(.BlockedOnResize))
@@ -426,6 +475,7 @@ pub fn LinuxResourceBridge.suspend(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     s.window.set_visible(false)
     let env = vein_ui_engine.Environment { visible: false, ..s.tree.environment() }
@@ -448,6 +498,7 @@ pub fn LinuxResourceBridge.resume(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
+    if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss || s.device_lost { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     s.window.set_visible(true)
@@ -474,6 +525,7 @@ pub fn LinuxResourceBridge.adopt_surface(
     theme: ui.tokens.Theme,
     mode: ui.SurfaceMode,
 ) -> (LinuxSession, Result<(), vein_ui_engine.RecoveryError>) needs { ui.WindowHost, ui.LinuxHost } {
+    if !br.owns_session(s) { return (move s, .Err(br.record_err(.WrongWindow))) }
     br.lifecycle.begin_recreate()
     br.adopts += 1u64
     let adopted = s.adopt(theme, mode)
@@ -504,6 +556,11 @@ pub fn LinuxResourceBridge.recreate_window(
     theme: ui.tokens.Theme,
     mode: ui.SurfaceMode,
 ) -> Option<LinuxSession> needs { ui.WindowHost, ui.LinuxHost } {
+    // Option carries the live session back to the caller on owner mismatch.
+    if !br.owns_session(s) {
+        let _=br.record_err(.WrongWindow)
+        return .Some(move s)
+    }
     br.lifecycle.begin_recreate()
     let LinuxSession {
         strict_receipts, window, tree, host_handle: _, window_id, device_gen: _, layer_gen: _,
@@ -579,6 +636,7 @@ pub fn LinuxResourceBridge.trigger_device_loss(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
 ) needs { ui.WindowHost, ui.LinuxHost } {
+    if !br.owns_session(s) { return }
     let _ = ui.LinuxHost.test_lose_device(s.host_handle)
     br.simulated_loss = true
     br.lifecycle.mark_device_lost(.DeviceLost)
@@ -604,6 +662,11 @@ pub fn LinuxResourceBridge.recover_from_device_loss(
     theme: ui.tokens.Theme,
     mode: ui.SurfaceMode,
 ) -> Option<LinuxSession> needs { ui.WindowHost, ui.LinuxHost } {
+    // Option carries the live session back to the caller on owner mismatch.
+    if !br.owns_session(s) {
+        let _=br.record_err(.WrongWindow)
+        return .Some(move s)
+    }
     br.simulated_loss = false
     let LinuxSession {
         strict_receipts, window, tree, host_handle: _, window_id, device_gen: _, layer_gen: _,
@@ -676,6 +739,7 @@ pub fn LinuxResourceBridge.teardown(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
 ) needs { ui.WindowHost } {
+    if !br.owns_session(s) { return }
     retire_pending_for_bridge(mut s)
     let dead_list = br.pool.invalidate_for_recovery(0u64, 0u64, true)
     br.synced_pool_layer_gen = 0u64

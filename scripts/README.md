@@ -5,6 +5,8 @@ Follow [ADR-0006](../docs/adr/0006-prefer-upstream-releases.md). Daily work, CI 
 Run `scripts/check-blood30-stock.sh "$pin"` for the isolated Candidate layout check.
 The [frozen dev experiment](../evidence/blood-head/pin.txt) used commit 2843736. Its version string does not identify the official release.
 
+Run `scripts/measured-lines26.sh "$pin26" --portable` for [measured labels](../docs/measured-lines26.md) and [paragraphs](../docs/paragraph26.md). Omit the flag for offscreen Metal on Apple silicon or use `--linux` for the Linux x86_64 fixture.
+
 Run gates from the repository root. Most scripts are tied to a specific Blood release. Read the script's usage and pin before running it; historical gates are not a test suite for current main.
 
 For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [qualify-blood27.sh](qualify-blood27.sh). Select the [verified profile stage](stage-blood27.py), [local Web build](web-blood27.sh) or the serial Mac runner with `--blood27` as needed.
@@ -76,3 +78,13 @@ python3 fixtures/blood27-mac-navigation/test_navigation.py
 
 These validate the trace checkers. They do not qualify a live E01 run or
 prove keyboard traversal during refresh.
+
+Run `scripts/run-mac-onscreen-gates.sh "$pin22" --live-resource22` alone
+on an active Apple silicon desktop. The first cold-window trial failed to
+confirm a frame. Sampling AppKit visibility alone also failed. The cold
+case permits one explicit retry of a dropped initial submission and reports
+`COLD_DROPS`. The separate warm case still requires both 125% and 100%
+transitions to display on their first submission with positive timestamps.
+The test uses `MacResourceBridge.step_and_present_measured_with` and
+checks duplicate uses, rejection before encoding and release after settlement.
+It does not qualify cold-start latency.
