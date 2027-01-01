@@ -1,6 +1,6 @@
 # Documentation
 
-The engine is a portable retained UI contract over Blood. [Vein UI Kit](https://github.com/pyro-swift/vein-ui-kit) owns application widgets and themes.
+The engine is a portable retained UI contract over Blood. Applications own their widgets and themes. See [independent verification](independent-verification.md).
 
 ## Repository map
 
