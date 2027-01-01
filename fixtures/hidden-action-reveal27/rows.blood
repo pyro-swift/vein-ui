@@ -1,0 +1,126 @@
+namespace hidden_action_reveal27
+
+enum Msg { Append, Edit(u64,str), Remove(u64) }
+struct State { entries:Vec<str>=["","","",""], disabled:bool=false }
+
+fn pane()->ui.Id {ui.key("root").child("pane")}
+fn row(i:u64)->ui.Id {pane().child("row").index(i).child("controls")}
+fn entry(i:u64)->ui.Id {row(i).child("entry")}
+fn remove(i:u64)->ui.Id {row(i).child("remove")}
+fn append()->ui.Id {pane().child("append")}
+
+fn draw(s:State,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    let scroll=v.open_scroll("pane",ui.Box.fill())
+    for i in 0u64..s.entries.len() {
+        let block=v.open_col_at("row",i,ui.Box{w:.Fill,h:.Fixed(72.0)})
+        v.spacer("leading",.Fill,.Fixed(34.0));v.decorative()
+        let controls=v.open_row("controls",ui.Box{w:.Fill,h:.Fixed(32.0)})
+        v.field("entry","Entry $i",s.entries[i],ui.FieldSpec{h:.Fixed(32.0)}){move text=>.Edit(i,move text)}
+        v.button_box("remove","Remove $i",.Fixed(68.0),.Fill,ui.StyleId.none(),.Remove(i))
+        v.end(move controls);v.end(move block)
+    }
+    let green=ui.Color.from_rgb(0x00ff00u32,1.0)
+    let style=v.style(ui.Style{bg:.Some(green),hover_bg:.Some(green),pressed_bg:.Some(green)})
+    v.button_box("append","Append",.Fill,.Fixed(32.0),style,.Append)
+    if s.disabled {v.describe(ui.DISABLED,"")}
+    v.end(move scroll);v.end(move root)
+}
+fn update(mut s:State,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move m {
+        .Append=>{
+            let id=entry(s.entries.len())
+            s.entries.push("")
+            c.focus(id)
+        }
+        .Edit(i,text)=>{if i<s.entries.len(){s.entries[i]=move text}}
+        .Remove(i)=>{if i<s.entries.len(){let _=s.entries.try_remove(i)}}
+    }
+    c
+}
+fn bounds(s:ui.Scene<Msg>,id:ui.Id)->ui.Rect {
+    let .Some(r)=s.rect_of(id) else {assert false;return ui.Rect.zero()}
+    r
+}
+fn frame(mut scene:ui.Scene<Msg>,mut window:ui.Window,s:State) needs {ui.WindowHost} {
+    let kind=scene.step_host_with(s,mut window,draw)
+    if !(kind is .Idle) {assert window.present_offscreen(mut scene,kind,false)>0u64}
+}
+fn tab(mut scene:ui.Scene<Msg>,mut window:ui.Window,mut s:State,reverse:bool=false) needs {ui.WindowHost} {
+    scene.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:reverse}},draw,update)
+    frame(mut scene,mut window,s)
+}
+fn inside(r:ui.Rect,clip:ui.Rect)->bool {r.x>=clip.x && r.y>=clip.y && r.right()<=clip.right() && r.bottom()<=clip.bottom()}
+fn check_accepted(scene:ui.Scene<Msg>,id:ui.Id) {
+    let r=bounds(scene,id)
+    assert inside(r,bounds(scene,pane()))
+    let .Some(p)=scene.control(id) else {assert false;return}
+    assert scene.pick(.Control,r.x+r.w/2.0,r.y+r.h/2.0)==.Some(p)
+    let .Some(n)=scene.a11y.node(id) else {assert false;return}
+    let global=n.bounds;let parent=n.parent
+    for _ in 0u64..32u64 {
+        if parent.is_none() {break}
+        let .Some(pn)=scene.a11y.node(parent) else {assert false;return}
+        global.x+=pn.bounds.x;global.y+=pn.bounds.y;parent=pn.parent
+    }
+    assert parent.is_none() && global==r
+}
+
+fn append_pixel(window:ui.Window,r:ui.Rect)->bool needs {ui.WindowHost} {
+    let px=window.pixel_size()
+    let bytes=Vec.filled<u8>(px.byte_len(),0u8)
+    assert window.read_pixels(mut bytes)==px.byte_len()
+    let x=(r.x+r.w*0.8).to_u64();let y=(r.y+r.h/2.0).to_u64()
+    assert x<px.w.to_u64() && y<px.h.to_u64()
+    let i=4u64*(y*px.w.to_u64()+x)
+    bytes[i]<35u8 && bytes[i+1u64]>220u8 && bytes[i+2u64]<35u8 && bytes[i+3u64]>220u8
+}
+
+test "Keyboard reaches an initially clipped then wholly hidden append action" {
+    provide {ui.WindowHost} {
+        let s=State{}
+        let window=ui.Window.open(340.0,300.0,"Append rows",.Light,.Headless{scale:.Scale1x})
+        defer window.close();assert window.is_open()
+        let scene=ui.Scene.open<Msg>(112,340.0,300.0)
+        defer scene.close();scene.prefer(.Instant)
+        frame(mut scene,mut window,s)
+        let clip=bounds(scene,pane())
+        let initial=bounds(scene,append())
+        assert initial.y<clip.bottom() && initial.bottom()>clip.bottom()
+        for i in 0u64..4u64 {
+            tab(mut scene,mut window,mut s);assert scene.focused()==entry(i)
+            tab(mut scene,mut window,mut s);assert scene.focused()==remove(i)
+        }
+        tab(mut scene,mut window,mut s)
+        assert scene.focused()==append();check_accepted(scene,append())
+        assert scene.scroll_of(pane())==initial.bottom()-clip.bottom()
+        scene.input_with(mut s,.Key{key:.Enter},draw,update)
+        frame(mut scene,mut window,s)
+        assert s.entries.len()==5u64 && scene.focused()==entry(4u64)
+        check_accepted(scene,entry(4u64))
+        scene.input_with(mut s,.Key{key:.Char{ch:120u32}},draw,update)
+        frame(mut scene,mut window,s)
+        assert s.entries[4u64]=="x"
+        tab(mut scene,mut window,mut s);assert scene.focused()==remove(4u64)
+        let hidden=bounds(scene,append())
+        let offset=scene.scroll_of(pane())
+        assert hidden.y>=clip.bottom() && scene.control(append()).is_none()
+        scene.input_with(mut s,.Key{key:.PageDown},draw,update)
+        frame(mut scene,mut window,s)
+        let _=dbg("NATIVE_PAGE scroll=${scene.scroll_of(pane())} hidden=${scene.control(append()).is_none()}")
+        assert scene.focused()==remove(4u64) && scene.scroll_of(pane())==offset
+        scene.input_with(mut s,.Key{key:.Tab},draw,update)
+        // A focus-only candidate is not a hidden hit or an already executed action.
+        assert s.entries.len()==5u64 && scene.control(append()).is_none() && scene.focused()!=append()
+        frame(mut scene,mut window,s)
+        let _=dbg("HIDDEN_APPEND focus=${scene.focused()==append()} offset=${scene.scroll_of(pane())} expected=${offset+hidden.bottom()-clip.bottom()}")
+        assert scene.focused()==append()
+        check_accepted(scene,append())
+        assert append_pixel(window,bounds(scene,append()))
+        assert scene.scroll_of(pane())==offset+hidden.bottom()-clip.bottom()
+        scene.input_with(mut s,.Key{key:.Enter},draw,update)
+        frame(mut scene,mut window,s)
+        assert s.entries.len()==6u64 && s.entries[4u64]=="x" && scene.focused()==entry(5u64)
+        check_accepted(scene,entry(5u64))
+    }
+}

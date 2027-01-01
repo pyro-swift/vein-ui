@@ -1,0 +1,167 @@
+namespace hidden_action_reveal27
+
+enum GuardMsg { First, Last, Dismiss, Restore, FocusLast }
+@derive(Copy)
+struct GuardState { live:bool=true, disabled:bool=false, covered:bool=false, special:bool=false, decorative:bool=false, scale:f32=1.0, pressed:u64=0u64 }
+fn first()->ui.Id {pane().child("first")}
+fn last()->ui.Id {pane().child("last")}
+fn guard_draw(s:GuardState,mut v:ui.View<GuardMsg>) {
+    let root_style=v.style(ui.Style{scale:s.scale,anchor_x:0.0,anchor_y:0.0})
+    let root=v.open_stack("root",ui.Box{w:.Fill,h:.Fill,style:root_style})
+    let scroll=v.open_scroll("pane",ui.Box.fill())
+    v.button_box("first","First",.Fill,.Fixed(32.0),ui.StyleId.none(),.First)
+    v.spacer("gap",.Fill,.Fixed(300.0));v.decorative()
+    if s.live {
+        v.button_box("last","Last",.Fill,.Fixed(32.0),ui.StyleId.none(),.Last)
+        if s.disabled {v.describe(ui.DISABLED,"")}
+        if s.special {v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox})}
+        if s.decorative {v.decorative()}
+    }
+    v.spacer("tail",.Fill,.Fixed(100.0));v.decorative()
+    v.end(move scroll)
+    if s.covered {
+        let style=v.style(ui.Style{overlay:true,blocks_input:true})
+        let overlay=v.open_col("cover",ui.Box{w:.Fill,h:.Fill,style})
+        v.button_box("covered","Cover",.Fill,.Fixed(32.0),ui.StyleId.none(),.First)
+        v.end(move overlay)
+    }
+    v.end(move root)
+}
+fn guard_update(mut s:GuardState,move m:GuardMsg,move c:ui.Cmds<GuardMsg>)->ui.Cmds<GuardMsg> {
+    match m {
+        .First=>()
+        .Last=>{s.pressed+=1u64}
+        .Dismiss=>{s.live=false}
+        .Restore=>{s.live=true}
+        .FocusLast=>{c.focus(last())}
+    }
+    c
+}
+fn guard_frame(mut scene:ui.Scene<GuardMsg>,mut shell:ui.FakeShell,s:GuardState) {
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},guard_draw)
+}
+fn guard_tab(mut scene:ui.Scene<GuardMsg>,mut shell:ui.FakeShell,mut s:GuardState,reverse:bool=false) {
+    scene.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:reverse}},guard_draw,guard_update)
+    guard_frame(mut scene,mut shell,s)
+}
+fn guard_stage(mut scene:ui.Scene<GuardMsg>,mut shell:ui.FakeShell,s:GuardState,fence:u64)->ui.authority.Submission {
+    let k=scene.step_with(s,mut shell,ui.OutlineText{},guard_draw)
+    assert !(k is .Idle)
+    let .Some(stamp)=scene.prepared_stamp() else {assert false;return ui.authority.Submission{stamp:ui.authority.Stamp{window:0u64,rev:0u64},device_gen:1u64,fence}}
+    let receipt=ui.authority.Submission{stamp,device_gen:1u64,fence}
+    assert scene.submit_present(receipt)
+    receipt
+}
+
+test "Hidden press does not enter initial or wrapping traversal" {
+    let scene=ui.Scene.open<GuardMsg>(64,340.0,300.0)
+    defer scene.close();scene.prefer(.Instant)
+    let s=GuardState{};let shell=ui.FakeShell{}
+    guard_frame(mut scene,mut shell,s)
+    assert scene.control(first()).is_some() && scene.control(last()).is_none()
+    scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:200.0},guard_draw,guard_update)
+    guard_frame(mut scene,mut shell,s)
+    let offset=scene.scroll_of(pane())
+    assert offset>32.0 && scene.control(first()).is_none() && scene.control(last()).is_some()
+    guard_tab(mut scene,mut shell,mut s)
+    assert scene.focused()==last() && scene.scroll_of(pane())==offset
+    guard_tab(mut scene,mut shell,mut s)
+    assert scene.focused()==last() && scene.scroll_of(pane())==offset
+    // Reverse is a genuine non-wrapping change of owner.
+    guard_tab(mut scene,mut shell,mut s,true)
+    assert scene.focused()==first() && scene.scroll_of(pane())==0.0 && scene.control(first()).is_some()
+    assert s.pressed==0u64
+}
+
+test "Unavailable and explicitly focused hidden presses do not reveal" {
+    for model in [GuardState{disabled:true},GuardState{covered:true},GuardState{scale:0.8},
+        GuardState{special:true},GuardState{decorative:true}] {
+        let s=model
+        let scene=ui.Scene.open<GuardMsg>(64,340.0,300.0)
+        defer scene.close();scene.prefer(.Instant)
+        let shell=ui.FakeShell{}
+        guard_frame(mut scene,mut shell,s)
+        assert scene.control(last()).is_none()
+        for _ in 0u64..3u64 {
+            guard_tab(mut scene,mut shell,mut s)
+            assert scene.focused()!=last() && scene.scroll_of(pane())==0.0
+        }
+    }
+    // Hidden Press is a Tab-only nomination, not a general focus command or hit.
+    let s=GuardState{}
+    let scene=ui.Scene.open<GuardMsg>(64,340.0,300.0)
+    defer scene.close();scene.prefer(.Instant)
+    let shell=ui.FakeShell{}
+    guard_frame(mut scene,mut shell,s)
+    guard_tab(mut scene,mut shell,mut s)
+    assert scene.focused()==first()
+    ui.dispatch_with(mut scene,mut s,.FocusLast,guard_draw,guard_update)
+    guard_frame(mut scene,mut shell,s)
+    assert scene.focused()!=last() && scene.control(last()).is_none() && scene.scroll_of(pane())==0.0 && s.pressed==0u64
+}
+
+test "Intervening wheel and dropped or retired action receipts never activate the hidden target" {
+    let s=GuardState{}
+    let scene=ui.Scene.open<GuardMsg>(64,340.0,300.0)
+    defer scene.close();scene.prefer(.Instant);scene.auto_confirm=false
+    let shell=ui.FakeShell{}
+    let initial=guard_stage(mut scene,mut shell,s,1u64)
+    assert scene.confirm_present(initial,.Displayed)
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    let first_focus=guard_stage(mut scene,mut shell,s,2u64)
+    assert scene.confirm_present(first_focus,.Displayed) && scene.focused()==first()
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    assert scene.focused()==first() && scene.control(last()).is_none()
+    scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:10.0},guard_draw,guard_update)
+    let wheel=guard_stage(mut scene,mut shell,s,3u64)
+    assert scene.confirm_present(wheel,.Displayed)
+    assert scene.focused()==first() && scene.control(last()).is_none() && scene.scroll_of(pane())==10.0
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    let dropped=guard_stage(mut scene,mut shell,s,4u64)
+    assert scene.scroll_of(pane())>10.0 && scene.focused()!=last() && scene.control(last()).is_none()
+    assert scene.confirm_present(dropped,.Dropped)
+    assert scene.focused()!=last() && scene.control(last()).is_none() && s.pressed==0u64
+    // Reset through a real wheel; the displayed route remains authoritative.
+    scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:-200.0},guard_draw,guard_update)
+    let reset=guard_stage(mut scene,mut shell,s,5u64)
+    assert scene.confirm_present(reset,.Displayed) && scene.scroll_of(pane())==0.0
+    scene.input_with(mut s,.Focus{id:first()},guard_draw,guard_update)
+    let refocused=guard_stage(mut scene,mut shell,s,6u64)
+    assert scene.confirm_present(refocused,.Displayed) && scene.focused()==first()
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    let retired=guard_stage(mut scene,mut shell,s,7u64)
+    assert scene.focused()!=last() && scene.control(last()).is_none()
+    // Retire and remount the same key before the old receipt returns.
+    ui.dispatch_with(mut scene,mut s,.Dismiss,guard_draw,guard_update)
+    ui.dispatch_with(mut scene,mut s,.Restore,guard_draw,guard_update)
+    assert scene.confirm_present(retired,.Displayed)
+    assert scene.focused()!=last() && scene.control(last()).is_none() && s.pressed==0u64
+    scene.input_with(mut s,.Key{key:.Enter},guard_draw,guard_update)
+    assert s.pressed==0u64
+}
+
+test "Wheel after submission cancels a still unaccepted hidden press focus" {
+    let s=GuardState{}
+    let scene=ui.Scene.open<GuardMsg>(64,340.0,300.0)
+    defer scene.close();scene.prefer(.Instant);scene.auto_confirm=false
+    let shell=ui.FakeShell{}
+    let initial=guard_stage(mut scene,mut shell,s,1u64)
+    assert scene.confirm_present(initial,.Displayed)
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    let focused=guard_stage(mut scene,mut shell,s,2u64)
+    assert scene.confirm_present(focused,.Displayed)
+    assert scene.focused()==first()
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    let revealed=guard_stage(mut scene,mut shell,s,3u64)
+    let offset=scene.scroll_of(pane())
+    assert offset>0.0 && scene.focused()!=last() && scene.control(last()).is_none()
+    scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:-20.0},guard_draw,guard_update)
+    assert scene.scroll_of(pane())==offset-20.0
+    assert scene.confirm_present(revealed,.Displayed)
+    assert scene.focused()!=last()
+    let wheel=guard_stage(mut scene,mut shell,s,4u64)
+    assert scene.confirm_present(wheel,.Displayed)
+    assert scene.focused()!=last() && scene.scroll_of(pane())==offset-20.0
+    scene.input_with(mut s,.Key{key:.Enter},guard_draw,guard_update)
+    assert s.pressed==0u64
+}
