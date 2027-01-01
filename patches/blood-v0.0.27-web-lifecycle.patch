@@ -1,0 +1,223 @@
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -1069,6 +1069,23 @@
+ }
+ 
+ export async function start(opts = {}) {
++  const { initialState, onState, signal } = opts ?? {}
++  if (initialState !== undefined && (!Number.isInteger(initialState) ||
++      initialState < 0 || initialState >= 0xffffffff)) throw RangeError('Invalid initial state')
++  if (onState !== undefined && typeof onState !== 'function') throw TypeError('Invalid state observer')
++  if (signal !== undefined && !(signal instanceof AbortSignal)) throw TypeError('Invalid startup signal')
++  const aborted = () => new DOMException('Surface startup cancelled', 'AbortError')
++  if (signal?.aborted) throw aborted()
++  let accepted, settle
++  const ready = new Promise(resolve => { settle = resolve })
++  let cancelled = false, stop = null
++  const startup = new AbortController()
++  const cancel = () => { cancelled = true; startup.abort(); stop?.() }
++  const pagehide = e => { if (!e.persisted) cancel() }
++  const detachCancellation = () => {
++    window.removeEventListener('pagehide', pagehide)
++    signal?.removeEventListener('abort', cancel)
++  }
+   const surface = el('surface'), access = el('access'), back = el('back'), labelsEl = el('labels')
+   const missing = [
+     ['#surface', surface],
+@@ -1091,11 +1108,14 @@
+   let createdLiveIds = []
+   let announcer = createAnnouncer(null, null)
+   const removeCreatedOverlays = () => {
++    detachCancellation()
+     announcer.destroy()
+     for (const id of createdOverlayIds) el(id)?.remove()
+     for (const id of createdLiveIds) el(id)?.remove()
+     releaseHostStyle()
+   }
++  window.addEventListener('pagehide', pagehide)
++  signal?.addEventListener('abort', cancel)
+   try {
+     releaseHostStyle = ensureHostStyle()
+     const live = ensureLiveRegions(surface)
+@@ -1116,10 +1136,11 @@
+     failRuntime(err, true)
+   }
+   const [wasmRes, renRes] = await Promise.allSettled([
+-    load('surface.wasm').then(r => r.arrayBuffer()),
+-    renderer(back, onDeviceLost, overlayBack),
++    load('surface.wasm', { signal:startup.signal }).then(r => r.arrayBuffer()),
++    renderer(back, onDeviceLost, overlayBack, false, startup.signal),
+   ])
+   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
++  if (cancelled) { destroyRenderer(); removeCreatedOverlays(); throw aborted() }
+   if (wasmRes.status === 'rejected') { destroyRenderer(); removeCreatedOverlays(); throw wasmRes.reason }
+   if (renRes.status === 'rejected') { removeCreatedOverlays(); throw renRes.reason }
+   if (startupLoss) { destroyRenderer(); removeCreatedOverlays(); throw startupLoss }
+@@ -1156,19 +1177,20 @@
+   }
+   let ui
+   try {
+-    ui = await openWindow(bytes, posFinite(surface.clientWidth), height, matchMedia('(prefers-reduced-motion: reduce)').matches)
++    ui = await openWindow(bytes, posFinite(surface.clientWidth), height, matchMedia('(prefers-reduced-motion: reduce)').matches, initialState)
+   } catch (err) {
+     destroyRenderer()
+     removeCreatedOverlays()
+     throw err
+   }
+-  if (startupLoss) {
++  if (cancelled || startupLoss) {
+     destroyRenderer()
+     removeCreatedOverlays()
+     try { ui?.close() } catch {}
+-    throw startupLoss
++    throw cancelled ? aborted() : startupLoss
+   }
+   runtimeReady = true
++  stop = teardown
+ 
+   function clearSchedule() {
+     if (raf) { cancelAnimationFrame(raf); raf = 0 }
+@@ -1201,6 +1223,7 @@
+   function teardown() {
+     if (tornDown) return
+     tornDown = true
++    settle('closed')
+     lastFrame = null
+     lastInterleaved = false
+     releasePointer()
+@@ -1217,6 +1240,7 @@
+   }
+ 
+   function failRuntime(err, forceTeardown = false) {
++    settle('rejected')
+     lastFrame = null
+     lastInterleaved = false
+     if (forceTeardown || ui?.dead) teardown()
+@@ -1227,9 +1251,9 @@
+   function send(type = 0, mods = 0, a = 0, b = 0, now = performance.now()) {
+     const syncFocusKeyMode = syncKeyModeOnFocus
+     syncKeyModeOnFocus = false
+-    if (tornDown || ui.dead) return null
++    if (tornDown || ui.dead || !width || !height || (!serial && document.hidden)) return null
+     const mySeq = ++sendSeq
+-    let frame
++    let frame, candidate
+     lastFrame = null
+     lastInterleaved = false
+     try {
+@@ -1257,6 +1281,7 @@
+         teardown()
+         return null
+       }
++      if (onState) candidate = ui.state()
+       lastFrame = frame
+       frame.pointerFocus = lastInputWasPointer
+       paint(frame)
+@@ -1276,6 +1301,11 @@
+     } else if (frame.wakeup.kind === 'at') {
+       const waitMs = clampTimeoutMs(frame.wakeup.deadline - performance.now())
+       timer = setTimeout(() => { timer = 0; send() }, waitMs)
++    }
++    settle('accepted')
++    if (onState && candidate !== accepted) {
++      accepted = candidate
++      try { onState(candidate) } catch (err) { console.error('State observer failed', err) }
+     }
+     return frame
+   }
+@@ -1570,10 +1600,6 @@
+     if (typeof document.addEventListener === 'function') listen(document, 'visibilitychange', scheduleScaleResize)
+     watchDpr()
+     cleanups.push(() => { dprQuery?.removeEventListener?.('change', onDpr); dprQuery = null })
+-    listen(window, 'pagehide', e => {
+-      if (e.persisted) return
+-      teardown()
+-    })
+     listen(el('back-toggle'), 'change', e => {
+       showShapes = !!e.target.checked
+       applyShapesVis()
+@@ -1590,6 +1616,7 @@
+       access.classList.toggle('inspect', e.target.checked)
+       accessOverlay.classList.toggle('inspect', e.target.checked)
+     })
++    teardown.ready = ready
+     teardown.announce = announcer.announce
+     if (!showShapes) applyShapesVis()
+     if (!showLabels) applyLabelsVis()
+@@ -1610,6 +1637,7 @@
+   }
+ }
+ 
+-if (typeof document !== 'undefined' && document.getElementById('surface')) {
+-  start().catch(fail)
++if (typeof document !== 'undefined' && document.getElementById('surface') &&
++    document.getElementById('surface').dataset.autoStart !== 'false') {
++  start().catch(err => { if (err?.name !== 'AbortError') fail(err) })
+ }
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -99,7 +99,7 @@
+ // The control names, ordering, values and clipped positions all come from Blood.
+ // Every plane buffer grows lazily on demand via `blood_alloc` / `blood_free` so no
+ // fixed item cap exists and unused planes allocate nothing.
+-export async function openWindow(bytes, width, height, reduced) {
++export async function openWindow(bytes, width, height, reduced, initialState) {
+   const text = createTextBridge()
+   const module = await WebAssembly.compile(bytes)
+   validateTextImports(WebAssembly.Module.imports(module), text.env)
+@@ -186,6 +186,11 @@
+ 
+   let headerPtr
+   try {
++    if (initialState !== undefined &&
++        (typeof e.read_surface_initialize !== 'function' ||
++         !callExport(() => e.read_surface_initialize(handle, initialState)))) {
++      throw Error('Surface initialization rejected')
++    }
+     headerPtr = guard(() => alloc(HEADER_BYTES))
+   } catch (err) {
+     if (!dead && typeof e.close_surface === 'function') {
+@@ -264,6 +269,12 @@
+ 
+   return {
+     get dead() { return dead },
++    state() {
++      if (typeof e.read_surface_state !== 'function') throw Error('Missing surface state export')
++      const value = guard(() => callExport(() => e.read_surface_state(handle))) >>> 0
++      if (value === 0xffffffff) throw Error('State read failed')
++      return value
++    },
+     edit(now, id, command, anchor, caret, data = '', basis = undefined) {
+       const payload = encoder.encode(data)
+       if (payload.length > MAX_EDIT_BYTES) return false
+--- a/pkg/ui/web/js/render.js
++++ b/pkg/ui/web/js/render.js
+@@ -18,8 +18,8 @@
+ // Keep draw and host measurement on one CSS font mapping.
+ export const textFont = (face, size) => (FACES[face] ?? FACES[0]).replace('{s}', String(size))
+ 
+-export const load = async path => {
+-  const r = await fetch(path)
++export const load = async (path, options) => {
++  const r = await fetch(path, options)
+   if (!r.ok) throw Error(`${path}: HTTP ${r.status}`)
+   return r
+ }
+@@ -945,7 +945,7 @@
+   return { order, baseFirst, ovFirst }
+ }
+ 
+-export async function renderer(back, fail, overlay = null, forceCanvas2D = false) {
++export async function renderer(back, fail, overlay = null, forceCanvas2D = false, signal) {
+   if (!forceCanvas2D && typeof navigator !== 'undefined' && navigator.gpu) {
+     let device = null, passApi = null, gpu = null, overlayGpu = null
+     let destroyed = false
+@@ -955,7 +955,7 @@
+       device = await adapter.requestDevice()
+       if (!device) throw Error('No WebGPU device')
+       const format = navigator.gpu.getPreferredCanvasFormat()
+-      const wgsl = await (await load(new URL('ui.wgsl', import.meta.url))).text()
++      const wgsl = await (await load(new URL('ui.wgsl', import.meta.url), { signal })).text()
+       passApi = await shapePass(device, wgsl, format)
+       gpu = back.getContext('webgpu')
+       if (!gpu) throw Error('No WebGPU context')

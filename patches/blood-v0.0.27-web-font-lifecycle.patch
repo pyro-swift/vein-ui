@@ -1,0 +1,259 @@
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -1069,6 +1069,23 @@
+ }
+ 
+ export async function start(opts = {}) {
++  const { initialState, onState, signal } = opts ?? {}
++  if (initialState !== undefined && (!Number.isInteger(initialState) ||
++      initialState < 0 || initialState >= 0xffffffff)) throw RangeError('Invalid initial state')
++  if (onState !== undefined && typeof onState !== 'function') throw TypeError('Invalid state observer')
++  if (signal !== undefined && !(signal instanceof AbortSignal)) throw TypeError('Invalid startup signal')
++  const aborted = () => new DOMException('Surface startup cancelled', 'AbortError')
++  if (signal?.aborted) throw aborted()
++  let accepted, settle
++  const ready = new Promise(resolve => { settle = resolve })
++  let cancelled = false, stop = null
++  const startup = new AbortController()
++  const cancel = () => { cancelled = true; startup.abort(); stop?.() }
++  const pagehide = e => { if (!e.persisted) cancel() }
++  const detachCancellation = () => {
++    window.removeEventListener('pagehide', pagehide)
++    signal?.removeEventListener('abort', cancel)
++  }
+   const surface = el('surface'), access = el('access'), back = el('back'), labelsEl = el('labels')
+   const missing = [
+     ['#surface', surface],
+@@ -1092,21 +1109,25 @@
+   let createdLiveIds = []
+   let announcer = createAnnouncer(null, null)
+   const removeCreatedOverlays = () => {
++    detachCancellation()
+     announcer.destroy()
+     for (const id of createdOverlayIds) el(id)?.remove()
+     for (const id of createdLiveIds) el(id)?.remove()
+     releaseHostStyle()
+     fontSet?.close()
+   }
++  window.addEventListener('pagehide', pagehide)
++  signal?.addEventListener('abort', cancel)
+   try {
+     releaseHostStyle = ensureHostStyle()
+     const live = ensureLiveRegions(surface)
+     createdLiveIds = live.createdIds
+     announcer = createAnnouncer(live.polite, live.assertive)
+-    if (opts.fonts?.length) fontSet = await loadTextFonts(opts.fonts)
++    if (opts.fonts?.length) fontSet = await loadTextFonts(opts.fonts, startup.signal)
++    if (cancelled) throw aborted()
+   } catch (err) {
+     removeCreatedOverlays()
+-    throw err
++    throw cancelled ? aborted() : err
+   }
+ 
+   let startupLoss = null
+@@ -1119,10 +1140,11 @@
+     failRuntime(err, true)
+   }
+   const [wasmRes, renRes] = await Promise.allSettled([
+-    load('surface.wasm').then(r => r.arrayBuffer()),
+-    renderer(back, onDeviceLost, overlayBack),
++    load('surface.wasm', { signal:startup.signal }).then(r => r.arrayBuffer()),
++    renderer(back, onDeviceLost, overlayBack, false, startup.signal),
+   ])
+   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
++  if (cancelled) { destroyRenderer(); removeCreatedOverlays(); throw aborted() }
+   if (wasmRes.status === 'rejected') { destroyRenderer(); removeCreatedOverlays(); throw wasmRes.reason }
+   if (renRes.status === 'rejected') { removeCreatedOverlays(); throw renRes.reason }
+   if (startupLoss) { destroyRenderer(); removeCreatedOverlays(); throw startupLoss }
+@@ -1159,19 +1181,20 @@
+   }
+   let ui
+   try {
+-    ui = await openWindow(bytes, posFinite(surface.clientWidth), height, matchMedia('(prefers-reduced-motion: reduce)').matches, fontSet)
++    ui = await openWindow(bytes, posFinite(surface.clientWidth), height, matchMedia('(prefers-reduced-motion: reduce)').matches, fontSet, initialState)
+   } catch (err) {
+     destroyRenderer()
+     removeCreatedOverlays()
+     throw err
+   }
+-  if (startupLoss) {
++  if (cancelled || startupLoss) {
+     destroyRenderer()
+     removeCreatedOverlays()
+     try { ui?.close() } catch {}
+-    throw startupLoss
++    throw cancelled ? aborted() : startupLoss
+   }
+   runtimeReady = true
++  stop = teardown
+ 
+   function clearSchedule() {
+     if (raf) { cancelAnimationFrame(raf); raf = 0 }
+@@ -1204,6 +1227,7 @@
+   function teardown() {
+     if (tornDown) return
+     tornDown = true
++    settle('closed')
+     lastFrame = null
+     lastInterleaved = false
+     releasePointer()
+@@ -1220,6 +1244,7 @@
+   }
+ 
+   function failRuntime(err, forceTeardown = false) {
++    settle('rejected')
+     lastFrame = null
+     lastInterleaved = false
+     if (forceTeardown || ui?.dead) teardown()
+@@ -1230,9 +1255,9 @@
+   function send(type = 0, mods = 0, a = 0, b = 0, now = performance.now()) {
+     const syncFocusKeyMode = syncKeyModeOnFocus
+     syncKeyModeOnFocus = false
+-    if (tornDown || ui.dead) return null
++    if (tornDown || ui.dead || !width || !height || (!serial && document.hidden)) return null
+     const mySeq = ++sendSeq
+-    let frame
++    let frame, candidate
+     lastFrame = null
+     lastInterleaved = false
+     try {
+@@ -1260,6 +1285,7 @@
+         teardown()
+         return null
+       }
++      if (onState) candidate = ui.state()
+       lastFrame = frame
+       frame.pointerFocus = lastInputWasPointer
+       paint(frame)
+@@ -1279,6 +1305,11 @@
+     } else if (frame.wakeup.kind === 'at') {
+       const waitMs = clampTimeoutMs(frame.wakeup.deadline - performance.now())
+       timer = setTimeout(() => { timer = 0; send() }, waitMs)
++    }
++    settle('accepted')
++    if (onState && candidate !== accepted) {
++      accepted = candidate
++      try { onState(candidate) } catch (err) { console.error('State observer failed', err) }
+     }
+     return frame
+   }
+@@ -1573,10 +1604,6 @@
+     if (typeof document.addEventListener === 'function') listen(document, 'visibilitychange', scheduleScaleResize)
+     watchDpr()
+     cleanups.push(() => { dprQuery?.removeEventListener?.('change', onDpr); dprQuery = null })
+-    listen(window, 'pagehide', e => {
+-      if (e.persisted) return
+-      teardown()
+-    })
+     listen(el('back-toggle'), 'change', e => {
+       showShapes = !!e.target.checked
+       applyShapesVis()
+@@ -1593,6 +1620,7 @@
+       access.classList.toggle('inspect', e.target.checked)
+       accessOverlay.classList.toggle('inspect', e.target.checked)
+     })
++    teardown.ready = ready
+     teardown.announce = announcer.announce
+     if (!showShapes) applyShapesVis()
+     if (!showLabels) applyLabelsVis()
+@@ -1615,5 +1643,5 @@
+ 
+ if (typeof document !== 'undefined' && document.getElementById('surface') &&
+     document.getElementById('surface').dataset.autoStart !== 'false') {
+-  start().catch(fail)
++  start().catch(err => { if (err?.name !== 'AbortError') fail(err) })
+ }
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -37,7 +37,7 @@
+ // Immutable, per-surface browser font registrations. The caller chooses the
+ // role slots and artifacts; the runtime retains its existing system roles.
+ let nextOwner = 0
+-export async function loadTextFonts(roles = []) {
++export async function loadTextFonts(roles = [], signal) {
+   const byFace = new Map(), sources = new Map(), installed = []
+   let closed = false
+   const familyPrefix = 'BloodFace' + (++nextOwner)
+@@ -61,7 +61,7 @@
+     byFace.set(face, { source, weight })
+   }
+   const loaded = await Promise.all([...sources.values()].map(async source => {
+-    const response = await fetch(source.url, { redirect: 'error' })
++    const response = await fetch(source.url, { redirect: 'error', signal })
+     if (!response.ok) throw Error('Web font load failed: ' + response.status)
+     const font = new FontFace(source.family, await response.arrayBuffer(), {
+       weight: source.range[0] === source.range[1] ? String(source.range[0]) : source.range.join(' '), style: 'normal',
+@@ -77,6 +77,7 @@
+     sources.clear()
+   }
+   try {
++    signal?.throwIfAborted()
+     // Publication is synchronous and happens only after every font has loaded.
+     for (const font of loaded) { document.fonts.add(font); installed.push(font) }
+     return Object.freeze({
+@@ -157,7 +158,7 @@
+ // The control names, ordering, values and clipped positions all come from Blood.
+ // Every plane buffer grows lazily on demand via `blood_alloc` / `blood_free` so no
+ // fixed item cap exists and unused planes allocate nothing.
+-export async function openWindow(bytes, width, height, reduced, fontSet = null) {
++export async function openWindow(bytes, width, height, reduced, fontSet = null, initialState) {
+   const text = createTextBridge(fontSet)
+   const module = await WebAssembly.compile(bytes)
+   validateTextImports(WebAssembly.Module.imports(module), text.env)
+@@ -244,6 +245,11 @@
+ 
+   let headerPtr
+   try {
++    if (initialState !== undefined &&
++        (typeof e.read_surface_initialize !== 'function' ||
++         !callExport(() => e.read_surface_initialize(handle, initialState)))) {
++      throw Error('Surface initialization rejected')
++    }
+     headerPtr = guard(() => alloc(HEADER_BYTES))
+   } catch (err) {
+     if (!dead && typeof e.close_surface === 'function') {
+@@ -322,6 +328,12 @@
+ 
+   return {
+     get dead() { return dead },
++    state() {
++      if (typeof e.read_surface_state !== 'function') throw Error('Missing surface state export')
++      const value = guard(() => callExport(() => e.read_surface_state(handle))) >>> 0
++      if (value === 0xffffffff) throw Error('State read failed')
++      return value
++    },
+     edit(now, id, command, anchor, caret, data = '', basis = undefined) {
+       const payload = encoder.encode(data)
+       if (payload.length > MAX_EDIT_BYTES) return false
+--- a/pkg/ui/web/js/render.js
++++ b/pkg/ui/web/js/render.js
+@@ -48,8 +48,8 @@
+ }
+ 
+ 
+-export const load = async path => {
+-  const r = await fetch(path)
++export const load = async (path, options) => {
++  const r = await fetch(path, options)
+   if (!r.ok) throw Error(`${path}: HTTP ${r.status}`)
+   return r
+ }
+@@ -975,7 +975,7 @@
+   return { order, baseFirst, ovFirst }
+ }
+ 
+-export async function renderer(back, fail, overlay = null, forceCanvas2D = false) {
++export async function renderer(back, fail, overlay = null, forceCanvas2D = false, signal) {
+   if (!forceCanvas2D && typeof navigator !== 'undefined' && navigator.gpu) {
+     let device = null, passApi = null, gpu = null, overlayGpu = null
+     let destroyed = false
+@@ -985,7 +985,7 @@
+       device = await adapter.requestDevice()
+       if (!device) throw Error('No WebGPU device')
+       const format = navigator.gpu.getPreferredCanvasFormat()
+-      const wgsl = await (await load(new URL('ui.wgsl', import.meta.url))).text()
++      const wgsl = await (await load(new URL('ui.wgsl', import.meta.url), { signal })).text()
+       passApi = await shapePass(device, wgsl, format)
+       gpu = back.getContext('webgpu')
+       if (!gpu) throw Error('No WebGPU context')

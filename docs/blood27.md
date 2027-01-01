@@ -109,6 +109,10 @@ scripts/mac-srgb-blend27.sh "$pin"
 
 The regression checks marker emission for rest, hover, press and focus states, style layout, exact legacy behavior, mixed draw ordering and nonopaque fallback. It renders a black 80% scrim over two distinct opaque backgrounds, then a second translucent quad over that result. An exact matrix covers all 256 destination byte codes per RGB channel, three source colors and four alpha values. The Metal pipeline is fixed to BGRA8Unorm_sRGB; the shader explicitly recovers the stored destination byte and rounds the resulting encoded output before the hardware store, avoiding transfer-conversion rounding discrepancies. No float-target behavior is changed. No physical display or other backend qualification is implied. To roll back, omit the new field and rebuild with the predecessor profile. Remove these profiles when a pinned upstream implementation passes equivalent checks.
 
+## Optional browser lifecycle
+
+The two choices lifecycle leaves add [explicit startup and accepted application state](../fixtures/web-lifecycle27/README.md). They are opt-in Web profiles; native pins and all predecessor profiles remain unchanged.
+
 ## Optional layered rounded shadows
 
 The `-focus-srgb-shadows` profiles add [ordered box shadows](https://github.com/anomalyco/blood/issues/5379). Replace the old `Style.shadow_layers` array with one `View.shadow_layer` call per layer, front first. Call immediately after a surface leaf or at the start of a container, before its children.
