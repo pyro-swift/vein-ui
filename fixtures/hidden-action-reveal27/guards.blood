@@ -2,7 +2,7 @@ namespace hidden_action_reveal27
 
 enum GuardMsg { First, Last, Dismiss, Restore, FocusLast }
 @derive(Copy)
-struct GuardState { live:bool=true, disabled:bool=false, covered:bool=false, special:bool=false, decorative:bool=false, scale:f32=1.0, pressed:u64=0u64 }
+struct GuardState { live:bool=true, disabled:bool=false, covered:bool=false, special:bool=false, decorative:bool=false, scale:f32=1.0, pressed:u64=0u64, composed:bool=false, child_action:bool=false, child_not_decorative:bool=false, key_owner:bool=false }
 fn first()->ui.Id {pane().child("first")}
 fn last()->ui.Id {pane().child("last")}
 fn guard_draw(s:GuardState,mut v:ui.View<GuardMsg>) {
@@ -12,7 +12,17 @@ fn guard_draw(s:GuardState,mut v:ui.View<GuardMsg>) {
     v.button_box("first","First",.Fill,.Fixed(32.0),ui.StyleId.none(),.First)
     v.spacer("gap",.Fill,.Fixed(300.0));v.decorative()
     if s.live {
-        v.button_box("last","Last",.Fill,.Fixed(32.0),ui.StyleId.none(),.Last)
+        if s.composed {
+            let action=v.open_row("last",ui.Box{w:.Fill,h:.Fixed(32.0)})
+            if s.child_action {v.text_box("child","Child",.Fixed(70.0),.Fill,ui.StyleId.none());v.on_click(.Last)}
+            else {
+                v.text_box("glyph","×",.Hug,.Hug,ui.StyleId.none())
+                if !s.child_not_decorative {v.decorative()}
+            }
+            v.end(move action)
+            v.on_click(.Last);v.describe_label("Last")
+            if s.key_owner {v.on_key(.Enter,ui.Mods{},.Last)}
+        } else {v.button_box("last","Last",.Fill,.Fixed(32.0),ui.StyleId.none(),.Last)}
         if s.disabled {v.describe(ui.DISABLED,"")}
         if s.special {v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox})}
         if s.decorative {v.decorative()}
@@ -142,6 +152,90 @@ test "Intervening wheel and dropped or retired action receipts never activate th
 
 test "Wheel after submission cancels a still unaccepted hidden press focus" {
     let s=GuardState{}
+    let scene=ui.Scene.open<GuardMsg>(64,340.0,300.0)
+    defer scene.close();scene.prefer(.Instant);scene.auto_confirm=false
+    let shell=ui.FakeShell{}
+    let initial=guard_stage(mut scene,mut shell,s,1u64)
+    assert scene.confirm_present(initial,.Displayed)
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    let focused=guard_stage(mut scene,mut shell,s,2u64)
+    assert scene.confirm_present(focused,.Displayed)
+    assert scene.focused()==first()
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    let revealed=guard_stage(mut scene,mut shell,s,3u64)
+    let offset=scene.scroll_of(pane())
+    assert offset>0.0 && scene.focused()!=last() && scene.control(last()).is_none()
+    scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:-20.0},guard_draw,guard_update)
+    assert scene.scroll_of(pane())==offset-20.0
+    assert scene.confirm_present(revealed,.Displayed)
+    assert scene.focused()!=last()
+    let wheel=guard_stage(mut scene,mut shell,s,4u64)
+    assert scene.confirm_present(wheel,.Displayed)
+    assert scene.focused()!=last() && scene.scroll_of(pane())==offset-20.0
+    scene.input_with(mut s,.Key{key:.Enter},guard_draw,guard_update)
+    assert s.pressed==0u64
+}
+
+
+test "Composed rows with independent child or conflicting key ownership stay excluded" {
+    for model in [GuardState{composed:true,child_action:true},GuardState{composed:true,child_not_decorative:true},GuardState{composed:true,key_owner:true},
+        GuardState{composed:true,disabled:true},GuardState{composed:true,covered:true},GuardState{composed:true,scale:0.8},
+        GuardState{composed:true,special:true},GuardState{composed:true,decorative:true}] {
+        let s=model
+        let scene=ui.Scene.open<GuardMsg>(64,340.0,300.0)
+        defer scene.close();scene.prefer(.Instant)
+        let shell=ui.FakeShell{}
+        guard_frame(mut scene,mut shell,s)
+        assert scene.control(last()).is_none()
+        for _ in 0u64..3u64 {
+            guard_tab(mut scene,mut shell,mut s)
+            assert scene.focused()!=last() && scene.scroll_of(pane())==0.0 && s.pressed==0u64
+        }
+    }
+}
+
+test "Composed press dropped or retired receipt never activates the hidden action" {
+    let s=GuardState{composed:true}
+    let scene=ui.Scene.open<GuardMsg>(64,340.0,300.0)
+    defer scene.close();scene.prefer(.Instant);scene.auto_confirm=false
+    let shell=ui.FakeShell{}
+    let initial=guard_stage(mut scene,mut shell,s,1u64)
+    assert scene.confirm_present(initial,.Displayed)
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    let first_focus=guard_stage(mut scene,mut shell,s,2u64)
+    assert scene.confirm_present(first_focus,.Displayed) && scene.focused()==first()
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    assert scene.focused()==first() && scene.control(last()).is_none()
+    scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:10.0},guard_draw,guard_update)
+    let wheel=guard_stage(mut scene,mut shell,s,3u64)
+    assert scene.confirm_present(wheel,.Displayed)
+    assert scene.focused()==first() && scene.control(last()).is_none() && scene.scroll_of(pane())==10.0
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    let dropped=guard_stage(mut scene,mut shell,s,4u64)
+    assert scene.scroll_of(pane())>10.0 && scene.focused()!=last() && scene.control(last()).is_none()
+    assert scene.confirm_present(dropped,.Dropped)
+    assert scene.focused()!=last() && scene.control(last()).is_none() && s.pressed==0u64
+    // Reset through a real wheel; the displayed route remains authoritative.
+    scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:-200.0},guard_draw,guard_update)
+    let reset=guard_stage(mut scene,mut shell,s,5u64)
+    assert scene.confirm_present(reset,.Displayed) && scene.scroll_of(pane())==0.0
+    scene.input_with(mut s,.Focus{id:first()},guard_draw,guard_update)
+    let refocused=guard_stage(mut scene,mut shell,s,6u64)
+    assert scene.confirm_present(refocused,.Displayed) && scene.focused()==first()
+    scene.input_with(mut s,.Key{key:.Tab},guard_draw,guard_update)
+    let retired=guard_stage(mut scene,mut shell,s,7u64)
+    assert scene.focused()!=last() && scene.control(last()).is_none()
+    // Retire and remount the same key before the old receipt returns.
+    ui.dispatch_with(mut scene,mut s,.Dismiss,guard_draw,guard_update)
+    ui.dispatch_with(mut scene,mut s,.Restore,guard_draw,guard_update)
+    assert scene.confirm_present(retired,.Displayed)
+    assert scene.focused()!=last() && scene.control(last()).is_none() && s.pressed==0u64
+    scene.input_with(mut s,.Key{key:.Enter},guard_draw,guard_update)
+    assert s.pressed==0u64
+}
+
+test "Composed press intervening wheel cancels still unaccepted hidden focus" {
+    let s=GuardState{composed:true}
     let scene=ui.Scene.open<GuardMsg>(64,340.0,300.0)
     defer scene.close();scene.prefer(.Instant);scene.auto_confirm=false
     let shell=ui.FakeShell{}

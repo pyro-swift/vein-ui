@@ -3,12 +3,12 @@
 # workspace, one independently linked Wasm per fixture, two actual hosts.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 2 || $# == 3 ]] || { echo "usage: $0 <Blood-0.0.27-pin> <new evidence directory> [all|comma-separated modal,hidden,lifecycle,preferred|ellipsis]" >&2; exit 2; }
+[[ $# == 2 || $# == 3 ]] || { echo "usage: $0 <Blood-0.0.27-pin> <new evidence directory> [all|comma-separated modal,hidden,lifecycle,preferred,composed|ellipsis]" >&2; exit 2; }
 which_case=${3:-all}
 if [[ $which_case != all && $which_case != ellipsis ]]; then
     IFS=, read -r -a cases <<<"$which_case"
     for name in "${cases[@]}"; do
-        case "$name" in modal|hidden|lifecycle|preferred) ;; *) exit 2;; esac
+        case "$name" in modal|hidden|lifecycle|preferred|composed) ;; *) exit 2;; esac
     done
 fi
 evidence="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -83,7 +83,7 @@ build_case() {
             cp "$repo/fixtures/modal-authority-web27/web-export.blood" "$build/pkg/preview/view.blood"
             cp "$repo/fixtures/modal-authority-web27/index.html" "$dest/ordinary/"
             ;;
-        hidden)
+        hidden|composed)
             grep -Fq -- '--include-nested' "$repo/fixtures/web-hidden-action-reveal27/browser.cjs"
             grep -Fq -- '--presentation-gap' "$repo/fixtures/web-hidden-action-reveal27/browser.cjs"
             cp "$repo/fixtures/web-hidden-action-reveal27/view.blood" "$build/pkg/preview/"
@@ -147,8 +147,8 @@ const m=new WebAssembly.Module(fs.readFileSync(process.argv[2])),kind=process.ar
 assert.deepEqual(WebAssembly.Module.imports(m).map(i=>[i.module,i.kind,i.name]).sort(),[
  ['env','function','blood_web_font_metrics_v1'],['env','function','blood_web_measure_text_v1']])
 const required=['read_surface_initialize']
-if(kind==='modal'||kind==='hidden'||kind==='ellipsis')required.push('read_surface_semantic_owners','read_surface_field_owners','read_surface_group_owners')
-if(kind!=='modal'&&kind!=='hidden')required.push('read_surface_state')
+if(kind==='modal'||kind==='hidden'||kind==='composed'||kind==='ellipsis')required.push('read_surface_semantic_owners','read_surface_field_owners','read_surface_group_owners')
+if(kind!=='modal'&&kind!=='hidden'&&kind!=='composed')required.push('read_surface_state')
 for(const name of required)assert(WebAssembly.Module.exports(m).some(e=>e.name===name&&e.kind==='function'),name)
 console.log('Verified exact measured imports and fixture exports',required)
 JS
@@ -189,6 +189,10 @@ JS
             [[ $(grep -c '^PASS ' "$dest/browser.log") == 28 ]]
             [[ $(grep -c '^PASS NESTED' "$dest/browser.log") == 12 ]]
             ;;
+        composed)
+            node "$repo/fixtures/web-hidden-action-reveal27/browser.cjs" "$dest" --composed-only 2>&1 | tee "$dest/browser.log"
+            [[ $(grep -c '^PASS COMPOSED' "$dest/browser.log") == 12 ]]
+            ;;
         lifecycle)
             node "$repo/fixtures/web-lifecycle27/browser.cjs" "$dest" --ordinary-unsupported | tee "$dest/unsupported.log"
             [[ $(grep -c 'unsupported-face PASS$' "$dest/unsupported.log") == 2 ]]
@@ -216,8 +220,8 @@ JS
 if [[ $which_case == ellipsis ]]; then
     build_case ellipsis
 else
-    for name in modal hidden lifecycle preferred; do
-        if [[ $which_case == all || ",$which_case," == *",$name,"* ]]; then build_case "$name"; fi
+    for name in modal hidden lifecycle preferred composed; do
+        if [[ ($which_case == all && $name != composed) || ",$which_case," == *",$name,"* ]]; then build_case "$name"; fi
     done
 fi
 echo "Web authority evidence: $evidence"
