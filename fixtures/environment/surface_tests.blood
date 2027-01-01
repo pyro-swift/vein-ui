@@ -1,0 +1,75 @@
+namespace vein_environment
+
+priv fn close_channel(a:u8,b:u8)->bool {
+    std.f32.abs(a.to_f32()-b.to_f32())<=2.0
+}
+
+test "opaque palette covers all native corners and transparent mode restores host clear" {
+    provide {ui.WindowHost} {
+        for scale in [ui.BackingScale.Scale1x,ui.BackingScale.Retina2x] {
+            for width in [161.0f32,239.0f32] {
+                let sh=ui.Window.open(width,81.0,"Palette",.Dark,.Headless {scale})
+                defer sh.close()
+                assert sh.is_open() && sh.window_display().is_none()
+                let t=vein_ui_engine.Tree.open(32u64,width,81.0)
+                defer vein_ui_engine.Tree.close(move t)
+                let px=sh.pixel_size()
+                let w=px.w.to_u64()
+                let h=px.h.to_u64()
+                let n=w*h*4u64
+                let pixels=Vec.filled<u8>(n,0u8)
+                let clear=Vec.filled<u8>(4u64,0u8)
+                let density=w.to_f32()/width
+                for pass in 0u64..6u64 {
+                    let opaque=pass>0u64 && pass<5u64
+                    let env=vein_ui_engine.Environment {
+                        backing_scale:density,
+                        surface_background:if opaque {.Opaque} else {.Transparent},
+                        theme:if pass==1u64 || pass==2u64 {.Light} else {.Dark},
+                        contrast:if pass==2u64 || pass==3u64 {.High} else {.Normal}
+                    }
+                    assert t.set_environment(env)
+                    if pass==0u64 {
+                        t.commit_nodes(0u64,[
+                            vein_ui_engine.Node {key:"ink",kind:.Text {label:"Ink"},layout:ui.Box.fixed(80.0,32.0),
+                                paint:vein_ui_engine.NodePaint {ink_role:.Some(.Text)}}
+                        ],mut sh,ui.OutlineText {})?
+                    } else {
+                        let _=t.step_frame(mut sh,ui.OutlineText {})
+                    }
+                    let .Some(stamp)=t.prepared_stamp() else {assert false;return}
+                    let bytes:Vec<u8> = []
+                    assert t.resolve_prepared_frame_text(stamp,sh.core.fb,mut bytes)
+                    assert sh.flush_offscreen(bytes.view_of(),.Paint,false)>0u64
+                    assert sh.read_pixels(mut pixels.view_of_mut())==n
+                    if pass==0u64 {
+                        for k in 0u64..4u64 {clear[k]=pixels[n-4u64+k]}
+                    }
+                    let bg=env.color(.Background)
+                    let ink=env.color(.Text)
+                    let channels=[ui.linear_to_srgb_u8(bg.b),ui.linear_to_srgb_u8(bg.g),ui.linear_to_srgb_u8(bg.r),255u8]
+                    for pos in [0u64,w-1u64,w*(h-1u64),w*h-1u64] {
+                        for k in 0u64..4u64 {
+                            let actual=pixels[pos*4u64+k]
+                            if opaque {assert close_channel(actual,channels[k])}
+                            else {assert actual==clear[k]}
+                        }
+                    }
+                    let strong=0u64
+                    let target=ui.linear_to_srgb_u8(ink.g)
+                    if opaque {
+                        assert std.f32.abs(target.to_f32()-channels[1].to_f32())>100.0
+                        for j in 0u64..w*h {
+                            if std.f32.abs(pixels[4u64*j+1u64].to_f32()-target.to_f32())<50.0 {
+                                assert (j%w).to_f32()<80.0*density && (j/w).to_f32()<32.0*density
+                                strong+=1u64
+                            }
+                        }
+                        assert strong>=3u64
+                    }
+                    let _=dbg("SURFACE width=${px.w} height=${px.h} pass=${pass} corner=${pixels[n-4u64]},${pixels[n-3u64]},${pixels[n-2u64]},${pixels[n-1u64]} strong=${strong}")
+                }
+            }
+        }
+    }
+}

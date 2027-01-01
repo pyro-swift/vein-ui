@@ -1,0 +1,26 @@
+ok listed=0 picked=44 executed=44 passed=44 failed=0 skipped=0 refused=0
+sample/surface_tests.blood:70: SURFACE width=161 height=81 pass=0 corner=0,0,0,0 strong=0
+sample/surface_tests.blood:70: SURFACE width=161 height=81 pass=1 corner=255,255,255,255 strong=31
+sample/surface_tests.blood:70: SURFACE width=161 height=81 pass=2 corner=255,255,255,255 strong=30
+sample/surface_tests.blood:70: SURFACE width=161 height=81 pass=3 corner=0,0,0,255 strong=31
+sample/surface_tests.blood:70: SURFACE width=161 height=81 pass=4 corner=19,17,17,255 strong=31
+sample/surface_tests.blood:70: SURFACE width=161 height=81 pass=5 corner=0,0,0,0 strong=0
+sample/surface_tests.blood:70: SURFACE width=239 height=81 pass=0 corner=0,0,0,0 strong=0
+sample/surface_tests.blood:70: SURFACE width=239 height=81 pass=1 corner=255,255,255,255 strong=31
+sample/surface_tests.blood:70: SURFACE width=239 height=81 pass=2 corner=255,255,255,255 strong=30
+sample/surface_tests.blood:70: SURFACE width=239 height=81 pass=3 corner=0,0,0,255 strong=31
+sample/surface_tests.blood:70: SURFACE width=239 height=81 pass=4 corner=19,17,17,255 strong=31
+sample/surface_tests.blood:70: SURFACE width=239 height=81 pass=5 corner=0,0,0,0 strong=0
+sample/surface_tests.blood:70: SURFACE width=322 height=162 pass=0 corner=0,0,0,0 strong=0
+sample/surface_tests.blood:70: SURFACE width=322 height=162 pass=1 corner=255,255,255,255 strong=144
+sample/surface_tests.blood:70: SURFACE width=322 height=162 pass=2 corner=255,255,255,255 strong=141
+sample/surface_tests.blood:70: SURFACE width=322 height=162 pass=3 corner=0,0,0,255 strong=144
+sample/surface_tests.blood:70: SURFACE width=322 height=162 pass=4 corner=19,17,17,255 strong=144
+sample/surface_tests.blood:70: SURFACE width=322 height=162 pass=5 corner=0,0,0,0 strong=0
+sample/surface_tests.blood:70: SURFACE width=478 height=162 pass=0 corner=0,0,0,0 strong=0
+sample/surface_tests.blood:70: SURFACE width=478 height=162 pass=1 corner=255,255,255,255 strong=144
+sample/surface_tests.blood:70: SURFACE width=478 height=162 pass=2 corner=255,255,255,255 strong=141
+sample/surface_tests.blood:70: SURFACE width=478 height=162 pass=3 corner=0,0,0,255 strong=144
+sample/surface_tests.blood:70: SURFACE width=478 height=162 pass=4 corner=19,17,17,255 strong=144
+sample/surface_tests.blood:70: SURFACE width=478 height=162 pass=5 corner=0,0,0,0 strong=0
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0

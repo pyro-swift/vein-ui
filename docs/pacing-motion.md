@@ -107,5 +107,25 @@ The portable environment replay inspects the actual encoded quad/run packet at
 normal light/dark, high contrast light/dark, resize and fractional backing scale,
 and when returning to a transparent root. It checks the opaque quad's full-viewport
 extent and first draw order, palette ink, and unchanged translucent HUD/overlay
-quads. Native pixel readback, OS transparency and actual exposed-corner contrast
-remain unqualified; #162 remains open pending those tests.
+quads. For the [native comparison](../evidence/native-surface-162/), run
+`scripts/surface26.sh <pin26>` on Mac or append `--linux` on x86_64
+Linux with wgpu-native and Vulkan. Both headless hosts checked all four
+corners in 24 frames at 1× and 2× across two viewport sizes. The
+[fixture](../fixtures/environment/surface_tests.blood) requires
+palette BGRA within two channel levels and a minimum count of strong
+text pixels confined to the label area. Removing the fill restores the
+original host clear byte for byte. Metal returned zero alpha. Software
+Vulkan returned opaque dark gray. Neither result establishes compositor
+transparency or a live monitor transition.
+
+The same 0.0.26 gate runs [responsive Tree replay](../fixtures/responsive-grid/palette-root.inc)
+at widths 319, 500, 499 and 640. Alternating light and dark palettes and
+1.25× and 2× scale preserves primary focus, selection and portal ownership.
+Actions from the previous compact control are rejected after reflow.
+Use `--portable` for this check without GPU readback.
+
+The replay on d744509 with these fixtures passed 44 portable cases per host
+and 24 headless frames each on Apple Silicon and local Linux amd64 Docker
+with software Vulkan. The first sandboxed Mac run failed to open the headless
+window at line 13. The same fixture passed outside the sandbox. The pixel
+tests use integer backing scales. Fractional geometry is portable evidence only.
