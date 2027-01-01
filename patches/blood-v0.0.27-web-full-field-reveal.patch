@@ -1,0 +1,178 @@
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -4387,7 +4387,7 @@
+ 
+ /// Cycle confirmed, still-admitted controls, wrapping in either direction.
+ @budget(max_heap_allocs: 0)
+-pub fn tab_focus<Msg>(w: Scene<Msg>, reverse: bool) -> ui.Id {
++pub fn tab_focus<Msg>(w: Scene<Msg>, reverse: bool, wrap: bool = true) -> ui.Id {
+     let table = w.latch.routes()
+     let n = w.routing.displayed.tabs.len()
+     let first = ui.Id.none()
+@@ -4402,7 +4402,7 @@
+         if seen { return id }
+         if id == w.eph.focus { seen = true }
+     }
+-    first
++    if wrap { first } else { ui.Id.none() }
+ }
+ 
+ /// Initial pose for an `Effect.Animate` track that has no prior motion track yet: reads the
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -30,6 +30,9 @@
+ pub const FLAG_HAS_FOCUS_VALUE: u32 = 32u32
+ /// Set when an active visible `Role.Dialog` node lives inside an input-blocking overlay container.
+ pub const FLAG_MODAL: u32 = 64u32
++/// A non-wrapping confirmed Tab destination needs the shared Scroll reveal.
++pub const FLAG_REVEAL_TAB_FORWARD: u32 = 128u32
++pub const FLAG_REVEAL_TAB_REVERSE: u32 = 256u32
+ 
+ /// `SurfaceWire.flags` bits.
+ pub const SURFACE_VISIBLE: u32 = 1u32
+@@ -98,6 +101,8 @@
+     focus_value_at: u32 = 0u32
+     focus_value_len: u32 = 0u32
+     has_modal: bool = false
++    reveal_tab_forward: bool = false
++    reveal_tab_reverse: bool = false
+     /// Optional, separate semantic-owner records. Not controls or hits.
+     semantic_owners: u32 = 0u32
+     field_owners: u32 = 0u32
+@@ -320,6 +325,16 @@
+     }
+ }
+ 
++/// Only otherwise unreachable confirmed destinations are handed to Scene.
++/// Visible and outside/wrapping Tab navigation remain owned by the browser.
++@budget(max_heap_allocs: 0)
++priv fn reveal_tab_needed<Msg>(s: Surface<Msg>, reverse: bool) -> bool {
++    if s.win.focused().is_none() || s.win.slab.v.decl.has_overlay
++        || s.win.has_owned_key(.Tab, ui.Mods { shift: reverse }) { return false }
++    let next = ui.tab_focus(s.win, reverse, false)
++    !next.is_none() && s.win.control(next).is_none()
++}
++
+ /// Shared post-step projection, selection capture, surfaces, and frame summary.
+ priv fn finish_step<Msg>(mut s: Surface<Msg>, key_sel_changed: bool) -> FrameHeader {
+     let fb = s.shell.core.fb
+@@ -564,6 +579,8 @@
+         focus_value_at
+         focus_value_len
+         has_modal: has_active_modal_dialog(s.win)
++        reveal_tab_forward: reveal_tab_needed(s, false)
++        reveal_tab_reverse: reveal_tab_needed(s, true)
+         semantic_owners: clamp_u32(s.semantic_owners.len())
+         field_owners: clamp_u32(s.field_owners.len())
+     }
+@@ -762,6 +779,8 @@
+         | (if h.quit { FLAG_QUIT } else { 0u32 })
+         | (if has_fv { FLAG_HAS_FOCUS_VALUE } else { 0u32 })
+         | (if is_modal { FLAG_MODAL } else { 0u32 })
++        | (if !h.quit && !is_modal && h.reveal_tab_forward { FLAG_REVEAL_TAB_FORWARD } else { 0u32 })
++        | (if !h.quit && !is_modal && h.reveal_tab_reverse { FLAG_REVEAL_TAB_REVERSE } else { 0u32 })
+     let deadline_ns = 0u64
+     if !h.quit {
+         match h.wakeup {
+--- a/pkg/ui/web/js/abi.js
++++ b/pkg/ui/web/js/abi.js
+@@ -14,6 +14,8 @@
+ export const FLAG_QUIT = 16
+ export const FLAG_HAS_FOCUS_VALUE = 32
+ export const FLAG_MODAL = 64
++export const FLAG_REVEAL_TAB_FORWARD = 128
++export const FLAG_REVEAL_TAB_REVERSE = 256
+ 
+ export const SURFACE_VISIBLE = 1
+ export const SURFACE_OVERLAY = 2
+--- a/pkg/ui/web/js/abi_check.js
++++ b/pkg/ui/web/js/abi_check.js
+@@ -146,6 +146,8 @@
+   assert.equal(abi.FLAG_QUIT, surfConsts.get('FLAG_QUIT'))
+   assert.equal(abi.FLAG_HAS_FOCUS_VALUE, surfConsts.get('FLAG_HAS_FOCUS_VALUE'))
+   assert.equal(abi.FLAG_MODAL, surfConsts.get('FLAG_MODAL'))
++  assert.equal(abi.FLAG_REVEAL_TAB_FORWARD, surfConsts.get('FLAG_REVEAL_TAB_FORWARD'))
++  assert.equal(abi.FLAG_REVEAL_TAB_REVERSE, surfConsts.get('FLAG_REVEAL_TAB_REVERSE'))
+   assert.equal(abi.SURFACE_VISIBLE, surfConsts.get('SURFACE_VISIBLE'))
+   assert.equal(abi.SURFACE_OVERLAY, surfConsts.get('SURFACE_OVERLAY'))
+   assert.equal(abi.CTRL_OVERLAY, surfConsts.get('CTRL_OVERLAY'))
+@@ -325,6 +327,7 @@
+   // Verify decodeWakeup collapses flags into a single legal state (Quit wins over Now, Now over At).
+   assert.deepEqual(abi.decodeWakeup(0, 0n), { kind: 'idle' })
+   assert.deepEqual(abi.decodeWakeup(abi.FLAG_RING, 123n), { kind: 'idle' })
++  assert.deepEqual(abi.decodeWakeup(abi.FLAG_REVEAL_TAB_FORWARD | abi.FLAG_REVEAL_TAB_REVERSE, 123n), { kind: 'idle' })
+   assert.deepEqual(abi.decodeWakeup(abi.FLAG_BUSY | abi.FLAG_HAS_DEADLINE, 5_000_000n), { kind: 'at', deadline: 5 })
+   assert.deepEqual(abi.decodeWakeup(abi.FLAG_BUSY | abi.FLAG_ANIMATING, 5_000_000n), { kind: 'now' })
+   assert.deepEqual(abi.decodeWakeup(abi.FLAG_ANIMATING | abi.FLAG_HAS_DEADLINE, 5_000_000n), { kind: 'now' })
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -2,4 +2,5 @@
+   ABI_VERSION, HEADER_WORDS, HEADER_BYTES, MAX_EDIT_BYTES,
+   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
++  FLAG_REVEAL_TAB_FORWARD, FLAG_REVEAL_TAB_REVERSE,
+   HEADER, STRIDE, A11Y, ROLE, SURFACE, decodeWakeup,
+ } from './abi.js'
+@@ -415,4 +416,6 @@
+           ring: !!(flags & FLAG_RING),
+           modal: !(flags & FLAG_QUIT) && !!(flags & FLAG_MODAL),
++          revealTab: (flags & (FLAG_QUIT | FLAG_MODAL)) ? 0 :
++            ((flags & FLAG_REVEAL_TAB_FORWARD ? 1 : 0) | (flags & FLAG_REVEAL_TAB_REVERSE ? 2 : 0)),
+           wakeup: decodeWakeup(flags, deadlineNs),
+           focus,
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -478,6 +478,7 @@
+   let suggestionOwner = null, ownedNavigation = null
+   let emptyBackspaceOwner = null
+   let navigationAccepted = false
++  let revealTab = 0
+   // Canvas paints the labels. Only their accepted text belongs in the
+   // editor's description, not in its accessible name or another tab stop.
+   const fieldRefs = new Map()
+@@ -843,6 +844,24 @@
+       return
+     }
+     const wasPointer = !!(getPointerMode && getPointerMode())
++    // No hidden DOM control and no browser-side traversal list. The accepted
++    // frame nominates only a non-wrapping, otherwise unreachable destination.
++    if (e.key === 'Tab' && !e.repeat && e.keyCode !== 229 && !isNodeComposing(e.target)
++        && navigationAccepted && !modalOpen && inAccess(e.target)
++        && document.activeElement === e.target && nodes.get(lastFocus) === e.target
++        && !e.target.disabled && (revealTab & (e.shiftKey ? 2 : 1))) {
++      noteTab(false)
++      setClass('pointer-focus', false)
++      const before = lastFocus
++      revealTab = 0
++      const frame = send(ev.key, e.shiftKey ? 2 : 0, 9)
++      // An accepted transfer must not also run browser Tab. If the candidate
++      // was declined and the source is still active, preserve native traversal.
++      if ((frame && navigationAccepted && frame.focus !== before)
++          || document.activeElement !== e.target || !e.target.isConnected) e.preventDefault()
++      else noteTab(e)
++      return
++    }
+     if (isTextTarget(e.target)) {
+       if (isNodeComposing(e.target) || e.keyCode === 229) {
+         noteTab(false)
+@@ -942,6 +961,7 @@
+     const prevSyncing = syncing
+     syncing = true
+     navigationAccepted = false
++    revealTab = 0
+     ownedNavigation = null
+     emptyBackspaceOwner = null
+     let clearedParkedFocus = false
+@@ -1233,11 +1253,13 @@
+       syncing = prevSyncing
+     }
+     navigationAccepted = true
++    revealTab = frame.revealTab ?? 0
+     if (clearedParkedFocus && !destroyed && !syncing) action(focus, 0n)
+     else if (restoredFocusId !== 0n && !destroyed && !syncing) action(focus, restoredFocusId)
+   }
+   sync.invalidateNavigation = () => {
+     navigationAccepted = false
++    revealTab = 0
+     ownedNavigation = null
+     emptyBackspaceOwner = null
+     suggestionOwner = null

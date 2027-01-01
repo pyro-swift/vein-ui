@@ -17,6 +17,8 @@ For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [quali
 
 Run `scripts/web-blood27.sh "$pin27" --inline-measure` for [inline anchored Hug, draw-time measurement and Tab exit on ordinary Web](../fixtures/web-inline-measure27/README.md).
 
+Run `scripts/web-full-reveal27.sh "$pin27"` for [whole-field focus reveal on the exact editable Web profiles](../fixtures/web-full-reveal27/README.md).
+
 | Entry point | Scope |
 |---|---|
 | [check-invariants.sh](check-invariants.sh) | Repository checks, no Blood toolchain |
