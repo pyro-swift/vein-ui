@@ -1,10 +1,12 @@
 namespace preview
 @export("read_surface_initialize")
 pub fn read_surface_initialize(handle:u64,value:u32)->bool {
-    if value>1u32 {return false}
+    if value>5u32 {return false}
     let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
     defer {std.hot.box_put<State>(handle,move s)}
-    s.model.face=if value==1u32 {16u8} else {ui.FACE_MEDIUM}
+    s.model.face=if (value&1u32)!=0u32 {16u8} else {ui.FACE_MEDIUM}
+    s.model.mixed=value>=2u32 && value<4u32
+    s.model.mixed_row=value>=4u32
     true
 }
 @export("read_surface_state")
@@ -12,5 +14,6 @@ pub fn read_surface_state(handle:u64)->u32 {
     let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
     defer {std.hot.box_put<State>(handle,move s)}
     let m=s.model
-    (m.phase+4u64*m.pressed+64u64*m.last+(if m.covered {8192u64} else {0u64})).to_u32()
+    (m.phase+4u64*m.pressed+64u64*m.last+(if m.covered {8192u64} else {0u64})+
+        (if m.choice_open {16384u64} else {0u64})+(if m.choice_picked {32768u64} else {0u64})).to_u32()
 }
