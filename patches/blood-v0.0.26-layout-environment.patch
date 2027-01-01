@@ -2699,3 +2699,21 @@
 +}
 +
 +pub fn View.anchor_exists<Msg>(v: ui.View<Msg>, anchor: ui.Id) -> bool { v.decl.find(anchor) is .Some(_) }
+--- a/pkg/ui/routing/authority.blood
++++ b/pkg/ui/routing/authority.blood
+@@ -616,6 +616,15 @@
+     if !d.has_overlay || d.len() == 0 || d.len() != s.exiting_from.to_u64() { return false }
+     let .Some(node) = d.find(id) else { return false }
+     let i = node.to_u64()
++    // A missing trigger leaves a declared portal without a hit area.
++    // Retire only its subtree. Scrolled controls can still hold focus.
++    for a in d.anchors {
++        let root = a.node.to_u64()
++        if root <= i && i < d.end[root].to_u64() && s.alpha[root] == 0.0
++            && d.find(a.anchor) is .None {
++            return true
++        }
++    }
+     let vp = backdrop_viewport(s)
+     let span = FrameSpan {}
+     let .Some(test_area) = focus_test_area(d, s, i, vp, mut span) else { return false }

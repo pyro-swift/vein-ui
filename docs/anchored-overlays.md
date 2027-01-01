@@ -60,7 +60,21 @@ typed absence if the newest generated route revision has not been confirmed.
 Native screen-reader delivery and native host presentation remain distinct
 qualification gates.
 
-## Run the portable gate
+## Stable portable replay
+
+Run `scripts/keyed-collection.sh "$pin26"` on Blood 0.0.26. It appends
+[the direct Scene focus cases](../fixtures/anchored-overlays/focus26.inc)
+only in the disposable workspace. Moving a trigger preserves keyboard focus.
+Removing it clears focus in its hidden panel. If the same key returns,
+Enter needs fresh focus to activate the button. An unrelated sibling keeps
+its focus. The retained Tree cases separately exercise dismissal, capture
+and invalid restoration of a retired control.
+
+Without the routing change the direct Scene lost the control but retained
+its focus. To roll back, revert the routing hunk, its three checksum entries
+and the matching test integration together. The native host pins stay fixed.
+
+## Historical 0.0.22 replay
 
 ```sh
 scripts/anchored-overlays.sh /path/to/pinned-blood
