@@ -1,0 +1,104 @@
+namespace vein_ui_engine
+
+@derive(Copy, Eq)
+pub enum ParagraphError { Invalid, Budget, Stale, Unsupported, Overflow }
+
+@derive(Copy)
+pub struct InlineStyle {
+    start: u32
+    end: u32
+    role: NodeFace = .Regular
+    size: f32 = 14.0
+    spacing: f32 = 0.0
+    italic: bool = false
+    underline: bool = false
+}
+
+pub struct Paragraph {
+    text: str
+    spans: Vec<InlineStyle>
+    line_height: f32
+    max_lines: u16
+    wrap: ui.tokens.TextWrap = .Words
+    align: ui.tokens.TextAlign = .Start
+    direction: ui.tokens.TextDirection = .Auto
+}
+
+/// Compile a complete source partition for one synchronous layout. No
+/// retained state changes, truncation or per-scalar spacing simulation.
+pub fn Tree.paragraph_doc(t: Tree, profile: LineProfile, revision: u64, move p: Paragraph) -> ui.tokens.RichDoc fails {ParagraphError} {
+    if t.window!=profile.owner || revision!=profile.revision {fail ParagraphError.Stale}
+    if p.text.len>4096u64 || p.spans.len()>64u64 || p.max_lines>64u16 {fail ParagraphError.Budget}
+    if p.text.len==0u64 || p.spans.len()==0u64 || p.max_lines==0u16 ||
+       !std.f32.is_finite(p.line_height) || p.line_height<1.0 || p.line_height>256.0 {fail ParagraphError.Invalid}
+    let scale=t.environment().font_scale
+    let bytes=std.bytes.of_str(p.text)
+    let view=bytes.view_of()
+    let doc=ui.tokens.RichDoc.new()
+    let at=0u64
+    let clusters=0u64
+    for s in p.spans {
+        if s.start.to_u64()!=at || s.end<=s.start || s.end.to_u64()>view.len ||
+           !std.f32.is_finite(s.size) || s.size<1.0 || s.size>p.line_height ||
+           !std.f32.is_finite(s.spacing) || s.spacing< -2.0 || s.spacing>8.0 {fail ParagraphError.Invalid}
+        while at<s.end.to_u64() {
+            let next=ui.next_utf8_cluster(view,at,view.len)
+            if next<=at || next>s.end.to_u64() {fail ParagraphError.Invalid}
+            let i=at
+            while i<next {
+                let (cp,n)=ui.utf8_scalar(view,i,next)
+                if n==0u64 || (cp==65533u32 && n==1u64) {fail ParagraphError.Invalid}
+                if (cp<32u32 && cp!=10u32) || (cp>=127u32 && cp<=159u32) ||
+                   cp==8232u32 || cp==8233u32 {fail ParagraphError.Unsupported}
+                i+=n
+            }
+            clusters+=1u64
+            if clusters>1024u64 {fail ParagraphError.Budget}
+            at=next
+        }
+        let .Some(face)=profile.resolve(s.role) else {fail ParagraphError.Unsupported}
+        let flags=if s.italic {ui.tokens.TEXT_FLAG_ITALIC} else {0u8}
+        if s.underline {flags=flags | ui.tokens.TEXT_FLAG_UNDERLINE}
+        let ix=doc.styles.len().to_u16()
+        doc.styles.push(ui.tokens.TextStyle {
+            size:ui.tokens.Pt64.from_f32(s.size*scale),
+            line_height:ui.tokens.Pt64.from_f32(p.line_height*scale),
+            letter_spacing:ui.tokens.Pt64.from_f32(s.spacing*scale),
+            font:.App(face.slot),weight:face.weight,flags,
+            max_lines:p.max_lines,wrap:p.wrap,align:p.align,direction:p.direction
+        })
+        doc.items.push(.Text {span:ui.tokens.TextSpan {start:s.start,len:s.end-s.start,style_ix:ix}})
+    }
+    if at!=view.len {fail ParagraphError.Invalid}
+    doc.text=p.text.clone()
+    doc
+}
+
+pub struct ParagraphLayout {
+    source: ui.tokens.RichDoc
+    geometry: ui.tokens.RichLayout
+}
+
+/// The supplied measurer must support every requested style. Geometry is
+/// ephemeral and has no authority to present a frame or replace semantics.
+pub fn Tree.layout_paragraph<M: ui.tokens.RichMeasurer>(t: Tree, profile: LineProfile,
+    revision: u64, move p: Paragraph, width: f32, measurer: M) -> ParagraphLayout fails {ParagraphError} {
+    if !std.f32.is_finite(width) || width<1.0 || width>16384.0 {fail ParagraphError.Invalid}
+    let w=ui.tokens.Pt64.from_f32(width).raw
+    let doc=t.paragraph_doc(profile,revision,move p)?
+    let out=ui.tokens.RichLayout.new()
+    let .Ok(_)=ui.tokens.layout_rich(doc,w,measurer,mut out) else {fail ParagraphError.Unsupported}
+    if out.truncated || out.total_width>w {fail ParagraphError.Overflow}
+    if out.runs.len()>1024u64 || out.lines.len()>64u64 {fail ParagraphError.Budget}
+    for line in out.lines {
+        if line.truncated || line.width>w {fail ParagraphError.Overflow}
+        if line.height!=doc.styles[0].line_height.raw ||
+           line.baseline_y<line.y || line.baseline_y>line.y+line.height {fail ParagraphError.Unsupported}
+    }
+    for run in out.runs {
+        if run.x<0i64 || run.width<0i64 || run.x>w || run.width>w-run.x {fail ParagraphError.Overflow}
+        if run.is_atom || run.is_ellipsis || run.style_ix.to_u64()>=doc.styles.len() ||
+           run.byte_start.to_u64()+run.byte_len.to_u64()>doc.text.len {fail ParagraphError.Unsupported}
+    }
+    ParagraphLayout {source:move doc,geometry:move out}
+}

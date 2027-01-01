@@ -335,109 +335,6 @@ priv fn semantic_role_for(base: ui.engine.Role, comp: Option<ui.CompositeSem>) -
     }
 }
 
-priv fn infer_base_role(n: PresentedNode, spoken: str) -> ui.engine.Role {
-    if n.composite is .Some(c) {
-        match c.role {
-            .TextEntry => return .TextField
-            .Alert => if n.kind is .Text { return .Label } else { return .Group }
-            .ListBox => if n.kind is .List { .. } { return .List } else { return .Group }
-            .TabList | .TabPanel => return .Group
-            .Option | .Tab | .Range | .Checkbox | .Radio => return .Button
-        }
-    }
-    if n.overlay && n.blocks_input { return .Dialog }
-    match n.kind {
-        .Row | .Col { .. } | .Stack => .Group
-        .Grid { .. } => .Grid
-        .Scroll => .ScrollView
-        .List { .. } => .List
-        .Text => {
-            if spoken.contains(", heading") { .Heading } else { .Label }
-        }
-        .Surface { .. } => .Embed
-        .Button => {
-            if spoken.contains(", text field") { .TextField }
-            else if spoken.contains(", switch") { .Switch }
-            else { .Button }
-        }
-        _ => .Group
-    }
-}
-
-priv fn strip_suffix_end(s: str, end: u64, suf: str) -> (u64, bool) {
-    if end < suf.len { return (end, false) }
-    let off = end - suf.len
-    if s[off..end] == suf { (off, true) } else { (end, false) }
-}
-
-priv fn is_ascii_digit(b: u8) -> bool { b >= '0' && b <= '9' }
-
-priv fn strip_set_suffix_end(s: str, end: u64) -> u64 {
-    if end == 0u64 { return end }
-    let i = end
-    while i > 0u64 && is_ascii_digit(s.byte(i - 1u64)) { i -= 1u64 }
-    if i == end || i < 4u64 { return end }
-    if s[i - 4u64..i] != " of " { return end }
-    let j = i - 4u64
-    let k = j
-    while k > 0u64 && is_ascii_digit(s.byte(k - 1u64)) { k -= 1u64 }
-    if k == j || k < 2u64 { return end }
-    if s[k - 2u64..k] != ", " { return end }
-    k - 2u64
-}
-
-priv fn parse_spoken_label_value(spoken: str, role: ui.engine.Role) -> (str, str, u8) {
-    let end = strip_set_suffix_end(spoken, spoken.len)
-    let flags: u8 = 0u8
-    let (e1, ro) = strip_suffix_end(spoken, end, ", read-only")
-    if ro { flags |= ui.READ_ONLY; end = e1 }
-    let (e2, dim) = strip_suffix_end(spoken, end, ", dimmed")
-    if dim { flags |= ui.DISABLED; end = e2 }
-    let (e3, sel) = strip_suffix_end(spoken, end, ", selected")
-    if sel { flags |= ui.SELECTED; end = e3 }
-    let (e4, exp) = strip_suffix_end(spoken, end, ", expanded")
-    if exp { flags |= ui.EXPANDED; end = e4 }
-    let (e5, chk) = strip_suffix_end(spoken, end, ", checked")
-    if chk { flags |= ui.CHECKED; end = e5 }
-
-    let cur = spoken[0u64..end]
-    let rname = role.name()
-    if cur == rname { return ("", "", flags) }
-    let sep = ", "
-    let needle: str = ""
-    needle.push(sep)
-    needle.push(rname)
-    let mid_len = needle.len
-    if cur.len >= mid_len {
-        for i in 0u64..(cur.len - mid_len + 1u64) {
-            if cur[i..i + mid_len] == needle {
-                let lbl = cur[0u64..i].clone()
-                let after = i + mid_len
-                let val: str = if after + 2u64 <= cur.len && cur[after..after + 2u64] == sep {
-                    cur[after + 2u64..cur.len].clone()
-                } else {
-                    ""
-                }
-                return (move lbl, move val, flags)
-            }
-        }
-    }
-    let lead_len = rname.len + 2u64
-    if cur.len > lead_len && cur[0u64..rname.len] == rname && cur[rname.len..lead_len] == sep {
-        return ("", cur[lead_len..cur.len].clone(), flags)
-    }
-    (cur.clone(), "", flags)
-}
-
-priv fn scene_synced_to_snapshot(t: Tree, snap: PresentedSnapshot) -> bool {
-    t.snapshots.prepared is .None
-        && t.snapshots.submitted is .None
-        && !t.env_pending
-        && (t.pending_backing is .None)
-        && t.scene.overlay_semantics_current()
-        && t.scene.latch.routes().stamp == snap.stamp
-}
-
 priv fn slice_utf8(bytes: [u8], at: u32, len: u32) -> str {
     if len == 0u32 { return "" }
     let lo = at.to_u64()
@@ -485,10 +382,8 @@ priv fn resolved_confirmed_focus(t: Tree, snap: PresentedSnapshot) -> ui.Id {
 }
 
 priv fn build_semantic_node(
-    t: Tree,
     snap: PresentedSnapshot,
     i: u64,
-    synced: bool,
     focus_id: ui.Id,
 ) -> Option<SemanticNode> {
     let n = snap.nodes[i]
@@ -510,36 +405,15 @@ priv fn build_semantic_node(
         ui.engine.clip_to(clip.rect, n.rect)
     }
     let pixel_rect = snapshot_pixel_rect(snap, n.rect) ?? PixelRect { left: 0i64, top: 0i64, right: 0i64, bottom: 0i64 }
-    let spoken = if i < snap.labels.len() { snap.labels[i].clone() } else { "" }
-
-    let base_role = infer_base_role(n, spoken)
-    let label = ""
-    let value = ""
-    let flags: u8 = 0u8
-    let pos_in_set: u64 = 0u64
-    let set_size: u64 = 0u64
-    if synced {
-        if t.scene.a11y.node(n.id) is .Some(sem) {
-            let raw = t.scene.a11y.curr.name_bytes()
-            base_role = sem.role
-            label = slice_utf8(raw, sem.label_at, sem.label_len)
-            value = slice_utf8(raw, sem.value_at, sem.value_len)
-            flags = sem.flags
-            pos_in_set = sem.pos_in_set
-            set_size = sem.set_size
-        } else {
-            let (l, v, f) = parse_spoken_label_value(spoken, base_role)
-            label = move l
-            value = move v
-            flags = f
-        }
-    } else {
-        let (l, v, f) = parse_spoken_label_value(spoken, base_role)
-        label = move l
-        value = move v
-        flags = f
-    }
-
+    let .Some(info)=n.speech else {return .None}
+    if i>=snap.labels.len() {return .None}
+    let spoken=snap.labels[i].clone()
+    let label=spoken[0u64..info.label_len].clone()
+    let value=spoken[info.value_at..info.value_at+info.value_len].clone()
+    let base_role=info.role
+    let flags=info.flags
+    let pos_in_set=info.pos_in_set
+    let set_size=info.set_size
     let role = semantic_role_for(base_role, n.composite)
     let checked: ui.CheckState = if n.composite is .Some(c) {
         c.checked
@@ -601,12 +475,11 @@ pub fn Tree.semantic_snapshot(t: Tree) -> Result<SemanticSnapshot, SemanticError
     if !t.has_presented() { return .Err(.NotPresented) }
     if !t.model.environment.visible || !t.snapshots.confirmed.visible { return .Err(.Hidden) }
     let snap = t.snapshots.confirmed
-    let synced = scene_synced_to_snapshot(t, snap)
     let focus_id = resolved_confirmed_focus(t, snap)
     let nodes: Vec<SemanticNode> = []
     let index = std.Map.new<u64, u64>()
     for i in 0u64..snap.nodes.len() {
-        if build_semantic_node(t, snap, i, synced, focus_id) is .Some(sn) {
+        if build_semantic_node(snap, i, focus_id) is .Some(sn) {
             let at = nodes.len()
             index.insert(sn.id.bits, at)
             nodes.push(move sn)
@@ -641,9 +514,8 @@ pub fn Tree.semantic_node(t: Tree, id: ui.Id) -> Result<SemanticNode, SemanticEr
     if ix >= snap.nodes.len() { return .Err(.NotMounted) }
     let n = snap.nodes[ix]
     if snapshot_is_modal_occluded(snap, ix) { return .Err(.Occluded) }
-    let synced = scene_synced_to_snapshot(t, snap)
     let focus_id = resolved_confirmed_focus(t, snap)
-    match build_semantic_node(t, snap, ix, synced, focus_id) {
+    match build_semantic_node(snap, ix, focus_id) {
         .Some(sn) => .Ok(move sn)
         .None => if n.disabled { .Err(.Disabled) } else { .Err(.Hidden) }
     }

@@ -1211,3 +1211,322 @@ test "current measured line requests preserve exact committed typography and rej
     t.commit_nodes(1u64,[vein_ui_engine.Node {key:"field",kind:.Field {label:"Name",value:"A"}}],mut shell,ui.OutlineText {})?
     assert t.current_single_line_spans() is .None
 }
+
+priv fn measured_probe() -> vein_ui_engine.Node {
+    vein_ui_engine.Node {key:"probe",kind:.Text {label:"Wi Wi"},layout:ui.Box {w:.Hug,h:.Fixed(28.0)},
+        typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(16.0),face:.Medium})}
+}
+
+priv fn sample_metrics() -> ui.FontMetrics {
+    ui.FontMetrics {ascent:15.0,descent:4.0,leading:1.0,cap_height:12.0}
+}
+
+priv fn fill_plan(mut plan: vein_ui_engine.LinePlan, advance: f32) -> u64 {
+    let seen=0u64
+    while plan.next() is .Some(pair) {
+        let (label,font)=pair
+        if label.len>0u64 {assert font.face==ui.FACE_MEDIUM && font.effective_pt()==20.0}
+        let width=if label=="" {0.0} else if label=="Wi Wi" {advance} else if label=="Wi" {18.0} else {4.0}
+        assert plan.record(width,sample_metrics())
+        seen+=1u64
+    }
+    seen
+}
+
+test "single-line measured admission uses exact full advance, deduplicates words and refreshes same-key geometry" {
+    let t=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let shell=ui.FakeShell {}
+    assert t.set_environment(vein_ui_engine.Environment {font_scale:1.25,..t.environment()})
+    for width in [41.25f32,55.5f32] {
+        let p=t.prepare_nodes(t.revision(),[measured_probe()])?
+        let plan=t.plan_lines(move p,7u64)?
+        assert fill_plan(mut plan,width)==5u64
+        t.accept_lines(move plan,mut shell,7u64)?
+        let .Some(r)=t.rect_of(vein_ui_engine.group_id("probe")) else {assert false;return}
+        assert r.w==width && r.h==28.0
+        assert t.pixel_rect(vein_ui_engine.group_id("probe")) is .None
+        let fence=t.revision()
+        confirm(mut t,fence)
+    }
+}
+
+test "missing nonfinite excessive and inconsistent samples never replace the current prepared frame" {
+    let t=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let shell=ui.FakeShell {}
+    t.commit_nodes(0u64,[measured_probe()],mut shell,ui.OutlineText {})?
+    let stamp=t.prepared_stamp()
+    let rect=t.rect_of(vein_ui_engine.group_id("probe"))
+    assert stamp is .Some(_) && rect is .Some(_)
+    for mode in 0u64..9u64 {
+        let p=t.prepare_nodes(1u64,[measured_probe()])?
+        let plan=t.plan_lines(move p,4u64)?
+        let fm=sample_metrics()
+        if mode!=0u64 {
+            assert plan.record(0.0,fm) && plan.record(0.0,fm)
+            let bad=if mode==1u64 {std.f32.NAN} else if mode==2u64 {std.f32.INFINITY}
+                    else if mode==3u64 {-1.0} else if mode==4u64 {0.0} else if mode==5u64 {1000001.0} else {42.0}
+            let metric=if mode==6u64 {ui.FontMetrics {ascent:std.f32.NAN,..fm}}
+                else if mode==7u64 {ui.FontMetrics {ascent:3.0e38,descent:3.0e38,..fm}}
+                else if mode==8u64 {ui.FontMetrics {leading:2.0,..fm}} else {fm}
+            assert !plan.record(bad,metric)
+            assert !plan.record(42.0,fm)
+        }
+        let refused=try {t.accept_lines(move plan,mut shell,4u64)?;false} catch {
+            vein_ui_engine.LineError.Incomplete=>mode==0u64
+            vein_ui_engine.LineError.InvalidMetrics=>mode!=0u64
+            _=>false
+        }
+        assert refused && t.revision()==1u64 && t.prepared_stamp()==stamp
+        assert t.rect_of(vein_ui_engine.group_id("probe"))==rect
+    }
+}
+
+test "measured plans cannot cross windows revisions environment changes or font rebinds" {
+    let shell=ui.FakeShell {}
+    let other=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move other)
+    for mode in 0u64..4u64 {
+        let t=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+        defer vein_ui_engine.Tree.close(move t)
+        assert t.set_environment(vein_ui_engine.Environment {font_scale:1.25,..t.environment()})
+        assert other.set_environment(t.environment())
+        let p=t.prepare_nodes(0u64,[measured_probe()])?
+        let plan=t.plan_lines(move p,7u64)?
+        assert fill_plan(mut plan,42.0)==5u64
+        if mode==1u64 {assert (try {t.commit_nodes(0u64,[],mut shell,ui.OutlineText {})?;true} catch {_=>false})}
+        if mode==2u64 {assert t.set_environment(vein_ui_engine.Environment {font_scale:1.0,..t.environment()})}
+        let revision=t.revision()
+        let refused=try {
+            if mode==0u64 {other.accept_lines(move plan,mut shell,7u64)?}
+            else {t.accept_lines(move plan,mut shell,if mode==3u64 {8u64} else {7u64})?}
+            false
+        } catch {vein_ui_engine.LineError.Stale=>true,_=>false}
+        assert refused && other.revision()==0u64 && t.revision()==revision
+    }
+}
+
+test "unqualified multi-line requests are consumed without accepting a declaration" {
+    let t=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let p=t.prepare_nodes(0u64,[vein_ui_engine.Node {key:"wrap",kind:.Text {label:"one two"},layout:ui.Box.hug()}])?
+    let refused=try {
+        let plan=t.plan_lines(move p,3u64)?
+        vein_ui_engine.LinePlan.cancel(move plan)
+        false
+    } catch {vein_ui_engine.LineError.Unsupported=>true,_=>false}
+    assert refused && t.revision()==0u64
+}
+
+test "measured plans bound intrinsic probes and refuse clamped and fractional packet sizes" {
+    let t=vein_ui_engine.Tree.open(64u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    for size in [4.0f32,12.001f32] {
+        let p=t.prepare_nodes(0u64,[vein_ui_engine.Node {key:"pt",kind:.Text {label:"A"},layout:ui.Box.fixed(20.0,8.0),
+            typography:.Some(vein_ui_engine.NodeTypography {size_pt:.Some(size)})}])?
+        let refused=try {
+            let plan=t.plan_lines(move p,3u64)?
+            vein_ui_engine.LinePlan.cancel(move plan)
+            false
+        } catch {vein_ui_engine.LineError.Unsupported=>true,_=>false}
+        assert refused
+    }
+    let nodes: Vec<vein_ui_engine.Node> = []
+    for i in 0u64..32u64 {
+        nodes.push(vein_ui_engine.Node {key:"k${i}",kind:.Text {label:"                                                                                                                                "},layout:ui.Box.fixed(100.0,20.0)})
+    }
+    let p=t.prepare_nodes(0u64,move nodes)?
+    let refused=try {
+        let plan=t.plan_lines(move p,3u64)?
+        vein_ui_engine.LinePlan.cancel(move plan)
+        false
+    } catch {vein_ui_engine.LineError.Budget=>true,_=>false}
+    assert refused && t.revision()==0u64
+}
+
+test "registered line roles require exact distinct owner slots and the live font revision" {
+    let t=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let other=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move other)
+    let good=vein_ui_engine.LineFace {role:.Medium,artifact:1u64,slot:17u8,weight:500u16}
+    for bad in [vein_ui_engine.LineFace {slot:2u8,..good},vein_ui_engine.LineFace {weight:400u16,..good},
+        vein_ui_engine.LineFace {artifact:0u64,..good}] {
+        assert (try {let _=t.line_profile(3u64,[bad])?;false} catch {vein_ui_engine.LineError.Unsupported=>true,_=>false})
+    }
+    for clash in [vein_ui_engine.LineFace {slot:18u8,..good},vein_ui_engine.LineFace {role:.Regular,weight:400u16,..good}] {
+        assert (try {let _=t.line_profile(3u64,[good,clash])?;false} catch {vein_ui_engine.LineError.Unsupported=>true,_=>false})
+    }
+    let profile=t.line_profile(3u64,[good])?
+    let missing=t.line_profile(3u64,[vein_ui_engine.LineFace {role:.Regular,weight:400u16,..good}])?
+    let foreign=other.line_profile(3u64,[good])?
+    for mode in 0u64..3u64 {
+        let p=t.prepare_nodes(0u64,[measured_probe()])?
+        let refused=try {
+            let plan=t.plan_registered_lines(move p,if mode==0u64 {missing} else if mode==1u64 {foreign} else {profile},if mode==2u64 {4u64} else {3u64})?
+            vein_ui_engine.LinePlan.cancel(move plan)
+            false
+        } catch {
+            vein_ui_engine.LineError.Unsupported=>mode==0u64
+            vein_ui_engine.LineError.Stale=>mode!=0u64
+            _=>false
+        }
+        assert refused && t.revision()==0u64
+    }
+    let p=t.prepare_nodes(0u64,[measured_probe()])?
+    let plan=t.plan_registered_lines(move p,profile,3u64)?
+    while plan.next() is .Some(pair) {
+        let (s,font)=pair
+        if s.len>0u64 {assert font.face==17u8}
+        assert plan.record(if s.len==0u64 {0.0} else {40.0},sample_metrics())
+    }
+    let shell=ui.FakeShell {}
+    t.accept_lines(move plan,mut shell,3u64)?
+    let .Some(spans)=t.current_single_line_spans() else {assert false;return}
+    assert spans.len()==1u64 && spans[0].1.face==17u8
+}
+
+test "shaped line admission preserves clusters and requires registered coverage without widening ASCII consumers" {
+    let t=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let profile=t.line_profile(1u64,[vein_ui_engine.LineFace {role:.Regular,artifact:1u64,slot:16u8,weight:400u16}])?
+    for label in ["中文","שלום","👩‍💻","e\u{0301}"] {
+        let text="${label} ms"
+        for mode in 0u64..3u64 {
+            let p=t.prepare_nodes(0u64,[vein_ui_engine.Node {key:"value",kind:.Text {label:text.clone()},
+                layout:ui.Box {w:.Hug,h:.Fixed(20.0)},
+                typography:if mode==1u64 {Option<vein_ui_engine.NodeTypography>.None} else {.Some(vein_ui_engine.NodeTypography {})}}])?
+            assert t.pending_single_line_spans(p) is .None
+            let accepted=try {
+                let plan=if mode==0u64 {t.plan_registered_lines(move p,profile,1u64)?}
+                         else {t.plan_shaped_lines(move p,profile,1u64)?}
+                let full=false
+                let word=false
+                while plan.next() is .Some(pair) {
+                    let (s,font)=pair
+                    if s.len>0u64 {
+                        assert font.face==16u8
+                        if s==text {full=true}
+                        else if s==label {word=true}
+                        else {assert s=="ms" || s==" "}
+                    }
+                    assert plan.record(if s.len==0u64 {0.0} else {24.0},sample_metrics())
+                }
+                vein_ui_engine.LinePlan.cancel(move plan)
+                full && word
+            } catch {vein_ui_engine.LineError.Unsupported=>false,_=>{assert false;false}}
+            assert accepted==(mode==2u64)
+        }
+    }
+    for invalid in ["A\nB","A\tB","A \u{0301}B","A\u{2028}B","A\u{2029}B"] {
+        let p=t.prepare_nodes(0u64,[vein_ui_engine.Node {key:"value",kind:.Text {label:invalid.clone()},
+            layout:ui.Box.fixed(80.0,20.0),typography:.Some(vein_ui_engine.NodeTypography {})}])?
+        let rejected=try {
+            let plan=t.plan_shaped_lines(move p,profile,1u64)?
+            vein_ui_engine.LinePlan.cancel(move plan)
+            false
+        } catch {vein_ui_engine.LineError.Unsupported=>true,_=>false}
+        assert rejected && t.revision()==0u64
+    }
+}
+
+test "UTF-8 semantic labels and values survive an unconfirmed successor without parsing role punctuation" {
+    let tree=vein_ui_engine.Tree.open(32u64,400.0,120.0)
+    defer vein_ui_engine.Tree.close(move tree)
+    let shell=ui.FakeShell {}
+    let id=vein_ui_engine.group_id("edit")
+    let name="中文, text field, checked"
+    let value="👩‍💻 שלום, dimmed, 2 of 9"
+    tree.commit_nodes(0u64,[vein_ui_engine.Node {key:"edit",kind:.Field {label:name.clone(),value:value.clone()},
+        layout:ui.Box.fixed(350.0,40.0)}],mut shell,ui.OutlineText {})?
+    confirm(mut tree,1u64)
+    let .Ok(first)=tree.semantic_node(id) else {assert false;return}
+    assert first.label==name && first.value==value && !first.state.disabled
+    assert first.spoken=="${name}, text field, ${value}"
+    tree.commit_nodes(1u64,[vein_ui_engine.Node {key:"next",kind:.Text {label:"e\u{0301} 中文"},
+        layout:ui.Box.fixed(200.0,30.0)}],mut shell,ui.OutlineText {})?
+    assert tree.label(id)==""
+    assert tree.presented_label(id)==.Some(first.spoken.clone())
+    let .Ok(held)=tree.semantic_node(id) else {assert false;return}
+    assert held.label==name && held.value==value && held.spoken==first.spoken
+    assert held.base_role==first.base_role && !held.state.disabled && held.set_size==0u64
+    confirm(mut tree,2u64)
+    assert tree.presented_label(id) is .None
+    assert tree.presented_label(vein_ui_engine.group_id("next"))==.Some("e\u{0301} 中文, text")
+}
+
+test "paragraph source partitions respect complete clusters, bound roles and owner epochs" {
+    let t=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let profile=t.line_profile(1u64,[
+        vein_ui_engine.LineFace {role:.Regular,artifact:1u64,slot:16u8,weight:400u16},
+        vein_ui_engine.LineFace {role:.Bold,artifact:1u64,slot:19u8,weight:700u16}
+    ])?
+    for text in ["e\u{0301}","👩‍💻","中"] {
+        let src="${text} B"
+        for split in 0u32..text.len.to_u32()+1u32 {
+            let p=vein_ui_engine.Paragraph {text:src.clone(),line_height:20.0,max_lines:3u16,spans:[
+                vein_ui_engine.InlineStyle {start:0u32,end:split},
+                vein_ui_engine.InlineStyle {start:split,end:src.len.to_u32(),role:.Bold,italic:true,underline:true,spacing:0.5}
+            ]}
+            let accepted=try {
+                let doc=t.paragraph_doc(profile,1u64,move p)?
+                assert doc.text==src && doc.items.len()==2u64
+                assert doc.styles[1].weight==700u16 && doc.styles[1].flags==3u8
+                assert doc.styles[1].letter_spacing.raw==32i64
+                true
+            } catch {vein_ui_engine.ParagraphError.Invalid=>false,_=>{assert false;false}}
+            assert accepted==(split==text.len.to_u32())
+        }
+    }
+    assert t.revision()==0u64 && t.prepared_stamp() is .None
+}
+
+test "paragraph layout reflows soft and hard breaks and refuses clipping" {
+    let t=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let profile=t.line_profile(1u64,[vein_ui_engine.LineFace {role:.Regular,artifact:1u64,slot:16u8,weight:400u16}])?
+    let m=ui.tokens.FixedMeasurer.new(512i64,ui.tokens.RichFontMetrics {ascent:640i64,descent:192i64})
+    for width in [128.0f32,32.0f32,128.0f32,2.0f32] {
+        let p=vein_ui_engine.Paragraph {text:"one two\nend",line_height:20.0,max_lines:3u16,
+            spans:[vein_ui_engine.InlineStyle {start:0u32,end:11u32}]}
+        let count=try {
+            let result=t.layout_paragraph(profile,1u64,move p,width,m)?
+            assert result.source.text=="one two\nend"
+            assert result.geometry.total_height==1280i64*result.geometry.lines.len().to_i64()
+            result.geometry.lines.len()
+        } catch {vein_ui_engine.ParagraphError.Overflow=>0u64,_=>{assert false;0u64}}
+        let expected=if width==128.0 {2u64} else if width==32.0 {3u64} else {0u64}
+        assert count==expected
+    }
+}
+
+test "paragraph validation refuses stale, incomplete, excessive and nonfinite requests atomically" {
+    let t=vein_ui_engine.Tree.open(32u64,320.0,80.0)
+    defer vein_ui_engine.Tree.close(move t)
+    let profile=t.line_profile(1u64,[vein_ui_engine.LineFace {role:.Regular,artifact:1u64,slot:16u8,weight:400u16}])?
+    let m=ui.tokens.FixedMeasurer.new(512i64,ui.tokens.RichFontMetrics {ascent:640i64,descent:192i64})
+    for i in 0u64..12u64 {
+        let p=vein_ui_engine.Paragraph {
+            text:if i==0u64 {""} else {"a\nb"},
+            line_height:if i==1u64 {std.f32.NAN} else {20.0},
+            max_lines:if i==2u64 {65u16} else if i==3u64 {1u16} else {3u16},
+            spans:[vein_ui_engine.InlineStyle {
+                start:if i==4u64 {1u32} else {0u32},end:if i==5u64 {2u32} else {3u32},
+                size:if i==6u64 {std.f32.NAN} else {14.0},
+                spacing:if i==7u64 {std.f32.NAN} else if i==8u64 {9.0} else {0.0},
+                role:if i==9u64 {.Bold} else {.Regular}
+            }]}
+        let rev=if i==10u64 {2u64} else {1u64}
+        let w=if i==11u64 {std.f32.NAN} else {120.0}
+        let reason=try {
+            let _=t.layout_paragraph(profile,rev,move p,w,m)?
+            assert false
+            vein_ui_engine.ParagraphError.Invalid
+        } catch {e=>e}
+        let expected=if i==2u64 {vein_ui_engine.ParagraphError.Budget} else if i==3u64 {vein_ui_engine.ParagraphError.Overflow}
+            else if i==9u64 {vein_ui_engine.ParagraphError.Unsupported} else if i==10u64 {vein_ui_engine.ParagraphError.Stale} else {vein_ui_engine.ParagraphError.Invalid}
+        assert reason==expected && t.revision()==0u64 && t.prepared_stamp() is .None
+    }
+}

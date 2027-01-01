@@ -1,2 +1,4 @@
 # Unified diff context includes a required space on blank source lines.
 patches/*.patch whitespace=-blank-at-eol,-blank-at-eof
+# Preserve upstream OFL text byte-for-byte, including its trailing spaces.
+fixtures/font-roles26/fonts/*-LICENSE.txt -text whitespace=-blank-at-eol,-blank-at-eof
