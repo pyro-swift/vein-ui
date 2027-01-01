@@ -59,7 +59,11 @@ pub fn draw(s:Model,mut v:ui.View<Msg>) {
             } else {v.button_box("remove","Remove $i",.Fixed(84.0),.Fill,field,.Remove(i))}
             v.end(move controls);v.end(move block)
         }
-        v.button_box("append","Append",.Fill,.Fixed(32.0),action,.Append)
+        // These two opt-in cases expose a changed target after a genuine
+        // committed edit, before the pointer Down can be admitted.
+        let changed=s.entries.len()>3u64 && s.entries[3u64]!=""
+        if s.scenario==8u32 && changed {v.spacer("commit-gap",.Fill,.Fixed(32.0));v.decorative()}
+        v.button_box("append",if s.scenario==9u32 && changed {"Confirm"} else {"Append"},.Fill,.Fixed(32.0),action,.Append)
     } else {
         v.field("entry","Name",s.name,ui.FieldSpec{h:.Fixed(32.0),style:field}){move text=>.Name(move text)}
         v.spacer("gap",.Fill,.Fixed(300.0));v.decorative()
@@ -83,7 +87,7 @@ pub fn on(mut s:Model,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
 }
 @export("read_surface_initialize")
 pub fn read_surface_initialize(handle:u64,value:u32)->bool {
-    if value>15u32 {return false}
+    if value>19u32 {return false}
     let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
     defer {std.hot.box_put<State>(handle,move s)}
     s.model.face=if (value&1u32)!=0u32 {16u8} else {ui.FACE_MEDIUM}

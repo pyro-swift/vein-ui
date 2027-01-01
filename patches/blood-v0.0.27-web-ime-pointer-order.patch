@@ -1,0 +1,54 @@
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -2022,6 +2022,51 @@
+       access.classList.add('pointer-focus')
+       accessOverlay.classList.add('pointer-focus')
+       if (pointer !== null || e.button !== 0 || !e.isPrimary) return
++      // Settle a real composing editor while the accepted field route still
++      // owns the edit. Down would otherwise transfer Scene focus before
++      // the browser emits compositionend and reenters the existing commit.
++      const activeEditor = document.activeElement
++      const transferComposition = isNodeComposing(activeEditor) && activeEditor !== e.target
++        && !activeEditor.readOnly && !activeEditor.disabled
++        && (access.contains(activeEditor) || accessOverlay.contains(activeEditor))
++        && lastFrame?.focus?.toString(16).padStart(16, '0') === activeEditor.dataset?.id
++      if (transferComposition) {
++        // This is a conservative veto, not a DOM-side hit route. Resolution
++        // and delivery of an actual Down remain in the engine.
++        const ordinaryAt = (frame, pt) => {
++          if (!pt || !frame || frame.modal) return null
++          const [x, y] = pt.map(u => u / 16)
++          const matches = frame.controls.filter(c => {
++            const [left, top, w, h] = c.rect
++            return w > 0 && h > 0 && x >= left && y >= top && x < left + w && y < top + h
++          })
++          if (matches.length !== 1) return null
++          const c = matches[0]
++          return (c.role === ROLE.button || c.role === ROLE.textField)
++            && !(c.flags & (CTRL_OVERLAY | A11Y_FLAG.disabled)) && !c.choice && !c.list ? c : null
++        }
++        const pt = readPoint(e)
++        const before = ordinaryAt(lastFrame, pt)
++        const targetIsInput = isInputElement(e.target)
++        if (before && (!targetIsInput || before.id.toString(16).padStart(16, '0') === e.target.dataset?.id)
++            && typeof activeEditor.blur === 'function') {
++          activeEditor.blur()
++          const nextPoint = readPoint(e)
++          const after = ordinaryAt(lastFrame, nextPoint)
++          // Native completion may synchronously rebuild or retire the
++          // intended control. Drop the gesture rather than act on a new
++          // accepted target; a fresh pointer gesture is still available.
++          if (tornDown || rejectedPresentation || isNodeComposing(activeEditor)
++              || !after || !nextPoint.every((v,i)=>v===pt[i])
++              || after.id !== before.id || after.role !== before.role
++              || after.parent !== before.parent || after.name !== before.name || after.value !== before.value
++              || after.flags !== before.flags || !after.rect.every((v,i)=>v===before.rect[i])
++              || (targetIsInput && (!e.target.isConnected || e.target.dataset?.id !== after.id.toString(16).padStart(16, '0')))) {
++            e.preventDefault()
++            return
++          }
++        }
++      }
+       if (isInputElement(e.target)) {
+         if (point(ev.down, e)) send(ev.cancel)
+         return
