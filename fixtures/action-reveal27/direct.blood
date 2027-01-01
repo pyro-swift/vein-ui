@@ -1,0 +1,97 @@
+namespace action_reveal27
+
+enum Msg { Activate, Edit(str) }
+struct State { gap:f32=256.0, value:str="", activated:u64=0u64 }
+fn pane()->ui.Id {ui.key("root").child("pane")}
+fn entry()->ui.Id {pane().child("entry")}
+fn action()->ui.Id {pane().child("action")}
+fn draw(s:State,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    let scroll=v.open_scroll("pane",ui.Box.fill())
+    v.field("entry","Name",s.value,ui.FieldSpec{h:.Fixed(32.0)}){move value=>.Edit(move value)}
+    v.spacer("gap",.Fill,.Fixed(s.gap));v.decorative()
+    v.button_box("action","Apply",.Fill,.Fixed(32.0),ui.StyleId.none(),.Activate)
+    v.spacer("tail",.Fill,.Fixed(100.0));v.decorative()
+    v.end(move scroll);v.end(move root)
+}
+fn update(mut s:State,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move m {
+        .Activate=>{s.activated+=1u64}
+        .Edit(value)=>{s.value=move value}
+    }
+    c
+}
+fn bounds(s:ui.Scene<Msg>,id:ui.Id)->ui.Rect {
+    let .Some(r)=s.rect_of(id) else {assert false;return ui.Rect.zero()}
+    r
+}
+fn frame(mut scene:ui.Scene<Msg>,mut window:ui.Window,s:State) needs {ui.WindowHost} {
+    let kind=scene.step_host_with(s,mut window,draw)
+    if !(kind is .Idle) {assert window.present_offscreen(mut scene,kind,false)>0u64}
+}
+fn tab(mut scene:ui.Scene<Msg>,mut window:ui.Window,mut s:State,reverse:bool=false) needs {ui.WindowHost} {
+    scene.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:reverse}},draw,update)
+    frame(mut scene,mut window,s)
+}
+fn inside(r:ui.Rect,clip:ui.Rect)->bool {r.x>=clip.x && r.y>=clip.y && r.right()<=clip.right() && r.bottom()<=clip.bottom()}
+
+test "Tab reveals an already admitted partially clipped action" {
+    provide {ui.WindowHost} {
+        let s=State{}
+        let window=ui.Window.open(340.0,300.0,"Action reveal",.Light,.Headless{scale:.Scale1x})
+        defer window.close();assert window.is_open()
+        let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+        defer scene.close();scene.prefer(.Instant)
+        frame(mut scene,mut window,s)
+        let clip=bounds(scene,pane())
+        let before=bounds(scene,action())
+        assert before.y<clip.bottom() && before.bottom()>clip.bottom() && scene.scroll_of(pane())==0.0
+        let .Some(control)=scene.control(action()) else {assert false;return}
+        let hit=scene.pick(.Control,before.x+before.w/2.0,clip.bottom()-2.0)
+        assert hit==.Some(control)
+        assert scene.pick(.Control,before.x+before.w/2.0,clip.bottom()+2.0)!=.Some(control)
+        tab(mut scene,mut window,mut s)
+        assert scene.focused()==entry()
+        tab(mut scene,mut window,mut s)
+        assert scene.focused()==action() && s.activated==0u64
+        let after=bounds(scene,action())
+        let _=dbg("ACTION_FOCUS offset=${scene.scroll_of(pane())} before=${before.y}..${before.bottom()} after=${after.y}..${after.bottom()} clip=${clip.y}..${clip.bottom()}")
+        assert inside(after,clip)
+        assert scene.scroll_of(pane())==before.bottom()-clip.bottom()
+        let .Some(accepted)=scene.control(action()) else {assert false;return}
+        assert scene.pick(.Control,after.x+after.w/2.0,after.y+after.h/2.0)==.Some(accepted)
+        scene.input_with(mut s,.Key{key:.Enter},draw,update)
+        frame(mut scene,mut window,s)
+        assert s.activated==1u64
+        scene.input_with(mut s,.Wheel{x:170.0,y:150.0,dy:-100.0},draw,update)
+        frame(mut scene,mut window,s)
+        assert scene.focused()==action() && scene.scroll_of(pane())==0.0
+        scene.invalidate()
+        frame(mut scene,mut window,s)
+        assert scene.focused()==action() && scene.scroll_of(pane())==0.0 && bounds(scene,action())==before
+        tab(mut scene,mut window,mut s,true)
+        assert scene.focused()==entry() && inside(bounds(scene,entry()),clip)
+    }
+}
+
+test "An already visible action does not scroll and a wholly hidden action stays unadmitted" {
+    provide {ui.WindowHost} {
+        for gap in [200.0f32,300.0] {
+            let s=State{gap}
+            let window=ui.Window.open(340.0,300.0,"Action visibility",.Light,.Headless{scale:.Scale1x})
+            defer window.close();assert window.is_open()
+            let scene=ui.Scene.open<Msg>(96,340.0,300.0)
+            defer scene.close();scene.prefer(.Instant)
+            frame(mut scene,mut window,s)
+            let clip=bounds(scene,pane())
+            let r=bounds(scene,action())
+            let visible=inside(r,clip)
+            if visible {assert scene.control(action()).is_some()}
+            else {assert r.y>=clip.bottom() && scene.control(action()).is_none()}
+            tab(mut scene,mut window,mut s)
+            assert scene.focused()==entry()
+            tab(mut scene,mut window,mut s)
+            assert (scene.focused()==action())==visible && scene.scroll_of(pane())==0.0 && s.activated==0u64
+        }
+    }
+}
