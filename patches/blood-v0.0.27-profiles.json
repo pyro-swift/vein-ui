@@ -14,7 +14,8 @@
     "web-font-lifecycle",
     "web-draw-measure",
     "web-popup-nav",
-    "orphan-portal-focus"
+    "orphan-portal-focus",
+    "multiple-list-semantics"
   ],
   "rebases": [
     "layout-environment",
@@ -62,7 +63,8 @@
     "web-font-lifecycle": "7bcb9c384b6b61783e6c3475f3eb7d3c65f998ba1dcab8cc9ce7d0ed53c2aa08",
     "web-draw-measure": "bd9f725d85e1c5ec71cbd6e919b82c167bd80a067dfd7676bb194da95dcd010e",
     "web-popup-nav": "71fd59ec50b186613b3c724962298e126ac5691dbe015d11c0aeaa22ffb1c5ce",
-    "orphan-portal-focus": "bed0db04d162308dedbb3f733dde05b1eea9d086a7396f0a42d4f5ebfeed05c6"
+    "orphan-portal-focus": "bed0db04d162308dedbb3f733dde05b1eea9d086a7396f0a42d4f5ebfeed05c6",
+    "multiple-list-semantics": "76f2bb61ca232fe949dc339efbbc747dfa4161cf44e6cfa7a918b2f79b0d01eb"
   },
   "profiles": {
     "stock": {
@@ -607,6 +609,13 @@
         "orphan-portal-focus"
       ],
       "sha256": "fae37c20957febd5c81d8a4dc7ee65e643b22e7467b203c2ca45c33dffb6157b"
+    },
+    "mac-orphan-portal-focus-multiple-lists": {
+      "base": "mac-orphan-portal-focus",
+      "patches": [
+        "multiple-list-semantics"
+      ],
+      "sha256": "f693ac6f81e36bf3f0b0c39e562cfc15fe0207d0f052377252710a2e9879126b"
     }
   }
 }

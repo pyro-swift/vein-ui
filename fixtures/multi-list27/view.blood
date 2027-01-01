@@ -1,0 +1,51 @@
+namespace preview
+
+pub enum Msg { ToggleFirst, ToggleSecond, FocusFirst, FocusSecond, Rename, Hide, Keep }
+pub struct Model {
+    first: bool = false
+    second: bool = false
+    renamed: bool = false
+    visible: bool = true
+}
+
+fn list_id()->ui.Id { ui.key("root").child("choices") }
+fn first_id()->ui.Id { list_id().child("amber") }
+fn second_id()->ui.Id { list_id().child("blue") }
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    if s.visible {
+        let list=v.open_col("choices",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+        v.button_box("amber","Amber",.Fixed(144.0),.Fixed(32.0),ui.StyleId.none(),.ToggleFirst)
+        v.describe_composite(ui.CompositeSem{role:.Option,checked:if s.first {.On} else {.Off}})
+        v.on_key(.Down,ui.Mods{},.FocusSecond)
+        v.button_box("blue","Blue",.Fixed(144.0),.Fixed(32.0),ui.StyleId.none(),.ToggleSecond)
+        v.describe_composite(ui.CompositeSem{role:.Option,checked:if s.second {.On} else {.Off}})
+        v.on_key(.Up,ui.Mods{},.FocusFirst)
+        v.end(move list)
+        v.describe_label(if s.renamed {"Favorite colors"} else {"Colors"})
+        v.describe_composite(ui.CompositeSem{role:.ListBox,multiple:true})
+    }
+    // A plain single-selection list is a control, not a multiple list.
+    let single=v.open_col("single",ui.Box{w:.Fill,h:.Hug})
+    v.button_box("single-item","Single choice",.Fixed(144.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+    v.describe_composite(ui.CompositeSem{role:.Option,selected:true})
+    v.end(move single)
+    v.describe_composite(ui.CompositeSem{role:.ListBox})
+    v.button_box("rename","Rename colors",.Fixed(144.0),.Fixed(32.0),ui.StyleId.none(),.Rename)
+    v.button_box("hide","Hide colors",.Fixed(144.0),.Fixed(32.0),ui.StyleId.none(),.Hide)
+    v.end(move root)
+}
+
+pub fn on(mut s: Model, move m: Msg, move c: ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move m {
+        .ToggleFirst=>s.first=!s.first
+        .ToggleSecond=>s.second=!s.second
+        .FocusFirst=>c.focus(first_id())
+        .FocusSecond=>c.focus(second_id())
+        .Rename=>s.renamed=true
+        .Hide=>s.visible=!s.visible
+        .Keep=>()
+    }
+    c
+}

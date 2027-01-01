@@ -115,6 +115,8 @@ The two choices lifecycle leaves add [explicit startup and accepted application 
 
 The ordinary lifecycle leaf has an independent [focus-owned popup navigation profile](../fixtures/web-popup-nav27/README.md).
 
+The optional [shared multiple-list declaration](../fixtures/multi-list27/README.md) adds the same multiplicity field to the Mac orphan-focus leaf and qualifies the existing Web choice semantics.
+
 ## Optional layered rounded shadows
 
 The `-focus-srgb-shadows` profiles add [ordered box shadows](https://github.com/anomalyco/blood/issues/5379). Replace the old `Style.shadow_layers` array with one `View.shadow_layer` call per layer, front first. Call immediately after a surface leaf or at the start of a container, before its children.
