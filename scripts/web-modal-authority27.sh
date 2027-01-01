@@ -34,6 +34,7 @@ for kind in ordinary font; do
     [[ $kind != font ]] || prefix=web-font
     profile="$prefix-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit"
     if [[ $which_case == ellipsis ]]; then profile="$profile-declared-text-ellipsis"; fi
+    if [[ $which_case == composed ]]; then profile="$profile-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal"; fi
     build="$out/$kind-build"
     blood27_workspace "$build" "$profile" | tee "$evidence/$kind.stage.txt"
     git --no-replace-objects -C "$pin/source" archive "$source" std tools/ui-preview | tar -xf - -C "$build"
@@ -192,6 +193,8 @@ JS
         composed)
             node "$repo/fixtures/web-hidden-action-reveal27/browser.cjs" "$dest" --composed-only 2>&1 | tee "$dest/browser.log"
             [[ $(grep -c '^PASS COMPOSED' "$dest/browser.log") == 12 ]]
+            node "$repo/fixtures/web-hidden-action-reveal27/browser.cjs" "$dest" --include-nested --presentation-gap | tee "$dest/regressions.log"
+            [[ $(grep -c '^PASS ' "$dest/regressions.log") == 28 ]]
             ;;
         lifecycle)
             node "$repo/fixtures/web-lifecycle27/browser.cjs" "$dest" --ordinary-unsupported | tee "$dest/unsupported.log"

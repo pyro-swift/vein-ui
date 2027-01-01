@@ -48,7 +48,8 @@
     "web-ordinary-groups",
     "direct-outside",
     "direct-outside-native",
-    "direct-outside-web"
+    "direct-outside-web",
+    "composed-action-reveal"
   ],
   "rebases": [
     "layout-environment",
@@ -137,7 +138,8 @@
     "web-ordinary-groups": "43ee5d29488b5ae29a17d17be8e37ba5e88d413b44d061e5d14af3b43cf05c83",
     "direct-outside": "19c28ad7aa53cebe5ce1212181ba2cfdcba2697bf335db5aad1a4d9d656eb541",
     "direct-outside-native": "a652db881832ee279c5db3a7fe6cc4d63ac02d34a8da8d772bdc84fc31a53033",
-    "direct-outside-web": "20202fe828b47b99367a4650e3735ee7af9fc56f4f905e72663214a4173acff1"
+    "direct-outside-web": "20202fe828b47b99367a4650e3735ee7af9fc56f4f905e72663214a4173acff1",
+    "composed-action-reveal": "867c9856e5e02fd3c71d1a7c3ca8fd8140606f83496ac0d3e8cfa12e6141d1eb"
   },
   "profiles": {
     "stock": {
@@ -1492,6 +1494,27 @@
         "direct-outside-web"
       ],
       "sha256": "9683a4d300ec9ef3d6db9979ce12ec0df56670b09c228bbfea5697b304b79029"
+    },
+    "mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal-preferred-fit-declared-text-ellipsis-direct-outside-composed-action-reveal": {
+      "base": "mac-field-focus-roles-input-anchor-flow-action-reveal-groups-hidden-action-reveal-preferred-fit-declared-text-ellipsis-direct-outside",
+      "patches": [
+        "composed-action-reveal"
+      ],
+      "sha256": "bf9d62dba7657bafa7a86997f8a75e9e5fd2f83340dc0966190056785e9e1fc2"
+    },
+    "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal": {
+      "base": "web-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside",
+      "patches": [
+        "composed-action-reveal"
+      ],
+      "sha256": "9abbae8aee53a710df984fa67963c5c52df7a60eeab940cdc7c2971e0ae1bd88"
+    },
+    "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal": {
+      "base": "web-font-common-roles-groups-anchor-flow-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside",
+      "patches": [
+        "composed-action-reveal"
+      ],
+      "sha256": "5381d0515a193a1de4df013c191b265d0d1f9e56870a895f8e0436496611c7dd"
     }
   },
   "rebase_sources": {

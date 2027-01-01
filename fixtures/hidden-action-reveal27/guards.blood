@@ -259,3 +259,17 @@ test "Composed press intervening wheel cancels still unaccepted hidden focus" {
     scene.input_with(mut s,.Key{key:.Enter},guard_draw,guard_update)
     assert s.pressed==0u64
 }
+
+test "Hidden composed press is not an initial or programmatic focus grant" {
+    let s=GuardState{composed:true}
+    let scene=ui.Scene.open<GuardMsg>(64,340.0,300.0)
+    defer scene.close();scene.prefer(.Instant)
+    let shell=ui.FakeShell{}
+    guard_frame(mut scene,mut shell,s)
+    guard_tab(mut scene,mut shell,mut s,true)
+    assert scene.focused()==first() && scene.control(last()).is_none() && scene.scroll_of(pane())==0.0
+    ui.dispatch_with(mut scene,mut s,.FocusLast,guard_draw,guard_update)
+    guard_frame(mut scene,mut shell,s)
+    assert scene.focused()!=last() && scene.control(last()).is_none() && scene.scroll_of(pane())==0.0
+    assert s.pressed==0u64
+}
