@@ -1,0 +1,4 @@
+Package {
+    name:"autofit_bounds27"
+    deps:[Dep{name:"ui",allow_ffi:true},Dep{name:"ui.authority"}]
+}

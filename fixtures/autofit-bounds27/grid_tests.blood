@@ -1,0 +1,171 @@
+namespace autofit_bounds
+
+@derive(Copy)
+struct Model {
+    split_width:f32
+    selected:u64=0u64
+    hits:u64=0u64
+}
+
+fn labels()->Vec<str> {["Overview","Settings","Export jobs","Details","Retry"]}
+fn face(selected:bool)->u8 {if selected {ui.FACE_MEDIUM} else {ui.FACE_REGULAR}}
+fn font(selected:bool)->ui.Font {ui.Font.sized(13.0,face(selected))}
+fn padding()->f32 {36.0}
+
+fn row_content(s:Model,mut v:ui.View<u64>,fill:bool) {
+    let names=labels()
+    for i in 0u64..names.len() {
+        let selected=s.selected==i+1u64
+        let style=v.style(ui.Style{font:font(selected),pad:ui.Insets.xy(padding()/2.0,0.0)})
+        v.button_box("item$i",names[i].clone(),if fill {.Fill} else {.Hug},.Fixed(30.0),style,i+1u64)
+        v.describe(if selected {ui.SELECTED} else {0u8},"")
+    }
+}
+
+fn grid_draw(s:Model,mut v:ui.View<u64>) {
+    let r=v.open_col("root",ui.Box.fill())
+    let split=v.open_row("split",ui.Box{w:.Fixed(s.split_width),h:.Hug})
+    let pane=v.open_col("pane",ui.Box{w:.Fill,h:.Hug,pad:ui.Insets.all(8.0)})
+    // A finite control group reserves every admitted label/weight before selection changes.
+    // This is content policy only. The caller never reads assigned widths or track count.
+    let minimum=0.0f32
+    for text in labels() {
+        for selected in [false,true] {
+            minimum=std.num.max<f32>(minimum,v.measure_text(text.clone(),font(selected))+padding())
+        }
+    }
+    let grid=v.open_planned_grid("grid",ui.Box{w:.Fill,h:.Hug,gap:4.0},4u64)
+    row_content(s,mut v,true)
+    v.end(move grid)
+    assert v.grid_plan(ui.GridPlan{columns:[ui.GridColumn{min:std.f32.ceil(minimum),fraction:1.0}],max_fit:.Some(4u64)})
+    v.rect("after",ui.Box.fixed(1.0,1.0))
+    v.end(move pane)
+    assert v.flow_options(ui.FlowOptions{basis:.Some(0.0),grow:2.0})
+    v.rect("other",ui.Box.fixed(0.0,1.0))
+    assert v.flow_options(ui.FlowOptions{basis:.Some(0.0),grow:1.0})
+    v.end(move split)
+    v.end(move r)
+}
+
+// A separate unwrapped Hug reference checks the actual measured button contribution.
+fn hug_draw(s:Model,mut v:ui.View<u64>) {
+    let r=v.open_col("ref",ui.Box.fill())
+    row_content(s,mut v,false)
+    v.end(move r)
+}
+
+fn on(mut s:Model,move msg:u64,move cmds:ui.Cmds<u64>)->ui.Cmds<u64> {
+    s.hits+=1u64
+    s.selected=msg
+    cmds
+}
+
+fn step(mut scene:ui.Scene<u64>,mut win:ui.Window,s:Model) needs {ui.WindowHost} {
+    let k=scene.step_host_with(s,mut win,grid_draw)
+    if !(k is .Idle) {assert win.present_offscreen(mut scene,k,false)>0u64}
+}
+fn approx(a:f32,b:f32)->bool {(a-b).abs()<0.002}
+
+test "equal auto-fit tracks use the group content bound and keep the last line unexpanded" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(1000.0,480.0,"Local width",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open() && win.window_display().is_none()
+        defer win.close()
+        let s=Model{split_width:500.0}
+        let oracle=ui.Scene.open<u64>(32,1000.0,480.0)
+        defer oracle.close()
+        oracle.prefer(.Instant)
+        let minimum=0.0f32
+        // Verify host measurement + known explicit padding against actual Hug control boxes.
+        for selected in 0u64..6u64 {
+            s.selected=selected
+            oracle.invalidate()
+            let k=oracle.step_host_with(s,mut win,hug_draw)
+            if !(k is .Idle) {assert win.present_offscreen(mut oracle,k,false)>0u64}
+            let names=labels()
+            for i in 0u64..names.len() {
+                let .Some(r)=oracle.rect_of(ui.key("ref").child("item$i")) else {assert false;return}
+                let span=win.measure_text(names[i].clone(),13.0,face(selected==i+1u64),"")+padding()
+                assert approx(r.w,span)
+                minimum=std.num.max<f32>(minimum,r.w)
+                if selected==0u64 || selected==i+1u64 {
+                    let _=dbg("contribution item=$i emphasized=${selected==i+1u64} width=${r.w}")
+                }
+            }
+        }
+        minimum=std.f32.ceil(minimum)
+        s.selected=0u64
+        let scene=ui.Scene.open<u64>(64,1000.0,480.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let split=ui.key("root").child("split")
+        let pane=split.child("pane")
+        let grid=pane.child("grid")
+        let target=grid.child("item3")
+        let old:Option<ui.authority.Pick>=.None
+        let prior=ui.Rect.zero()
+        for n in [4u64,3u64,4u64] {
+            // Use independently measured requirements to choose offers on opposite sides of the threshold.
+            // The scene sees the same 1000-pt viewport throughout. Its weighted parent assigns the pane.
+            let offered=n.to_f32()*minimum+(n-1u64).to_f32()*4.0+6.0
+            s.split_width=(offered+16.0)*1.5
+            scene.invalidate()
+            step(mut scene,mut win,s)
+            if old is .None {
+                scene.input_with(mut s,.Focus{id:target},grid_draw,on)
+                old=scene.control(target)
+                let .Some(a)=scene.rect_of(target) else {assert false;return}
+                prior=a
+            } else if n==3u64 {
+                assert s.selected==4u64 && s.hits==1u64 && scene.focused()==target
+                let .Some(pick)=old else {assert false;return}
+                scene.dispatch_pick_with(mut s,pick,grid_draw,on)
+                assert s.hits==1u64
+            }
+            let .Some(g)=scene.rect_of(grid) else {assert false;return}
+            let .Some(p)=scene.rect_of(pane) else {assert false;return}
+            let .Some(other)=scene.rect_of(split.child("other")) else {assert false;return}
+            let .Some(after)=scene.rect_of(pane.child("after")) else {assert false;return}
+            assert approx(g.w,offered) && approx(g.w,p.w-16.0) && approx(other.x,p.x+p.w)
+            let track=(g.w-(n-1u64).to_f32()*4.0)/n.to_f32()
+            assert track>=minimum && approx(after.y,g.y+64.0)
+            for i in 0u64..5u64 {
+                let .Some(r)=scene.rect_of(grid.child("item$i")) else {assert false;return}
+                assert approx(r.w,track)
+                assert approx(r.x,g.x+(i%n).to_f32()*(track+4.0)) && approx(r.y,g.y+(i/n).to_f32()*34.0)
+                assert r.x>=g.x && r.x+r.w<=g.x+g.w+0.002
+                let .Some(sem)=scene.a11y.node(grid.child("item$i")) else {assert false;return}
+                assert approx(sem.bounds.w,r.w) && approx(sem.bounds.h,r.h)
+            }
+            let .Some(d)=scene.rect_of(target) else {assert false;return}
+            let .Some(last)=scene.rect_of(grid.child("item4")) else {assert false;return}
+            let _=dbg("offered=${g.w} minimum=$minimum cols=$n track=$track last=${last.x},${last.y},${last.w} right=${g.x+g.w}")
+            assert scene.focused()==target
+            if n==3u64 {
+                assert prior.x+prior.w/2.0>g.x+g.w
+                let before=s.hits
+                scene.input_with(mut s,.Down{x:prior.x+prior.w/2.0,y:prior.y+15.0},grid_draw,on)
+                scene.input_with(mut s,.Up{x:prior.x+prior.w/2.0,y:prior.y+15.0},grid_draw,on)
+                assert s.hits==before
+            }
+            let before=s.hits
+            scene.input_with(mut s,.Down{x:d.x+d.w/2.0,y:d.y+15.0},grid_draw,on)
+            scene.input_with(mut s,.Up{x:d.x+d.w/2.0,y:d.y+15.0},grid_draw,on)
+            step(mut scene,mut win,s)
+            assert s.hits==before+1u64 && s.selected==4u64 && scene.focused()==target
+            let .Some(mark)=scene.a11y.node(target) else {assert false;return}
+            assert (mark.flags & ui.SELECTED)!=0u8
+        }
+        scene.input_with(mut s,.Key{key:.Enter},grid_draw,on)
+        step(mut scene,mut win,s)
+        assert s.hits==4u64 && s.selected==4u64
+        // A single column cannot meet the explicit content floor in this offer.
+        s.split_width=(minimum-10.0+16.0)*1.5
+        scene.invalidate()
+        step(mut scene,mut win,s)
+        let .Some(g)=scene.rect_of(grid) else {assert false;return}
+        let .Some(first)=scene.rect_of(grid.child("item0")) else {assert false;return}
+        let _=dbg("impossible offer=${g.w} required=$minimum first=${first.w} overflow=${first.w-g.w}")
+        assert approx(g.w,minimum-10.0) && approx(first.w,minimum) && first.w>g.w
+    }
+}
