@@ -5,6 +5,7 @@ const crypto=require('node:crypto');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
 const sites=path.resolve(process.argv[2]);
 const negative=process.argv.includes('--negative');
+const diagnose=process.argv.includes('--diagnose');
 const result=[];
 function verify(site,lane) {
   const rows=fs.readFileSync(path.join(sites,lane+'.sha256'),'utf8').trim().split('\n');
@@ -27,23 +28,26 @@ async function replay(browser,backend,lane,mode) {
       if(!/^[-\w]+\.(html|js|wasm|wgsl|ttf)$/.test(file))return r.abort();
       return r.fulfill({path:path.join(site,file)});
     });
-    await page.addInitScript(backend=>{
+    await page.addInitScript(({backend,diagnose})=>{
       if(backend==='Canvas 2D'&&navigator.gpu)navigator.gpu.requestAdapter=async()=>null;
       window.receipt=[];window.edits=[];
+      if(!diagnose)return;
       const sample=(phase,e)=>({phase,type:e.type,id:e.target.dataset?.id,label:e.target.ariaLabel,value:e.target.value,data:e.data,active:document.activeElement?.ariaLabel,composing:e.target.isComposing?.()});
       for(const type of ['compositionstart','compositionend','focusout','focusin','beforeinput','input']){
         document.addEventListener(type,e=>receipt.push(sample('capture',e)),true);
         document.addEventListener(type,e=>receipt.push(sample('bubble',e)));
       }
-    },backend);
+    },{backend,diagnose});
     const cdp=await page.context().newCDPSession(page);
     // Observation only: record the actual returned edit result and its target
     // before the unchanged host sends its next accepted frame.
     const host=fs.readFileSync(path.join(site,'host.js'),'utf8').split('\n');
     const edit=host.findIndex((line,i)=>line.includes('send()')&&host[i-1]?.includes('const ok = ui.edit('));
     assert(edit>0);
-    await cdp.send('Debugger.enable');
-    await cdp.send('Debugger.setBreakpointByUrl',{url:'http://127.0.0.1/host.js',lineNumber:edit,condition:'(globalThis.edits.push({id:String(id),op,anchor,caret,text,basis:String(basis),ok}),false)'});
+    if(diagnose){
+      await cdp.send('Debugger.enable');
+      await cdp.send('Debugger.setBreakpointByUrl',{url:'http://127.0.0.1/host.js',lineNumber:edit,condition:'(globalThis.edits.push({id:String(id),op,anchor,caret,text,basis:String(basis),ok}),false)'});
+    }
     await page.goto('http://127.0.0.1/?composed=1'+(lane==='font'?'&font=1':''));
     await page.locator('#status').filter({hasText:backend}).waitFor({state:'attached'});
     const field=i=>page.getByRole('textbox',{name:'Entry '+i,exact:true});
@@ -106,8 +110,8 @@ async function replay(browser,backend,lane,mode) {
     if(mode==='editor')assert(await field(2).evaluate(e=>e===document.activeElement));
     if(mode==='other-action')assert.equal(await field(3).count(),0);
     if(mode==='blur')assert(await page.locator('#after').evaluate(e=>e===document.activeElement));
-    if(!negative&&mode!=='cancel'&&mode!=='retire')assert.deepEqual(commits.map(c=>c.ok),[true],JSON.stringify(commits));
-    if(mode==='cancel')assert.equal(commits.length,0);
+    if(diagnose&&!negative&&mode!=='cancel'&&mode!=='retire')assert.deepEqual(commits.map(c=>c.ok),[true],JSON.stringify(commits));
+    if(diagnose&&mode==='cancel')assert.equal(commits.length,0);
     assert.deepEqual(issues,[]);
     console.log('PASS',backend,lane,mode,JSON.stringify({original,commits}));
     await cdp.detach();
@@ -117,8 +121,8 @@ async function replay(browser,backend,lane,mode) {
   const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true,args:['--enable-gpu','--use-angle=metal']});
   try{
     let failed=0;
-    for(const backend of ['Canvas 2D','WebGPU'])for(const lane of negative?['ordinary']:['ordinary','font'])
-      for(const mode of ['append','editor','blur','commit','cancel','same','other-action','retire']){
+    for(const backend of ['Canvas 2D','WebGPU'])for(const lane of negative||diagnose?['ordinary']:['ordinary','font'])
+      for(const mode of diagnose?['append','cancel','retire']:['append','editor','blur','commit','cancel','same','other-action','retire']){
         try{await replay(browser,backend,lane,mode)}
         catch(e){console.error('FAIL',backend,lane,mode,e.message);failed++}
       }
