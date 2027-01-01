@@ -1,0 +1,37 @@
+namespace vein_mac_a11y
+
+test "native retained text contrasts each UTF8 run, field and placeholder with blank controls" {
+    provide { ui.WindowHost, ui.MacReceiptHost } {
+        for theme in [ui.tokens.Theme.Dark, ui.tokens.Theme.Light] {
+            for path in 0u64..4u64 {
+                let .Some(s) = vein_host_mac.MacSession.open(
+                    241.0, 181.0, "Text controls", theme, ui.SurfaceMode.Headless {}, 64u64,
+                ) else { assert false; return }
+                defer vein_host_mac.MacSession.close(move s)
+                let mode = if theme is .Light { vein_ui_engine.ThemeMode.Light } else { vein_ui_engine.ThemeMode.Dark }
+                assert s.set_environment(vein_ui_engine.Environment { theme: mode, ..s.environment() })
+                s.commit_nodes(0u64, text_panel())?
+                let armed = if path == 0u64 { s.step_and_present_offscreen() }
+                    else if path == 1u64 { s.step_and_present_coretext_offscreen() }
+                    else if path == 2u64 { s.step_and_present_a11y() }
+                    else { s.step_and_present_coretext_a11y() }
+                assert !armed && !s.has_presented() && s.last_outcome() is .Unknown { .. }
+                assert s.frame_text_len() > 0u64
+                let dims = s.read_pixels_size()
+                let w = dims.w.to_u64()
+                let h = dims.h.to_u64()
+                let scale = w / 241u64
+                assert scale > 0u64 && w == scale*241u64 && h == scale*181u64
+                let size = w*h*4u64
+                let pixels = std.buf.filled<u8>(size, 0u8)
+                assert s.read_pixels(mut std.buf.slice_mut<u8>(mut pixels, 0u64, size)) == size
+                let .Some(title) = s.logical_rect_of(vein_ui_engine.node_id("panel","title")) else { assert false; return }
+                let .Some(space) = s.logical_rect_of(vein_ui_engine.node_id("panel","space")) else { assert false; return }
+                let .Some(empty) = s.logical_rect_of(vein_ui_engine.node_id("panel","empty")) else { assert false; return }
+                let .Some(search) = s.logical_rect_of(vein_ui_engine.node_id("panel","search")) else { assert false; return }
+                let .Some(ghost) = s.logical_rect_of(vein_ui_engine.node_id("panel","ghost")) else { assert false; return }
+                verify_text_panel(pixels.view_of(),theme is .Light,scale,title,space,search,ghost,empty)
+            }
+        }
+    }
+}
