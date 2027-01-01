@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-  echo "Usage: $0 <path-to-blood-v0.0.22-pin> [--interaction|--task-table|--short22|--soak22|--input22|--receipts22|--live-resource22|--live-scale22|--live-text22|--rest-routes22]" >&2
+  echo "Usage: $0 <path-to-blood-v0.0.22-pin> [--gauges22|--interaction|--task-table|--short22|--soak22|--input22|--receipts22|--live-resource22|--live-scale22|--live-text22|--rest-routes22]" >&2
   echo "       $0 <list320-build-directory> --list320" >&2
   echo "       $0 <pin> --metal-activity (standalone Metal, no Blood build)" >&2
   echo "       $0 <path-to-blood-v0.0.25-pin> --cpu-invalidation|--cpu-damage" >&2
@@ -67,6 +67,8 @@ elif [[ ${2:-} == --live-text22 || ${2:-} == --live-resource22 || ${2:-} == --li
   GATES=(scripts/mac-a11y.sh)
 elif [[ ${2:-} == --interaction || ${2:-} == --task-table ]]; then
   GATES=(scripts/mac-inspector.sh)
+elif [[ ${2:-} == --gauges22 ]]; then
+  GATES=(scripts/mac-resource-gauges.sh)
 elif [[ ${2:-} == --input22 ]]; then
   GATES=(scripts/geometry-input.sh scripts/focus-modal.sh scripts/text-ime.sh)
 elif [[ ${2:-} == --receipts22 ]]; then
@@ -80,7 +82,9 @@ fi
 
 for gate in "${GATES[@]}"; do
   echo "=== [SERIAL MAC ONSCREEN GATE] $gate ==="
-  if [[ ${2:-} == --live-text22 || ${2:-} == --live-resource22 || ${2:-} == --live-scale22 || ${2:-} == --rest-routes22 || ${2:-} == --soak22 || ${2:-} == --interaction || ${2:-} == --task-table || ${2:-} == --blood27 ]]; then
+  if [[ ${2:-} == --gauges22 ]]; then
+    "$gate" "$PIN" --confirm-owned-window
+  elif [[ ${2:-} == --live-text22 || ${2:-} == --live-resource22 || ${2:-} == --live-scale22 || ${2:-} == --rest-routes22 || ${2:-} == --soak22 || ${2:-} == --interaction || ${2:-} == --task-table || ${2:-} == --blood27 ]]; then
     "$gate" "$PIN" "$2"
   else
     "$gate" "$PIN"

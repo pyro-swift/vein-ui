@@ -9,6 +9,7 @@
 // The disposable instrumented renderer calls this after clearing its owner slots,
 // immediately before freeing the renderer. No hook ships in Blood or Vein.
 static void gauge_owner_retired(UiMetal *);
+#include "flight.h"
 #include "gauge_renderer.m"
 #include "native_cpu_raster.h"
 #include <assert.h>
@@ -115,6 +116,7 @@ static void gauge_owner_retired(UiMetal *m) {
 }
 
 static void run_headless_pair_trial(unsigned trial_idx, bool enabled) {
+    flight_begin(enabled);
     const OsSample before=sample_os();
     UiMetal *m=ui_metal_create(NULL,960,680,2.0f,true);
     assert(m);
@@ -146,6 +148,7 @@ static void run_headless_pair_trial(unsigned trial_idx, bool enabled) {
     closing=NULL;
     assert(retired-prior==(unsigned)enabled);
     const OsSample end=sample_os();
+    flight_end(trial_idx,enabled);
     printf("NATIVE_GAUGE_HEADLESS trial=%u enabled=%u elapsed_ns=%llu cpu_us=%llu "
            "rss_live=%llu footprint_live=%llu rss_end=%llu footprint_end=%llu "
            "uma=%llu width_px=%llu height_px=%llu scale_milli=2000 gpu_resident_known=0 drawable_bytes_known=0 "
