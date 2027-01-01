@@ -24,11 +24,11 @@ Review the first-round window crops for [Blood](list320-blood.png), [Rune](list3
 
 [Raw records](record.txt) group by trial and include metadata, two private memory samples, 21 observer samples and client RGB SHA-256 hashes. Sample columns are zero-based checkpoint, action, actual seconds, combined user and system CPU ticks, physical footprint bytes, RSS bytes, client width, client height and active flag. CPU and memory precede the action. Window state follows it. The hashes follow the samples and omit the hidden checkpoint. Round order was Blood/Rune/GPUI, Rune/GPUI/Blood, GPUI/Blood/Rune.
 
-Single-core CPU percent uses elapsed seconds and Mach ticks × 125/3 ns. Idle spans checkpoints 1–2 and live spans 3–8, immediately before the first update through immediately before scrolling. Private memory is the sum of VM_REGION_TOP_INFO private_pages_resident × page size in the observed process, requested at checkpoints 2 and 8. RSS is the independent proc_pid_rusage value there. The test driver contributes to process CPU. Sampling and window capture overhead outside the process is excluded. Footprint is a separate OS ledger. Driver and application CPU cannot be split further here.
+**PARTIAL CPU attribution.** All CPU percentages are process totals. Single-core CPU percent uses elapsed seconds and Mach ticks × 125/3 ns. Idle spans checkpoints 1–2 and live spans 3–8, immediately before the first update through immediately before scrolling. Private memory is the sum of VM_REGION_TOP_INFO private_pages_resident × page size in the observed process, requested at checkpoints 2 and 8. RSS is the independent proc_pid_rusage value there. The test driver contributes to process CPU. Sampling and window capture overhead outside the process is excluded. Footprint is a separate OS ledger. Driver and application CPU cannot be split further here.
 
 For the observed negative control, I replaced the checkpoint 5 image hash with checkpoint 4 in a copy of each first-round image sequence. The unchanged client check rejected all three at checkpoint 5. No raw files changed. The first two exploratory batches used targeted event posts, the third switched to a linked driver, and the last used a common timing delay for hide and restore. Final builds used a common 96-point inset, regular weight, content-size verification and private resident sampling.
 
-|Trial|Idle CPU %|Live CPU %|Idle private MiB|Live private MiB|Idle RSS MiB|Live RSS MiB|
+|Trial|Idle process CPU %|Live process CPU %|Idle private MiB|Live private MiB|Idle RSS MiB|Live RSS MiB|
 |---|---:|---:|---:|---:|---:|---:|
 |0-blood|0.600|0.789|19.47|19.97|89.48|90.11|
 |0-gpui|0.009|0.364|17.78|17.95|73.06|73.33|

@@ -79,7 +79,7 @@ strings. The Rust controls return layout data without painting.
   256 occupied [20,84) × [12,25), 233 nonzero alpha pixels in each.
   Ink bounds measure coverage, not truncation. Early ellipsis needs observed
   replacement text. Overhang needs coverage outside the advance. Neither is
-  inferred from line count. Explicit ellipsis, resolved scissor, Rust ink and
+  inferred from line count. Explicit ellipsis, resolved scissor, Rust composited ink and
   clip, prepared-frame byte ownership, native windows and display are unsupported
   here. No performance or cross-host verdict.
 
@@ -99,3 +99,17 @@ width, advance, lines, first baseline and face check. Rune uses its returned
 line metric. GPUI reports the primary font baseline offset for a 1.25 em line
 height. These are distinct baseline conventions. Caret rows give size, requested
 byte, returned byte and x.
+
+## Partial raster evidence
+
+GPUI mask rows report the first glyph of the matched 256-point Wide mill
+layout, size, scale, bitmap width, height and count of nonzero alpha bytes.
+The Apple platform rasterizer returned 81 covered pixels for W at 16 pt
+and 1×, and 218 at 2×. The probe uses zero subpixel offset and dilation.
+These isolated masks exclude positioning, compositing and clipping.
+
+Rune's system font mask API takes a system face ID. The bundled layout
+control returns font bytes and an index. Resolving Inter again by family
+would lose the verified binding. Rune needs an atlas readback tied to that
+run. Both Rust renderer controls still need final surface readback and clip
+observations before the painting comparison can qualify.
