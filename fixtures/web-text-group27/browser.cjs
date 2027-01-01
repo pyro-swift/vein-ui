@@ -5,7 +5,8 @@ const http=require('node:http')
 const crypto=require('node:crypto')
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core')
 const root=path.resolve(process.argv[2]),lanes=['ordinary','font']
-const enhanced=process.argv.includes('--ordinary-groups')
+const lifecycle=process.argv.includes('--ordinary-groups-lifecycle')
+const enhanced=lifecycle||process.argv.includes('--ordinary-groups')
 const sources=enhanced?[...lanes,'legacy']:lanes
 const types={js:'text/javascript',wasm:'application/wasm',html:'text/html',wgsl:'text/plain',ttf:'font/ttf'}
 for(const lane of sources){
@@ -210,6 +211,78 @@ async function replay(browser,lane,backend,width){
       defaultTextClip:true,strictMissing:enhanced?[]:['generic named AX group','narrow end ellipsis'],actions:await state()}))
   }finally{await page.close()}
 }
+// Use the unchanged linked fixture and actual public start/stop API. The
+// cover removes the entire group relation from the accepted live scene.
+async function replayLifecycle(browser,lane,backend){
+  const page=await browser.newPage({viewport:{width:358,height:320},reducedMotion:'reduce'})
+  page.setDefaultTimeout(4000)
+  const origin='http://127.0.0.1:'+server.address().port
+  const cdp=await page.context().newCDPSession(page),errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route(u=>u.origin!==origin,r=>r.abort())
+  if(backend==='Canvas 2D')await page.addInitScript(()=>Object.defineProperty(navigator,'gpu',{value:undefined}))
+  const group=name=>page.getByRole('group',{name,exact:true})
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const waitState=n=>page.waitForFunction(n=>window.accepted===n,n)
+  const tree=async()=> (await cdp.send('Accessibility.getFullAXTree')).nodes.filter(n=>!n.ignored)
+  const ax=(nodes,role,name)=>nodes.find(n=>n.role?.value===role&&n.name?.value===name)
+  async function hit(el){await el.waitFor();const b=await el.boundingBox();assert.ok(b);await page.mouse.click(b.x+b.width/2,b.y+b.height/2)}
+  async function membership(name){
+    await group(name).waitFor()
+    const nodes=await tree(),g=ax(nodes,'group',name),choose=ax(nodes,'combobox','Choose'),confirm=ax(nodes,'button','Confirm')
+    assert.ok(g&&choose&&confirm)
+    assert.deepEqual(g.childIds,[choose.nodeId,confirm.nodeId])
+    assert.equal(choose.parentId,g.nodeId);assert.equal(confirm.parentId,g.nodeId)
+    assert.equal(await group(name).count(),1)
+    return group(name).getAttribute('id')
+  }
+  try{
+    await page.goto(origin+'/'+lane+'/index.html'+(lane==='font'?'?font=1':''))
+    assert.equal(await page.evaluate(async()=>{window.stopHost=await ready;return stopHost.ready}),'accepted')
+    await page.locator('#status').filter({hasText:backend}).waitFor({state:'attached'})
+    await waitState(0)
+    const before=await membership('Action group')
+    await page.evaluate(id=>{window.oldGroupNode=document.getElementById(id)},before)
+    await page.getByRole('combobox',{name:'Choose',exact:true}).focus()
+    await page.keyboard.press('ArrowDown')
+    await page.getByRole('option',{name:'Choice',exact:true}).waitFor();await waitState(256)
+    assert.equal(await page.locator('[role=group][aria-label="Action group"]').count(),0)
+    assert.equal(await page.evaluate(()=>oldGroupNode.isConnected),false)
+    assert.equal(ax(await tree(),'group','Action group'),undefined)
+    await page.keyboard.press('Escape');await waitState(0)
+    assert.equal(await membership('Action group'),before)
+    assert.equal(await page.evaluate(id=>oldGroupNode!==document.getElementById(id),before),true)
+    await hit(button('Mark'));await waitState(2048)
+    assert.equal(await membership('Active group'),before)
+    await hit(button('Confirm'));await waitState(2064)
+    // Stop from a live, changed state, not a page navigation.
+    await page.evaluate(()=>{window.oldGroupNode=document.querySelector('[role=group][aria-label="Active group"]');stopHost()})
+    assert.equal(await page.locator('#access').locator('button,input,[role=group],[role=combobox]').count(),0)
+    assert.equal(await page.evaluate(()=>oldGroupNode.isConnected),false)
+    assert.equal(ax(await tree(),'group','Active group'),undefined)
+    const outcome=await page.evaluate(async lane=>{
+      const {start}=await import('./host.js')
+      window.accepted=undefined
+      const opts={initialState:lane==='font'?1:0,onState:state=>{window.accepted=state}}
+      if(lane==='font')opts.fonts=[{face:16,url:'Figtree.ttf',weight:500,range:[300,900]}]
+      window.stopHost=await start(opts)
+      return stopHost.ready
+    },lane)
+    assert.equal(outcome,'accepted');await waitState(0)
+    await page.locator('#status').filter({hasText:backend}).waitFor({state:'attached'})
+    const after=await membership('Action group')
+    assert.notEqual(after,before)
+    assert.equal(await page.locator('[role=group][aria-label="Active group"]').count(),0)
+    await hit(button('Confirm'));await waitState(16)
+    // A second frame must not deliver a stale or duplicate click.
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+    assert.equal(await page.evaluate(()=>window.accepted),16)
+    await page.evaluate(()=>stopHost())
+    assert.equal(await page.locator('#access').locator('button,input,[role=group],[role=combobox]').count(),0)
+    assert.deepEqual(errors,[])
+    console.log('PASS same-live cover removal, restored AX membership, stop and restart',lane,backend)
+  }finally{await page.close()}
+}
 async function rejectLegacy(browser){
  const page=await browser.newPage({viewport:{width:358,height:320},reducedMotion:'reduce'})
  try{
@@ -226,6 +299,9 @@ async function rejectLegacy(browser){
 ;(async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
  const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true,args:['--enable-gpu',...(process.platform==='darwin'?['--use-angle=metal']:[])]})
- try{for(const lane of lanes)for(const backend of ['Canvas 2D','WebGPU'])for(const width of [358,700])await replay(browser,lane,backend,width);if(enhanced)await rejectLegacy(browser)}
+ try{for(const lane of lanes)for(const backend of ['Canvas 2D','WebGPU']){
+   if(lifecycle)await replayLifecycle(browser,lane,backend)
+   else for(const width of [358,700])await replay(browser,lane,backend,width)
+ }if(enhanced&&!lifecycle)await rejectLegacy(browser)}
  finally{await browser.close();server.close()}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1})
