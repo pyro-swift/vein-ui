@@ -1,0 +1,4 @@
+Package {
+    name:"draw_space27"
+    deps:[Dep{name:"ui",allow_ffi:true},Dep{name:"ui.authority"},Dep{name:"vein_ui_engine"}]
+}
