@@ -7,7 +7,7 @@ For the [Blood 0.0.27 candidate](../docs/blood27.md), start with [qualify-blood2
 | Entry point | Scope |
 |---|---|
 | [check-invariants.sh](check-invariants.sh) | Repository checks, no Blood toolchain |
-| [win-inbox.sh](win-inbox.sh) | [Windows queue metadata](../evidence/win-input-authority/inbox.md) on the native 0.0.22 pin, no desktop required |
+| [win-inbox.sh](win-inbox.sh) | [Windows queue metadata](../evidence/win-input-authority/inbox.md) on the native 0.0.22 pin. Add `--adapter` for retained resize and text tests. No desktop required |
 | [identity.sh](identity.sh) | Blood 0.0.26 portable identity and ownership |
 | [keyed-collection.sh](keyed-collection.sh) | Blood 0.0.26 portable layout, collections, environment, semantics and resource gauges |
 | [prepare-blood26-portable.sh](prepare-blood26-portable.sh), [stage-blood26-portable.sh](stage-blood26-portable.sh) | Verified toolchain setup and portable compatibility stage |

@@ -1,0 +1,95 @@
+namespace vein_host_win
+
+// Enqueuing a resize revokes the input generation. Its sequence still
+// belongs to the same per-HWND stream as keys, pointer, IME and UIA.
+// Compare sequence, not dimensions: WM_DPICHANGED can keep both axes.
+fn route_ordered_resize(
+    mut tree: vein_ui_engine.Tree, host: u64, mut last: u64, ev: ui.WinHostEvent,
+) -> bool {
+    if ev.kind != ui.engine.EV_RESIZE || ev.host_handle != host || ev.sequence <= last ||
+        ev.a <= 0 || ev.b <= 0 { return false }
+    last = ev.sequence
+    tree.input(.Resize { width: ev.a.to_f32() / 16.0, height: ev.b.to_f32() / 16.0 })
+    true
+}
+
+test "delayed Windows resize cannot replace a newer scale observation or replay over input" {
+    let tree = vein_ui_engine.Tree.open(16u64, 100.0, 80.0)
+    defer vein_ui_engine.Tree.close(move tree)
+    let bg = vein_ui_engine.BackingGeometry {
+        logical_width: 100.0, logical_height: 80.0, pixel_width: 100u32, pixel_height: 80u32,
+    }
+    assert tree.set_environment(vein_ui_engine.Environment {
+        backing: .Some(bg), backing_scale: 1.0, ..tree.environment()
+    })
+    let last = 0u64
+    let change = ui.WinHostEvent {
+        kind: ui.engine.EV_RESIZE, mods: 0u32, a: 1600, b: 1280, t_ns: 1u64,
+        host_handle: 7u64, generation: 0u64, sequence: 4u64,
+    }
+    assert !route_ordered_resize(mut tree,7u64,mut last,ui.WinHostEvent { sequence: 0u64, ..change })
+    assert !route_ordered_resize(mut tree,8u64,mut last,change)
+    assert !route_ordered_resize(mut tree,7u64,mut last,ui.WinHostEvent { a: 0, ..change })
+    assert last == 0u64 && tree.backing_request() is .None
+    assert route_ordered_resize(mut tree,7u64,mut last,change)
+    let .Some(first) = tree.backing_request() else { assert false; return }
+    let delayed = ui.WinHostEvent { sequence: 3u64, a: 2400, ..change }
+    assert !route_ordered_resize(mut tree,7u64,mut last,delayed)
+    assert !route_ordered_resize(mut tree,7u64,mut last,change)
+    assert tree.backing_request() == .Some(first) && !tree.wants_frame_now()
+    assert route_ordered_resize(mut tree,7u64,mut last,ui.WinHostEvent { sequence: 5u64, ..change })
+    let .Some(latest) = tree.backing_request() else { assert false; return }
+    assert !tree.observe_backing(first,bg,1.0)
+    assert tree.observe_backing(latest,vein_ui_engine.BackingGeometry {
+        pixel_width: 125u32, pixel_height: 100u32, ..bg
+    },1.25)
+    assert last == 5u64 && tree.environment().backing_scale == 1.25
+    // A later delivered input advances the same watermark.
+    last = 9u64
+    assert !route_ordered_resize(mut tree,7u64,mut last,ui.WinHostEvent { sequence: 8u64, ..delayed })
+    assert tree.backing_request() is .None && last == 9u64
+}
+
+test "Windows scale changes retire old pixel transforms and replays leave confirmed frames idle" {
+    let tree = vein_ui_engine.Tree.open(16u64, 101.0, 103.0)
+    defer vein_ui_engine.Tree.close(move tree)
+    let shell = ui.Window.headless(ui.tokens.Theme.Dark)
+    let bg = vein_ui_engine.BackingGeometry {
+        logical_width: 101.0, logical_height: 103.0, pixel_width: 101u32, pixel_height: 103u32,
+    }
+    assert tree.set_environment(vein_ui_engine.Environment { backing: .Some(bg), ..tree.environment() })
+    tree.commit_nodes(0u64, [
+        vein_ui_engine.Node { key: "tap", kind: .Button { label: "Tap", action: 1u64 }, layout: ui.Box.fixed(80.0,32.0) }
+    ],mut shell,ui.OutlineText {})?
+    let .Some(initial) = tree.prepared_stamp() else { assert false; return }
+    let first = ui.authority.Submission { stamp: initial, device_gen: 1u64, fence: 1u64 }
+    assert tree.submit_present(first) && tree.confirm_present(first,.Displayed)
+    let last = 0u64
+    let widths = [126u32,152u32,177u32,202u32,303u32,101u32]
+    let heights = [129u32,155u32,180u32,206u32,309u32,103u32]
+    let scales: [f32; 6] = [1.25,1.5,1.75,2.0,3.0,1.0]
+    for i in 0u64..6u64 {
+        let old = tree.presented_stamp()
+        let change = ui.WinHostEvent {
+            kind: ui.engine.EV_RESIZE, mods: 0u32, a: 1616, b: 1648, t_ns: 1u64,
+            host_handle: 7u64, generation: 0u64, sequence: i+1u64,
+        }
+        assert route_ordered_resize(mut tree,7u64,mut last,change)
+        assert tree.pixel_to_logical(old,10.0,10.0) is .None
+        let .Some(req) = tree.backing_request() else { assert false; return }
+        assert tree.observe_backing(req,vein_ui_engine.BackingGeometry {
+            pixel_width: widths[i], pixel_height: heights[i], ..bg
+        },scales[i])
+        let _ = tree.step_frame(mut shell,ui.OutlineText {})
+        let .Some(stamp) = tree.prepared_stamp() else { assert false; return }
+        let sub = ui.authority.Submission { stamp, device_gen: 1u64, fence: i+2u64 }
+        assert tree.submit_present(sub)
+        assert tree.pixel_to_logical(stamp,10.0,10.0) is .None
+        assert tree.confirm_present(sub,.Displayed)
+        assert !route_ordered_resize(mut tree,7u64,mut last,change)
+        assert tree.pixel_to_logical(old,10.0,10.0) is .None
+        assert tree.pixel_to_logical(stamp,widths[i].to_f32(),heights[i].to_f32()) ==
+            .Some(ui.canvas.Pt { x: 101.0, y: 103.0 })
+        assert tree.step_frame(mut shell,ui.OutlineText {}) is .Idle
+    }
+}
