@@ -1,0 +1,85 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Hover(u32), Leave(u32), Show(u32), Hit(u32) }
+
+@derive(Copy)
+struct Model {
+    opted:bool=true
+    face:u8=ui.FACE_MEDIUM
+    hover:u32=0u32
+    generation:u32=0u32
+    tip:bool=false
+    opened:u32=0u32
+    first_hits:u32=0u32
+    second_hits:u32=0u32
+    third_hits:u32=0u32
+}
+
+const DELAY_MS:i64=200
+const TIP_TEXT:str="Read the complete guide"
+
+fn row_id()->ui.Id {ui.key("root").child("links")}
+fn first_owner()->ui.Id {row_id().child("first")}
+fn link_id(i:u32)->ui.Id {
+    if i==1u32 {first_owner().child("guide")}
+    else {row_id().child(if i==2u32 {"api"} else {"help"})}
+}
+fn tip_id()->ui.Id {first_owner().child("tip")}
+
+fn link(mut v:ui.View<Msg>,s:Model,i:u32,key:str,name:str) {
+    let ink=if s.hover==i {0x004f99u32} else {0x1769b0u32}
+    let style=v.style(ui.Style{font:ui.Font.sized(15.0,s.face),color:.Some(ui.Color.from_rgb(ink,1.0))})
+    v.text_box(key,name,.Hug,.Hug,style)
+    v.on_click(.Hit(i))
+    v.describe_label(name)
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave), |move e| match e.kind {
+        .Move=>.Send(Msg.Hover(i))
+        .Leave=>.Send(Msg.Leave(i))
+        _=>.Pass
+    })
+}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let pad=v.style(ui.Style{pad:ui.Insets.all(12.0)})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,style:pad})
+    let row=v.open_row("links",ui.Box{w:.Hug,h:.Hug,gap:16.0,align:.Center})
+    let first=v.open_stack("first",ui.Box{w:.Hug,h:.Hug})
+    link(mut v,s,1u32,"guide","Guide")
+    if s.tip {
+        let surface=v.style(ui.Style{overlay:true,blocks_input:false,clip_children:true,
+            bg:.Some(ui.Color.from_rgb(0x202020u32,1.0)),pad:ui.Insets.xy(8.0,4.0)})
+        let text=v.style(ui.Style{font:ui.Font.sized(12.0,s.face),color:.Some(ui.Color.from_rgb(0xffffffu32,1.0))})
+        let tip=v.open_row("tip",ui.Box{w:.Hug,h:.Hug,style:surface})
+        v.text("label",TIP_TEXT,text)
+        v.decorative()
+        v.end(move tip)
+        v.decorative()
+        assert v.place_anchor(link_id(1u32),ui.AnchorSpec{anchor:ui.PtRect.zero(),placement:.BottomStart,
+            offset_main:4,offset_cross:0,margin:0,flip:true,shift:true},false,.None,s.opted)
+    }
+    v.end(move first)
+    link(mut v,s,2u32,"api","API")
+    link(mut v,s,3u32,"help","Help")
+    v.end(move row)
+    v.end(move root)
+}
+
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Hover(i)=>{
+            if s.hover!=i {
+                s.hover=i;s.generation+=1u32;s.tip=false
+                if i==1u32 {c.after(std.time.millis(DELAY_MS),.Show(s.generation))}
+            }
+        }
+        .Leave(i)=>{
+            if s.hover==i {s.hover=0u32;s.generation+=1u32;s.tip=false}
+        }
+        .Show(g)=>{
+            if s.hover==1u32 && s.generation==g && !s.tip {s.tip=true;s.opened+=1u32}
+        }
+        .Hit(i)=>{if i==1u32 {s.first_hits+=1u32} else if i==2u32 {s.second_hits+=1u32} else {s.third_hits+=1u32}}
+    }
+    c
+}
