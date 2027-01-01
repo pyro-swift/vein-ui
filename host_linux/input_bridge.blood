@@ -98,30 +98,19 @@ pub fn LinuxSession.pixel_to_logical(s: LinuxSession, stamp: ui.authority.Stamp,
     s.tree.pixel_to_logical(stamp, x, y)
 }
 
-/// Synchronizes `Tree`'s `Environment.backing_scale` and `BackingGeometry` from the live
-/// Linux Wayland/X11/Headless `wgpu-native` backing dimensions (`window_display`, `ui_scale`,
-/// `pixel_size`, and `LinuxHost.identity`).
+/// The renderer reports its effective scale and both rounded pixel axes
+/// together. Dividing one axis by its logical size loses the nominal
+/// scale (e.g. 379 / 303 at 125%) and can invalidate the other axis.
 pub fn LinuxSession.sync_backing(mut s: LinuxSession) -> bool needs { ui.WindowHost, ui.LinuxHost } {
     if s.closed || !s.window.is_open() { return false }
-    s.sync_identity()
-    let disp_scale: f32 = match s.window.window_display() {
-        .Some(dm) => if std.f32.is_finite(dm.scale) && dm.scale >= 0.25 && dm.scale <= 8.0 { dm.scale } else { 1.0 }
-        .None => 1.0
-    }
-    let ui_sc = s.window.ui_scale()
-    let eff_ui = if std.f32.is_finite(ui_sc) && ui_sc >= 0.25 && ui_sc <= 4.0 { ui_sc } else { 1.0 }
-    let psz = s.window.pixel_size()
-    let pw = if psz.w > 0u32 { psz.w } else { s.pixel_w }
-    let ph = if psz.h > 0u32 { psz.h } else { s.pixel_h }
+    let .Some(id) = s.refresh_identity() else { return false }
+    if s.device_lost || id.device_gen == 0u64 || id.layer_gen == 0u64 { return false }
+    let scale = id.scale
+    if !std.f32.is_finite(scale) || scale < 0.25 || scale > 8.0 { return false }
+    let pw = id.pixel_w
+    let ph = id.pixel_h
     let lw = s.logical_w
     let lh = s.logical_h
-    let scale = if lw > 0.0 && pw > 0u32 {
-        let inferred = pw.to_f32() / lw
-        if std.f32.is_finite(inferred) && inferred >= 0.25 && inferred <= 8.0 { inferred } else { disp_scale * eff_ui }
-    } else {
-        let comb = disp_scale * eff_ui
-        if std.f32.is_finite(comb) && comb >= 0.25 && comb <= 8.0 { comb } else { 1.0 }
-    }
     if pw > 0u32 && ph > 0u32 && lw > 0.0 && lh > 0.0 {
         let bg = vein_ui_engine.BackingGeometry {
             logical_width: lw

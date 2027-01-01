@@ -1,0 +1,36 @@
+namespace vein_linux_host
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, ui.LinuxHost, std.sys.SystemStdio, std.sys.SystemEnv } {
+        let .Some(s) = vein_host_linux.LinuxSession.open_strict(303.0,205.0,"DPI",ui.tokens.Theme.Dark,ui.SurfaceMode.Standard {},64u64) else { return 1u8 }
+        defer vein_host_linux.LinuxSession.close(move s)
+        assert s.adapter_info().backend_kind == .Wayland
+        let _ = s.sync_backing()
+        try {
+            s.commit_nodes(0u64,[vein_ui_engine.Node {key:"button",kind:.Button {label:"Scale",action:7u64},layout:ui.Box.fixed(100.0,40.0)}])?
+        } catch { _ => return 2u8 }
+        assert s.step_and_present()
+        let _ = s.poll_receipts()
+        let ev = [ui.engine.HostEvent { kind:0u32, mods:0u32, a:0, b:0, t_ns:0u64 }; 32]
+        for _round in 0u64..60u64 {
+            let n = s.poll_events(12u64, mut ev)
+            for i in 0u64..n { assert s.route_host_event(ev[i]) }
+            let _ = s.sync_backing()
+            if s.environment().backing is .Some(bg) && bg.pixel_width == 379u32 { break }
+        }
+        let env = s.environment()
+        let .Some(bg) = env.backing else { return 3u8 }
+        std.sys.Stdio.eprintln("TREE backing=${env.backing_scale} pixels=${bg.pixel_width}x${bg.pixel_height} logical=${bg.logical_width}x${bg.logical_height}")
+        assert bg.pixel_width == 379u32 && bg.pixel_height == 256u32
+        assert bg.logical_width == 303.0 && bg.logical_height == 205.0
+        assert env.backing_scale == 1.25
+        assert s.step_and_present()
+        let outcome = s.poll_receipts()
+        assert outcome is .Submitted { receipt } && receipt.status is .Unknown
+        let click = ui.engine.HostEvent {kind:ui.engine.EV_DOWN,mods:0u32,a:16*32,b:16*20,t_ns:1u64}
+        assert s.route_host_event_displayed(click) == .Some(.Rejected { reason:.Unconfirmed })
+        assert !s.has_presented() && s.stats().promoted == 0u64
+        std.sys.Stdio.eprintln("TREE_PASS strict unconfirmed input refused")
+        0u8
+    }
+}

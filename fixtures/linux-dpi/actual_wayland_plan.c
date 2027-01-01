@@ -46,6 +46,15 @@ void ui_gpu_resize(UiGpu *g, uint32_t w, uint32_t h, float scale) {
     assert((void *)g == (void *)&gpu_obj && w && h && scale > 0);
 }
 
+static unsigned exact_calls;
+void ui_gpu_resize_exact(UiGpu *g, uint32_t w16, uint32_t h16, float scale, uint32_t pw, uint32_t ph) {
+    assert((void *)g == (void *)&gpu_obj && w16 && h16 && scale > 0 && pw && ph);
+    if (scale == 1.5625f) {
+        assert(w16 == 1293 && h16 == 1318 && pw == 126 && ph == 129);
+        ++exact_calls;
+    }
+}
+
 int main(void) {
     LinuxShell s = {0};
     s.w_pt = 101; s.h_pt = 103;
@@ -150,6 +159,33 @@ int main(void) {
     uint64_t after_aba = s.wl_backing.generation;
     preferred_scale(&s, s.wl_fractional, 240);
     assert(ui_wl_backing_current(&s.wl_backing, after_aba));
+    // The compositor sends no second motion when the viewport changes.
+    s.head = s.tail;
+    ptr_motion(&s, NULL, 0, wl_fixed_from_double(99.75), wl_fixed_from_double(101.25));
+    assert(s.inbox[s.head].kind == EV_MOVE && s.inbox[s.head].a == 1596 && s.inbox[s.head].b == 1620);
+    s.ui_scale = 1.25f;
+    s.pending_w = 101;
+    s.pending_h = 103;
+    s.head = s.tail;
+    s.repaint_pending = false;
+    preferred_scale(&s, s.wl_fractional, 150);
+    s.head = s.tail;
+    s.repaint_pending = false;
+    surf_configure(&s, (void *)&xdg_obj, 18);
+    assert(exact_calls == 1 && s.w_pt == 81 && s.h_pt == 82);
+    assert(s.head != s.tail && s.inbox[s.head].a == 1293 && s.inbox[s.head].b == 1318);
+    assert(last_w == 101 && last_h == 103 && !s.wl_fractional_fallback);
+    s.head = s.tail;
+    ptr_button(&s, NULL, 0, 0, 0x110, WL_POINTER_BUTTON_STATE_PRESSED);
+    ptr_button(&s, NULL, 0, 0, 0x110, WL_POINTER_BUTTON_STATE_RELEASED);
+    HostEvent clicks[2];
+    assert(drain_inbox(&s, clicks, 2) == 2);
+    for (int i = 0; i < 2; ++i) {
+        assert(clicks[i].kind == (i ? EV_UP : EV_DOWN));
+        assert(clicks[i].a == llround(99.75 * 1293 / 101));
+        assert(clicks[i].b == llround(101.25 * 1318 / 103));
+    }
+    puts("PASS stationary Wayland press and release use current viewport");
     assert(pthread_mutex_destroy(&s.mu) == 0);
     puts("PASS actual configure same-density and preference ABA invalidate pre-wait backing");
     puts("PASS configure changed backing notifies exactly once; identical configure idle");

@@ -89,10 +89,10 @@ index 139ab5d..e4dc821 100644
  @budget(max_heap_allocs: 0)
  pub fn host_capabilities() -> ui.Capabilities needs { ui.WindowHost } {
 diff --git a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
-index 7577119..cc098e9 100644
+index 7577119..3b8f686 100644
 --- a/pkg/ui/linux/shell_linux.c
 +++ b/pkg/ui/linux/shell_linux.c
-@@ -1250,6 +1250,69 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
+@@ -1250,6 +1250,64 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
      return drain_events(s, host, ev_buf, ev_cap);
  }
  
@@ -107,7 +107,7 @@ index 7577119..cc098e9 100644
 +}
 +
 +static void linux_finish_armed_receipt(
-+    LinuxShell *s, uint64_t dgen, uint64_t lgen, uint32_t status, uint64_t presented_ns, uint32_t flags
++    LinuxShell *s, uint64_t dgen, uint64_t lgen, uint32_t status, uint32_t flags
 +) {
 +    pthread_mutex_lock(&s->mu);
 +    if (!s->receipt_armed) {
@@ -126,23 +126,18 @@ index 7577119..cc098e9 100644
 +    s->receipt_arm_strict = false;
 +    if (armed) {
 +        uint32_t final_st = status;
-+        uint64_t final_ns = presented_ns;
-+        uint32_t final_flags = flags;
-+        if (final_st == UI_LINUX_RECEIPT_DISPLAYED) {
-+            if (dgen == 0uLL || lgen == 0uLL || dgen != r_dgen || lgen != r_lgen || final_ns == 0uLL) {
++        uint64_t final_ns = 0;
++        uint32_t final_flags = flags & ~UI_LINUX_RECEIPT_FLAG_PRESENTED_TIME;
++        if (status == UI_LINUX_RECEIPT_SUBMITTED) {
++            if (!dgen || !lgen || dgen != r_dgen || lgen != r_lgen) {
 +                final_st = UI_LINUX_RECEIPT_DROPPED;
-+                final_ns = 0uLL;
-+                final_flags &= ~UI_LINUX_RECEIPT_FLAG_PRESENTED_TIME;
-+            } else if (strict) {
-+                /* wgpuSurfacePresent success or headless render is not a
-+                 * compositor witness. Preserve API submission only. */
-+                final_st = UI_LINUX_RECEIPT_SUBMITTED;
-+                final_ns = 0uLL;
-+                final_flags &= ~UI_LINUX_RECEIPT_FLAG_PRESENTED_TIME;
++            } else if (!strict) {
++                /* Legacy promotion only. This local time is not compositor evidence. */
++                final_ns = mono_ns();
++                if (!final_ns) final_ns = 1;
++                final_st = UI_LINUX_RECEIPT_DISPLAYED;
++                final_flags |= UI_LINUX_RECEIPT_FLAG_PRESENTED_TIME;
 +            }
-+        } else {
-+            final_ns = 0uLL;
-+            final_flags &= ~UI_LINUX_RECEIPT_FLAG_PRESENTED_TIME;
 +        }
 +        linux_receipt_push_locked(s, (UiLinuxReceipt){
 +            .host_handle = r_host,
@@ -162,42 +157,42 @@ index 7577119..cc098e9 100644
  // Lower `IconRun` entries into centered `TextRun`s (face 0) reusing per-shell scratch buffers.
  // `UI_CAP_ICONS` stays unset because full-color BGRA8 icon atlasing and `blood_ui_evict_icon` are
  // not implemented yet; this keeps SF Symbols, file icons, and emoji visible on Linux without adding
-@@ -1635,12 +1698,14 @@ static uint64_t present_scene(
+@@ -1635,12 +1693,14 @@ static uint64_t present_scene(
      // On windowed surfaces wgpu_linux only owns a live swapchain until dedicated offscreen_tex
      // support lands there; fail closed rather than presenting an offscreen frame to the screen.
      if (offscreen_only && s->kind != UI_SURFACE_HEADLESS) {
-+        linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_UNKNOWN, 0uLL, UI_LINUX_RECEIPT_FLAG_OFFSCREEN);
++        linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_UNKNOWN, UI_LINUX_RECEIPT_FLAG_OFFSCREEN);
          errno = ENOSYS;
          return 0;
      }
      // A hidden window takes no frame: on Wayland the first buffer would map it.
      if (!ui_shell_core_is_visible(&s->core) && s->kind != UI_SURFACE_HEADLESS) {
          if (!offscreen_only && (flags & 1uLL) == 0uLL) s->animating = false;
-+        linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0uLL, 0u);
++        linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0u);
          return 0;
      }
      bool limited_live = !offscreen_only && s->kind != UI_SURFACE_HEADLESS && s->live_frame_limit > 0;
-@@ -1648,6 +1713,7 @@ static uint64_t present_scene(
+@@ -1648,6 +1708,7 @@ static uint64_t present_scene(
          pthread_mutex_lock(&s->mu);
          bool done = s->live_quit_sent;
          pthread_mutex_unlock(&s->mu);
-+        if (done) linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0uLL, 0u);
++        if (done) linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0u);
          if (done) return 0;
      }
      if (!offscreen_only) {
-@@ -1658,7 +1724,10 @@ static uint64_t present_scene(
+@@ -1658,7 +1719,10 @@ static uint64_t present_scene(
      if (s->kind == UI_SURFACE_WAYLAND) {
          // A resize that arrived during the wait is queued, and this scene is laid out for the old size.
          uint32_t w = s->w_pt, h = s->h_pt;
 -        if (!wayland_frame_ready(s) || s->w_pt != w || s->h_pt != h) return 0;
 +        if (!wayland_frame_ready(s) || s->w_pt != w || s->h_pt != h) {
-+            linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0uLL, 0u);
++            linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0u);
 +            return 0;
 +        }
          wayland_request_frame(s);
      }
      uint32_t tn = (uint32_t)(tri_count < UINT32_MAX ? tri_count : UINT32_MAX);
-@@ -1699,6 +1768,20 @@ static uint64_t present_scene(
+@@ -1699,6 +1763,18 @@ static uint64_t present_scene(
      if (s->kind == UI_SURFACE_WAYLAND && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) {
          shell_die(s);
      }
@@ -205,20 +200,18 @@ index 7577119..cc098e9 100644
 +        UiLinuxHostIdentity gid;
 +        memset(&gid, 0, sizeof(gid));
 +        if (ui_gpu_identity) (void)ui_gpu_identity(s->gpu, &gid);
-+        uint32_t rflags = UI_LINUX_RECEIPT_FLAG_PRESENTED_TIME
-+            | ((s->kind == UI_SURFACE_HEADLESS || offscreen_only) ? UI_LINUX_RECEIPT_FLAG_OFFSCREEN : UI_LINUX_RECEIPT_FLAG_SWAPCHAIN);
++        uint32_t rflags = (s->kind == UI_SURFACE_HEADLESS || offscreen_only)
++            ? UI_LINUX_RECEIPT_FLAG_OFFSCREEN : UI_LINUX_RECEIPT_FLAG_SWAPCHAIN;
 +        if (us > 0uLL && !atomic_load_explicit(&s->dead, memory_order_acquire)) {
-+            uint64_t p_ns = mono_ns();
-+            if (p_ns == 0uLL) p_ns = 1uLL;
-+            linux_finish_armed_receipt(s, gid.device_gen, gid.layer_gen, UI_LINUX_RECEIPT_DISPLAYED, p_ns, rflags);
++            linux_finish_armed_receipt(s, gid.device_gen, gid.layer_gen, UI_LINUX_RECEIPT_SUBMITTED, rflags);
 +        } else {
-+            linux_finish_armed_receipt(s, gid.device_gen, gid.layer_gen, UI_LINUX_RECEIPT_DROPPED, 0uLL, 0u);
++            linux_finish_armed_receipt(s, gid.device_gen, gid.layer_gen, UI_LINUX_RECEIPT_DROPPED, 0u);
 +        }
 +    }
      if (limited_live && us > 0uLL) {
          bool send_quit = false;
          pthread_mutex_lock(&s->mu);
-@@ -1732,8 +1815,13 @@ uint64_t blood_linux_present(
+@@ -1732,8 +1808,13 @@ uint64_t blood_linux_present(
      uint64_t flags,
      uint64_t sidebar_w_milli
  ) {
@@ -228,13 +221,13 @@ index 7577119..cc098e9 100644
 +                                strokes, stroke_count, images, image_count, clips, clip_count, flags, sidebar_w_milli);
 +    if (us == 0uLL) {
 +        BORROW_SHELL(s, host);
-+        if (s) linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0uLL, 0u);
++        if (s) linux_finish_armed_receipt(s, 0uLL, 0uLL, UI_LINUX_RECEIPT_DROPPED, 0u);
 +    }
 +    return us;
  }
  
  // Shows or hides the window; 1 when it changed. Wayland unmaps by committing no buffer, and maps
-@@ -2428,6 +2516,133 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
+@@ -2428,6 +2509,133 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
      return 0uLL;
  }
  
@@ -368,7 +361,7 @@ index 7577119..cc098e9 100644
  
  #else
  #include <errno.h>
-@@ -2720,6 +2935,43 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
+@@ -2720,6 +2928,43 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
      errno = ENOSYS;
      return 0uLL;
  }

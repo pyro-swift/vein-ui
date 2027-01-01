@@ -173,7 +173,7 @@ priv fn LinuxSession.step_and_present_a11y_with(
         s.last_outcome = .Unknown { receipt: rec }
         return false
     }
-    if !s.arm_pending_submission(stamp) { return false }
+    if !s.arm_pending_submission(stamp, offscreen) { return false }
     let _ = if offscreen {
         s.window.flush_offscreen(s.frame_text.view_of(), kind, false)
     } else {

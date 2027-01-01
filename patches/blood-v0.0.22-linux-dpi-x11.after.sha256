@@ -1,0 +1,4 @@
+23f8dc95423426df1f108c4b06ac48a4806d8f65a25183f6296d4de0e3387524  pkg/ui/linux/shell_linux.c
+d7c0f299df3a354d8e27098a422400ad56d3339816633fdedf82a0172458183d  pkg/ui/linux/shell_linux.h
+4262e952a4d6d557ea4dc5a31340a4c5b753283abeb8404d67093d66f8ca43d5  pkg/ui/linux/x11_global_dpi.h
+a09bed7074bc61f6cb189c8c77d4fcbf9a04a2321e3616fe3ab71d2615cf72dd  pkg/ui/linux/x11_linux.c

@@ -1,0 +1,370 @@
+diff --git a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
+index 54c790c..952c71d 100644
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -248,5 +248,5 @@ static bool repaint_live_locked(const LinuxShell *s) {
+ static void linux_patch_synthetic_resize_locked(uint64_t host, LinuxShell *s) {
+     if (!s || !(repaint_live_locked(s) || linux_is_resize_synthetic(host, s))) return;
+-    stamp_resizes_locked(s, (int32_t)(s->w_pt * 16u), (int32_t)(s->h_pt * 16u));
++    stamp_resizes_locked(s, (int32_t)shell_w16(s), (int32_t)shell_h16(s));
+ }
+ 
+@@ -453,24 +453,25 @@ static void wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t
+     uint32_t max_dim = ui_gpu_max_dim(s->gpu);
+     bool preferred = s->wl_fractional && s->wl_viewport && s->wl_preferred_seen;
+-    UiWlBufferPlan plan;
+-    float density = (float)s->wl_preferred_120 / 120.0f;
+-    // The pinned GPU interface has one nominal scale and rounds integer engine points.
+-    // Until exact surface-local geometry survives app zoom, admit only zoom=1 and matching
+-    // targets. Other cases retain the legacy integer backend and are explicitly diagnosed.
+-    // Configures with zero let the client choose; nonzero raw configure must match the
+-    // logical extent at zoom 1 (do not mistake the pin's 16384-point clamp for exact).
+-    bool fractional = preferred && !s->is_panel && ui_scale_of(s) == 1.0f &&
+-        (!s->wl_configured_w || s->wl_configured_w == s->w_pt) &&
+-        (!s->wl_configured_h || s->wl_configured_h == s->h_pt) &&
+-        ui_wl_buffer_plan(s->w_pt, s->h_pt, true, true, true, s->wl_preferred_120,
+-            (uint32_t)s->wl_integer_scale, max_dim, (uint64_t)max_dim * max_dim, &plan) &&
+-        ui_wl_buffer_matches(&plan, gpu_px_for_pt(s->w_pt, density, max_dim),
+-                                  gpu_px_for_pt(s->h_pt, density, max_dim));
++    uint32_t zoom = (uint32_t)lroundf(ui_scale_of(s) * 1000.0f);
++    uint32_t sw = s->wl_configured_w, sh = s->wl_configured_h;
++    if (zoom == 1000u) {
++        if (!sw) sw = s->w_pt;
++        if (!sh) sh = s->h_pt;
++    }
++    // Only the matching configure can select the physical extent. An app
++    // resize may have replaced its rounded logical size before the next ack.
++    UiWlProjection projection = {0};
++    bool fractional = preferred && !s->is_panel &&
++        ui_wl_project(sw, sh, s->wl_preferred_120, zoom, max_dim, &projection) &&
++        (uint32_t)lroundf((float)sw / ui_scale_of(s)) == s->w_pt &&
++        (uint32_t)lroundf((float)sh / ui_scale_of(s)) == s->h_pt;
++    s->wl_projection = fractional ? projection : (UiWlProjection){0};
++    UiWlBufferPlan plan = s->wl_projection.buffer;
+     if (preferred && !fractional && !s->wl_fractional_fallback)
+         fprintf(stderr, "ui wayland: fractional target unsupported; retaining integer fallback\n");
+     s->wl_fractional_fallback = preferred && !fractional;
+     if (fractional) {
+-        s->scale = density;
+-        *gw_out = s->w_pt; *gh_out = s->h_pt; *es_out = density;
++        s->scale = (float)plan.scale_120 / 120.0f;
++        *gw_out = s->w_pt; *gh_out = s->h_pt; *es_out = projection.effective;
+     } else {
+         s->scale = (float)(s->wl_integer_scale > 0 ? s->wl_integer_scale : 1);
+@@ -505,5 +506,10 @@ UI_LINUX_INTERNAL void resize_gpu_for_shell(LinuxShell *s) {
+     uint32_t gh = s->h_pt;
+     if (s->kind == UI_SURFACE_WAYLAND) wayland_gpu_dims(s, es, &gw, &gh, &es);
+-    ui_gpu_resize(s->gpu, gw, gh, es);
++    if (s->kind == UI_SURFACE_WAYLAND && s->wl_projection.w16) {
++        UiWlProjection p = s->wl_projection;
++        ui_gpu_resize_exact(s->gpu, p.w16, p.h16, es, p.buffer.width_px, p.buffer.height_px);
++    } else {
++        ui_gpu_resize(s->gpu, gw, gh, es);
++    }
+ }
+ 
+@@ -525,5 +531,5 @@ UI_LINUX_INTERNAL void ui_linux_request_repaint(LinuxShell *s) {
+         wake = !s->repaint_pending && s->w_pt > 0u && s->h_pt > 0u;
+         s->repaint_pending = true;
+-        if (repaint_live_locked(s)) stamp_resizes_locked(s, (int32_t)(s->w_pt * 16u), (int32_t)(s->h_pt * 16u));
++        if (repaint_live_locked(s)) stamp_resizes_locked(s, (int32_t)shell_w16(s), (int32_t)shell_h16(s));
+     }
+     pthread_mutex_unlock(&s->mu);
+@@ -562,5 +568,5 @@ UI_LINUX_INTERNAL void set_size(LinuxShell *s, uint32_t w, uint32_t h) {
+     s->h_pt = h;
+     resize_gpu_for_shell(s);
+-    push(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)(w * 16u), .b = (int32_t)(h * 16u), .t_ns = mono_ns() });
++    push(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)shell_w16(s), .b = (int32_t)shell_h16(s), .t_ns = mono_ns() });
+ }
+ 
+@@ -1110,15 +1116,15 @@ static uint64_t drain_fd_events(LinuxShell *s, uint64_t host, HostEvent *out, ui
+ 
+ static inline uint64_t linux_finish_drain_repaint(
+-    bool *pending, bool dead, bool visible, uint32_t w_pt, uint32_t h_pt,
++    bool *pending, bool dead, bool visible, uint32_t w16, uint32_t h16,
+     bool ring_empty, HostEvent *ev_buf, uint64_t written, uint64_t ev_cap, uint64_t now_ns
+ ) {
+     if (!pending || !*pending) return written;
+-    if (dead || w_pt == 0u || h_pt == 0u) {
++    if (dead || w16 == 0u || h16 == 0u) {
+         *pending = false;
+         return written;
+     }
+     if (!ev_buf && written > 0u) return written;
+-    int32_t cur_a = (int32_t)(w_pt * 16u);
+-    int32_t cur_b = (int32_t)(h_pt * 16u);
++    int32_t cur_a = (int32_t)w16;
++    int32_t cur_b = (int32_t)h16;
+     if (ring_empty) {
+         if (!visible) {
+@@ -1154,5 +1160,5 @@ static uint64_t drain_inbox(LinuxShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
+         } else if (s->repaint_turn == 1u && repaint_due_locked(s)) {
+             written = linux_finish_drain_repaint(
+-                &s->repaint_pending, false, true, s->w_pt, s->h_pt, true, ev_buf, written, ev_cap, mono_ns()
++                &s->repaint_pending, false, true, shell_w16(s), shell_h16(s), true, ev_buf, written, ev_cap, mono_ns()
+             );
+             s->posts.lead = 1u;
+@@ -1179,5 +1185,5 @@ static uint64_t drain_inbox(LinuxShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
+             atomic_load_explicit(&s->dead, memory_order_acquire),
+             ui_shell_core_is_visible(&s->core),
+-            s->w_pt, s->h_pt, s->head == s->tail,
++            shell_w16(s), shell_h16(s), s->head == s->tail,
+             ev_buf, written, ev_cap, mono_ns()
+         );
+@@ -2025,6 +2031,6 @@ uint64_t blood_ui_adopt(uint64_t host) {
+         .kind = EV_RESIZE,
+         .mods = 0u,
+-        .a = (int32_t)(s->w_pt * 16u),
+-        .b = (int32_t)(s->h_pt * 16u),
++        .a = (int32_t)shell_w16(s),
++        .b = (int32_t)shell_h16(s),
+         .t_ns = ts,
+     });
+@@ -2278,5 +2284,17 @@ uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t scale_milli) {
+     sync_x11_min_size(s);
+     configure_x11_window_size(s);
++    if (s->kind == UI_SURFACE_WAYLAND && !s->is_panel && s->wl_configured_w && s->wl_configured_h) {
++        // App zoom changes the logical viewport, not an acknowledged xdg extent.
++        uint32_t w = (uint32_t)lroundf((float)s->wl_configured_w / next_ui);
++        uint32_t h = (uint32_t)lroundf((float)s->wl_configured_h / next_ui);
++        if (w && h && w <= 16384u && h <= 16384u) {
++            s->w_pt = w;
++            s->h_pt = h;
++        }
++    }
+     resize_gpu_for_shell(s);
++    if (s->kind == UI_SURFACE_WAYLAND && !s->is_panel)
++        push(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)shell_w16(s),
++                             .b = (int32_t)shell_h16(s), .t_ns = mono_ns() });
+     return 1u;
+ }
+diff --git a/pkg/ui/linux/shell_linux.h b/pkg/ui/linux/shell_linux.h
+index 9a47117..821832c 100644
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -151,4 +151,5 @@ typedef struct LinuxShell {
+     bool                  wl_fractional_fallback;
+     UiWlBackingEpoch      wl_backing;
++    UiWlProjection        wl_projection;
+     bool                  wl_scale_pending; // a new buffer scale waits for a buffer that fits it
+     struct xdg_wm_base   *xdg_base;
+@@ -292,4 +293,11 @@ typedef struct LinuxShell {
+ } LinuxShell;
+ 
++static inline uint32_t shell_w16(const LinuxShell *s) {
++    return s->kind == UI_SURFACE_WAYLAND && s->wl_projection.w16 ? s->wl_projection.w16 : s->w_pt * 16u;
++}
++static inline uint32_t shell_h16(const LinuxShell *s) {
++    return s->kind == UI_SURFACE_WAYLAND && s->wl_projection.h16 ? s->wl_projection.h16 : s->h_pt * 16u;
++}
++
+ static inline void ui_linux_scrub(uint8_t *buf, size_t len) {
+     if (!buf || len == 0u) return;
+diff --git a/pkg/ui/linux/ui_linux.h b/pkg/ui/linux/ui_linux.h
+index aba7165..80404ba 100644
+--- a/pkg/ui/linux/ui_linux.h
++++ b/pkg/ui/linux/ui_linux.h
+@@ -209,4 +209,5 @@ uint32_t ui_gpu_max_dim(const UiGpu *g);
+ // Called once after the native backend chooses an alpha-capable window, before first present.
+ void     ui_gpu_enable_transparency(UiGpu *g);
++void     ui_gpu_resize_exact(UiGpu *g, uint32_t w16, uint32_t h16, float scale, uint32_t pw, uint32_t ph);
+ void     ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale);
+ // The next frame builds a new swapchain, even at the same size.
+diff --git a/pkg/ui/linux/wayland_buffer_plan.h b/pkg/ui/linux/wayland_buffer_plan.h
+index 96be311..37f92ed 100644
+--- a/pkg/ui/linux/wayland_buffer_plan.h
++++ b/pkg/ui/linux/wayland_buffer_plan.h
+@@ -82,2 +82,32 @@ static inline bool ui_wl_backing_current(const UiWlBackingEpoch *e, uint64_t obs
+     return observed != 0 && observed != UINT64_MAX && observed == e->generation;
+ }
++
++// Use the same 1/16 point endpoints for resize events, pointer geometry
++// and shader uniforms. Never derive physical dimensions from rounded points.
++typedef struct {
++    UiWlBufferPlan buffer;
++    uint32_t w16, h16;
++    float effective;
++} UiWlProjection;
++
++static inline bool ui_wl_project(uint32_t sw, uint32_t sh, uint32_t density_120,
++                                 uint32_t zoom_milli, uint32_t max_dim, UiWlProjection *out) {
++    UiWlProjection next = {0};
++    if (!out || zoom_milli < 750u || zoom_milli > 1600u ||
++        !ui_wl_buffer_plan(sw, sh, true, true, true, density_120, 1u,
++                           max_dim, 33554432u, &next.buffer)) return false;
++    uint64_t w = ((uint64_t)sw * 16000u + zoom_milli / 2u) / zoom_milli;
++    uint64_t h = ((uint64_t)sh * 16000u + zoom_milli / 2u) / zoom_milli;
++    uint32_t product = density_120 * zoom_milli;
++    if (w < 16u || h < 16u || w > 16384u * 16u || h > 16384u * 16u ||
++        product < 30000u || product > 960000u) return false;
++    next.w16 = (uint32_t)w;
++    next.h16 = (uint32_t)h;
++    next.effective = (float)product / 120000.0f;
++    *out = next;
++    return true;
++}
++
++static inline double ui_wl_axis_zoom(uint32_t points16, int32_t surface, float fallback) {
++    return points16 && surface > 0 ? (double)surface * 16.0 / (double)points16 : (double)fallback;
++}
+diff --git a/pkg/ui/linux/wayland_linux.c b/pkg/ui/linux/wayland_linux.c
+index f196327..90ab971 100644
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -538,4 +538,12 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
+ }
+ 
++// Button events have no coordinates. Store surface units until dispatch so
++// a stationary pointer follows a new viewport or application zoom.
++static void push_wayland_point(LinuxShell *s, uint32_t kind, uint32_t mods) {
++    double zx = ui_wl_axis_zoom(s->wl_projection.w16, s->wl_destination_w, ui_scale_of(s));
++    double zy = ui_wl_axis_zoom(s->wl_projection.h16, s->wl_destination_h, ui_scale_of(s));
++    push_point(s, kind, mods, s->ptr_x / zx, s->ptr_y / zy);
++}
++
+ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {
+     (void)p;
+@@ -545,7 +553,6 @@ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
+     s->ptr_inside = true;
+     (void)apply_cursor(s, s->cur_kind);
+-    double us = (double)ui_scale_of(s);
+-    s->ptr_x = wl_fixed_to_double(x) / us;
+-    s->ptr_y = wl_fixed_to_double(y) / us;
++    s->ptr_x = wl_fixed_to_double(x);
++    s->ptr_y = wl_fixed_to_double(y);
+ }
+ // Nothing is under a pointer that has left: the scene sees it move outside the window. As on macOS,
+@@ -566,8 +573,7 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x,
+     (void)p; (void)t;
+     LinuxShell *s = d;
+-    double us = (double)ui_scale_of(s);
+-    s->ptr_x = wl_fixed_to_double(x) / us;
+-    s->ptr_y = wl_fixed_to_double(y) / us;
+-    push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
++    s->ptr_x = wl_fixed_to_double(x);
++    s->ptr_y = wl_fixed_to_double(y);
++    push_wayland_point(s, EV_MOVE, xkb_mods(s->xkb_st));
+ }
+ // A press and a release carry the point they happened at, so the host can tell a click from a drag.
+@@ -578,5 +584,5 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t,
+     if (button == 0x110u) {
+         s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+-        push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
++        push_wayland_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st));
+     }
+ }
+@@ -671,5 +677,5 @@ static void wayland_refresh_backing(LinuxShell *s) {
+     if (previous_scale != s->scale || previous_buffer_scale != s->wl_buffer_scale ||
+         previous_w != s->wl_destination_w || previous_h != s->wl_destination_h) {
+-        ui_linux_push(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)(s->w_pt * 16u), .b = (int32_t)(s->h_pt * 16u), .t_ns = mono_ns() });
++        ui_linux_push(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)shell_w16(s), .b = (int32_t)shell_h16(s), .t_ns = mono_ns() });
+         ui_linux_request_repaint(s);
+     }
+@@ -1184,12 +1190,7 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
+     if (!s->gpu) goto fail;
+     s->kind = UI_SURFACE_WAYLAND;
+-    // The size above assumed the largest limit; a smaller one can break its fit to buffer_scale.
+-    // Re-check without eagerly configuring the swapchain when (gw, gh, es) did not change.
+-    if (ui_gpu_max_dim(s->gpu) < UI_MAX_IMAGE_DIM) {
+-        float es2 = effective_scale(s);
+-        uint32_t gw2 = s->w_pt, gh2 = s->h_pt;
+-        ui_linux_wayland_gpu_dims(s, es2, &gw2, &gh2, &es2);
+-        if (gw2 != gw || gh2 != gh || es2 != es) ui_gpu_resize(s->gpu, gw2, gh2, es2);
+-    }
++    // Re-evaluate against the actual device limit and install the exact
++    // target before the first presented frame, including at unit zoom.
++    resize_gpu_for_shell(s);
+     return true;
+ fail:
+@@ -1374,12 +1375,13 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
+     if (!s->ti) return 0u;
+     if (next.active != 0u) {
+-        float ui_sc = ui_scale_of(s);
++        float zx = (float)ui_wl_axis_zoom(s->wl_projection.w16, s->wl_destination_w, ui_scale_of(s));
++        float zy = (float)ui_wl_axis_zoom(s->wl_projection.h16, s->wl_destination_h, ui_scale_of(s));
+         zwp_text_input_v3_enable(s->ti);
+-        float cx = isfinite(next.x) ? fminf(fmaxf(next.x * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
+-        float cy = isfinite(next.y) ? fminf(fmaxf(next.y * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
++        float cx = isfinite(next.x) ? fminf(fmaxf(next.x * zx, -1000000.0f), 1000000.0f) : 0.0f;
++        float cy = isfinite(next.y) ? fminf(fmaxf(next.y * zy, -1000000.0f), 1000000.0f) : 0.0f;
+         float cw_in = (isfinite(next.w) && next.w > 0.0f) ? next.w : 1.0f;
+         float ch_in = (isfinite(next.h) && next.h > 0.0f) ? next.h : 16.0f;
+-        float cw = fminf(fmaxf(cw_in * ui_sc, 1.0f), 1000000.0f);
+-        float ch = fminf(fmaxf(ch_in * ui_sc, 1.0f), 1000000.0f);
++        float cw = fminf(fmaxf(cw_in * zx, 1.0f), 1000000.0f);
++        float ch = fminf(fmaxf(ch_in * zy, 1.0f), 1000000.0f);
+         zwp_text_input_v3_set_cursor_rectangle(
+             s->ti,
+diff --git a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
+index f2313a6..129ee58 100644
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -143,5 +143,6 @@ struct UiGpu {
+     bool                surface_configured;
+     bool                headless;
+-    uint32_t            width_pt, height_pt;
++    float               width_pt, height_pt;
++    uint32_t            exact_w, exact_h;
+     uint32_t            px_w, px_h;
+     float               scale;
+@@ -445,4 +446,8 @@ static bool configure_targets(UiGpu *g) {
+     uint32_t pw = !(fw >= 1.0f) ? 1u : (fw > (float)g->max_dim ? g->max_dim : (uint32_t)fw);
+     uint32_t ph = !(fh >= 1.0f) ? 1u : (fh > (float)g->max_dim ? g->max_dim : (uint32_t)fh);
++    if (g->exact_w) {
++        pw = g->exact_w;
++        ph = g->exact_h;
++    }
+     if (g->headless) {
+         if (g->target_tex && g->px_w == pw && g->px_h == ph) return true;
+@@ -869,11 +874,11 @@ uint32_t ui_gpu_max_dim(const UiGpu *g) {
+ }
+ 
+-void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
+-    if (!g) return;
+-    uint32_t next_w = width_pt > 0 ? width_pt : g->width_pt;
+-    uint32_t next_h = height_pt > 0 ? height_pt : g->height_pt;
++static void resize_target(UiGpu *g, float next_w, float next_h, float scale, uint32_t pw, uint32_t ph) {
+     float next_sc = (isfinite(scale) && scale >= 0.25f) ? scale : g->scale;
+     bool target_ready = g->headless ? (g->target_view != NULL) : g->surface_ok;
+-    if (next_w == g->width_pt && next_h == g->height_pt && next_sc == g->scale && target_ready) return;
++    if (next_w == g->width_pt && next_h == g->height_pt && next_sc == g->scale &&
++        pw == g->exact_w && ph == g->exact_h && target_ready) return;
++    g->exact_w = pw;
++    g->exact_h = ph;
+     g->width_pt = next_w;
+     g->height_pt = next_h;
+@@ -886,4 +891,14 @@ void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale)
+ }
+ 
++void ui_gpu_resize(UiGpu *g, uint32_t w, uint32_t h, float scale) {
++    if (g) resize_target(g, w ? (float)w : g->width_pt, h ? (float)h : g->height_pt, scale, 0u, 0u);
++}
++
++void ui_gpu_resize_exact(UiGpu *g, uint32_t w16, uint32_t h16, float scale, uint32_t pw, uint32_t ph) {
++    if (!g || !pw || !ph || pw > g->max_dim || ph > g->max_dim || pw > 33554432u / ph ||
++        !w16 || !h16 || !isfinite(scale) || scale < 0.25f || scale > 8.0f) return;
++    resize_target(g, (float)w16 / 16.0f, (float)h16 / 16.0f, scale, pw, ph);
++}
++
+ void ui_gpu_retire_swapchain(UiGpu *g) {
+     if (g) g->surface_ok = false;
+@@ -1195,4 +1210,10 @@ static WGPUTextureView acquire(UiGpu *g, WGPUTexture *frame_tex) {
+             if (st.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) g->surface_ok = false;
+             if (!st.texture) return NULL;
++            if (g->exact_w && (wgpuTextureGetWidth(st.texture) != g->exact_w ||
++                               wgpuTextureGetHeight(st.texture) != g->exact_h)) {
++                release_unpresented_frame(g, NULL, st.texture);
++                g->surface_ok = false;
++                return NULL;
++            }
+             *frame_tex = st.texture;
+             WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+@@ -1990,4 +2011,8 @@ uint32_t ui_gpu_max_dim(const UiGpu *g) {
+ void ui_gpu_enable_transparency(UiGpu *g) { (void)g; }
+ 
++void ui_gpu_resize_exact(UiGpu *g, uint32_t w16, uint32_t h16, float scale, uint32_t pw, uint32_t ph) {
++    (void)g; (void)w16; (void)h16; (void)scale; (void)pw; (void)ph;
++}
++
+ void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
+     (void)g; (void)width_pt; (void)height_pt; (void)scale;

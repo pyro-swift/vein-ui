@@ -4,7 +4,7 @@
 # 100% portable, and avoids WSLg wayland-0/:0 hangs via isolated Weston & Xvfb probes.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# != 1 ]]; then echo "usage: $0 <Blood-v0.0.22-directory>" >&2; exit 2; fi
+if [[ $# != 1 && ( $# != 2 || $2 != --sway-tree22 ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--sway-tree22]" >&2; exit 2; fi
 pin=$(cd "$1" && pwd)
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'BLOCKED: linux-host requires x86_64 Linux' >&2; exit 2; }
 
@@ -28,13 +28,8 @@ grep -Fxq "$release  $archive" "$pin/SHA256SUMS.txt"
 [[ $(git -C "$pin/source" rev-parse HEAD) == "$source" ]]
 [[ $(git -C "$pin/source" rev-parse "$source:pkg/ui") == "$ui_tree" ]]
 
-# Portability guard: engine/*.blood must stay 100% host-agnostic.
-if grep -rnE 'ui\.Window|ui\.WindowHost|MacReceiptHost|LinuxHost|vein_host_mac|vein_host_linux|blood_mac_|blood_linux_' "$repo/engine/"*.blood; then
-    echo "FAIL: engine/*.blood must remain 100% portable without Window/Mac/Linux host references" >&2
-    exit 1
-fi
-
 mkdir -p "$repo/build"
+export GIT_CEILING_DIRECTORIES="$repo/build"
 out=$(mktemp -d "$repo/build/linux-host.XXXXXX")
 mkdir -p "$out/ws" "$out/rt"
 chmod 700 "$out/rt"
@@ -55,31 +50,60 @@ export BLOOD_TEST_TIMEOUT_MS=${BLOOD_TEST_TIMEOUT_MS:-240000}
     "$blood" --version
     uname -a
     "$BLOOD_CC" --version | head -n 2
-    weston --version
+    if [[ $# == 1 ]]; then weston --version; fi
     timeout 5 env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$out/rt" vulkaninfo --summary 2>&1 | grep -E 'driverVersion|deviceType|deviceName|driverName|vendorID' || true
 } | tee "$out/pin.txt"
 
 git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C "$out/ws"
-"$repo/scripts/stage-constraint-flow.sh" "$out/ws" | tee "$out/constraint-flow-patch.txt"
-"$repo/scripts/stage-overlay-anchors.sh" "$out/ws" | tee "$out/overlay-anchors-patch.txt"
-"$repo/scripts/stage-planned-grid.sh" "$out/ws" | tee "$out/planned-grid-patch.txt"
-"$repo/scripts/stage-composite-semantics.sh" "$out/ws" | tee "$out/composite-semantics-patch.txt"
-"$repo/scripts/stage-environment.sh" "$out/ws" | tee "$out/environment-patch.txt"
-"$repo/scripts/stage-linux-host.sh" "$out/ws" | tee "$out/linux-host-patch.txt"
-if [[ -f "$repo/scripts/stage-linux-ime-atspi.sh" ]]; then
-    "$repo/scripts/stage-linux-ime-atspi.sh" "$out/ws" | tee "$out/linux-ime-atspi-patch.txt"
+if [[ ${2:-} == --sway-tree22 ]]; then
+    "$repo/scripts/stage-linux-dpi.sh" "$out/ws" --sway | tee "$out/strict-dpi.txt"
+    mv "$out/ws" "$out/dpi"
+    mv "$out/dpi/host" "$out/ws"
+else
+    "$repo/scripts/stage-constraint-flow.sh" "$out/ws" | tee "$out/constraint-flow-patch.txt"
+    "$repo/scripts/stage-overlay-anchors.sh" "$out/ws" | tee "$out/overlay-anchors-patch.txt"
+    "$repo/scripts/stage-planned-grid.sh" "$out/ws" | tee "$out/planned-grid-patch.txt"
+    "$repo/scripts/stage-composite-semantics.sh" "$out/ws" | tee "$out/composite-semantics-patch.txt"
+    "$repo/scripts/stage-environment.sh" "$out/ws" | tee "$out/environment-patch.txt"
+    "$repo/scripts/stage-linux-host.sh" "$out/ws" | tee "$out/linux-host-patch.txt"
+    if [[ -f "$repo/scripts/stage-linux-ime-atspi.sh" ]]; then
+        "$repo/scripts/stage-linux-ime-atspi.sh" "$out/ws" | tee "$out/linux-ime-atspi-patch.txt"
+    fi
 fi
 
 mkdir -p "$out/ws/fixtures"
-cp -R "$repo/engine" "$out/ws/engine"
+# The current portable engine requires newer Mark and ResourceId APIs.
+engine_pin=d9ca396dce89a8abe72f283d24856e9f27085314
+git -C "$repo" archive "$engine_pin" engine | tar -xf - -C "$out/ws"
+echo "$engine_pin" > "$out/engine-revision.txt"
+# Portability guard: engine/*.blood must stay 100% host-agnostic.
+if grep -rnE 'ui\.Window|ui\.WindowHost|MacReceiptHost|LinuxHost|vein_host_mac|vein_host_linux|blood_mac_|blood_linux_' "$out/ws/engine/"*.blood; then
+    echo "FAIL: engine/*.blood must remain 100% portable without Window/Mac/Linux host references" >&2
+    exit 1
+fi
 cp -R "$repo/host_linux" "$out/ws/host_linux"
 cp -R "$repo/fixtures/linux-host" "$out/ws/fixtures/linux-host"
-cp "$out/ws/fixtures/linux-host/native_main.blood.txt" "$out/ws/fixtures/linux-host/native_main.blood"
+if [[ ${2:-} == --sway-tree22 ]]; then
+    cp "$repo/fixtures/linux-dpi/tree.blood.in" "$out/ws/fixtures/linux-host/native_main.blood"
+else
+    cp "$out/ws/fixtures/linux-host/native_main.blood.txt" "$out/ws/fixtures/linux-host/native_main.blood"
+fi
 cat > "$out/ws/workspace.blood" <<'WORKSPACE'
 Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/abi", "pkg/verify", "engine", "host_linux", "fixtures/linux-host"] }
 WORKSPACE
 
 cd "$out/ws"
+if [[ ${2:-} == --sway-tree22 ]]; then
+    "$blood" --db "$out/tree-db" build vein_linux_host.main -o "$out/wayland-live"
+    cd "$out"
+    sha256_list wayland-live ws/fixtures/linux-host/native_main.blood ws/engine/*.blood ws/host_linux/*.blood >tree-staged.sha256
+    bash "$repo/fixtures/linux-dpi/run-sway.sh"
+    grep -Fxq "TREE_PASS strict unconfirmed input refused" wire.log
+    sha256_check tree-staged.sha256
+    exit 0
+fi
+CC="$BLOOD_CC" bash "$repo/fixtures/linux-presentation/check-staged-receipt.sh" "$out/ws" | tee "$out/receipt.txt"
+"$blood" --db "$out/db" test fixtures/linux-host/target_tests.blood | tee "$out/target_tests.txt"
 cflags=$(pkg-config --cflags freetype2 harfbuzz fontconfig wayland-client xkbcommon xcb xcb-randr dbus-1)
 for cfile in shell_linux.c wgpu_linux.c text_linux.c a11y_linux.c smoke_linux.c protocols_linux.c; do
     "$BLOOD_CC" -std=c23 -Wall -Wextra -Wshadow -Werror -fsyntax-only -Ipkg/ui -Ipkg/ui/linux -Ipkg/ui/linux/third_party -I/usr/local/include/webgpu $cflags "pkg/ui/linux/$cfile"
@@ -96,10 +120,12 @@ env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$out/rt" \
 python3 "$repo/fixtures/linux-host/linux_probe.py" "$out/ws" "$out/linux_host_native" "$out" | tee "$out/probe.txt"
 
 (
+    sha256_list engine/*.blood > "$out/engine.sha256"
+    sha256_check "$out/engine.sha256" >&2
     cd "$repo"
     sha256_list \
-        engine/package.blood engine/identity.blood engine/presented.blood engine/geometry.blood engine/input.blood engine/resources.blood \
         host_linux/package.blood host_linux/session.blood host_linux/input_bridge.blood host_linux/resource_bridge.blood host_linux/strict_receipt.blood host_linux/ime_clipboard.blood host_linux/a11y_bridge.blood \
+        fixtures/linux-host/target_tests.blood fixtures/linux-presentation/check-staged-receipt.sh \
         fixtures/linux-host/package.blood fixtures/linux-host/host_tests.blood fixtures/linux-host/native_main.blood.txt fixtures/linux-host/linux_probe.py \
         patches/blood-v0.0.22-linux-host.patch
 ) | tee "$out/sources.sha256"
