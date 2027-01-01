@@ -84,6 +84,12 @@ for cfile in shell_linux.c wgpu_linux.c text_linux.c a11y_linux.c smoke_linux.c 
     "$BLOOD_CC" -std=c23 -Wall -Wextra -Wshadow -Werror -fsyntax-only -Ipkg/ui -Ipkg/ui/linux -Ipkg/ui/linux/third_party -I/usr/local/include/webgpu $cflags "pkg/ui/linux/$cfile"
 done
 
+"$BLOOD_CC" -std=c23 -Wall -Wextra -Wshadow -Werror -O1 -I. -ffunction-sections -fdata-sections \
+    fixtures/linux-ime-atspi/retry143.c pkg/ui/linux/a11y_linux.c $cflags \
+    -Wl,--gc-sections,--wrap=dbus_bus_get -ldbus-1 -lm -o "$out/retry143"
+env -u DISPLAY -u WAYLAND_DISPLAY -u AT_SPI_BUS_ADDRESS -u DBUS_SESSION_BUS_ADDRESS \
+    dbus-run-session -- "$out/retry143" 2>&1 | tee "$out/retry143.txt"
+
 env -u WAYLAND_DISPLAY -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$out/rt" \
     "$blood" --db "$out/db" test pkg/ui/window_host_tests.blood | tee "$out/window_host_tests.txt"
 env -u WAYLAND_DISPLAY -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$out/rt" \
@@ -450,7 +456,7 @@ PY
     sha256_list \
         host_linux/ime_clipboard.blood host_linux/a11y_bridge.blood \
         fixtures/linux-ime-atspi/package.blood fixtures/linux-ime-atspi/ime_atspi_tests.blood \
-        fixtures/linux-ime-atspi/native_main.blood.txt \
+        fixtures/linux-ime-atspi/native_main.blood.txt fixtures/linux-ime-atspi/retry143.c \
         patches/blood-v0.0.22-linux-ime-atspi.patch
 ) | tee "$out/sources.sha256"
 (cd "$repo" && sha256_check "$out/sources.sha256")
