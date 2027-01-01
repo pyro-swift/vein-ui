@@ -1,0 +1,208 @@
+namespace ordinary_overlay_probe
+
+priv struct Native {s:Model,scene:ui.Scene<Msg>,win:ui.Window,clock:u64=1000000u64}
+priv fn Native.frame(mut n:Native) needs {ui.WindowHost} {
+    let accepted=n.scene.step_host_with(n.s,mut n.win,draw)
+    let _=n.win.present_offscreen(mut n.scene,accepted,false)
+}
+priv fn Native.open(allow_outside:bool,bind_dismiss:bool=true,nested:bool=false,close_on_cancel:bool=false)->Native needs {ui.WindowHost} {
+    let win=ui.Window.open(400.0,260.0,"Ordinary anchored overlay",.Light,.Headless{scale:.Scale1x})
+    assert win.is_open()
+    let scene=ui.Scene.open<Msg>(64u64,400.0,260.0)
+    scene.prefer(.Instant)
+    let n=Native{s:Model{allow_outside,bind_dismiss,nested,close_on_cancel},scene:move scene,win:move win}
+    n.frame()
+    assert n.scene.overlay_scope_count()==(if nested {2u64} else {1u64}) && n.scene.control(base()).is_some() && n.scene.control(option()).is_some()
+    move n
+}
+priv fn Native.send(mut n:Native,kind:u32,a:i32,b:i32=0) needs {ui.WindowHost} {
+    n.clock+=1000000u64
+    assert n.win.route_event_with(ui.engine.HostEvent{kind,mods:0u32,a,b,t_ns:n.clock},mut n.scene,mut n.s,draw,on)
+    n.frame()
+}
+priv fn center(scene:ui.Scene<Msg>,id:ui.Id)->(i32,i32) {
+    let r=scene.rect_of(id) ?? ui.Rect.zero()
+    assert r.w>0.0 && r.h>0.0 && r.x>=0.0 && r.y>=0.0 && r.x+r.w<=400.0 && r.y+r.h<=260.0
+    (((r.x+r.w*0.5)*16.0).to_i32(),((r.y+r.h*0.5)*16.0).to_i32())
+}
+priv fn Native.click(mut n:Native,id:ui.Id) needs {ui.WindowHost} {
+    let (x,y)=center(n.scene,id)
+    n.send(ui.engine.EV_DOWN,x,y);n.send(ui.engine.EV_UP,x,y)
+}
+
+test "Native ordinary route consumes the first outside gesture and only the next reaches base" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true);defer n.win.close();defer n.scene.close()
+        n.click(field());assert n.scene.focused()==field() && n.s.open
+        let (x,y)=center(n.scene,base())
+        assert n.scene.overlay_outside_pending(x.to_f32()/16.0,y.to_f32()/16.0)
+        n.send(ui.engine.EV_DOWN,x,y)
+        let after_down=n.s.dismissals
+        n.send(ui.engine.EV_UP,x,y)
+        assert [after_down,n.s.dismissals,n.s.base]==[1u64,1u64,0u64]
+        assert !n.s.open && n.scene.focused()==field() && n.scene.control(option()).is_none()
+        n.click(base());assert n.s.base==1u64 && n.s.dismissals==1u64
+    }
+}
+
+test "Native ordinary nonmodal outside-disabled policy permits base without dismissing" {
+    provide {ui.WindowHost} {
+        let n=Native.open(false);defer n.win.close();defer n.scene.close()
+        let (x,y)=center(n.scene,base())
+        assert !n.scene.overlay_outside_pending(x.to_f32()/16.0,y.to_f32()/16.0)
+        n.click(base())
+        assert n.s.base==1u64 && n.s.dismissals==0u64 && n.s.open && n.scene.control(option()).is_some()
+    }
+}
+
+test "Native ordinary outside dismissal cancels earlier option capture before release" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true);defer n.win.close();defer n.scene.close()
+        let (px,py)=center(n.scene,option());let (x,y)=center(n.scene,base())
+        n.send(ui.engine.EV_DOWN,px,py)
+        assert n.s.picks==0u64 && n.s.dismissals==0u64
+        n.send(ui.engine.EV_DOWN,x,y);n.send(ui.engine.EV_UP,px,py)
+        assert [n.s.dismissals,n.s.picks,n.s.base,n.s.cancels]==[1u64,0u64,0u64,1u64]
+        assert !n.s.open && n.scene.control(option()).is_none()
+        n.click(base());assert n.s.base==1u64
+    }
+}
+
+test "Native ordinary editor remains focused and editable through scoped Escape" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true);defer n.win.close();defer n.scene.close()
+        n.click(field());assert n.scene.focused()==field() && n.s.open && n.s.dismissals==0u64
+        n.send(ui.engine.EV_TEXT,0,120)
+        assert n.s.value.contains("x") && n.scene.focused()==field() && n.s.open
+        let value=n.s.value.clone()
+        n.send(ui.engine.EV_KEY,ui.engine.HOST_KEY_ESCAPE)
+        assert !n.s.open && n.s.dismissals==1u64 && n.s.base==0u64 && n.s.value==value
+        assert n.scene.focused()==field() && n.scene.control(option()).is_none()
+        n.send(ui.engine.EV_KEY,ui.engine.HOST_KEY_ESCAPE)
+        assert n.s.dismissals==1u64 && n.scene.focused()==field()
+    }
+}
+
+test "Raw Scene retains explicit helper ownership, not automatic host dismissal" {
+    let scene=ui.Scene.open<Msg>(64u64,400.0,260.0);defer scene.close();scene.prefer(.Instant)
+    let s=Model{}
+    let shell=ui.FakeShell{}
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    let (x,y)=center(scene,base());let px=x.to_f32()/16.0;let py=y.to_f32()/16.0
+    assert scene.overlay_outside_pending(px,py)
+    scene.input_with(mut s,.Down{x:px,y:py},draw,on)
+    scene.input_with(mut s,.Up{x:px,y:py},draw,on)
+    assert s.open && s.base==1u64 && s.dismissals==0u64
+    scene.input_with(mut s,.Cancel,draw,on)
+    assert scene.dismiss_outside_with(mut s,px,py,draw,on)
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    scene.input_with(mut s,.Up{x:px,y:py},draw,on)
+    assert !s.open && s.base==1u64 && s.dismissals==1u64
+}
+
+
+test "No scoped binding never borrows an unrelated Escape shortcut" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true,false);defer n.win.close();defer n.scene.close()
+        n.click(base())
+        assert n.s.open && n.s.base==1u64 && n.s.dismissals==0u64 && n.s.unrelated==0u64
+    }
+}
+
+test "Cancellation may retire the accepted panel before its outside action" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true,true,false,true);defer n.win.close();defer n.scene.close()
+        let (px,py)=center(n.scene,option());let (x,y)=center(n.scene,base())
+        n.send(ui.engine.EV_DOWN,px,py);n.send(ui.engine.EV_DOWN,x,y);n.send(ui.engine.EV_UP,x,y)
+        assert n.s.cancels==1u64 && !n.s.open && n.s.dismissals==0u64 && n.s.base==0u64 && n.s.picks==0u64
+        n.click(base());assert n.s.base==1u64
+    }
+}
+
+test "Nested nonmodal scopes protect their actual anchor and dismiss topmost once" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true,true,true);defer n.win.close();defer n.scene.close()
+        n.click(option());assert n.s.open && n.s.nested && n.s.child_dismissals==0u64 && n.s.picks==1u64
+        n.click(base());assert n.s.open && !n.s.nested && n.s.child_dismissals==1u64 && n.s.dismissals==0u64 && n.s.base==0u64
+        n.click(base());assert !n.s.open && n.s.dismissals==1u64 && n.s.base==0u64
+        n.click(base());assert n.s.base==1u64
+    }
+}
+
+test "Marked input blocks scoped Escape until explicit unmark" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true);defer n.win.close();defer n.scene.close()
+        n.click(field());assert n.scene.focused()==field()
+        n.scene.input_with(mut n.s,.Preedit{text:"mark",cursor_start:0,cursor_end:4},draw,on);n.frame()
+        assert n.scene.overlay_composing() && n.s.open && n.s.value=="draft"
+        n.send(ui.engine.EV_KEY,ui.engine.HOST_KEY_ESCAPE)
+        // Direct key dispatch does not invent the platform IME's unmark.
+        // While marked, the scoped dismissal remains suppressed.
+        assert n.scene.overlay_composing() && n.s.open && n.s.dismissals==0u64 && n.s.value=="draft"
+        n.scene.input_with(mut n.s,.Preedit{text:"",cursor_start:0,cursor_end:0},draw,on);n.frame()
+        assert !n.scene.overlay_composing() && n.s.open && n.s.value=="draft"
+        n.send(ui.engine.EV_KEY,ui.engine.HOST_KEY_ESCAPE)
+        assert !n.s.open && n.s.dismissals==1u64 && n.scene.focused()==field()
+    }
+}
+
+test "Lost outside release cannot swallow a later independent click" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true);defer n.win.close();defer n.scene.close()
+        let (x,y)=center(n.scene,base());n.send(ui.engine.EV_DOWN,x,y)
+        assert !n.s.open && n.s.dismissals==1u64 && n.s.base==0u64
+        // A new press supersedes the lost release; a blur is another cancellation.
+        n.send(ui.engine.EV_BLUR,0)
+        n.click(base());assert n.s.base==1u64 && n.s.dismissals==1u64
+    }
+}
+
+test "A dropped replacement cannot grant an old outside action or click-through" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true);defer n.win.close();defer n.scene.close()
+        let (x,y)=center(n.scene,base())
+        n.scene.auto_confirm=false;n.s.open=false;n.scene.invalidate()
+        let _=n.scene.step_host_with(n.s,mut n.win,draw)
+        let .Some(stamp)=n.scene.prepared_stamp() else {assert false;return}
+        let receipt=ui.authority.Submission{stamp,device_gen:1u64,fence:1u64}
+        assert n.scene.submit_present(receipt) && n.scene.confirm_present(receipt,.Dropped)
+        assert n.scene.overlay_scope_count()==1u64
+        n.send(ui.engine.EV_DOWN,x,y);n.send(ui.engine.EV_UP,x,y)
+        assert n.s.dismissals==0u64 && n.s.base==0u64
+        n.scene.auto_confirm=true;n.scene.invalidate();n.frame()
+        assert n.scene.overlay_scope_count()==0u64
+        n.click(base());assert n.s.base==1u64
+    }
+}
+
+test "Queued keyboard retirement cannot turn a frozen outside press into base activation" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true);defer n.win.close();defer n.scene.close()
+        n.click(field());assert n.scene.focused()==field()
+        let (x,y)=center(n.scene,base())
+        assert n.win.post_event(ui.engine.EV_KEY,0u32,ui.engine.HOST_KEY_ESCAPE,0)
+        assert n.win.post_event(ui.engine.EV_DOWN,0u32,x,y)
+        assert n.win.post_event(ui.engine.EV_UP,0u32,x,y)
+        let events:buf<ui.engine.HostEvent>=std.buf.filled<ui.engine.HostEvent>(16u64,ui.engine.HostEvent{kind:0u32,mods:0u32,a:0,b:0,t_ns:0u64})
+        let into:[ui.engine.HostEvent]=std.buf.slice_mut<ui.engine.HostEvent>(mut events,0u64,16u64)
+        assert n.win.poll_inputs_with(0u64,mut into,mut n.scene,mut n.s,ui.OutlineText{},draw,on)
+        n.frame()
+        assert !n.s.open && n.s.dismissals==1u64 && n.s.base==0u64
+        n.click(base());assert n.s.base==1u64
+    }
+}
+
+test "Marked input outside gesture neither commits text nor reaches base" {
+    provide {ui.WindowHost} {
+        let n=Native.open(true);defer n.win.close();defer n.scene.close()
+        n.click(field());assert n.scene.focused()==field()
+        n.scene.input_with(mut n.s,.Preedit{text:"mark",cursor_start:0,cursor_end:4},draw,on);n.frame()
+        assert n.scene.overlay_composing() && n.s.open && n.s.value=="draft"
+        n.click(base())
+        assert !n.s.open && n.s.dismissals==1u64 && n.s.base==0u64 && n.s.value=="draft" && n.scene.focused()==field()
+        n.scene.input_with(mut n.s,.Preedit{text:"",cursor_start:0,cursor_end:0},draw,on);n.frame()
+        assert n.s.value=="draft" && !n.scene.overlay_composing()
+        n.send(ui.engine.EV_TEXT,0,120)
+        assert n.s.value.contains("x") && n.scene.focused()==field() && n.s.dismissals==1u64
+    }
+}
