@@ -1,0 +1,63 @@
+namespace preview
+
+priv fn expect_name(tree:ui.engine.SemTree,s:ui.engine.Sem,want:str) {
+    let bytes=tree.name_bytes()
+    assert s.label_len.to_u64()==want.len()
+    for i in 0u64..want.len() {assert bytes[s.label_at.to_u64()+i]==want.byte(i)}
+}
+test "named structural groups preserve logical parents but lose Web option admission" {
+    for grouped in [false,true] {
+        let surface=ui.web.Surface.open<Msg>(358.0,340.0,true)
+        let model=Model{grouped,open:true,selected:2u32}
+        let h=surface.step_with(mut model,1000u64,0u32,0u32,0,0,draw,on)
+        let .Some(list)=surface.win.a11y.node(panel_id()) else {assert false;return}
+        assert list.composite is .Some(c) && c.role is .ListBox
+        expect_name(surface.win.a11y.curr,list,"Colors")
+        for first in [true,false] {
+            let id=option_id(model,first)
+            let .Some(row)=surface.win.a11y.node(id) else {assert false;return}
+            assert row.composite is .Some(c) && c.role is .Option && c.selected==!first
+            if grouped {
+                let .Some(group)=surface.win.a11y.node(group_id(first)) else {assert false;return}
+                assert group.role is .Group && group.parent==panel_id() && row.parent==group.id
+                expect_name(surface.win.a11y.curr,group,if first{"Warm"}else{"Cool"})
+            }else{assert row.parent==panel_id()}
+            let found=false
+            for wire in surface.controls {
+                if wire.id==id.bits {
+                    found=true
+                    assert ((wire.reserved & 4u16)!=0u16)==!grouped
+                    assert (wire.pad!=0u32)==!grouped
+                    assert ((wire.flags & ui.SELECTED)!=0u8)==!first
+                }
+            }
+            assert found
+        }
+        assert h.controls==2u32
+        assert h.semantic_owners==(if grouped{0u32}else{2u32})
+        assert surface.win.a11y.curr.choice_owners().len()==(if grouped{0u64}else{1u64})
+    }
+}
+
+test "named passive selectable group preserves direct logical child only" {
+    let surface=ui.web.Surface.open<Msg>(358.0,340.0,true)
+    let model=Model{}
+    let h=surface.step_with(mut model,1000u64,0u32,0u32,0,0,draw,on)
+    let group_id=ui.key("root").child("base").child("plain_group")
+    let .Some(group)=surface.win.a11y.node(group_id) else {assert false;return}
+    assert group.role is .Group
+    expect_name(surface.win.a11y.curr,group,"Display mode")
+    let .Some(child)=surface.win.a11y.node(group_id.child("plain")) else {assert false;return}
+    assert child.parent==group_id
+    let witnessed=false
+    for control in surface.controls {
+        if control.id==child.id.bits {
+            assert control.parent==group_id.bits && (control.flags & ui.SELECTED)!=0u8
+            assert control.reserved==0u16 && control.pad==0u32
+            witnessed=true
+        }
+        assert control.id!=group_id.bits
+    }
+    assert witnessed
+    assert h.semantic_owners==1u32 // Only the select-only trigger, not Display mode.
+}
