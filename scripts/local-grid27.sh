@@ -16,10 +16,15 @@ for pair in stock:explicit portable:explicit portable:planned; do
         mkdir -p local_grid
         cp "$fixture"/*.blood local_grid/
         cp "$fixture/${pair#*:}.inc" local_grid/variant.blood
+        expected=1
+        if [[ $pair == portable:planned ]]; then
+            cp "$fixture/actions.inc" local_grid/actions_tests.blood
+            expected=3
+        fi
         echo "Workspace { members:[$members,\"local_grid\"] }" > workspace.blood
         echo "$pair"
         "$blood" --db "$out/${pair%:*}-db" test local_grid/ --engine native --show-output --timeout 60 |
             tee "$out/$pair.log"
-        grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/$pair.log"
+        grep -Fq "executed=$expected passed=$expected failed=0 skipped=0 refused=0" "$out/$pair.log"
     )
 done

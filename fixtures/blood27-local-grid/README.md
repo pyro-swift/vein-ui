@@ -21,6 +21,26 @@ of the fourth cell on every step.
 
 Explicit tracks preserve their count even when the four cells cannot fit.
 Reuse the staged planned grid for this equal-minimum case. The control does
-not rule out other stock solutions. Heterogeneous text, flow, late allocation
-by weighted parents, focus and action delivery still need separate checks.
-This probe changes no runtime defaults or pins.
+not rule out other stock solutions.
+
+## Interaction under fractional allocation
+
+The staged-only pair uses the same four Hug buttons with unequal labels in
+a wrapping row and a planned grid. The first track of a 2:1 parent grid gets
+two thirds of 570, 300 and 570 pt in sequence. With 10 pt padding on both
+sides the group receives 360, 180 and 360 pt. Both variants put the fourth
+button on the first line, a later line, then the first line again. On each
+layout the next sibling starts exactly at the group's and last button's
+bottom. Four Tabs select the keyboard target before resizing.
+
+Each variant keeps focus through the width changes. One click at each
+current center and one final Enter produce four actions for the fourth
+button. A click at its former center after shrinking produces none.
+Selection here is consumer state. No Kit, viewport query, previous layout
+read during declaration or native focus injection is involved.
+
+Reuse the staged wrapping row for these heterogeneous labels. The fixed
+80 pt planned minimum is a caller policy, not a measurement of each label.
+These tests do not establish ink fit for arbitrary labels, font providers,
+native keyboard delivery or retained-tree parity. No runtime default or
+pin changes are needed to remove the probe.
