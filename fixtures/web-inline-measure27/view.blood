@@ -1,0 +1,58 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Open, Close, Hit, Keep }
+struct Model { open:bool=false, hits:u32=0u32 }
+fn base()->ui.Id {ui.key("root").child("owner")}
+fn trigger()->ui.Id {base().child("trigger")}
+fn action()->ui.Id {base().child("panel").child("done")}
+fn font()->ui.Font {ui.Font.sized(13.0,ui.FACE_MEDIUM)}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let r=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    v.button_box("before","Before",.Fixed(80.0),.Fixed(24.0),ui.StyleId.none(),.Keep)
+    let owner=v.open_stack("owner",ui.Box.fixed(80.0,24.0))
+    v.button_box("trigger","Open",.Fill,.Fixed(24.0),ui.StyleId.none(),.Open)
+    if s.open {
+        let ov=v.style(ui.Style{overlay:true,blocks_input:true,clip_children:true,
+            bg:.Some(ui.Color.from_rgb(0x202020u32,1.0)),pad:ui.Insets.all(8.0)})
+        let p=v.open_col("panel",ui.Box{w:.Fixed(240.0),h:.Hug,gap:4.0,style:ov})
+        let body=v.style(ui.Style{font:font(),color:.Some(ui.Color.from_rgb(0xffffffu32,1.0))})
+        v.text_box("body","A panel with several words and more content.\n第二行",.Fill,.Hug,body)
+        let button=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x22cc44u32,1.0)),radius:0.0})
+        v.button_box("done","Done",.Fill,.Fixed(24.0),button,.Hit)
+        v.on_key(.Escape,ui.Mods{},.Close)
+        v.on_key(.Tab,ui.Mods{},.Close)
+        v.on_key(.Tab,ui.Mods{shift:true},.Close)
+        v.end(move p)
+        assert v.place_anchor(trigger(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:0,
+            offset_cross:0,margin:0,placement:.BottomStart,flip:true,shift:true},false,.Some(ui.OverlayPolicy{}))
+    }
+    v.end(move owner)
+    v.button_box("after","After",.Fixed(80.0),.Fixed(24.0),ui.StyleId.none(),.Keep)
+    let style=v.style(ui.Style{font:font(),pad:ui.Insets.xy(12.0,0.0)})
+    v.button_box("draw","Overview",.Fixed(v.measure_text("Overview",font())+24.0),.Fixed(24.0),style,.Keep)
+    v.button_box("hug","Overview",.Hug,.Fixed(24.0),style,.Keep)
+    let sample=if s.open {"query-only-open"} else {"query-only-closed"}
+    let a=v.measure_text(sample,font())
+    let b=v.measure_text(sample,font())
+    v.button_box("query","Query",.Fixed(a+b),.Fixed(24.0),style,.Keep)
+    v.end(move r)
+}
+
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match msg {
+        .Open=> {s.open=true;c.focus(action())}
+        .Close=> {s.open=false;c.focus(trigger())}
+        .Hit=> {s.hits+=1u32}
+        .Keep=> ()
+    }
+    c
+}
+
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.hits*2u32+(if s.model.open {1u32} else {0u32})
+}

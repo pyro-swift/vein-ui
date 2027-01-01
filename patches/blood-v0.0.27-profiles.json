@@ -21,7 +21,8 @@
     "select-only-semantics",
     "web-select-only-semantics",
     "field-semantics",
-    "web-field-semantics"
+    "web-field-semantics",
+    "quiescent-inline-anchor-cap"
   ],
   "rebases": [
     "layout-environment",
@@ -76,7 +77,8 @@
     "select-only-semantics": "ff10f21042fd3cce9909c01716e1d39e3475727f123bda01adf474a44a7d42bd",
     "web-select-only-semantics": "93390b675f111016883cfd4f239c7ad0c0576b8934c96d0e57440dff3eeca18f",
     "field-semantics": "f0e3a66d2ce01dd06752ae7e63483ee3a849f498740bd932c0590fa9727d7bec",
-    "web-field-semantics": "488a1996a8d1a0228ec60766a66c048c0f033a409b813b73be48d715cf3c428d"
+    "web-field-semantics": "488a1996a8d1a0228ec60766a66c048c0f033a409b813b73be48d715cf3c428d",
+    "quiescent-inline-anchor-cap": "9eaf4257aef71d7d92ece6690c5a934ae2c442a85d2d5cd5c923e79414e19f31"
   },
   "profiles": {
     "stock": {
@@ -672,6 +674,15 @@
         "web-field-semantics"
       ],
       "sha256": "92c4ac595939b057b2947b02bef1f0e1b34482a0196ff8474da55acca90734f3"
+    },
+    "web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus-tab-exit-select-only-inline-anchor-hug-draw-measure": {
+      "base": "web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus-tab-exit-select-only",
+      "patches": [
+        "inline-anchor-hug",
+        "web-draw-measure",
+        "quiescent-inline-anchor-cap"
+      ],
+      "sha256": "da1c981e429202f3f9a10072ff604e998c430ce1b40a023b86d469f327a70e4d"
     }
   }
 }
