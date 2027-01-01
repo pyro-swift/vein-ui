@@ -1,0 +1,11 @@
+--- a/blood-v0.0.27-web-font-field-semantics.patch
++++ b/blood-v0.0.27-web-font-field-semantics.patch
+@@ -112,7 +112,7 @@
+ -  HEADER, STRIDE, A11Y, SURFACE, decodeWakeup,
+ +  HEADER, STRIDE, A11Y, ROLE, SURFACE, decodeWakeup,
+  } from './abi.js'
+- import { readRuns, textFont } from './render.js'
++ import { readRuns, textFont, registeredTextExtent } from './render.js'
+  import { formatTrap } from './trap.js'
+ @@ -210,6 +210,7 @@
+      text: makePlane(1, e.read_surface_text),

@@ -23,7 +23,9 @@
     "field-semantics",
     "web-field-semantics",
     "quiescent-inline-anchor-cap",
-    "partial-field-reveal"
+    "partial-field-reveal",
+    "web-font-select-only-semantics",
+    "web-font-field-semantics"
   ],
   "rebases": [
     "layout-environment",
@@ -34,7 +36,9 @@
     "web-backing-scale",
     "web-composition",
     "web-composite-keys",
-    "mac-hierarchy-roles"
+    "mac-hierarchy-roles",
+    "web-font-select-only-semantics",
+    "web-font-field-semantics"
   ],
   "patches": {
     "composite": "b1c8cd35f099735cfe20b9bf06422cd2bcdc5288c703a94bb1defc704d80db97",
@@ -82,7 +86,9 @@
     "web-field-semantics": "488a1996a8d1a0228ec60766a66c048c0f033a409b813b73be48d715cf3c428d",
     "quiescent-inline-anchor-cap": "9eaf4257aef71d7d92ece6690c5a934ae2c442a85d2d5cd5c923e79414e19f31",
     "mac-hierarchy-roles": "b083a36d82764b0b0b98fcfbcb5f04e8d8bcb5529cc3cf724ac6c8427e7ff67b",
-    "partial-field-reveal": "350f31db05d0e43fbfad98c475cb194f482efb7bf3cf9edfa4e210a5dcb05e11"
+    "partial-field-reveal": "350f31db05d0e43fbfad98c475cb194f482efb7bf3cf9edfa4e210a5dcb05e11",
+    "web-font-select-only-semantics": "776699b12f619224cebf1a0aa1360797d5003c9311ab79b6f3e16fa254191668",
+    "web-font-field-semantics": "79ce01644bccc0a2aa959ba29b015caffe4dc384dd0fd6854ca6197e3b5e46ac"
   },
   "profiles": {
     "stock": {
@@ -780,9 +786,36 @@
         "partial-field-reveal"
       ],
       "sha256": "a6995bab40de7e7e0ccba0531e07ab16979166ee56331717b81761dfe23ac6f7"
+    },
+    "web-common-roles": {
+      "base": "web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus-tab-exit-select-only-inline-anchor-hug-draw-measure",
+      "patches": [
+        "field-semantics",
+        "web-field-semantics",
+        "partial-field-reveal"
+      ],
+      "sha256": "e61b8c8c11dd8855cde401880db1770b876080d0d08888ead66f711d554c78bf"
+    },
+    "web-font-common-roles": {
+      "base": "web-font-hover-focus-choices-lifecycle-draw-measure",
+      "patches": [
+        "web-popup-nav",
+        "orphan-portal-focus",
+        "web-tab-exit",
+        "select-only-semantics",
+        "web-font-select-only-semantics",
+        "field-semantics",
+        "web-font-field-semantics",
+        "inline-anchor-hug",
+        "quiescent-inline-anchor-cap",
+        "partial-field-reveal"
+      ],
+      "sha256": "c0c4da731dc0a819045813d59160b663c1b0c9c6be32b0bfb083875f4c10ea1b"
     }
   },
   "rebase_sources": {
-    "mac-hierarchy-roles": "mac-hierarchy"
+    "mac-hierarchy-roles": "mac-hierarchy",
+    "web-font-select-only-semantics": "web-select-only-semantics",
+    "web-font-field-semantics": "web-field-semantics"
   }
 }
