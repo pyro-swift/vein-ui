@@ -1,0 +1,2 @@
+TABLE_144_OK records=100000 columns=5 narrow_columns=3 selected_birth_key=17179869189 source_ns=4736125 reorder_ns=4663917 visible_commit_to_receipt_ns=27108458 realized=13 presented_nodes=62 semantic_nodes=62 native_receipts=17
+scripts/mac-inspector.sh: line 77: verify_inputs: command not found

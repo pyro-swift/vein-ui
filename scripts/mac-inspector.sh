@@ -20,6 +20,7 @@ if grep -rnE 'ui\.Window|ui\.WindowHost|MacReceiptHost|vein_host_mac|blood_mac_'
     exit 1
 fi
 
+export GIT_CEILING_DIRECTORIES="$repo/build"
 mkdir -p "$repo/build"
 out=$(mktemp -d "$repo/build/mac-inspector.XXXXXX")
 mkdir "$out/toolchain" "$out/ws"
@@ -47,7 +48,7 @@ git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C 
 "$repo/scripts/stage-mac-input.sh" "$out/ws" | tee "$out/mac-input-patch.txt"
 
 mkdir -p "$out/ws/fixtures"
-cp -R "$repo/engine" "$out/ws/engine"
+"$repo/scripts/stage-native-engine22.sh" "$out"
 cp -R "$repo/host_mac" "$out/ws/host_mac"
 cp -R "$repo/fixtures/mac-inspector" "$out/ws/fixtures/mac-inspector"
 cat > "$out/ws/workspace.blood" <<'WORKSPACE'
@@ -55,6 +56,12 @@ Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handof
 WORKSPACE
 
 cd "$out/ws"
+shasum -a 256 engine/*.blood host_mac/*.blood fixtures/mac-inspector/*.blood > "$out/sources.sha256"
+(cd "$repo" && shasum -a 256 scripts/{mac-inspector,run-mac-onscreen-gates,stage-native-engine22}.sh host_mac/*.blood fixtures/mac-inspector/*.blood) > "$out/scripts.sha256"
+verify_inputs() {
+    shasum -a 256 -c "$out/sources.sha256"
+    (cd "$repo" && shasum -a 256 -c "$out/scripts.sha256")
+}
 xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototypes -fsyntax-only \
     pkg/ui/mac/ui_abi.h pkg/ui/mac/metal_mac.m pkg/ui/mac/shell_mac.m
 
@@ -67,6 +74,7 @@ if [[ ${2:-} == --task-table ]]; then
     grep -q '^TABLE_QUEUE_OK ' "$out/task-queue.txt"
     VEIN_INSPECTOR_SCENARIO=task-table "$out/mac_inspector_native" | tee "$out/task-table.txt"
     grep -q '^TABLE_144_OK ' "$out/task-table.txt"
+    verify_inputs
     exit 0
 fi
 python3 - "$out/mac_inspector_native" <<'PY' | tee "$out/native_run.txt"
@@ -137,10 +145,4 @@ print(
     f"jank_16_7ms={jank16} jank_33_3ms={jank33} peak_rss_mib={peak_rss/(1024*1024):.2f}"
 )
 PY
-
-(cd "$repo" && shasum -a 256 \
-    engine/package.blood engine/identity.blood engine/collection.blood engine/presented.blood engine/geometry.blood engine/input.blood engine/focus_modal.blood engine/text_ime.blood engine/pacing.blood \
-    host_mac/package.blood host_mac/receipt.blood host_mac/input_bridge.blood host_mac/ime_clipboard.blood \
-    fixtures/mac-inspector/package.blood fixtures/mac-inspector/inspector_10k_tests.blood fixtures/mac-inspector/native_main.blood fixtures/mac-inspector/table_tracer.blood \
-    scripts/mac-inspector.sh) | tee "$out/sources.sha256"
-(cd "$repo" && shasum -a 256 -c "$out/sources.sha256")
+verify_inputs
