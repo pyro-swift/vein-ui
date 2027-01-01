@@ -104,3 +104,19 @@ compiler qualification. A caller using the sixth argument must select
 a profile that contains the declaration; the existing five-argument
 calls retain the original behavior. Do not use a per-renderer
 component workaround to bridge unqualified leaves.
+
+## Source compatibility
+
+The additional native leaves apply the same `anchor-flow` patch to the
+existing inline-Hug/input-role profiles. The ordinary Mac leaf remains
+the ancestor of the outline and accepted-trace leaves; the active-trace
+leaf remains a child of the trace leaf, the field and outline-trace
+leaves remain children of the outline leaf. Every complete postimage was
+staged independently from the verified .27 source, including the
+separately pinned D3D11 renderer source. These checks establish exact
+source compatibility, not native runtime or accessibility qualification
+on every renderer. The Mac field profile's native execution evidence
+above is unchanged and uses Instant motion. The additional quiescent cap
+rule is qualified only in the two Web leaves; native non-Instant collision
+remeasure is not claimed. See the [browser qualification](../web-anchor-flow27/README.md)
+for the two combined Web host profiles.
