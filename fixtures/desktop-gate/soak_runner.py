@@ -14,8 +14,8 @@ Honesty guarantees:
   - Reports raw p50/p95/p99/max/jank and every passed/failed trial.
   - Reports both sequential synchronous #27 ping-pong and pipelined 60Hz Metal intervals.
   - Separates CPU physical/RSS, Blood heap, and GPU/Metal UMA memory.
-  - Requires continuous native/host receipt evidence for full 7200s, and marks
-    Windows D3D12 (#3) and Linux Vulkan (#4) BLOCKED.
+  - Requires continuous native/host receipt evidence for the full 7200s.
+  - Only the Mac lane runs here. Other desktop hosts have independent gates.
 """
 
 from __future__ import annotations
@@ -83,6 +83,8 @@ def read_proc_rusage(pid: int) -> dict[str, int] | None:
     return {
         "user_ns": mach_ticks_to_ns(ri.words[2]),
         "sys_ns": mach_ticks_to_ns(ri.words[3]),
+        "package_idle_wakeups": int(ri.words[4]),
+        "interrupt_wakeups": int(ri.words[5]),
         "resident_bytes": int(ri.words[8]),
         "phys_footprint_bytes": int(ri.words[9]),
         "peak_phys_footprint_bytes": int(ri.words[30]),
@@ -140,9 +142,9 @@ def sample_footprint(pid: int, timeout_s: float = 1.0) -> dict[str, Any] | None:
             uma_cats[cat] = uma_cats.get(cat, 0) + dirty + clean
     return {
         "footprint_bytes": total_bytes,
-        "uma_gpu_dirty_bytes": uma_dirty,
-        "uma_gpu_clean_bytes": uma_clean,
-        "uma_gpu_reclaimable_bytes": uma_reclaim,
+        "uma_gpu_dirty_bytes": uma_dirty if uma_cats else None,
+        "uma_gpu_clean_bytes": uma_clean if uma_cats else None,
+        "uma_gpu_reclaimable_bytes": uma_reclaim if uma_cats else None,
         "uma_categories": uma_cats,
     }
 
@@ -377,6 +379,7 @@ def run_phase_with_probe(
     ready_timeout_s: float = READY_TIMEOUT_S,
     progress_timeout_s: float | None = None,
     max_capture_bytes: int = MAX_CAPTURE_BYTES,
+    stream_soak: bool = False,
 ) -> dict[str, Any]:
     """Drain both streams without blocking, with bounded fixture-owned teardown."""
     env = os.environ.copy()
@@ -443,6 +446,8 @@ def run_phase_with_probe(
         lines.append(line)
         if line.startswith(("SOAK_READY ", "SOAK_TICK ", "SOAK_SUMMARY ")):
             soak_markers.append({"line_index": index, "observed_ns": observed_ns - t_wall0})
+            if stream_soak:
+                print(f"{observed_ns - t_wall0} {line}", flush=True)
         if ready_prefix == "IDLE_READY" and line.split(" ", 1)[0] in ("IDLE_READY", "IDLE_WINDOW_END", "IDLE_DONE"):
             idle_markers.append({"line_index": index, "observed_ns": observed_ns - t_wall0})
             if line.split(" ", 1)[0] != "IDLE_READY":
@@ -632,8 +637,8 @@ def main() -> int:
         "soak_seconds_requested": args.soak_seconds,
         "soak_status": "NOT_RUN",
         "cross_os_status": {
-            "windows_d3d12": "BLOCKED (#3/#10/#14: no physical host)",
-            "linux_vulkan": "BLOCKED (#4/#11/#15: no physical host)",
+            "windows_d3d12": "NOT_RUN",
+            "linux_vulkan": "NOT_RUN",
             "web_ios_android": "DEFERRED_POST_RC_OPTIONAL (#22-#24)",
         },
         "phases": {},
@@ -675,6 +680,7 @@ def main() -> int:
         "input_summary": input_sum,
         "sync_burst": sync_burst,
         "pipe_burst": pipe_burst,
+        "pipe_samples": [parse_kv(line) for line in bench_res["lines"] if line.startswith("PIPE_SAMPLE ")],
         "bench_mem": bench_mem,
         "ru_maxrss_bytes": bench_res["ru_maxrss_bytes"],
         "rusage_last": bench_res["rusage_last"],
@@ -885,7 +891,7 @@ def main() -> int:
         print("100 NSWindow Cycles    : SKIPPED (mandatory evidence not passed)")
     print(f"Peak Process RSS       : {peak_rss_mib:.2f} MiB (ceiling <= {CEILINGS['max_rss_mib']:.1f} MiB) -> {'PASS' if verdict['rss_pass'] else 'FAIL'}")
     print(f"Soak Status            : {report['soak_status']} (observed {observed_soak_ns / 1e9:.3f}s, requested {args.soak_seconds}s / 7200s)")
-    print("Cross-OS Status        : Windows D3D12 (#3/#10/#14) BLOCKED; Linux Vulkan (#4/#11/#15) BLOCKED")
+    print("Cross-OS Status        : Windows D3D12 and Linux Vulkan not run by this Mac gate")
 
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(report, indent=2))

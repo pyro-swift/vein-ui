@@ -49,7 +49,7 @@ index e52ddef..9ba3992 100644
  
  /// Queries the linked platform host's capability bitmask without opening a window.
 diff --git a/pkg/ui/linux/a11y_linux.c b/pkg/ui/linux/a11y_linux.c
-index 6985d9f..0f50c0e 100644
+index 6985d9f..b4eb0f7 100644
 --- a/pkg/ui/linux/a11y_linux.c
 +++ b/pkg/ui/linux/a11y_linux.c
 @@ -1,8 +1,7 @@
@@ -123,7 +123,7 @@ index 6985d9f..0f50c0e 100644
  
  typedef struct UiLinuxA11yEntry {
      UiA11yNode node;
-@@ -21,14 +69,29 @@ typedef struct UiLinuxA11yEntry {
+@@ -21,14 +69,30 @@ typedef struct UiLinuxA11yEntry {
  } UiLinuxA11yEntry;
  
  struct UiLinuxA11y {
@@ -148,6 +148,7 @@ index 6985d9f..0f50c0e 100644
 +    UiLinuxA11yActionCb action_cb;
 +    void               *action_ctx;
 +    uint64_t            last_probe_ns;
++    bool                implicit_retry_failed;
  };
  
 +static uint64_t a11y_mono_ns(void) {
@@ -159,7 +160,7 @@ index 6985d9f..0f50c0e 100644
  static char *dup_utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, uint32_t len) {
      if (!bytes || len == 0u) return NULL;
      uint64_t start = (uint64_t)at;
-@@ -46,82 +109,1054 @@ static char *dup_utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
+@@ -46,82 +110,1090 @@ static char *dup_utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
      return out;
  }
  
@@ -708,7 +709,7 @@ index 6985d9f..0f50c0e 100644
 +    bool is_root = false, is_frame = false;
 +    if (!parse_node_path(path, &node_id, &is_root, &is_frame)) {
 +        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
-     }
++    }
 +    const UiLinuxA11yEntry *e = NULL;
 +    if (!is_root && !is_frame) {
 +        int32_t ix = find_entry(a, node_id);
@@ -1030,7 +1031,7 @@ index 6985d9f..0f50c0e 100644
 +            dbus_message_unref(rep);
 +            return DBUS_HANDLER_RESULT_HANDLED;
 +        }
-+    }
+     }
 +
 +    if (iface && strcmp(iface, "org.a11y.atspi.Action") == 0 && e) {
 +        bool has_val = entry_has_value_iface(e);
@@ -1237,30 +1238,66 @@ index 6985d9f..0f50c0e 100644
 +    a->action_ctx = ctx;
 +}
 +
++static void release_atspi_bus(UiLinuxA11y *a) {
++    DBusConnection *conn = a->bus;
++    if (!conn) return;
++    // A fallback session connection can outlive this window. Never remove
++    // another window's handlers when registration on a shared path failed.
++    const char *paths[] = {"/org/a11y/atspi/accessible", "/org/a11y/atspi/cache"};
++    for (size_t i = 0; i < 2; ++i) {
++        void *owner = NULL;
++        if (dbus_connection_get_object_path_data(conn, paths[i], &owner) && owner == a)
++            dbus_connection_unregister_object_path(conn, paths[i]);
++    }
++    if (a->bus_private) dbus_connection_close(conn);
++    dbus_connection_unref(conn);
++    a->bus = NULL;
++    a->bus_private = false;
++    a->bus_status = 0;
++    a->bus_unique[0] = a->desktop_bus[0] = a->desktop_path[0] = 0;
++}
++
++static void detect_atspi_disconnect(UiLinuxA11y *a) {
++    if (a->bus && !dbus_connection_get_is_connected(a->bus)) {
++        release_atspi_bus(a);
++        a->last_probe_ns = a11y_mono_ns();
++    }
++}
++
++static bool ensure_atspi_bus(UiLinuxA11y *a) {
++    detect_atspi_disconnect(a);
++    if (a->bus) return true;
++    uint64_t now = a11y_mono_ns();
++    if (now - a->last_probe_ns < 500000000uLL) return false;
++    // X11 session discovery can spawn dbus-launch. Back off only after
++    // a failed retry without an explicit session or accessibility address.
++    const char *display = getenv("DISPLAY");
++    const char *session = getenv("DBUS_SESSION_BUS_ADDRESS");
++    const char *atspi = getenv("AT_SPI_BUS_ADDRESS");
++    bool implicit = display && *display && !(session && *session) && !(atspi && *atspi);
++    if (implicit && a->implicit_retry_failed && now - a->last_probe_ns < 2000000000uLL) return false;
++    a->last_probe_ns = now;
++    bool connected = connect_atspi_bus(a);
++    a->implicit_retry_failed = implicit && !connected;
++    return connected;
++}
++
 +uint32_t ui_linux_a11y_bus_status(const UiLinuxA11y *a) {
-+    if (!a) return 0u;
-+    return a->bus_status;
++    return a && a->bus && dbus_connection_get_is_connected(a->bus) ? a->bus_status : 0u;
 +}
 +
 +void ui_linux_a11y_pump(UiLinuxA11y *a) {
-+    if (!a) return;
-+    if (!a->bus) {
-+        uint64_t now = a11y_mono_ns();
-+        if (now - a->last_probe_ns < 500000000uLL) return;
-+        a->last_probe_ns = now;
-+        (void)connect_atspi_bus(a);
++    if (!a || !ensure_atspi_bus(a)) return;
++    while (dbus_connection_read_write_dispatch(a->bus, 0)) {
++        if (dbus_connection_get_dispatch_status(a->bus) != DBUS_DISPATCH_DATA_REMAINS) break;
 +    }
-+    if (a->bus) {
-+        while (dbus_connection_read_write_dispatch(a->bus, 0)) {
-+            if (dbus_connection_get_dispatch_status(a->bus) != DBUS_DISPATCH_DATA_REMAINS) break;
-+        }
-+    }
++    detect_atspi_disconnect(a);
 +}
 +
  bool ui_linux_a11y_update(
      UiLinuxA11y *a,
      const UiA11yNode *nodes, uint64_t node_count,
-@@ -129,23 +1164,28 @@ bool ui_linux_a11y_update(
+@@ -129,23 +1201,27 @@ bool ui_linux_a11y_update(
      const uint8_t *text_bytes, uint64_t text_len,
      uint64_t focus_id, bool focus_changed
  ) {
@@ -1268,8 +1305,7 @@ index 6985d9f..0f50c0e 100644
 -    if (node_count > 0 && !nodes) return false;
 -    if (removed_count > 0 && !removed) return false;
 +    if (!a) { errno = ENOSYS; return false; }
-+    if (!a->bus) (void)connect_atspi_bus(a);
-+    if (!a->bus) { errno = ENOSYS; return false; }
++    if (!ensure_atspi_bus(a)) { errno = ENOSYS; return false; }
 +
      char path[96];
      for (uint64_t i = 0; i < removed_count; i++) {
@@ -1298,7 +1334,7 @@ index 6985d9f..0f50c0e 100644
      for (uint64_t i = 0; i < node_count; i++) {
          const UiA11yNode *n = &nodes[i];
          if (n->id == 0uLL) continue;
-@@ -165,42 +1205,40 @@ bool ui_linux_a11y_update(
+@@ -165,42 +1241,40 @@ bool ui_linux_a11y_update(
              added = true;
          }
          UiLinuxA11yEntry *e = &a->entries[ix];
@@ -1326,16 +1362,16 @@ index 6985d9f..0f50c0e 100644
          } else {
              format_node_path(path, sizeof(path), n->id);
 -            (void)emit_atspi_signal(a->bus, path, "PropertyChange", atspi_role_name(n->role), 0, 0);
--        }
--        if (n->role == UI_A11Y_ROLE_SWITCH && (added || was_checked != is_checked)) {
--            format_node_path(path, sizeof(path), n->id);
--            (void)emit_atspi_signal(a->bus, path, "StateChanged", "checked", is_checked ? 1 : 0, 0);
 +            (void)emit_atspi_signal_str(a->bus, path, "org.a11y.atspi.Event.Object", "PropertyChange", "accessible-name", 0, 0, entry_name_str(e), a->bus_unique);
 +            (void)emit_atspi_signal_str(a->bus, path, "org.a11y.atspi.Event.Object", "PropertyChange", atspi_role_name(n->role), 0, 0, entry_name_str(e), a->bus_unique);
          }
--        if (n->role == UI_A11Y_ROLE_SWITCH && (added ? is_mixed : was_mixed != is_mixed)) {
+-        if (n->role == UI_A11Y_ROLE_SWITCH && (added || was_checked != is_checked)) {
 +        if (next_chk != UI_LINUX_A11Y_CHECK_UNSET && (added || prev_chk != next_chk)) {
              format_node_path(path, sizeof(path), n->id);
+-            (void)emit_atspi_signal(a->bus, path, "StateChanged", "checked", is_checked ? 1 : 0, 0);
+-        }
+-        if (n->role == UI_A11Y_ROLE_SWITCH && (added ? is_mixed : was_mixed != is_mixed)) {
+-            format_node_path(path, sizeof(path), n->id);
 -            (void)emit_atspi_signal(a->bus, path, "StateChanged", "indeterminate", is_mixed ? 1 : 0, 0);
 +            (void)emit_atspi_signal_str(a->bus, path, "org.a11y.atspi.Event.Object", "StateChanged", "checked", next_chk == UI_LINUX_A11Y_CHECK_ON ? 1 : 0, 0, "", a->bus_unique);
 +            (void)emit_atspi_signal_str(a->bus, path, "org.a11y.atspi.Event.Object", "StateChanged", "indeterminate", next_chk == UI_LINUX_A11Y_CHECK_MIXED ? 1 : 0, 0, "", a->bus_unique);
@@ -1356,7 +1392,7 @@ index 6985d9f..0f50c0e 100644
          }
      }
      dbus_connection_flush(a->bus);
-@@ -208,10 +1246,9 @@ bool ui_linux_a11y_update(
+@@ -208,10 +1282,8 @@ bool ui_linux_a11y_update(
  }
  
  bool ui_linux_a11y_announce(UiLinuxA11y *a, const uint8_t *text, uint64_t text_len, bool polite) {
@@ -1365,12 +1401,11 @@ index 6985d9f..0f50c0e 100644
 -        return false;
 -    }
 +    if (!a || !text || text_len == 0u) { errno = ENOSYS; return false; }
-+    if (!a->bus) (void)connect_atspi_bus(a);
-+    if (!a->bus) { errno = ENOSYS; return false; }
++    if (!ensure_atspi_bus(a)) { errno = ENOSYS; return false; }
      size_t max_len = text_len > 4096uLL ? 4096u : (size_t)text_len;
      const uint8_t *nul = memchr(text, 0, max_len);
      if (nul) max_len = (size_t)(nul - text);
-@@ -219,7 +1256,10 @@ bool ui_linux_a11y_announce(UiLinuxA11y *a, const uint8_t *text, uint64_t text_l
+@@ -219,7 +1291,10 @@ bool ui_linux_a11y_announce(UiLinuxA11y *a, const uint8_t *text, uint64_t text_l
      if (clamped == 0u) return false;
      char *msg = dup_utf8_slice(text, (uint64_t)clamped, 0u, (uint32_t)clamped);
      if (!msg) return false;
@@ -1382,15 +1417,12 @@ index 6985d9f..0f50c0e 100644
      if (sent) dbus_connection_flush(a->bus);
      free(msg);
      return sent;
-@@ -232,37 +1272,514 @@ void ui_linux_a11y_destroy(UiLinuxA11y *a) {
+@@ -232,37 +1307,511 @@ void ui_linux_a11y_destroy(UiLinuxA11y *a) {
          free(a->entries[i].value);
      }
      free(a->entries);
 -    if (a->bus) dbus_connection_unref(a->bus);
-+    if (a->bus) {
-+        if (a->bus_private) dbus_connection_close(a->bus);
-+        dbus_connection_unref(a->bus);
-+    }
++    release_atspi_bus(a);
      free(a);
  }
  
@@ -1426,8 +1458,8 @@ index 6985d9f..0f50c0e 100644
 +    if (mods & UI_MOD_CMD) m |= (1u << 6);
 +    if (is_release)          m |= (1u << 30);
 +    return m;
-+}
-+
+ }
+ 
 +static DBusHandlerResult ime_bus_filter(DBusConnection *conn, DBusMessage *msg, void *ctx) {
 +    (void)conn;
 +    UiLinuxImeBus *im = (UiLinuxImeBus *)ctx;
@@ -1675,8 +1707,8 @@ index 6985d9f..0f50c0e 100644
 +        dbus_connection_flush(conn);
 +    }
 +    return true;
- }
- 
++}
++
 +UiLinuxImeBus *ui_linux_ime_bus_create(UiLinuxImePreeditCb pre_cb, UiLinuxImeCommitCb com_cb, void *ctx) {
 +    UiLinuxImeBus *im = calloc(1u, sizeof(UiLinuxImeBus));
 +    if (!im) return NULL;

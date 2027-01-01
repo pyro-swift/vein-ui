@@ -1,0 +1,3 @@
+blood-0.0.22-linux-x86_64.tar.gz: OK
+Software only: VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json LP_NUM_THREADS=1 MALLOC_ARENA_MAX=1
+8468db31369dbd0140b68783f1a7943e6158cadcf5314e949e6be31f42068e13  /usr/share/vulkan/icd.d/lvp_icd.json

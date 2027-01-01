@@ -127,3 +127,36 @@ the configured number of distinct textures per submission returns
 a slot. Settle through `poll_and_settle` before another submission.
 In strict mode a submission alone cannot advance the accessibility
 snapshot. Call `sync_confirmed_a11y` only after confirmed presentation.
+
+## Accessibility bus recovery (#143)
+
+The staged 0.0.22 adapter drops disconnected D-Bus references and clears
+the old desktop identity. The pump, tree update and announcement paths
+share a 500 ms retry interval. When DISPLAY is set and both
+DBUS_SESSION_BUS_ADDRESS and AT_SPI_BUS_ADDRESS are absent or empty,
+a failed retry slows subsequent implicit discovery to once every two
+seconds. This bounds repeated dbus-launch attempts. Supplying an explicit
+address restores the 500 ms interval immediately. A successful connection
+clears the backoff. Offline writes return failure. Callers must
+resubmit current state after recovery. No announcement queue is replayed.
+Closing a window removes only its own registered paths on a shared bus.
+
+The isolated C probes in `scripts/linux-ime-atspi.sh` run under separate
+private session buses. Before this change, closing the established test
+connection left status at 1. The regression requires status 0, no new open
+across 20 immediate pump/update/announcement cycles, then one reconnect
+and reception of the expected announcement from the new unique sender.
+The fallback probe keeps another connection reference alive and verifies
+path ownership across two window lifetimes. The registry test starts a separate
+`at-spi2-registryd` in a private D-Bus session without a desktop.
+Set `VEIN_REGISTRYD` to override the default /usr/libexec path.
+An independent client calls GetChildren on the registry root and the
+application frame before and after closing the adapter connection.
+The registry must contain exactly one application under the current
+unique bus name. The retained child must survive reconnection and
+disappear after removal. A separate listener checks the announcement.
+
+The Linux x86_64 replay used Ubuntu at-spi2-core 2.60.4-0ubuntu0.1
+(package SHA256 `8de8d211ef7f517bb2182cf50bd25d36bfce546030f30519ebdfd230612cb209`).
+The daemon remained alive throughout. Restart of the broker itself,
+Orca speech and physical X11 idle CPU remain open.

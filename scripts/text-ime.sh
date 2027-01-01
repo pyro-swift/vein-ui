@@ -47,7 +47,8 @@ git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C 
 "$repo/scripts/stage-mac-input.sh" "$out/ws" | tee "$out/mac-input-patch.txt"
 
 mkdir -p "$out/ws/fixtures"
-cp -R "$repo/engine" "$out/ws/engine"
+"$repo/scripts/stage-native-engine22.sh" "$out"
+(cd "$out/ws" && shasum -a 256 engine/*.blood > "$out/engine.sha256")
 cp -R "$repo/host_mac" "$out/ws/host_mac"
 cp -R "$repo/fixtures/text-ime" "$out/ws/fixtures/text-ime"
 cat > "$out/ws/workspace.blood" <<'WORKSPACE'
@@ -55,6 +56,14 @@ Workspace { members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handof
 WORKSPACE
 
 cd "$out/ws"
+patch -F 0 -p1 < fixtures/text-ime/private-board.patch
+if grep -rEn 'generalPasteboard|NSPasteboardNameGeneral' pkg/ui/mac; then
+    echo "Refusing access to the general pasteboard" >&2
+    exit 1
+else
+    [[ $? == 1 ]] || exit 1
+fi
+shasum -a 256 pkg/ui/mac/shell_mac.m > "$out/private-shell.sha256"
 xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Wshadow -Werror -Wstrict-prototypes -fsyntax-only \
     pkg/ui/mac/ui_abi.h pkg/ui/mac/metal_mac.m pkg/ui/mac/shell_mac.m
 
@@ -160,8 +169,9 @@ print(f"VERIFIED native text & IME: presented_ns={times}, cand_x={cx1}->{cx2}->{
 PY
 
 shasum -a 256 \
-    engine/package.blood engine/identity.blood engine/presented.blood engine/geometry.blood engine/input.blood engine/text_ime.blood \
     host_mac/package.blood host_mac/receipt.blood host_mac/input_bridge.blood host_mac/ime_clipboard.blood \
-    fixtures/text-ime/package.blood fixtures/text-ime/text_ime_tests.blood fixtures/text-ime/native_main.blood \
+    fixtures/text-ime/private-board.patch fixtures/text-ime/package.blood fixtures/text-ime/text_ime_tests.blood fixtures/text-ime/native_main.blood \
     | tee "$out/sources.sha256"
 (cd "$repo" && shasum -a 256 -c "$out/sources.sha256")
+shasum -a 256 -c "$out/private-shell.sha256"
+shasum -a 256 -c "$out/engine.sha256"

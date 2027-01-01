@@ -14,6 +14,7 @@ For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [quali
 | Entry point | Scope |
 |---|---|
 | [check-invariants.sh](check-invariants.sh) | Repository checks, no Blood toolchain |
+| [linux-ime-atspi.sh](linux-ime-atspi.sh) `<0.0.22-pin> --headless22` | Native build, input tests and private D-Bus reconnect with at-spi2-registryd. Omit the flag for live Fcitx5, IBus and Orca gates. |
 | [linux-host.sh](linux-host.sh) `<0.0.22-pin> --sway-tree22` | [Retained scale and unconfirmed input](../docs/linux-dpi-buffer-plan.md#retained-window-scale) under private Sway |
 | [Linux text](../evidence/linux-text-161/README.md) | `scripts/linux-host.sh <0.0.22-pin> --headless-text22` checks ink and strict submission |
 | [Linux backing scale](../docs/linux-dpi-buffer-plan.md) | `scripts/linux-dpi-plan.sh <0.0.22-pin> --x11` runs [isolated X11 scale changes](../evidence/linux-x11-77/README.md). Use `--strict-x11`, `--weston` or `--sway` for [strict submission and resize](../docs/linux-dpi-buffer-plan.md#strict-submission-and-resize-77-and-125). |
@@ -78,6 +79,34 @@ python3 fixtures/blood27-mac-navigation/test_navigation.py
 
 These validate the trace checkers. They do not qualify a live E01 run or
 prove keyboard traversal during refresh.
+
+Use `scripts/run-mac-onscreen-gates.sh "$pin22" --short22` for the
+[Mac desktop short run](../evidence/desktop-short-20/mac/short22/README.md).
+With `--soak22` the same executable must first pass the short run before
+one continuous two-hour phase. Verify the [historical run](../evidence/desktop-short-20/mac/492b7a5/README.md)
+offline with `python3 -B evidence/desktop-short-20/mac/492b7a5/verify.py`.
+A changed executable needs its own endurance result.
+
+Run `scripts/run-mac-onscreen-gates.sh "$pin22" --input22` for
+[Mac input, modal focus and IME](../evidence/mac-input22/run.txt).
+The three gates use the frozen native engine. The text fixture substitutes
+a unique Cocoa pasteboard in its disposable shell before compilation.
+It checks Unicode round trips without reading or writing the general
+pasteboard. The AppKit client receives scripted marked text and commits.
+These checks leave physical keyboard input, system IME selection and
+cross-application clipboard behavior unqualified.
+
+Run `scripts/run-mac-onscreen-gates.sh "$pin22" --receipts22` to verify
+presentation order, resize, hide, recreation and teardown serially.
+Both gates archive the qualified engine identified in `engine.txt`.
+Check `engine.sha256` inside the staged workspace and `sources.sha256`
+against the checkout for current host and fixture files.
+The unmodified frozen engine failed the reserved-index test and the old
+Mac binding failed device loss after headless recreation (12/14).
+The resource gate alone applies `patches/engine22-native-capacity.patch`
+before hashing the staged engine. Its 14/14 result covers that backport
+and the corrected Mac binding. The default engine pin remains unchanged.
+Do not count this run as qualification of the unpatched pool.
 
 Run `scripts/run-mac-onscreen-gates.sh "$pin22" --live-resource22` alone
 on an active Apple silicon desktop. The first cold-window trial failed to

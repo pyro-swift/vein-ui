@@ -1,0 +1,33 @@
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -3723,1 +3723,19 @@
+-uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
++// Disposable text-ime fixture only. Keep the real Cocoa string API.
++static NSPasteboard *vein_board;
++static void vein_release_board(void) {
++    @autoreleasepool {
++        [vein_board releaseGlobally];
++        vein_board = nil;
++    }
++}
++
++static NSPasteboard *vein_test_board(void) {
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        vein_board = [NSPasteboard pasteboardWithUniqueName];
++        if (!vein_board || atexit(vein_release_board) != 0) abort();
++    });
++    return vein_board;
++}
++
++uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
+@@ -3726,3 +3744,3 @@
+     @autoreleasepool {
+-        NSString *str = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
++        NSString *str = [vein_test_board() stringForType:NSPasteboardTypeString];
+         NSUInteger n = [str lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+@@ -3739,3 +3757,3 @@
+     @autoreleasepool {
+-        NSPasteboard *pb = NSPasteboard.generalPasteboard;
++        NSPasteboard *pb = vein_test_board();
+         if (len == 0uLL) {

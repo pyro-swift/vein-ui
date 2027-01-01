@@ -1,0 +1,9 @@
+--- a/engine/resources.blood
++++ b/engine/resources.blood
+@@ -763,4 +763,6 @@
+     device_gen: u64, layer_gen: u64, owner: u64,
+ ) -> Option<NativeResourcePool> {
++    let limit = std.u32.MAX.to_u64()
++    if max_textures >= limit || max_flights >= limit || max_uses >= limit { return .None }
+     let inner = ResourcePool.new(max_textures, max_flights, max_uses, device_gen, layer_gen)
+     if !inner.bind_gpu_owner(owner) { return .None }

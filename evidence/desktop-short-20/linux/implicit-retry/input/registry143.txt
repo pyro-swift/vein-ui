@@ -1,0 +1,3 @@
+SpiRegistry daemon is running with well-known name - org.a11y.atspi.Registry
+AT-SPI registry reattachment, retained child and removal OK
+disconnect, throttled reconnect and fresh sender announcement OK

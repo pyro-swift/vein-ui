@@ -15,6 +15,7 @@ pub fn native_composite_supported() -> bool { true }
 
 /// Tracks the last `#27`-confirmed `SemanticSnapshot` pushed to `UiMacA11y` (`a11y_mac.m`).
 pub struct MacA11yBridge {
+    priv last_host: u64 = 0u64
     priv last_stamp: ui.authority.Stamp
     priv last_snapshot: Option<vein_ui_engine.SemanticSnapshot> = .None
     priv sync_count: u64 = 0u64
@@ -222,13 +223,16 @@ pub fn MacSession.sync_confirmed_a11y(
     s: MacSession,
     mut bridge: MacA11yBridge,
 ) -> bool needs { ui.WindowHost } {
+    // The logical owner survives recreation. A new native host needs a
+    // full projection even when the last confirmed semantic stamp matches.
+    if bridge.last_stamp.window != s.window_id { return false }
     if s.closed || !s.window.is_open() || s.host_handle == 0u64 { return false }
     if !s.window.has_cap(ui.CAP_A11Y) { return false }
     let .Ok(snap) = s.tree.semantic_snapshot() else { return false }
 
     let removed: Vec<u64> = []
     let focus_changed = true
-    if bridge.last_snapshot is .Some(prev) {
+    if bridge.last_host == s.host_handle && bridge.last_snapshot is .Some(prev) {
         let diff = vein_ui_engine.semantic_diff(prev, snap)
         if diff.is_empty() && bridge.last_stamp == snap.stamp {
             return true
@@ -287,6 +291,7 @@ pub fn MacSession.sync_confirmed_a11y(
         ui.engine.shell_flag(focus_changed),
     ) == 1u64
     if ok {
+        bridge.last_host = s.host_handle
         bridge.last_stamp = snap.stamp
         bridge.last_snapshot = .Some(move snap)
         bridge.sync_count += 1u64

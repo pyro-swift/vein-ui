@@ -688,12 +688,26 @@ priv fn run_gate_cycles() -> u8 needs { ui.WindowHost, ui.LinuxHost, std.sys.Std
         let idle_t0 = ui.WindowHost.now_ns()
         let idle_armed0 = s.stats().armed
         log_out("GATE_IDLE_BEGIN t_ns=${idle_t0}")
-        while ui.WindowHost.now_ns() < idle_t0 + 2_000_000_000u64 {
-            let _ = s.poll_events(50u64, mut ev)
+        // Wait on the display and host wake descriptors. The idle phase
+        // has no periodic work. Never discard a wake or intentionally extend the phase.
+        let idle_deadline = idle_t0 + 2_000_000_000u64
+        let idle_now = idle_t0
+        let idle_open = true
+        while idle_open && idle_now < idle_deadline {
+            let wait_ms = (idle_deadline - idle_now + 999_999u64) / 1_000_000u64
+            let n = s.poll_events(if wait_ms > 250u64 { 250u64 } else { wait_ms }, mut ev)
+            for i in 0u64..n {
+                if !s.route_host_event(ev[i]) {
+                    idle_open = false
+                    break
+                }
+                if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
+            }
+            idle_now = ui.WindowHost.now_ns()
         }
         let idle_t1 = ui.WindowHost.now_ns()
         let idle_armed1 = s.stats().armed
-        let idle_quiet = idle_armed0 == idle_armed1
+        let idle_quiet = idle_open && idle_armed0 == idle_armed1
         log_out("GATE_IDLE_END t_ns=${idle_t1} elapsed_ns=${if idle_t1 > idle_t0 { idle_t1 - idle_t0 } else { 0u64 }} quiet=${idle_quiet}")
         if !idle_quiet {
             vein_ui_engine.KeyedList.close(move l)

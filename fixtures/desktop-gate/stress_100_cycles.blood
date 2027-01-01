@@ -1139,6 +1139,7 @@ priv fn run_pipelined_60hz_burst(frames: u64, emit_ready: bool) -> (Vec<u64>, Ve
     let pending: Vec<PipeSubmit> = Vec.with_capacity<PipeSubmit>(2u64)
     let target_period_ns: u64 = 16_666_667u64
     let t_loop0 = std.perf.now_ns()
+    let lateness: Vec<u64> = Vec.with_capacity<u64>(frames)
     let next_due = t_loop0
 
     for f in 0u64..frames {
@@ -1168,6 +1169,7 @@ priv fn run_pipelined_60hz_burst(frames: u64, emit_ready: bool) -> (Vec<u64>, Ve
             break
         }
         let t_s0 = std.perf.now_ns()
+        lateness.push(if t_s0 > next_due { t_s0 - next_due } else { 0u64 })
         let first_row = (f * 3u64) % (RECORD_COUNT - 20u64)
         let st_f = PipelinedState {
             epoch: rev
@@ -1208,6 +1210,13 @@ priv fn run_pipelined_60hz_burst(frames: u64, emit_ready: bool) -> (Vec<u64>, Ve
     for i in 1u64..presented_times.len() {
         let dt = presented_times[i] - presented_times[i - 1u64]
         if dt > 0u64 { dts.push(dt) }
+    }
+    // Emit after teardown so stdout cannot perturb pacing. Only pair a
+    // complete chronological display sequence with the submission series.
+    if !emit_ready && dts.len() == frames && lateness.len() == frames && steps.len() == frames {
+        for i in 0u64..frames {
+            log_out("PIPE_SAMPLE frame=$i late_ns=${lateness[i]} step_ns=${steps[i]} interval_ns=${dts[i]}")
+        }
     }
     (move dts, move steps, presented_times.len(), loop_wall_ns)
 }
@@ -1763,7 +1772,21 @@ priv fn rest_warmup_session(
     .None
 }
 
+priv struct RestoreTiming {
+    short_wait: bool = false
+    short_retry: bool = false
+    retry_wait_ns: u64 = 0u64
+    first_failure: str = "none"
+    turn: u64 = 0u64
+    ready: u64 = 0u64
+    drained: u64 = 0u64
+    committed: u64 = 0u64
+    submitted: u64 = 0u64
+    attempt: u64 = 0u64
+}
+
 priv fn rest_warmup_session_two(
+    mut timing: RestoreTiming,
     mut br: vein_host_mac.MacResourceBridge,
     mut s: vein_host_mac.MacSession,
     mut peer: vein_host_mac.MacSession,
@@ -1775,12 +1798,19 @@ priv fn rest_warmup_session_two(
     slot: u32,
     mut ev: [ui.engine.HostEvent; 32],
 ) -> Option<vein_ui_engine.FrameReceipt> needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Clock, std.sys.Stdio } {
+    timing.ready = std.perf.now_ns()
     let _ = s.sync_backing()
     let last_reason: str = "init"
     for attempt in 0u64..64u64 {
+        timing.attempt = attempt
+        timing.turn = if attempt == 0u64 { timing.ready } else { std.perf.now_ns() }
+        // Drain the same two batches. On the first restore turn the
+        // environment change already requires work, so waiting is optional.
+        let wait_ms = if timing.short_wait && (attempt == 0u64 || timing.short_retry) { 0u64 } else { 8u64 }
+        timing.short_retry = false
         for _d in 0u64..2u64 {
             rest_drain_peer(mut peer, mut ev)
-            let n = s.poll_events(8u64, mut ev)
+            let n = s.poll_events(wait_ms, mut ev)
             for i in 0u64..n {
                 let _ = s.route_host_event(ev[i])
                 if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
@@ -1792,35 +1822,50 @@ priv fn rest_warmup_session_two(
             }
         }
         if s.backing_request() is .Some(_) { let _ = s.sync_backing() }
+        timing.drained = std.perf.now_ns()
         let before = inspector_before_nodes(filter_text.clone(), .KeyAsc, .All, chart, l.selection(), epoch + attempt, LIST_WIDTH, .Some(slot))
         if !s.commit_keyed_list(mut l, move before, []) {
             log_out("REST_WARMUP_FAIL kind=s1_two reason=commit_failed attempt=$attempt")
             return .None
         }
+        timing.committed = std.perf.now_ns()
         match br.step_and_present_with(mut s, leases) {
             .Ok(_) => {
+                timing.submitted = std.perf.now_ns()
                 if rest_pump_confirmed_two(mut br, mut s, mut peer, mut ev) is .Some(rec) {
                     return .Some(rec)
                 }
                 last_reason = "pump_drop_or_timeout"
+                let settled_drop = (s.last_outcome() is .Dropped { .. }) && (s.pending_receipt() is .None)
+                if attempt == 0u64 {
+                    timing.first_failure = if settled_drop { "dropped" } else { "unconfirmed" }
+                }
+                // Only one shortened wait, after a terminal drop. Pending
+                // work and subsequent failures keep the bounded backoff.
+                timing.short_retry = timing.short_wait && attempt == 0u64 && settled_drop
+                let wait_start = std.perf.now_ns()
                 let pumps = if attempt >= 8u64 { 6u64 } else { 2u64 }
+                let backoff = if timing.short_retry { 10u64 } else { 16u64 }
                 for _d in 0u64..pumps {
                     rest_drain_peer(mut peer, mut ev)
-                    let n = s.poll_events(16u64, mut ev)
+                    let n = s.poll_events(backoff, mut ev)
                     for i in 0u64..n {
                         let _ = s.route_host_event(ev[i])
                         if ev[i].kind == ui.engine.EV_RESIZE { let _ = s.sync_backing() }
                     }
                 }
+                timing.retry_wait_ns += std.perf.now_ns() - wait_start
             }
             .Err(.BlockedOnResize) => {
                 last_reason = "blocked_on_resize"
+                if attempt == 0u64 { timing.first_failure = "resize" }
                 let _ = s.sync_backing()
                 rest_drain_peer(mut peer, mut ev)
                 let _ = s.poll_events(16u64, mut ev)
             }
             .Err(.PresentFailed) => {
                 last_reason = "present_failed"
+                if attempt == 0u64 { timing.first_failure = "submit" }
                 rest_drain_peer(mut peer, mut ev)
                 let _ = s.poll_events(16u64, mut ev)
             }
@@ -1933,7 +1978,7 @@ priv fn rest_routes_closed(mut s: vein_host_mac.MacSession, stamp: ui.authority.
     true
 }
 
-priv fn run_rest_trial(check_routes: bool, idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Stdio, std.sys.Clock } fails { vein_ui_engine.KeyError } {
+priv fn run_rest_trial(check_routes: bool, short_wait: bool, idle_ms: u64, dwell_ms: u64, hidden_ms: u64) -> u8 needs { ui.WindowHost, ui.MacReceiptHost, std.sys.Stdio, std.sys.Clock } fails { vein_ui_engine.KeyError } {
     let base = seeded_records(RECORD_COUNT)
     let chart0 = compute_chart(base, .None)
     let l = vein_ui_engine.KeyedList.open(to_list_records(base), LIST_WIDTH, LIST_VIEW_H, LIST_OVERSCAN)?
@@ -2025,6 +2070,7 @@ priv fn run_rest_trial(check_routes: bool, idle_ms: u64, dwell_ms: u64, hidden_m
     let b1 = inspector_before_nodes(field0 ?? "", .KeyAsc, .All, ch1, sel0, 2u64, LIST_WIDTH, .Some(pinned_1.slot))
     if !s1.commit_keyed_list(mut l, move b1, []) { rc = 9u8 }
 
+    let warm = RestoreTiming {}
     // Force eligibility only during preflight. Never advance the clock past the trial.
     br1.set_residency_config(vein_ui_engine.ResidencyConfig { soft_trim_ns: 1u64, ..cfg })
     // 1. Busy Metal command buffer fence safety check: in-flight submission defers trim.
@@ -2034,7 +2080,7 @@ priv fn run_rest_trial(check_routes: bool, idle_ms: u64, dwell_ms: u64, hidden_m
         if !(busy_act is .DeferredBusy) || br1.stats().transient_active != 4u64 { rc = 11u8 }
     }
     if rc == 0u8 && rest_pump_confirmed_two(mut br1, mut s1, mut s2, mut ev) is .None {
-        if rest_warmup_session_two(mut br1, mut s1, mut s2, mut l, field0 ?? "", ch1, 50u64, [pinned_1], pinned_1.slot, mut ev) is .None {
+        if rest_warmup_session_two(mut warm, mut br1, mut s1, mut s2, mut l, field0 ?? "", ch1, 50u64, [pinned_1], pinned_1.slot, mut ev) is .None {
             rc = 12u8
         }
     }
@@ -2053,7 +2099,7 @@ priv fn run_rest_trial(check_routes: bool, idle_ms: u64, dwell_ms: u64, hidden_m
         }
         if !(br1.finish_resize(mut s1) is .Ok(_)) { rc = 15u8 }
     }
-    if rc == 0u8 && rest_warmup_session_two(mut br1, mut s1, mut s2, mut l, field0 ?? "", ch1, 100u64, [pinned_1], pinned_1.slot, mut ev) is .None {
+    if rc == 0u8 && rest_warmup_session_two(mut warm, mut br1, mut s1, mut s2, mut l, field0 ?? "", ch1, 100u64, [pinned_1], pinned_1.slot, mut ev) is .None {
         rc = 16u8
     }
 
@@ -2137,15 +2183,21 @@ priv fn run_rest_trial(check_routes: bool, idle_ms: u64, dwell_ms: u64, hidden_m
 
     // 5. Restore phase: measure restore-to-#27 latency and verify focus/selection/field/scroll preservation.
     if rc == 0u8 {
+        let timing = RestoreTiming { short_wait }
         let t_res0 = std.perf.now_ns()
         if !(br1.resume_at(mut s1, t_res0) is .Ok(_)) {
             rc = 21u8
         } else if check_routes && !rest_routes_closed(mut s1, old_stamp, field_id) {
             rc = 34u8
-        } else if rest_warmup_session_two(mut br1, mut s1, mut s2, mut l, field0 ?? "", ch1, 200u64, [pinned_1], pinned_1.slot, mut ev) is .None {
+        } else if rest_warmup_session_two(mut timing, mut br1, mut s1, mut s2, mut l, field0 ?? "", ch1, 200u64, [pinned_1], pinned_1.slot, mut ev) is .None {
             rc = 22u8
         } else {
-            restore_ns = std.perf.now_ns() - t_res0
+            let end = std.perf.now_ns()
+            restore_ns = end - t_res0
+            if timing.submitted == 0u64 { rc = 40u8 }
+            else {
+                log_out("REST_TIMING short_wait=$short_wait attempt=${timing.attempt} resume_ns=${timing.ready-t_res0} first_failure=${timing.first_failure} earlier_ns=${timing.turn-timing.ready} retry_wait_ns=${timing.retry_wait_ns} drain_ns=${timing.drained-timing.turn} commit_ns=${timing.committed-timing.drained} submit_ns=${timing.submitted-timing.committed} confirm_ns=${end-timing.submitted} total_ns=$restore_ns")
+            }
             let keep_restored = (s1.focused() == focus0) && (s1.value_of(field_id) == field0) && (l.selection() == sel0) && (l.offset() == scroll0)
             if !keep_restored {
                 rc = 23u8
@@ -2195,6 +2247,7 @@ pub fn main() -> u8 {
         let soak_s = parse_u64_or(std.sys.Env.var_non_empty("VEIN_GATE_SOAK_SECONDS") ?? "", 15u64)
         let idle_s = parse_u64_or(std.sys.Env.var_non_empty("VEIN_GATE_IDLE_SECONDS") ?? "", 4u64)
         let live_s = parse_u64_or(std.sys.Env.var_non_empty("VEIN_GATE_LIVE_SECONDS") ?? "", 3u64)
+        let short_wait = (std.sys.Env.var_non_empty("VEIN_REST_SHORT_WAIT") ?? "0") == "1"
         let rest_idle_ms = parse_u64_or(std.sys.Env.var_non_empty("VEIN_REST_IDLE_MS") ?? "", 0u64)
         let rest_dwell_ms = parse_u64_or(std.sys.Env.var_non_empty("VEIN_REST_DWELL_MS") ?? "", 10500u64)
         let rest_hidden_ms = parse_u64_or(std.sys.Env.var_non_empty("VEIN_REST_HIDDEN_MS") ?? "", 1500u64)
@@ -2208,9 +2261,11 @@ pub fn main() -> u8 {
             } else if mode == "soak" {
                 run_soak(soak_s)?
             } else if mode == "rest_trial" {
-                run_rest_trial(false, rest_idle_ms, rest_dwell_ms, rest_hidden_ms)?
+                run_rest_trial(false, short_wait, rest_idle_ms, rest_dwell_ms, rest_hidden_ms)?
             } else if mode == "rest_routes" {
-                run_rest_trial(true, 0u64, 0u64, 0u64)?
+                run_rest_trial(true, false, 0u64, 0u64, 0u64)?
+            } else if mode == "rest_short_wait" {
+                run_rest_trial(true, true, 0u64, 0u64, 0u64)?
             } else {
                 run_100_window_cycles()?
             }

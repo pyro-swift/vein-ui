@@ -1,0 +1,2 @@
+offline probes=1
+single offline lookup, throttled pump, late session fallback and announcement OK

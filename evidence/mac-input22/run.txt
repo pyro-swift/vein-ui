@@ -1,0 +1,32 @@
+=== [SERIAL MAC ONSCREEN GATE] scripts/geometry-input.sh ===
+ok listed=0 picked=27 executed=27 passed=27 failed=0 skipped=0 refused=0
+ok listed=0 picked=27 executed=27 passed=27 failed=0 skipped=0 refused=0
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0
+ok listed=0 picked=5 executed=5 passed=5 failed=0 skipped=0 refused=0
+PRESENTED_1 serial=3 presented_ns=2180373501307834 header_w=340.0 pixel_w=680
+RESIZED_2 serial=4 presented_ns=2180373609644709 header_w=520.0 pixel_w=1040
+SCROLLED_3 serial=5 presented_ns=2180373651307667 scroll_y=48.0 row_a_y=4.0
+POINTER_KEY_4 serial=5 stamp_rev=5
+REORDERED_5 serial=6 presented_ns=2180373676307626 row_b_y=6.0 row_a_y=38.0
+VERIFIED native geometry & input: presented_ns=[2180373501307834, 2180373609644709, 2180373651307667, 2180373676307626], pixel_w=680->1040
+=== [SERIAL MAC ONSCREEN GATE] scripts/focus-modal.sh ===
+ok listed=0 picked=4 executed=4 passed=4 failed=0 skipped=0 refused=0
+BASE_1 serial=3 presented_ns=2180383813798501 focused_open=true
+MODAL_OPEN_2 serial=4 presented_ns=2180383847131875 trapped=true
+MODAL_CLOSED_RESTORE_3 serial=5 presented_ns=2180383880465126 restored_open=true
+REMOVED_RECOVERY_4 serial=7 presented_ns=2180383947131792 recovered_first=true
+VERIFIED native focus & modal: presented_ns=[2180383813798501, 2180383847131875, 2180383880465126, 2180383947131792]
+=== [SERIAL MAC ONSCREEN GATE] scripts/text-ime.sh ===
+ok listed=0 picked=26 executed=26 passed=26 failed=0 skipped=0 refused=0
+ok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0
+ok listed=0 picked=3 executed=3 passed=3 failed=0 skipped=0 refused=0
+NSTEXTINPUTCLIENT_OK
+PRESENTED_1 serial=3 presented_ns=2180403501280417 w_i=11.544 w_w=48.152
+CANDIDATE_1 serial=4 presented_ns=2180403526280459 cand_x=8.0
+PASTED_2 serial=5 presented_ns=2180403567947042 cand_x=53.66583
+PREEDIT_3 serial=6 presented_ns=2180403601280376 rev=4 cand_x=79.46349
+CANCEL_4 serial=7 presented_ns=2180403634613626 rev=4
+COMMIT_5 serial=8 presented_ns=2180403667946917 rev=5
+UNDO_REDO_6 serial=9 presented_ns=2180403692946918
+VERIFIED native text & IME: presented_ns=[2180403501280417, 2180403526280459, 2180403567947042, 2180403601280376, 2180403634613626, 2180403667946917, 2180403692946918], cand_x=8.0->53.66583->79.46349, rev=4->4->5
+ALL_MAC_ONSCREEN_GATES_OK
