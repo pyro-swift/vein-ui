@@ -5,10 +5,14 @@ repo=$(cd "$(dirname "$0")/.." && pwd -P)
 hover=false
 hover_native=false
 text_group=false
+ordinary_groups=false
+text_group_native=true
 if [[ ${1:-} == --hover ]]; then hover=true; hover_native=true; shift;
 elif [[ ${1:-} == --hover-web ]]; then hover=true; shift;
-elif [[ ${1:-} == --text-group ]]; then text_group=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+elif [[ ${1:-} == --text-group ]]; then text_group=true; shift;
+elif [[ ${1:-} == --ordinary-groups ]]; then text_group=true; ordinary_groups=true; shift;
+elif [[ ${1:-} == --ordinary-groups-web ]]; then text_group=true; ordinary_groups=true; text_group_native=false; shift; fi
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -35,10 +39,11 @@ fixture="$repo/fixtures/web-anchor-flow27"
 if $hover; then fixture="$repo/fixtures/web-hover-flow27"; fi
 if $text_group; then fixture="$repo/fixtures/web-text-group27"; fi
 owners="$repo/fixtures/option-groups27"
-if { $hover_native || $text_group; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
+if { $hover_native || { $text_group && $text_group_native; }; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
     native_name=hover-native
     native_profile=mac-field-focus-roles-input-anchor-flow
     if $text_group; then native_name=text-group-native; native_profile=mac-field-focus-roles-input-anchor-flow-action-reveal-groups; fi
+    if $ordinary_groups; then native_profile="$native_profile-hidden-action-reveal-preferred-fit-declared-text-ellipsis"; fi
     native="$out/$native_name"
     blood27_workspace "$native" "$native_profile"
     (
@@ -59,9 +64,37 @@ for kind in ordinary font; do
     if $text_group; then profile="$profile-action-reveal"; fi
     build="$out/$kind-build"
     site="$out/$kind"
-    blood27_workspace "$build" "$profile"
+    if $ordinary_groups; then
+        parent="$profile-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis"
+        blood27_workspace "$build" "$parent"
+        if [[ $kind == ordinary ]]; then
+            mkdir "$out/legacy"
+            cp "$build/pkg/ui/web/js/"{abi,editor,host,render,trap,window}.js "$out/legacy/"
+            cp "$build/pkg/ui/linux/shaders.wgsl.inc" "$out/legacy/ui.wgsl"
+            cp "$fixture/index.html" "$out/legacy/"
+            # Isolate the legitimate cross-layer control ancestry on the
+            # exact parent before adding ordinary membership.
+            cp -R "$out/stock/std" "$build/"
+            (
+                cd "$build"
+                mkdir pkg/preview
+                cp "$fixture/mixed_group_tests.blood" pkg/preview/
+                printf '%s\n' 'Package { name:"preview", deps:[Dep{name:"ui",source:.Path{path:"../ui"},allow_ffi:true},Dep{name:"ui.web",source:.Path{path:"../ui/web"},allow_ffi:true}] }' >pkg/preview/package.blood
+                echo "Workspace { members:[$members,\"std\",\"pkg/ui/web\",\"pkg/preview\"] }" >workspace.blood
+                BLOOD_STD_STORE=0 "$blood" --db "$out/mixed-group-parent-db" test pkg/preview/mixed_group_tests.blood --engine native --show-output --timeout 60
+                rm -rf pkg/preview
+            ) 2>&1 | tee "$out/mixed-group-parent.log"
+            grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/mixed-group-parent.log"
+            if [[ -n $artifacts ]]; then cp "$out/mixed-group-parent.log" "$artifacts/"; fi
+        fi
+        profile="$parent-ordinary-groups"
+        python3 -B "$repo/scripts/stage-blood27.py" "$build" "$profile" --from "$parent"
+    else
+        blood27_workspace "$build" "$profile"
+    fi
     mkdir "$site" "$build/pkg/preview"
-    cp -R "$out/stock/std" "$out/stock/tools" "$build/"
+    if [[ ! -d "$build/std" ]]; then cp -R "$out/stock/std" "$build/"; fi
+    cp -R "$out/stock/tools" "$build/"
     cp "$build/tools/ui-preview/"{frame,package}.blood "$fixture/view.blood" "$build/pkg/preview/"
     cp "$owners/export.blood" "$owners/candidate/group_export.blood" "$build/pkg/preview/"
     # The field owner export is not specific to this fixture.
@@ -71,6 +104,14 @@ for kind in ordinary font; do
     (
         cd "$build"
         echo "Workspace { members:[$members,\"std\",\"pkg/ui/web\",\"pkg/preview\"] }" >workspace.blood
+        if $ordinary_groups && [[ $kind == ordinary ]]; then
+            cp "$fixture/"{ordinary_group_tests,mixed_group_tests}.blood pkg/preview/
+            cp "$fixture/ordinary_group_cap_tests.blood" pkg/ui/
+            BLOOD_STD_STORE=0 "$blood" --db "$out/ordinary-group-direct-db" test pkg/preview/ordinary_group_tests.blood pkg/preview/mixed_group_tests.blood pkg/ui/ordinary_group_cap_tests.blood --engine native --show-output --timeout 60 2>&1 | tee "$out/ordinary-group-direct.log"
+            grep -Fq 'executed=3 passed=3 failed=0 skipped=0 refused=0' "$out/ordinary-group-direct.log"
+            rm -f pkg/preview/{ordinary_group_tests,mixed_group_tests}.blood pkg/ui/ordinary_group_cap_tests.blood
+            if [[ -n $artifacts ]]; then cp "$out/ordinary-group-direct.log" "$artifacts/"; fi
+        fi
         python3 -B - <<'PY'
 from pathlib import Path
 for name,old,new in [
@@ -142,12 +183,21 @@ cp "$fonts/Figtree.ttf" "$out/font/"
 for kind in ordinary font; do
     (cd "$out/$kind" && shasum -a 256 *) | tee "$out/$kind.sha256"
 done
+if $ordinary_groups; then
+    cp "$out/ordinary/surface.wasm" "$out/legacy/"
+    (cd "$out/legacy" && shasum -a 256 *) | tee "$out/legacy.sha256"
+fi
 if [[ -n $artifacts ]]; then
     cp "$out/"{ordinary,font}.sha256 "$out/"{pin.txt,pristine.log} "$artifacts/"
     cp -R "$out/ordinary" "$out/font" "$artifacts/"
+    if $ordinary_groups; then cp -R "$out/legacy" "$out/legacy.sha256" "$artifacts/"; fi
 fi
 log="$out/browser.log"
 if [[ -n $artifacts ]]; then log="$artifacts/browser.log"; fi
-node "$fixture/browser.cjs" "$out" 2>&1 | tee "$log"
+if $ordinary_groups; then
+    node "$fixture/browser.cjs" "$out" --ordinary-groups 2>&1 | tee "$log"
+else
+    node "$fixture/browser.cjs" "$out" 2>&1 | tee "$log"
+fi
 
 if $hover && [[ -n $artifacts ]]; then cp "$out"/hover-*.png "$artifacts/"; fi

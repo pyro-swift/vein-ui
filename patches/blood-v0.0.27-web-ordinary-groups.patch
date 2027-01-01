@@ -1,0 +1,185 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -103,4 +103,5 @@
+     composite: Option<ui.CompositeSem> = .None
+     passive_named_group: bool = false
++    passive_unnamed_group: bool = false
+ }
+ 
+@@ -109,4 +110,5 @@
+     a.parent == b.parent && a.role == b.role && a.label == b.label && a.value == b.value && a.flags == b.flags
+         && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite && a.passive_named_group == b.passive_named_group
++        && a.passive_unnamed_group == b.passive_unnamed_group
+ }
+ 
+@@ -1068,4 +1070,29 @@
+     let g = t.nodes[ix]
+     if g.passive_named_group && g.label_len > 0u32 { .Some(g) } else { .None }
++}
++
++// Only a single named ordinary Group along an accepted passive structural
++// path is eligible. Never cross a second named owner or a list composite.
++// Use the existing native parent-origin depth cap; refuse deeper paths.
++pub fn SemTree.ordinary_group_ancestor(t: ui.engine.SemTree, parent: ui.Id) -> Option<ui.engine.Sem> {
++    if t.index.duplicates {return .None}
++    let current = parent
++    let owner: Option<ui.engine.Sem> = .None
++    for _ in 0u64..A11Y_ORIGIN_CAP {
++        let ix = t.find(current)?
++        if ix >= t.nodes.len() {return .None}
++        let node = t.nodes[ix]
++        if node.passive_named_group && node.label_len > 0u32 {
++            if owner.is_some() {return .None}
++            owner = .Some(node)
++        } else if !node.passive_unnamed_group {
++            if node.composite.is_none() && (node.role is .ScrollView | .Grid | .List | .Dialog) {return owner}
++            return .None
++        }
++        if node.parent.is_none() {return owner}
++        if node.parent == current {return .None}
++        current = node.parent
++    }
++    .None
+ }
+ 
+@@ -1393,4 +1420,6 @@
+                 composite
+                 passive_named_group: final_role is .Group && explicit_label.is_some() && !is_interactive && !has_range && !is_right_click && composite.is_none()
++                passive_unnamed_group: final_role is .Group && (k is .Row(_) | .Col(_) | .Stack) && explicit_label.is_none() && llen == 0u32
++                    && !is_interactive && !has_range && !is_right_click && composite.is_none()
+                 bounds: ui.Rect {
+                     x: a11y_rel_offset(r.x, o.x),
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -278,4 +278,8 @@
+ // and actual control route intact. Only witnessed passive groups opt in.
+ pub const SEM_PASSIVE_GROUP: u16 = 4u16
++// Tagged ordinary membership record. Parent is the accepted named owner;
++// set-position words carry the original control's parent ID, not item counts.
++// No physical control or semantic-owner record is modified.
++pub const SEM_ORDINARY_GROUP_MEMBER: u16 = 5u16
+ 
+ priv fn collect_group_owners<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, mut groups: Vec<ui.engine.A11yNode>, mut seen: Vec<u8>, mut projected: Vec<ui.engine.A11yNode>, mut choices: Vec<ui.engine.A11yNode>, mut named: Vec<u8>) {
+@@ -287,8 +291,21 @@
+     for i in 0..controls.len() {
+         let row = controls[i]
+-        if row.role != ui.engine.Role.Button.raw() || (row.flags & ui.SELECTABLE) == 0u8 || row.parent == 0u64 || (modal && (row.flags & CTRL_OVERLAY)==0u8) { continue }
+-        let .Some(group) = win.a11y.curr.named_group(ui.Id{bits:row.parent}) else { continue }
++        if row.role != ui.engine.Role.Button.raw() || row.parent == 0u64 || (modal && (row.flags & CTRL_OVERLAY)==0u8) { continue }
++        let .Some(sem) = win.a11y.node(ui.Id{bits:row.id}) else { continue }
++        let parent = ui.Id{bits:row.parent}
++        let legacy: Option<ui.engine.Sem> = if (row.flags & ui.SELECTABLE) != 0u8 {win.a11y.curr.named_group(parent)} else {.None}
++        let candidate = legacy
++        if legacy.is_none() {
++            if (row.reserved & 255u16) != 0u16 || row.pad != 0u32 {continue}
++            if sem.composite is .Some(c) && !(c.role is .SelectOnlyComboBox) {continue}
++            candidate = win.a11y.curr.ordinary_group_ancestor(parent)
++        }
++        let .Some(group) = candidate else {continue}
+         if win.control(group.id).is_some() { continue }
+-        let .Some(sem) = win.a11y.node(ui.Id{bits:row.id}) else { continue }
++        let .Some(ix) = win.a11y.curr.find(group.id) else {continue}
++        while seen.len()<=ix {seen.push(0u8)}
++        // Keep existing direct selectable admission separate from deferred
++        // ordinary members. Bits: emitted, overlay, legacy candidate.
++        if legacy.is_some() {seen[ix] |= 4u8}
+         let slot = 0u32
+         let projected_row = row
+@@ -308,15 +325,41 @@
+             if (row.reserved & 255u16)!=0u16 || row.pad!=0u32 {continue}
+             if win.a11y.node(group.parent) is .Some(list) && list.composite is .Some(c) && c.role is .ListBox {continue}
++            if legacy.is_none() {
++                let .Some(at) = win.slab.v.decl.find(group.id) else {continue}
++                let node = at.to_u64()
++                if node >= win.slab.shown.style.len() || win.slab.shown.style[node].overlay != ((row.flags & CTRL_OVERLAY)!=0u8) {continue}
++                // Reuse the semantic-owner scratch while walking the controls.
++                // Defer new records until legacy ownership/layer is settled.
++                choices.push(ui.engine.A11yNode{reserved:SEM_ORDINARY_GROUP_MEMBER,pad:0u32,parent:group.id.bits,
++                    pos_in_set:(row.parent & 0xffffffffu64).to_u32(),set_size:(row.parent >> 32u64).to_u32(),..row})
++                continue
++            }
+         }
+         if projected.len()==0u64 {for c in controls {projected.push(c)}}
+         projected[i]=projected_row
+-        let .Some(ix) = win.a11y.curr.find(group.id) else {continue}
+-        while seen.len()<=ix {seen.push(0u8)}
+-        if seen[ix]!=0u8 {continue}
+-        seen[ix]=1u8
++        if (seen[ix] & 1u8)!=0u8 {continue}
++        seen[ix] |= 1u8 | (if (row.flags & CTRL_OVERLAY)!=0u8 {2u8} else {0u8})
+         let g=group.to_abi(group.label_at,group.value_at)
+         groups.push(ui.engine.A11yNode{reserved:SEM_PASSIVE_GROUP,pad:slot,flags:g.flags | (row.flags & CTRL_OVERLAY),..g})
+     }
+-    if groups.len()==0u64 {return}
++    // An overlay can legally contain an existing selectable witness under
++    // a base structural group. Do not move its old projection or claim
++    // an ordinary base member across that layer. No second control scan.
++    for member in choices {
++        let id = ui.Id{bits:member.parent}
++        let .Some(ix) = win.a11y.curr.find(id) else {continue}
++        if (seen[ix] & 1u8)!=0u8 {
++            if ((seen[ix] & 2u8)!=0u8) != ((member.flags & CTRL_OVERLAY)!=0u8) {continue}
++        } else {
++            if (seen[ix] & 4u8)!=0u8 {continue}
++            let .Some(group) = win.a11y.curr.named_group(id) else {continue}
++            seen[ix] |= 1u8 | (if (member.flags & CTRL_OVERLAY)!=0u8 {2u8} else {0u8})
++            let g=group.to_abi(group.label_at,group.value_at)
++            groups.push(ui.engine.A11yNode{reserved:SEM_PASSIVE_GROUP,pad:0u32,flags:g.flags | (member.flags & CTRL_OVERLAY),..g})
++        }
++        groups.push(member)
++        if projected.len()==0u64 {for c in controls {projected.push(c)}}
++    }
++    if groups.len()==0u64 {choices.clear();return}
+     collect_semantic_owners(win,projected,mut choices,mut named)
+     for record in choices {groups.push(record)}
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -340,4 +340,5 @@
+       mix(Number(c.parent & 0xffffffffn)); mix(Number(c.parent >> 32n))
+       mix(c.choice); mix(c.list); mix(c.flags); mixStr(c.name)
++      if (c.choice === SEM_ORDINARY_GROUP_MEMBER) { mix(c.posInSet); mix(c.setSize) }
+     }
+   }
+@@ -420,4 +421,5 @@
+ // routing remain untouched. Validate against the current real controls.
+ const SEM_PASSIVE_GROUP = 4
++const SEM_ORDINARY_GROUP_MEMBER = 5
+ function prepareGroups(frame,idFor) {
+   if (!frame.groupOwners?.length) return {controls:frame.controls,records:frame.semanticOwners}
+@@ -425,5 +427,5 @@
+   const real = new Map(frame.controls.map(c=>[c.id,c]))
+   if (real.size !== frame.controls.length || real.has(0n)) fail()
+-  const groups = new Map(), aliases = new Map(), members = new Map(), records = []
++  const groups = new Map(), aliases = new Map(), ordinary = new Map(), members = new Map(), records = []
+   for (const m of frame.groupOwners) {
+     if (!m.id || m.choice < 1 || m.ownedNav) fail()
+@@ -436,6 +438,18 @@
+     if (m.choice <= SEM_PASSIVE_GROUP) continue
+     const c=real.get(m.id), group=groups.get(m.parent)
++    if (m.choice === SEM_ORDINARY_GROUP_MEMBER) {
++      const sourceParent = BigInt(m.posInSet) | (BigInt(m.setSize) << 32n)
++      if (!c || c.role !== ROLE.button || m.role !== c.role || c.choice || c.list || m.list ||
++          !group || group.record.list || ordinary.has(m.id) || aliases.has(m.id) ||
++          !sourceParent || sourceParent !== c.parent ||
++          (groups.has(c.parent) && c.parent !== m.parent) ||
++          (c.parent === m.parent && (c.flags & A11Y_FLAG.selectable)) ||
++          !m.rect.every((v,i)=>v===c.rect[i]) || c.flags !== m.flags ||
++          c.name !== m.name || c.value !== m.value) fail()
++      ordinary.set(m.id,group)
++      continue
++    }
+     if ((m.choice & (OPTION|PASSIVE)) !== (OPTION|PASSIVE) || m.choice & 3 ||
+-        !c || c.role !== ROLE.button || !(c.flags & A11Y_FLAG.selectable) || m.role !== c.role || aliases.has(m.id) || !group?.record.list ||
++        !c || c.role !== ROLE.button || !(c.flags & A11Y_FLAG.selectable) || m.role !== c.role || aliases.has(m.id) || ordinary.has(m.id) || !group?.record.list ||
+         c.choice || c.list || c.parent !== m.parent || m.list !== group.record.list ||
+         !group.record.parent || group.record.parent === group.record.id ||
+@@ -445,7 +459,7 @@
+   }
+   for (const c of frame.controls) {
+-    const group=groups.get(c.parent)
++    const group=ordinary.get(c.id) ?? groups.get(c.parent)
+     if (!group) continue
+-    if (c.role !== ROLE.button || !(c.flags & A11Y_FLAG.selectable)) continue
++    if (c.role !== ROLE.button || (!ordinary.has(c.id) && !(c.flags & A11Y_FLAG.selectable))) continue
+     if (group.record.list) {
+       if (!aliases.has(c.id)) fail()

@@ -20,6 +20,14 @@ test "Named ordinary group and real actions share accepted native geometry" {
             assert scene.control(group_id()).is_none() && scene.control(mark.id).is_none()
             let confirm=group_id().child("confirm")
             assert scene.control(trigger_id()).is_some() && scene.control(confirm).is_some()
+            let .Some(trigger)=scene.a11y.node(trigger_id()) else {assert false;return}
+            let .Some(plain)=scene.a11y.node(confirm) else {assert false;return}
+            let .Some(wrapper)=scene.a11y.node(trigger.parent) else {assert false;return}
+            assert trigger.parent==group_id().child("nested") && wrapper.parent==group.id
+            assert wrapper.role is .Group && wrapper.label_len==0u32 && wrapper.composite.is_none()
+            assert plain.parent==group.id && (plain.flags & ui.SELECTABLE)==0u8
+            assert scene.control(wrapper.id).is_none()
+            let _=dbg("named group=${group.id.bits} nested wrapper=${wrapper.id.bits} trigger=${trigger.id.bits} plain=${plain.id.bits}")
             let .Some(name)=scene.rect_of(line_id().child("name")) else {assert false;return}
             let .Some(detail)=scene.rect_of(line_id().child("detail")) else {assert false;return}
             let .Some(action)=scene.rect_of(line_id().child("apply")) else {assert false;return}

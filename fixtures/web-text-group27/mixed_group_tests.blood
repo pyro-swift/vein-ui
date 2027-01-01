@@ -1,0 +1,44 @@
+namespace preview
+
+@derive(Copy)
+priv enum MixedGroupMsg { Keep }
+@derive(Copy)
+priv struct MixedGroupModel {value:bool=false}
+
+priv fn draw_mixed_group(s:MixedGroupModel,mut v:ui.View<MixedGroupMsg>) {
+    let root=v.open_stack("root",ui.Box.fill())
+    let group=v.open_row("group",ui.Box{w:.Fixed(240.0),h:.Fixed(40.0),gap:8.0})
+    v.button_box("ordinary","Ordinary",.Fixed(100.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+    let overlay=v.style(ui.Style{overlay:true,blocks_input:false})
+    v.button_box("floating","Floating",.Fixed(100.0),.Fixed(32.0),overlay,.Keep)
+    v.describe(ui.SELECTABLE,"")
+    v.end(move group);v.describe_label("Mixed group")
+    v.end(move root)
+}
+priv fn on_mixed_group(mut s:MixedGroupModel,move msg:MixedGroupMsg,move c:ui.Cmds<MixedGroupMsg>)->ui.Cmds<MixedGroupMsg> {c}
+
+test "A nonblocking mixed-layer declaration retains the existing selectable group without expanding ordinary ownership across layers" {
+    let surface=ui.web.Surface.open<MixedGroupMsg>(358.0,140.0,true)
+    let model=MixedGroupModel{}
+    let h=surface.step_with(mut model,1000u64,0u32,0u32,0,0,draw_mixed_group,on_mixed_group)
+    let group=ui.key("root").child("group")
+    assert h.controls==2u32 && h.group_owners==1u32
+    let .Some(owner)=surface.win.a11y.curr.named_group(group) else {assert false;return}
+    assert owner.id==group
+    let ordinary=false;let floating=false
+    for wire in surface.controls {
+        assert wire.parent==group.bits
+        if wire.id==group.child("ordinary").bits {
+            ordinary=true;assert (wire.flags & (ui.web.CTRL_OVERLAY|ui.SELECTABLE))==0u8
+        } else if wire.id==group.child("floating").bits {
+            floating=true;assert (wire.flags & (ui.web.CTRL_OVERLAY|ui.SELECTABLE))==(ui.web.CTRL_OVERLAY|ui.SELECTABLE)
+        }
+    }
+    assert ordinary && floating
+    let seed=surface.controls[0]
+    let records:[ui.engine.A11yNode;1]=[seed]
+    assert surface.copy_group_owners(mut records)==1u32
+    assert records[0].id==group.bits && records[0].reserved==ui.web.SEM_PASSIVE_GROUP
+    assert (records[0].flags & ui.web.CTRL_OVERLAY)!=0u8
+    let _=dbg("mixed layer has both accepted controls, one legacy owner, no additional membership")
+}

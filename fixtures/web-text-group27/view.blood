@@ -1,7 +1,7 @@
 namespace preview
 
 @derive(Copy)
-enum Msg { Open, Close, Pick, Toggle, Apply, Confirm, Mark, Keep }
+enum Msg { Open, Close, Pick, Toggle, Apply, Confirm, Mark, ClearMark, Keep }
 @derive(Copy)
 struct Model {
     open:bool=false
@@ -41,11 +41,12 @@ pub fn draw(s:Model,mut v:ui.View<Msg>) {
     v.button_box("confirm","Confirm",.Hug,.Fixed(32.0),text,.Confirm)
     if s.disabled {v.describe(ui.DISABLED,"")}
     v.end(move group)
-    v.describe_label("Action group")
+    v.describe_label(if s.marked {"Active group"} else {"Action group"})
 
     let selectable=v.open_row("markers",ui.Box{w:.Fill,h:.Hug})
     v.button_box("mark","Mark",.Hug,.Fixed(32.0),text,.Mark)
     v.describe(ui.SELECTABLE | (if s.marked {ui.SELECTED} else {0u8}),"")
+    v.button_box("clear","Clear mark",.Hug,.Fixed(32.0),text,.ClearMark)
     v.end(move selectable)
     v.describe_label("Selectable group")
     v.button_box("toggle",if s.disabled {"Enable confirm"} else {"Disable confirm"},.Hug,.Fixed(32.0),text,.Toggle)
@@ -81,6 +82,7 @@ pub fn on(mut s:Model,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
         .Apply=>s.applied+=1u32
         .Confirm=>{if !s.disabled {s.confirmed+=1u32}}
         .Mark=>s.marked=!s.marked
+        .ClearMark=>s.marked=false
         .Keep=>()
     }
     c

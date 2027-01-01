@@ -1,0 +1,60 @@
+namespace preview
+
+@derive(Copy)
+priv struct GroupWitness { mode:u32=0u32 }
+
+priv fn wrappers(s:GroupWitness,mut v:ui.View<Msg>,depth:u32) {
+    if depth==0u32 {
+        v.button_box("action","Action",.Fixed(64.0),.Fixed(28.0),ui.StyleId.none(),.Keep)
+        return
+    }
+    let wrapper=v.open_stack("layer",ui.Box{w:.Fixed(100.0),h:.Fixed(32.0)})
+    wrappers(s,mut v,depth-1u32)
+    v.end(move wrapper)
+    if s.mode==1u32 {v.describe_label("Other named group")}
+    if s.mode==2u32 {v.on_click(.Keep)}
+}
+priv fn group_witness(s:GroupWitness,mut v:ui.View<Msg>) {
+    let root=v.open_stack("root",ui.Box.fill())
+    let group=v.open_stack("group",ui.Box{w:.Fixed(110.0),h:.Fixed(42.0)})
+    wrappers(s,mut v,if s.mode==3u32 {129u32} else {1u32})
+    v.end(move group)
+    if s.mode!=4u32 {v.describe_label("Named group")}
+    if s.mode==5u32 {v.describe_composite(ui.CompositeSem{role:.ListBox})}
+    v.end(move root)
+}
+priv fn group_witness_on(mut s:GroupWitness,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {c}
+
+test "Ordinary group admission crosses only bounded passive unnamed structural ancestry" {
+    for mode in 0u32..6u32 {
+        let scene=ui.Scene.open<Msg>(256u64,358.0,140.0)
+        defer scene.close();scene.prefer(.Instant)
+        let shell=ui.FakeShell{}
+        let model=GroupWitness{mode}
+        let _=scene.step_with(model,mut shell,ui.OutlineText{},group_witness)
+        let group=ui.key("root").child("group")
+        let parent=group
+        for _ in 0u32..(if mode==3u32 {129u32} else {1u32}) {parent=parent.child("layer")}
+        let .Some(action)=scene.a11y.node(parent.child("action")) else {assert false;return}
+        let actual_parent=action.parent
+        let control=scene.control(action.id).is_some()
+        let admitted=scene.a11y.curr.ordinary_group_ancestor(actual_parent)
+        let cursor=actual_parent;let depth=0u32;let named=false
+        while !cursor.is_none() && depth<256u32 {
+            let .Some(node)=scene.a11y.node(cursor) else {break}
+            if node.id==group {named=true}
+            cursor=node.parent;depth+=1u32
+        }
+        let _=dbg("ordinary ancestry mode=$mode admitted=${admitted.is_some()} control=$control parentMatches=${actual_parent==parent} depth=$depth named=$named")
+        assert actual_parent==parent
+        if mode==3u32 {
+            // The deep declaration has a semantic remnant but no admitted
+            // action. It is a real no-authority control, not a depth-cap unit.
+            assert named && !control && admitted.is_none()
+        } else {
+            assert control
+            if mode==0u32 {let .Some(owner)=admitted else {assert false;return};assert owner.id==group}
+            else {assert admitted.is_none()}
+        }
+    }
+}

@@ -1,0 +1,40 @@
+namespace ui.engine
+
+// Structural unit only: a deliberately assembled semantic chain exercises
+// the walk boundary independently of the View/Scene's earlier admission.
+priv fn chain_at_depth(n:u64)->ui.engine.SemTree {
+    let tree=SemTree.new(n)
+    let parent=ui.Id.none()
+    tree.bytes.push(65u8)
+    for i in 0u64..n {
+        let id=ui.key("ordinary-cap").index(i)
+        let named=i==0u64
+        tree.ids.push(id)
+        tree.nodes.push(Sem{id,parent,role:.Group,label_at:0u32,label_len:if named {1u32} else {0u32},
+            label:if named {1u64} else {0u64},value_at:0u32,value_len:0u32,value:0u64,flags:0u8,pos_in_set:0u64,
+            set_size:0u64,bounds:ui.Rect.zero(),passive_named_group:named,passive_unnamed_group:!named})
+        parent=id
+    }
+    seal(mut tree)
+    tree
+}
+
+test "Ordinary group ancestry uses the native semantic depth cap and refuses broken parent chains" {
+    let key=ui.key("ordinary-cap")
+    for n in [A11Y_ORIGIN_CAP-1u64,A11Y_ORIGIN_CAP,A11Y_ORIGIN_CAP+1u64] {
+        let tree=chain_at_depth(n)
+        let owner=tree.ordinary_group_ancestor(key.index(n-1u64))
+        if n<=A11Y_ORIGIN_CAP {let .Some(group)=owner else {assert false;return};assert group.id==key.index(0u64)}
+        else {assert owner.is_none()}
+    }
+    let broken=chain_at_depth(3u64)
+    broken.nodes.truncate(2u64)
+    assert broken.ordinary_group_ancestor(key.index(2u64)).is_none()
+    let cycle=chain_at_depth(3u64)
+    cycle.nodes[1u64].parent=key.index(2u64)
+    assert cycle.ordinary_group_ancestor(key.index(2u64)).is_none()
+    let duplicate=chain_at_depth(3u64)
+    duplicate.ids[2u64]=duplicate.ids[1u64]
+    seal(mut duplicate)
+    assert duplicate.ordinary_group_ancestor(key.index(1u64)).is_none()
+}
