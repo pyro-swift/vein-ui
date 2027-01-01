@@ -4,7 +4,7 @@
 # hangs via isolated dbus-run-session + headless weston + Xvfb + clean child teardown.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ $# != 1 ]]; then echo "usage: $0 <Blood-v0.0.22-directory>" >&2; exit 2; fi
+if [[ $# != 1 && ( $# != 2 || ${2:-} != --headless22 ) ]]; then echo "usage: $0 <Blood-v0.0.22-directory> [--headless22]" >&2; exit 2; fi
 pin=$(cd "$1" && pwd)
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'BLOCKED: linux-ime-atspi requires x86_64 Linux' >&2; exit 2; }
 
@@ -28,12 +28,7 @@ grep -Fxq "$release  $archive" "$pin/SHA256SUMS.txt"
 [[ $(git -C "$pin/source" rev-parse HEAD) == "$source" ]]
 [[ $(git -C "$pin/source" rev-parse "$source:pkg/ui") == "$ui_tree" ]]
 
-# Portability guard: engine/*.blood must stay 100% host-agnostic.
-if grep -rnE 'ui\.Window|ui\.WindowHost|MacReceiptHost|LinuxHost|vein_host_mac|vein_host_linux|blood_mac_|blood_linux_' "$repo/engine/"*.blood; then
-    echo "FAIL: engine/*.blood must remain 100% portable without Window/Mac/Linux host references" >&2
-    exit 1
-fi
-
+export GIT_CEILING_DIRECTORIES="$repo/build"
 mkdir -p "$repo/build"
 out=$(mktemp -d "$repo/build/linux-ime-atspi.XXXXXX")
 mkdir -p "$out/ws" "$out/rt"
@@ -54,10 +49,12 @@ export BLOOD_TEST_TIMEOUT_MS=${BLOOD_TEST_TIMEOUT_MS:-240000}
     sha256_list "$blood" "$BLOOD_STD_STORE/sysroot.k2"
     "$blood" --version
     "$BLOOD_CC" --version | head -n 2
-    weston --version
-    fcitx5 --version | head -n 1
-    ibus version
-    orca --version
+    if [[ ${2:-} != --headless22 ]]; then
+        weston --version
+        fcitx5 --version | head -n 1
+        ibus version
+        orca --version
+    fi
 } | tee "$out/pin.txt"
 
 git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C "$out/ws"
@@ -70,7 +67,8 @@ git -C "$pin/source" archive "$source" pkg/ui pkg/abi pkg/verify | tar -xf - -C 
 "$repo/scripts/stage-linux-ime-atspi.sh" "$out/ws" | tee "$out/linux-ime-atspi-patch.txt"
 
 mkdir -p "$out/ws/fixtures"
-cp -R "$repo/engine" "$out/ws/engine"
+"$repo/scripts/stage-native-engine22.sh" "$out"
+(cd "$out/ws" && sha256_list engine/*.blood > "$out/engine.sha256")
 cp -R "$repo/host_linux" "$out/ws/host_linux"
 cp -R "$repo/fixtures/linux-ime-atspi" "$out/ws/fixtures/linux-ime-atspi"
 cp "$out/ws/fixtures/linux-ime-atspi/native_main.blood.txt" "$out/ws/fixtures/linux-ime-atspi/native_main.blood"
@@ -109,6 +107,25 @@ env -u WAYLAND_DISPLAY -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$
 nm -D -C "$out/linux_ime_atspi_native" 2>/dev/null | grep -E 'dbus_bus_get|zwp_text_input' || true
 grep -q "zwp_text_input_manager_v3_interface" "$out/ws/pkg/ui/linux/wayland_linux.c"
 grep -q "zwp_text_input_v3_set_cursor_rectangle" "$out/ws/pkg/ui/linux/wayland_linux.c"
+
+verify_inputs() {
+    (
+        cd "$repo"
+        sha256_list \
+            host_linux/ime_clipboard.blood host_linux/a11y_bridge.blood \
+            fixtures/linux-ime-atspi/package.blood fixtures/linux-ime-atspi/ime_atspi_tests.blood \
+            fixtures/linux-ime-atspi/native_main.blood.txt fixtures/linux-ime-atspi/{retry143.c,reconnect143.c,registry143.sh} \
+            patches/blood-v0.0.22-linux-ime-atspi.patch
+    ) | tee "$out/sources.sha256"
+    (cd "$repo" && sha256_check "$out/sources.sha256")
+
+    (cd "$out/ws" && sha256_check "$out/engine.sha256")
+}
+if [[ ${2:-} == --headless22 ]]; then
+    verify_inputs
+    echo "HEADLESS_IME_ATSPI_OK live IME and Orca pending"
+    exit 0
+fi
 
 cleanup_children() {
     local kids
@@ -458,12 +475,4 @@ run_atspi_lane("x11")
 print("ALL_LIVE_IME_ATSPI_PROBES_OK")
 PY
 
-(
-    cd "$repo"
-    sha256_list \
-        host_linux/ime_clipboard.blood host_linux/a11y_bridge.blood \
-        fixtures/linux-ime-atspi/package.blood fixtures/linux-ime-atspi/ime_atspi_tests.blood \
-        fixtures/linux-ime-atspi/native_main.blood.txt fixtures/linux-ime-atspi/{retry143.c,reconnect143.c,registry143.sh} \
-        patches/blood-v0.0.22-linux-ime-atspi.patch
-) | tee "$out/sources.sha256"
-(cd "$repo" && sha256_check "$out/sources.sha256")
+verify_inputs

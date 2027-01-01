@@ -14,6 +14,7 @@ For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [quali
 | Entry point | Scope |
 |---|---|
 | [check-invariants.sh](check-invariants.sh) | Repository checks, no Blood toolchain |
+| [linux-ime-atspi.sh](linux-ime-atspi.sh) `<0.0.22-pin> --headless22` | Native build, input tests and private D-Bus reconnect with at-spi2-registryd. Omit the flag for live Fcitx5, IBus and Orca gates. |
 | [linux-host.sh](linux-host.sh) `<0.0.22-pin> --sway-tree22` | [Retained scale and unconfirmed input](../docs/linux-dpi-buffer-plan.md#retained-window-scale) under private Sway |
 | [Linux text](../evidence/linux-text-161/README.md) | `scripts/linux-host.sh <0.0.22-pin> --headless-text22` checks ink and strict submission |
 | [Linux backing scale](../docs/linux-dpi-buffer-plan.md) | `scripts/linux-dpi-plan.sh <0.0.22-pin> --x11` runs [isolated X11 scale changes](../evidence/linux-x11-77/README.md). Use `--strict-x11`, `--weston` or `--sway` for [strict submission and resize](../docs/linux-dpi-buffer-plan.md#strict-submission-and-resize-77-and-125). |
