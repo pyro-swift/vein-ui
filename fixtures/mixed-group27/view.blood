@@ -1,0 +1,95 @@
+namespace preview
+
+enum Msg { Search(str), Clear, Activate(u32), Replace, ToggleName, Step }
+struct Model { query:str="", hits:u32=0u32, last:u32=0u32, replaced:bool=false, named:bool=true, number:u32=3u32, face:u8=ui.FACE_MEDIUM }
+fn outer(s:Model)->ui.Id {ui.key("root").child(if s.replaced {"collection-new"} else {"collection"})}
+fn search(s:Model)->ui.Id {outer(s).child("search").child("entry")}
+fn rows(s:Model,left:bool,style:ui.StyleId,mut v:ui.View<Msg>) {
+    let pane=v.open_col(if left {"left"}else{"right"},ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    v.button_box("bulk",if left {"Bulk A"}else{"Bulk B"},.Fill,.Fixed(30.0),style,.Activate(if left {10u32}else{20u32}))
+    let hidden=if left {"right"}else{"left"}
+    if s.query!=hidden {
+        let list=v.open_list("entries",ui.Box{w:.Fill,h:.Fixed(64.0)},ui.ListAt{first:0u64,end:2u64,anchor:0u64,top:0.0,sticky:.None,count:2u64})
+        for i in 0u32..2u32 {
+            let key=if left {i+1u32}else{i+3u32}
+            let row=v.open_row("row-${key}",ui.Box{w:.Fill,h:.Fixed(32.0),gap:4.0,align:.Center})
+            v.button_box("action","Inspect ${key}",.Fill,.Fixed(28.0),style,.Activate(key))
+            if key==2u32 {v.describe(ui.DISABLED,"")}
+            v.end(move row);v.describe_label("Entry ${key}")
+        }
+        v.end(move list);v.describe_label(if left {"List A"}else{"List B"})
+    }
+    v.end(move pane)
+}
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let style=v.style(ui.Style{font:ui.Font.sized(13.0,s.face)})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:8.0,pad:ui.Insets.all(8.0)})
+    let group=v.open_col(if s.replaced {"collection-new"}else{"collection"},ui.Box{w:.Fill,h:.Hug,gap:6.0})
+    let input=v.open_row("search",ui.Box{w:.Fill,h:.Hug,gap:6.0})
+    v.field("entry","Search",s.query,ui.FieldSpec{h:.Fixed(30.0),style}){move t=>.Search(move t)}
+    v.describe_composite(ui.CompositeSem{role:.TextEntry,required:true})
+    if s.query!="" {v.button_box("clear","Clear",.Fixed(74.0),.Fixed(30.0),style,.Clear)}
+    v.end(move input)
+    let grid=v.open_planned_grid("grid",ui.Box{w:.Fill,h:.Hug,gap:6.0},2u64)
+    rows(s,true,style,mut v)
+    rows(s,false,style,mut v)
+    v.end(move grid);assert v.grid_plan(ui.GridPlan{columns:[ui.GridColumn{min:120.0,fraction:1.0}],max_fit:.Some(2u64)})
+    // The same control explicitly declares numeric semantics independently
+    // of its structural parent. This guards against conflicting typed roles.
+    v.field("quantity","Quantity","${s.number}",ui.FieldSpec{h:.Fixed(30.0),style}){move _t=>.Step}
+    v.describe_range(s.number.to_f32(),0.0,9.0,true,false)
+    v.on_key(.Up,ui.Mods{},.Step)
+    v.end(move group);if s.named {v.describe_label("Collection")}
+    let actions=v.open_row("actions",ui.Box{w:.Fill,h:.Hug,gap:6.0})
+    v.button_box("replace","Replace",.Fill,.Fixed(30.0),style,.Replace)
+    v.button_box("name","Toggle name",.Fill,.Fixed(30.0),style,.ToggleName)
+    v.end(move actions)
+    v.end(move root)
+}
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Search(t)=>{s.query=move t}
+        .Clear=>{s.query="";c.focus(search(s))}
+        .Activate(key)=>{s.hits+=1u32;s.last=key}
+        .Replace=>{s.replaced=!s.replaced;c.focus(search(s))}
+        .ToggleName=>{s.named=!s.named}
+        .Step=>{if s.number<9u32 {s.number+=1u32}}
+    }
+    c
+}
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if (value&15u32)>2u32 || value>18u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    if (value&16u32)!=0u32 {s.model.face=16u8}
+    if (value&15u32)==1u32 {s.model.query="left"}
+    else if (value&15u32)==2u32 {s.model.query="right"}
+    true
+}
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    let m=s.model
+    let filter=if m.query=="left" {1u32} else if m.query=="right" {2u32} else {0u32}
+    m.hits*100000u32+m.last*1000u32+m.number*100u32+(if m.replaced {10u32}else{0u32})+(if m.named {4u32}else{0u32})+filter
+}
+@export("read_surface_semantic_owners")
+pub fn read_surface_semantic_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_semantic_owners(mut out)
+}
+@export("read_surface_field_owners")
+pub fn read_surface_field_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_field_owners(mut out)
+}
+@export("read_surface_group_owners")
+pub fn read_surface_group_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_group_owners(mut out)
+}
