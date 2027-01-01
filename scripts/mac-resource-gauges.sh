@@ -29,7 +29,7 @@ echo "archive_sha256=$release source=$source ui_tree=$ui_tree" > "$out/pin.txt"
 # Only tracked sources, with an exact Git commit and independently verified manifest.
 git -C "$repo" diff --quiet HEAD --
 head=$(git -C "$repo" rev-parse HEAD)
-(cd "$repo" && shasum -a 256 engine/*.blood fixtures/resource-gauges/*.blood fixtures/resource-gauges/*.{m,h} scripts/{resource-gauges.sh,resource-gauges.py,mac-resource-gauges.sh,run-mac-onscreen-gates.sh} scripts/stage-*.sh patches/*.patch) > "$out/sources.sha256"
+(cd "$repo" && shasum -a 256 engine/*.blood fixtures/resource-gauges/*.blood fixtures/resource-gauges/*.{m,h,py} scripts/{resource-gauges.sh,resource-gauges.py,mac-resource-gauges.sh,run-mac-onscreen-gates.sh} scripts/stage-*.sh patches/*.patch) > "$out/sources.sha256"
 (cd "$repo" && shasum -a 256 -c "$out/sources.sha256" >/dev/null)
 echo "$head" > "$out/git.txt"
 # Native Mac #140 CGContext/CGImage + Metal atlas/staging/target + ri_phys_footprint/RSS gauge probe.
@@ -68,53 +68,5 @@ fi
 # Bash 3.2 treats an empty array as unset under nounset.
 "$out/mac_native_gauge" ${native_args[@]+"${native_args[@]}"} | tee "$out/native_gauge.txt"
 grep -q '^MAC_NATIVE_GAUGE_OK$' "$out/native_gauge.txt"
-python3 - "$out/native_gauge.txt" "$out/native_summary.json" "${2:-}" <<'PYNATIVE'
-import json, pathlib, statistics, sys
-lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
-rows, phases, flights = [], [], []
-for ln in lines:
-    if ln.startswith(("NATIVE_GAUGE_HEADLESS ", "NATIVE_GAUGE_CPU ", "FLIGHTS ")):
-        kv = {}
-        for tok in ln.split()[1:]:
-            k, v = tok.split("=", 1)
-            if k in kv: raise SystemExit("FAIL: duplicate gauge field")
-            kv[k] = int(v)
-        (flights if ln.startswith("FLIGHTS ") else phases if ln.startswith("NATIVE_GAUGE_CPU ") else rows).append(kv)
-if [r["trial"] for r in rows] != list(range(1,7)) or [r["enabled"] for r in rows] != [0,1,1,0,0,1]:
-    raise SystemExit("FAIL: missing or reordered native pair")
-if flights != [dict(trial=r["trial"], enabled=r["enabled"], submitted=12*r["enabled"],
-                    completed=12*r["enabled"], peak=r["enabled"], remaining=0) for r in rows]:
-    raise SystemExit("FAIL: unbalanced Metal submissions")
-expected = list(range(5)) if sys.argv[3] == "--confirm-owned-window" else []
-if [r["phase"] for r in phases] != expected:
-    raise SystemExit("FAIL: incomplete owned-window lifecycle")
-if phases and any(r["owner"] != 1 or r["handle_live"] != (r["phase"] != 4)
-                  or r["acquired"] - r["retired"] != (r["phase"] in (0,1,3))
-                  or (r["ctx_span"] > 0) != (r["phase"] in (0,1,3))
-                  for r in phases):
-    raise SystemExit("FAIL: invalid native owner observation")
-off = [r for r in rows if r["enabled"] == 0]
-on = [r for r in rows if r["enabled"] == 1]
-if len(off) != 3 or len(on) != 3 or any(r["close_witness"] != r["enabled"] for r in rows):
-    raise SystemExit("FAIL: incomplete or unbalanced native Mac #140 trials")
-med_off = statistics.median([r["elapsed_ns"] for r in off])
-med_on = statistics.median([r["elapsed_ns"] for r in on])
-cpu_off = statistics.median([r["cpu_us"] for r in off])
-cpu_on = statistics.median([r["cpu_us"] for r in on])
-overhead_ratio = (med_on / med_off) if med_off > 0 else 1.0
-out_doc = {
-    "status": "PASS",
-    "scope": "native Mac headless sampled Metal owner slots; CPU phases only with --confirm-owned-window",
-    "elapsed_median_ns_disabled": med_off,
-    "elapsed_median_ns_enabled": med_on,
-    "overhead_ratio": overhead_ratio,
-    "cpu_median_us_disabled": cpu_off,
-    "cpu_median_us_enabled": cpu_on,
-    "samples": rows,
-    "flights": flights,
-    "owned_cpu_phases": phases,
-}
-pathlib.Path(sys.argv[2]).write_text(json.dumps(out_doc, indent=2, sort_keys=True) + "\n")
-print(f"RESOURCE_GAUGES_MAC_NATIVE_OK overhead_ratio={overhead_ratio:.3f}")
-PYNATIVE
+python3 -I "$repo/fixtures/resource-gauges/verify_mac.py" "$out/native_gauge.txt" "$out/native_summary.json" "${2:-}"
 (cd "$repo" && shasum -a 256 -c "$out/sources.sha256" >/dev/null)

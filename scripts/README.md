@@ -27,6 +27,8 @@ For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [quali
 | [stage-blood26-mac-host.sh](stage-blood26-mac-host.sh), [mac-accepted-frame.sh](mac-accepted-frame.sh) | Optional Metal receipt stage and native tracer |
 | [stage-blood26-mac-image-retirement.sh](stage-blood26-mac-image-retirement.sh), [mac-image-retirement.sh](mac-image-retirement.sh) | Optional ordinary Mac accepted image retirement stage and native gate |
 | [Mac text](../evidence/mac-text-161/README.md) | `mac-a11y.sh <pin> --headless-text22` and `run-mac-onscreen-gates.sh <pin> --live-text22` on 0.0.22 |
+| [Portable ownership](../docs/resource-gauges.md) | `scripts/resource-gauges.sh "$pin26"` runs the logical lifecycle and compares observer costs |
+| [Mac ownership](../evidence/resource-gauges-mac-140/flights22/README.md) | `scripts/run-mac-onscreen-gates.sh "$pin22" --gauges22` includes six Metal trials and the owned CPU window |
 | [Task table](../docs/mac-inspector.md#independent-task-table-144) | `scripts/run-mac-onscreen-gates.sh "$pin22" --task-table` verifies bounded rows, stale actions and dropped submissions |
 | [Hover and focus](../docs/nested-declarations.md#appkit-interaction-receipt-replay) | `scripts/run-mac-onscreen-gates.sh "$pin22" --interaction` matches submitted paint to five displayed frames |
 | [Mac hide and restore](../evidence/mac-rest-141/README.md) | `scripts/run-mac-onscreen-gates.sh <0.0.22-pin> --rest-routes22` checks input and resource ownership |
