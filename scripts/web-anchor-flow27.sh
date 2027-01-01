@@ -8,6 +8,7 @@ text_group=false
 ordinary_groups=false
 named_row_lists=false
 ordinary_lists=false
+live_status=false
 text_group_native=true
 if [[ ${1:-} == --hover ]]; then hover=true; hover_native=true; shift;
 elif [[ ${1:-} == --hover-web ]]; then hover=true; shift;
@@ -15,8 +16,9 @@ elif [[ ${1:-} == --text-group ]]; then text_group=true; shift;
 elif [[ ${1:-} == --ordinary-groups ]]; then text_group=true; ordinary_groups=true; shift;
 elif [[ ${1:-} == --ordinary-groups-web ]]; then text_group=true; ordinary_groups=true; text_group_native=false; shift;
 elif [[ ${1:-} == --named-row-lists ]]; then named_row_lists=true; shift;
-elif [[ ${1:-} == --ordinary-lists ]]; then named_row_lists=true; ordinary_lists=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+elif [[ ${1:-} == --ordinary-lists ]]; then named_row_lists=true; ordinary_lists=true; shift;
+elif [[ ${1:-} == --live-status ]]; then live_status=true; shift; fi
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -43,6 +45,7 @@ fixture="$repo/fixtures/web-anchor-flow27"
 if $hover; then fixture="$repo/fixtures/web-hover-flow27"; fi
 if $text_group; then fixture="$repo/fixtures/web-text-group27"; fi
 if $named_row_lists; then fixture="$repo/fixtures/named-row-lists27"; fi
+if $live_status; then fixture="$repo/fixtures/live-politeness27"; fi
 owners="$repo/fixtures/option-groups27"
 if { $hover_native || { $named_row_lists && ! $ordinary_lists; } || { $text_group && $text_group_native; }; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
     native_name=hover-native
@@ -69,6 +72,7 @@ for kind in ordinary font; do
     [[ $kind != font ]] || profile=web-font-common-roles-groups-anchor-flow
     if $text_group; then profile="$profile-action-reveal"; fi
     if $named_row_lists; then profile="$profile-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal"; fi
+    if $live_status; then profile="$profile-action-reveal-hidden-action-reveal-modal-authority-preferred-fit-declared-text-ellipsis-ordinary-groups-direct-outside-composed-action-reveal-dialog-trigger-ordinary-lists-web-ime-pointer-order"; fi
     build="$out/$kind-build"
     site="$out/$kind"
     if $ordinary_groups; then
@@ -104,6 +108,13 @@ for kind in ordinary font; do
         next="$profile-ordinary-lists"
         python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
         profile="$next"
+    elif $live_status; then
+        blood27_workspace "$build" "$profile"
+        mkdir -p "$out/previous-host"
+        cp "$build/pkg/ui/web/js/host.js" "$out/previous-host/$kind.js"
+        next="$profile-live-status"
+        python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+        profile="$next"
     else
         blood27_workspace "$build" "$profile"
     fi
@@ -111,9 +122,11 @@ for kind in ordinary font; do
     if [[ ! -d "$build/std" ]]; then cp -R "$out/stock/std" "$build/"; fi
     cp -R "$out/stock/tools" "$build/"
     cp "$build/tools/ui-preview/"{frame,package}.blood "$fixture/view.blood" "$build/pkg/preview/"
-    cp "$owners/export.blood" "$owners/candidate/group_export.blood" "$build/pkg/preview/"
-    # The field owner export is not specific to this fixture.
-    cp "$repo/fixtures/web-anchor-flow27/field_export.blood" "$build/pkg/preview/"
+    if ! $live_status; then
+        cp "$owners/export.blood" "$owners/candidate/group_export.blood" "$build/pkg/preview/"
+        # The field owner export is not specific to this fixture.
+        cp "$repo/fixtures/web-anchor-flow27/field_export.blood" "$build/pkg/preview/"
+    fi
     if $hover || $text_group || $named_row_lists; then cp "$fixture/state_export.blood" "$build/pkg/preview/"; fi
     cp "$fixture/index.html" "$site/"
     (
@@ -178,14 +191,14 @@ PY
     "$ld" --gc-sections --stack-first -z stack-size=1048576 --no-entry --export-if-defined=__wasm_call_ctors \
         --export-memory --lto-O3 -O3 --strip-all --allow-undefined-file=imports.txt bc/*.bc -o "$out/ordinary/surface.wasm"
 )
-node - "$out/ordinary/surface.wasm" "$hover" "$text_group" "$named_row_lists" <<'JS'
+node - "$out/ordinary/surface.wasm" "$hover" "$text_group" "$named_row_lists" "$live_status" <<'JS'
 const fs=require('node:fs'),assert=require('node:assert/strict')
 const m=new WebAssembly.Module(fs.readFileSync(process.argv[2]))
 assert.deepEqual(WebAssembly.Module.imports(m).map(i=>[i.module,i.kind,i.name]).sort(),[
  ['env','function','blood_web_font_metrics_v1'],['env','function','blood_web_measure_text_v1']])
 const required=['read_surface_semantic_owners','read_surface_field_owners']
 required.push('read_surface_group_owners')
-if(process.argv[3]==='true'||process.argv[4]==='true'||process.argv[5]==='true')required.push('read_surface_initialize','read_surface_state')
+if(process.argv[3]==='true'||process.argv[4]==='true'||process.argv[5]==='true'||process.argv[6]==='true')required.push('read_surface_initialize','read_surface_state')
 for(const name of required)
  assert(WebAssembly.Module.exports(m).some(e=>e.name===name&&e.kind==='function'),name)
 console.log('Verified two original imports and owner exports')
@@ -206,7 +219,7 @@ if [[ -n $artifacts ]]; then
     cp "$out/"{ordinary,font}.sha256 "$out/"{pin.txt,pristine.log} "$artifacts/"
     cp -R "$out/ordinary" "$out/font" "$artifacts/"
     if $ordinary_groups; then cp -R "$out/legacy" "$out/legacy.sha256" "$artifacts/"; fi
-    if $ordinary_lists; then cp -R "$out/previous-host" "$artifacts/"; fi
+    if $ordinary_lists || $live_status; then cp -R "$out/previous-host" "$artifacts/"; fi
 fi
 log="$out/browser.log"
 if [[ -n $artifacts ]]; then log="$artifacts/browser.log"; fi
@@ -215,6 +228,10 @@ if $ordinary_groups; then
 elif $ordinary_lists; then
     node "$fixture/browser.cjs" "$out" --ordinary-lists 2>&1 | tee "$log"
     node "$fixture/compat.cjs" "$out" "${LEGACY_NAMED_ROW_LISTS_PROOF:-}" 2>&1 | tee -a "$log"
+elif $live_status; then
+    node "$fixture/browser.cjs" "$out/ordinary" --strict 2>&1 | tee "$log"
+    node "$fixture/browser.cjs" "$out/font" --strict --font 2>&1 | tee -a "$log"
+    node "$fixture/browser.cjs" "$out/ordinary" --old-host "$out/previous-host/ordinary.js" 2>&1 | tee -a "$log"
 else
     node "$fixture/browser.cjs" "$out" 2>&1 | tee "$log"
 fi

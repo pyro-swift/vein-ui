@@ -1,0 +1,111 @@
+namespace preview
+
+enum Msg { Work, Remove, Clear, Alter, Hide, Show, Keep, Pair, Choose, Pick }
+struct Model {
+    phase:u32=0u32
+    notice:u32=0u32
+    ordinary:u32=0u32
+    ticks:u32=0u32
+    visible:bool=true
+    choosing:bool=false
+    face:u8=ui.FACE_MEDIUM
+}
+fn work_value(s:Model)->str {
+    match s.phase {0u32=>"Ready",1u32=>"Working",_=>""}
+}
+fn notice_value(s:Model)->str {
+    match s.notice {0u32=>"No changes",1u32=>"Entry removed",_=>""}
+}
+fn trigger()->ui.Id {ui.key("root").child("base").child("choose")}
+fn list_id()->ui.Id {ui.key("root").child("choices")}
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let text=v.style(ui.Style{font:ui.Font.sized(14.0,s.face)})
+    let root=v.open_stack("root",ui.Box.fill())
+    let base=v.open_col("base",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    v.button_box("work","Process",.Fixed(132.0),.Fixed(30.0),text,.Work)
+    v.describe(0u8,work_value(s))
+    v.describe_live_polite()
+    v.describe_live_polite() // duplicate mark on this same owner
+    v.button_box("worker","Worker",.Fixed(132.0),.Fixed(30.0),text,.Keep)
+    v.describe(ui.DISABLED,if s.phase==1u32 {"Busy"} else {""})
+    v.describe_live_polite()
+    v.button_box("remove","Remove entry",.Fixed(132.0),.Fixed(30.0),text,.Remove)
+    v.button_box("clear","Clear",.Fixed(132.0),.Fixed(30.0),text,.Clear)
+    v.button_box("ordinary","Change detail",.Fixed(132.0),.Fixed(30.0),text,.Alter)
+    v.describe(0u8,if s.ordinary==0u32 {"Old detail"} else {"New detail"})
+    v.button_box("hide","Hide notice",.Fixed(132.0),.Fixed(30.0),text,.Hide)
+    v.button_box("show","Show notice",.Fixed(132.0),.Fixed(30.0),text,.Show)
+    v.button_box("pair","Update both",.Fixed(132.0),.Fixed(30.0),text,.Pair)
+    v.button_box("keep","Unrelated frame",.Fixed(132.0),.Fixed(30.0),text,.Keep)
+    if s.visible {
+        v.text("notice","Status: ${notice_value(s)}",text)
+        v.describe(0u8,notice_value(s))
+        v.describe_live_polite()
+    }
+    v.text("counter","Frame ${s.ticks}",text)
+    v.button_box("choose","Choose",.Fixed(132.0),.Fixed(30.0),text,.Choose)
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:s.choosing,
+        controls:if s.choosing {list_id()} else {ui.Id.none()}})
+    v.end(move base)
+    if s.choosing {
+        let style=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xe0e0e0u32,1.0))})
+        let panel=v.open_col("choices",ui.Box{w:.Fixed(120.0),h:.Fixed(32.0),style})
+        v.button_box("one","Choice",.Fill,.Fill,text,.Pick)
+        v.describe_composite(ui.CompositeSem{role:.Option})
+        v.end(move panel)
+        v.describe_label("Choices")
+        v.describe_composite(ui.CompositeSem{role:.ListBox})
+        assert v.place_anchor(trigger(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,
+            offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false,
+            .Some(ui.OverlayPolicy{dismiss_on_escape:false,dismiss_on_outside:false}))
+    }
+    v.end(move root)
+}
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Work=>{s.phase=1u32}
+        .Remove=>{s.notice=1u32}
+        .Clear=>{s.phase=2u32;s.notice=2u32}
+        .Alter=>{s.ordinary=1u32}
+        .Hide=>{s.visible=false}
+        .Show=>{s.visible=true}
+        .Pair=>{s.phase=1u32;s.notice=1u32}
+        .Keep=>()
+        .Choose=>{s.choosing=true;c.focus(list_id().child("one"))}
+        .Pick=>{s.choosing=false;c.focus(trigger())}
+    }
+    s.ticks+=1u32
+    c
+}
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value!=0u32 && value!=16u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    if value==16u32 {s.model.face=16u8}
+    true
+}
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.ticks*100u32+s.model.phase*10u32+s.model.notice
+}
+@export("read_surface_semantic_owners")
+pub fn read_surface_semantic_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_semantic_owners(mut out)
+}
+@export("read_surface_field_owners")
+pub fn read_surface_field_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_field_owners(mut out)
+}
+@export("read_surface_group_owners")
+pub fn read_surface_group_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_group_owners(mut out)
+}
