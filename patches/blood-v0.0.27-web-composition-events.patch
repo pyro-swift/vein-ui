@@ -1,0 +1,484 @@
+--- a/pkg/ui/web/js/editor.js
++++ b/pkg/ui/web/js/editor.js
+@@ -36,7 +36,7 @@
+ 
+ export function bindEditor(b, id, commit, onCompositionSettled = null) {
+   let composing = false, canceledComposition = false, reparenting = false, current = '', anchor = 0, caret = 0, rev = 0n
+-  let pendingSync = null
++  let pendingSync = null, compositionDisposed = false
+   b.autocomplete = 'off'
+   b.spellcheck = false
+   b.isComposing = () => composing
+@@ -135,7 +135,7 @@
+     commit(id, op, startByte, endByte, replacement, rev)
+   }
+   const finishComposition = () => {
+-    if (composing) return
++    if (composing || compositionDisposed) return
+     try { reconcile(true) } finally { onCompositionSettled?.() }
+   }
+   b.oninput = e => {
+@@ -143,18 +143,30 @@
+     if (canceledComposition && !b.readOnly && e && e.isComposing === false && !isCompInput(e)) {
+       canceledComposition = false
+     }
++    // Chromium may delete its final preedit character without compositionend.
++    // Only a real non-composing backward deletion back to the synced value
++    // confirms that this composition no longer has anything to reconcile.
++    if (composing && !b.readOnly && e?.isComposing === false
++        && e.inputType === 'deleteContentBackward' && b.value === current) {
++      composing = false
++      finishComposition()
++      return
++    }
+     reconcile(false)
+   }
+-  b.oncompositionstart = () => {
++  const onCompositionStart = () => {
+     if (b.readOnly) return
+     canceledComposition = false
+     composing = true
+   }
+-  b.oncompositionend = () => {
++  const onCompositionEnd = () => {
+     composing = false
+     if (reparenting) queueMicrotask(finishComposition)
+     else finishComposition()
+   }
++  // Composition events are not GlobalEventHandlers on Chromium inputs.
++  b.addEventListener('compositionstart', onCompositionStart)
++  b.addEventListener('compositionend', onCompositionEnd)
+   b.onblur = () => {
+     if (reparenting) return
+     canceledComposition = false
+@@ -181,5 +193,13 @@
+     applySync(c.value, focused, nextRev, nextAnchor, nextCaret, true)
+   }
+   sync.rev = () => rev
++  sync.disposeComposition = () => {
++    if (compositionDisposed) return
++    compositionDisposed = true
++    b.removeEventListener('compositionstart', onCompositionStart)
++    b.removeEventListener('compositionend', onCompositionEnd)
++    composing = false
++    pendingSync = null
++  }
+   return sync
+ }
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -665,6 +665,7 @@
+     return entry.id
+   }
+   const dropNode = (id, b) => {
++    b.syncEditor?.disposeComposition()
+     syncField(b)
+     parked.delete(id)
+     pendingMoves.delete(id)
+@@ -1258,6 +1259,7 @@
+       c.onkeydown = null
+     }
+     for (const b of [...pendingBlurDrops.keys()]) clearBlurDrop(b)
++    for (const b of nodes.values()) b.syncEditor?.disposeComposition()
+     for (const id of [...parked]) nodes.get(id)?.remove()
+     parked.clear()
+     for (const input of fieldRefs.keys()) syncField(input)
+--- a/pkg/ui/web/js/window_render_test.js
++++ b/pkg/ui/web/js/window_render_test.js
+@@ -813,19 +813,45 @@
+     setSelectionRange(a, z, d) { this.selectionStart = a; this.selectionEnd = z; this.selectionDirection = d },
+   }
+   const commits = []
+-  const sync = bindEditor(input, 9n, (...args) => commits.push(args))
++  const sync = bindEditor(editorEventTarget(input), 9n, (...args) => commits.push(args))
+   sync({ value: 'hello' }, { focus: 9n, focusRev: 3n, selection: [2, 2] })
+   assert.equal(sync.rev(), 3n)
+-  input.oncompositionstart()
++  emitEvent(input, 'compositionstart')
+   // App updates field to rev 4 during composition; editor ignores sync until compositionend.
+   sync({ value: 'world!' }, { focus: 9n, focusRev: 4n, selection: [6, 6] })
+   input.value = 'heあllo'
+-  input.oncompositionend()
++  emitEvent(input, 'compositionend')
+   assert.deepEqual(commits, [[9n, EDIT_OP.commit, 2, 2, 'あ', 3n]])
+   // After commit is rejected and frame resyncs, rev advances to 4n.
+   sync({ value: 'world!' }, { focus: 9n, focusRev: 4n, selection: [6, 6] })
+   assert.equal(input.value, 'world!')
+   assert.equal(sync.rev(), 4n)
++  // The browser actually removed its final preedit character, but did not
++  // deliver compositionend. Ordinary input must not be silently lost on blur.
++  commits.length = 0
++  emitEvent(input, 'compositionstart')
++  input.value = 'world仮!'
++  input.oninput({ inputType: 'insertCompositionText', isComposing: true })
++  assert.equal(input.isComposing(), true)
++  assert.deepEqual(commits, [])
++  input.value = 'world!'
++  input.oninput({ inputType: 'deleteContentBackward', isComposing: false })
++  assert.equal(input.isComposing(), false)
++  assert.deepEqual(commits, [])
++  input.onbeforeinput({ inputType: 'insertText', data: 'x', cancelable: true, isComposing: false, preventDefault() {} })
++  assert.deepEqual(commits, [[9n, EDIT_OP.type, 6, 6, 'x', 4n]])
++  sync({ value: 'world!x' }, { focus: 9n, focusRev: 5n, selection: [7, 7] })
++  emitEvent(input, 'compositionend')
++  assert.equal(input.value, 'world!x')
++  assert.equal(commits.length, 1)
++  assert.equal(input.listeners.get('compositionstart').size, 1)
++  assert.equal(input.listeners.get('compositionend').size, 1)
++  sync.disposeComposition()
++  sync.disposeComposition()
++  assert.equal(input.listeners.get('compositionstart').size, 0)
++  assert.equal(input.listeners.get('compositionend').size, 0)
++  emitEvent(input, 'compositionstart')
++  assert.equal(input.isComposing(), false)
+ }
+ 
+ // 9. renderer() calls device.destroy() on WebGPU init fallback (and ignores post-destroy lost).
+@@ -891,11 +917,11 @@
+   for (const [before, after, start, end, repl] of cases) {
+     const input = makeInput()
+     const commits = []
+-    const sync = bindEditor(input, 11n, (...args) => commits.push(args))
++    const sync = bindEditor(editorEventTarget(input), 11n, (...args) => commits.push(args))
+     sync({ value: before }, { focus: 11n, focusRev: 5n, selection: [0, 0] })
+-    input.oncompositionstart()
++    emitEvent(input, 'compositionstart')
+     input.value = after
+-    input.oncompositionend()
++    emitEvent(input, 'compositionend')
+     assert.deepEqual(commits, [[11n, EDIT_OP.commit, start, end, repl, 5n]], `${before} -> ${after}`)
+   }
+ }
+@@ -913,13 +939,13 @@
+     setSelectionRange(a, z, d) { this.selCalls++; this.selectionStart = a; this.selectionEnd = z; this.selectionDirection = d },
+   }
+   const commits = []
+-  const sync = bindEditor(input, 12n, (...args) => commits.push(args))
++  const sync = bindEditor(editorEventTarget(input), 12n, (...args) => commits.push(args))
+   sync({ value: 'hello' }, { focus: 12n, focusRev: 3n, selection: [2, 2] })
+-  input.oncompositionstart()
++  emitEvent(input, 'compositionstart')
+   sync({ value: 'world' }, { focus: 12n, focusRev: 4n, selection: [5, 5] })
+   // User cancels back to 'hello' without any subsequent sync() call.
+   input.value = 'hello'
+-  input.oncompositionend()
++  emitEvent(input, 'compositionend')
+   assert.deepEqual(commits, [])
+   assert.equal(input.value, 'world')
+   assert.equal(sync.rev(), 4n)
+@@ -931,7 +957,7 @@
+ 
+   // Mid-composition blur flushes pendingSync without calling focus() or setSelectionRange().
+   commits.length = 0
+-  input.oncompositionstart()
++  emitEvent(input, 'compositionstart')
+   sync({ value: 'blurred' }, { focus: 12n, focusRev: 6n, selection: [7, 7] })
+   const selBefore = input.selCalls
+   input.onblur()
+@@ -945,7 +971,7 @@
+ 
+   // Mid-composition blur with no pendingSync discards uncommitted preedit back to `current`.
+   commits.length = 0
+-  input.oncompositionstart()
++  emitEvent(input, 'compositionstart')
+   input.value = 'blurred-preedit'
+   const selBefore2 = input.selCalls
+   input.onblur()
+@@ -1172,6 +1198,17 @@
+   return { doc, root, makeEl }
+ }
+ 
++function editorEventTarget(target) {
++  const listeners = new Map()
++  target.listeners = listeners
++  target.addEventListener = (type, fn) => {
++    if (!listeners.has(type)) listeners.set(type, new Set())
++    listeners.get(type).add(fn)
++  }
++  target.removeEventListener = (type, fn) => listeners.get(type)?.delete(fn)
++  return target
++}
++
+ function emitEvent(target, type, event) {
+   const fns = target.listeners.get(type)
+   if (fns) for (const fn of [...fns]) fn(event)
+@@ -1314,7 +1351,7 @@
+     commits.length = 0
+ 
+     // Reparenting flag resets cleanly: a genuine mid-composition blur still discards preedit.
+-    modalInput.oncompositionstart()
++    emitEvent(modalInput, 'compositionstart')
+     modalInput.value = 'modal-pre'
+     modalInput.onblur()
+     assert.equal(modalInput.isComposing(), false)
+@@ -1542,7 +1579,7 @@
+       sync({ ring: false, focus: 1n, focusRev: 1n, selection: [0, 0], controls: [mkCtrl(1n, 0, 'hi')] }, false)
+       const inp = access.children[0]
+       inp.focus()
+-      inp.oncompositionstart()
++      emitEvent(inp, 'compositionstart')
+       inp.value = 'preedit'
+       inp.setSelectionRange(2, 5, 'backward')
+       inp.scrollLeft = 33
+@@ -1568,7 +1605,7 @@
+       access.moveBefore = (child, ref) => {
+         origMove(child, ref)
+         child.value = 'hi-done'
+-        child.oncompositionend()
++        emitEvent(child, 'compositionend')
+         assert.deepEqual(commits, [])
+       }
+       sync({ ring: false, focus: 1n, focusRev: 2n, selection: [0, 0], controls: [mkCtrl(1n, 0, 'host')] }, false)
+@@ -1598,7 +1635,7 @@
+       sync({ ring: false, focus: 1n, focusRev: 1n, selection: [0, 0], controls: [mkCtrl(1n, 0, 'hi')] }, false)
+       const inp = access.children[0]
+       inp.focus()
+-      inp.oncompositionstart()
++      emitEvent(inp, 'compositionstart')
+       inp.value = 'hi-ime'
+       sent.length = 0
+       commits.length = 0
+@@ -1611,7 +1648,7 @@
+       assert.deepEqual(sent, [])
+       assert.deepEqual(commits, [])
+       // Ending composition emits exactly one commit and moves the input into #access-overlay.
+-      inp.oncompositionend()
++      emitEvent(inp, 'compositionend')
+       assert.equal(commits.length, 1)
+       assert.deepEqual(commits[0], [1n, EDIT_OP.commit, 2, 2, '-ime', 1n])
+       assert.equal(inp.isComposing(), false)
+@@ -1621,12 +1658,12 @@
+ 
+       // Cancel branch: pendingSync survives deferral and applies alongside the deferred move back to #access.
+       commits.length = 0
+-      inp.oncompositionstart()
++      emitEvent(inp, 'compositionstart')
+       inp.value = 'hi-tmp'
+       sync({ ring: false, focus: 1n, focusRev: 3n, selection: [0, 0], controls: [mkCtrl(1n, 0, 'server2')] }, false)
+       assert.equal(inp.parentNode, accessOverlay)
+       inp.value = 'hi'
+-      inp.oncompositionend()
++      emitEvent(inp, 'compositionend')
+       assert.deepEqual(commits, [])
+       assert.equal(inp.value, 'server2')
+       assert.equal(inp.syncEditor.rev(), 3n)
+@@ -1663,10 +1700,10 @@
+       sync({ ring: false, focus: 1n, focusRev: 1n, selection: [2, 2], controls: [mkCtrl(1n, 0, 'hi'), mkCtrl(2n, 0, 'hello')] }, false)
+       const [inputA, inputB] = access.children
+       inputA.focus()
+-      inputA.oncompositionstart()
++      emitEvent(inputA, 'compositionstart')
+       inputA.value = 'hi!'
+       const origBlur = inputA.onblur
+-      inputA.onblur = e => { inputA.oncompositionend(); origBlur?.(e) }
++      inputA.onblur = e => { emitEvent(inputA, 'compositionend'); origBlur?.(e) }
+       sent.length = 0
+       commits.length = 0
+       sync({ ring: false, focus: 2n, focusRev: 1n, selection: [2, 2], controls: [mkCtrl(1n, 0, 'hi'), mkCtrl(2n, 0, 'hello')] }, true)
+@@ -3954,7 +3991,7 @@
+     setSelectionRange(a, z, d) { this.selectionStart = a; this.selectionEnd = z; this.selectionDirection = d },
+   }
+   const commits = []
+-  const sync = bindEditor(input, 5n, (...args) => commits.push(args))
++  const sync = bindEditor(editorEventTarget(input), 5n, (...args) => commits.push(args))
+   sync({ value: 'a👍b' }, { focus: 5n, focusRev: 2n, selection: [1, 5] })
+   assert.deepEqual([input.selectionStart, input.selectionEnd, input.selectionDirection], [1, 3, 'forward'])
+ 
+@@ -4015,7 +4052,7 @@
+   input.selectionDirection = 'backward'
+   assert.equal(paste().prevented, true)
+   assert.equal(paste({ clipboardData: null }).prevented, false)
+-  input.oncompositionstart()
++  emitEvent(input, 'compositionstart')
+   assert.equal(paste().prevented, false)
+   assert.equal(kd({ ctrlKey: true, key: 'z' }).prevented, false)
+   assert.equal(bi({ inputType: 'insertText', data: 'z' }).prevented, false)
+@@ -4382,12 +4419,12 @@
+ 
+     // Editor-tracked IME composition also blocks Escape inside <input>.
+     sent.length = 0
+-    inp.oncompositionstart()
++    emitEvent(inp, 'compositionstart')
+     const escIme = mkKey(inp, { key: 'Escape' })
+     access.onkeydown(escIme)
+     assert.equal(escIme.prevented, false)
+     assert.equal(sent.length, 0)
+-    inp.oncompositionend()
++    emitEvent(inp, 'compositionend')
+ 
+     // Enter inside #access/#access-overlay <input> forwards EV.key(13); Shift sets shift bit (2).
+     // Repeats prevent default without emitting 13; IME (isComposing, keyCode 229, editor state),
+@@ -4456,12 +4493,12 @@
+     assert.deepEqual(sent, [[EV.key, 0, 13], [EV.key, 2, 13], [EV.key, 0, 13], [EV.key, 0, 0]])
+ 
+     sent.length = 0
+-    inp.oncompositionstart()
++    emitEvent(inp, 'compositionstart')
+     const entIme = mkKey(inp, { key: 'Enter' })
+     access.onkeydown(entIme)
+     assert.equal(entIme.prevented, false)
+     assert.equal(sent.length, 0)
+-    inp.oncompositionend()
++    emitEvent(inp, 'compositionend')
+     innerCe.remove()
+ 
+     ovArea.remove()
+@@ -5464,7 +5501,7 @@
+       assert.equal(access.children[0].dataset.id, c2.id.toString(16).padStart(16, '0'))
+ 
+       // Start IME composition while parked, then scroll back onscreen -> same DOM node reused & unparked.
+-      inp.oncompositionstart()
++      emitEvent(inp, 'compositionstart')
+       inp.value = 'hel-ime'
+       sync({ ring: false, focus: 1n, focusRev: 1n, selection: [1, 4], controls: [c1, c2] }, false)
+       assert.equal(inp.dataset.offscreen, undefined)
+@@ -5475,7 +5512,7 @@
+       assert.equal(doc.activeElement, inp)
+       assert.equal(inp.isComposing(), true)
+       assert.equal(inp.value, 'hel-ime')
+-      inp.oncompositionend()
++      emitEvent(inp, 'compositionend')
+       assert.equal(access.children[0], inp)
+       assert.equal(commits.some(c => c[1] === EDIT_OP.commit), true)
+ 
+@@ -5529,18 +5566,18 @@
+         assert.equal(modelRev, 3n)
+         assert.equal(inp.value, 'helloab')
+ 
+-        inp.oncompositionstart()
++        emitEvent(inp, 'compositionstart')
+         inp.value = 'helloabé'
+-        inp.oncompositionend()
++        emitEvent(inp, 'compositionend')
+         assert.equal(modelVal, 'helloabé')
+         assert.equal(modelRev, 4n)
+         assert.equal(inp.value, 'helloabé')
+ 
+         // Rejected IME commit while parked reverts DOM value instead of drifting.
+         rejectNext = true
+-        inp.oncompositionstart()
++        emitEvent(inp, 'compositionstart')
+         inp.value = 'helloabé!'
+-        inp.oncompositionend()
++        emitEvent(inp, 'compositionend')
+         assert.equal(modelVal, 'helloabé')
+         assert.equal(inp.value, 'helloabé')
+ 
+@@ -5579,7 +5616,7 @@
+       sync({ ring: false, focus: 1n, focusRev: 1n, selection: [0, 0], controls: [c1] }, false)
+       const compBlurInp = access.children[0]
+       compBlurInp.focus()
+-      compBlurInp.oncompositionstart()
++      emitEvent(compBlurInp, 'compositionstart')
+       sync({ ring: false, focus: 1n, focusRev: 1n, selection: [0, 0], controls: [] }, false)
+       actions.length = 0
+       outside.focus()
+@@ -5601,11 +5638,11 @@
+       sync({ ring: false, focus: 1n, focusRev: 1n, selection: [0, 0], controls: [c1] }, false)
+       const inp3 = access.children[0]
+       inp3.focus()
+-      inp3.oncompositionstart()
++      emitEvent(inp3, 'compositionstart')
+       sync({ ring: false, focus: 0n, focusRev: 1n, selection: [0, 0], controls: [] }, false)
+       assert.equal(inp3.parentNode, access)
+       actions.length = 0
+-      inp3.oncompositionend()
++      emitEvent(inp3, 'compositionend')
+       assert.equal(inp3.parentNode, null)
+       assert.deepEqual(actions, [])
+ 
+@@ -5614,7 +5651,7 @@
+         sync({ ring: false, focus: 1n, focusRev: 1n, selection: [5, 5], controls: [c1] }, false)
+         const inpUnfoc = access.children[0]
+         inpUnfoc.focus()
+-        inpUnfoc.oncompositionstart()
++        emitEvent(inpUnfoc, 'compositionstart')
+         sync({ ring: false, focus: 1n, focusRev: 1n, selection: [5, 5], controls: [] }, false)
+         doc.activeElement = outside
+         if (syncOnCommit) {
+@@ -5625,7 +5662,7 @@
+           }
+         }
+         actions.length = 0
+-        inpUnfoc.oncompositionend()
++        emitEvent(inpUnfoc, 'compositionend')
+         onCommit = null
+         assert.equal(inpUnfoc.parentNode, null)
+         assert.deepEqual(actions, [focusClear])
+@@ -5931,7 +5968,7 @@
+     setSelectionRange(a, z, d) { this.selectionStart = a; this.selectionEnd = z; this.selectionDirection = d },
+   }
+   const commits = []
+-  const sync = bindEditor(input, 77n, (...args) => commits.push(args))
++  const sync = bindEditor(editorEventTarget(input), 77n, (...args) => commits.push(args))
+   sync({ value: '\uFEFFabc' }, { focus: 77n, focusRev: 1n, selection: [6, 6] })
+   assert.equal(input.value, '\uFEFFabc')
+   assert.equal(input.selectionStart, 4)
+@@ -6366,7 +6403,7 @@
+     sync(frame([inp(2n, 0, 'Unlocked', 'hello')], 2n), false)
+     assert.equal(roInp.readOnly, false)
+     assert.equal(roInp.placeholder, 'Unlocked')
+-    roInp.oncompositionstart()
++    emitEvent(roInp, 'compositionstart')
+     roInp.value = 'hello-ime'
+     sync(frame([inp(2n, A11Y_FLAG.readOnly, 'Locked', 'hello')], 2n), false)
+     assert.equal(roInp.readOnly, true)
+@@ -6374,7 +6411,7 @@
+     assert.equal(roInp.value, 'hello')
+     sync(frame([inp(2n, 0, 'Unlocked', 'hello')], 2n), false)
+     roInp.value = 'hello-ime'
+-    roInp.oncompositionend()
++    emitEvent(roInp, 'compositionend')
+     assert.equal(roInp.value, 'hello')
+     assert.equal(roCommits.length, 0)
+     // Subsequent normal edit after canceled compositionend still commits.
+@@ -6385,7 +6422,7 @@
+     sync({ ...frame([], 2n), focusValue: 'hello' }, false)
+     assert.equal(roInp.dataset.offscreen, '1')
+     assert.equal(roInp.readOnly, false)
+-    roInp.oncompositionstart()
++    emitEvent(roInp, 'compositionstart')
+     roInp.value = 'hello-p'
+     sync({ ...frame([], 2n), focusValue: null }, false)
+     assert.equal(roInp.readOnly, true)
+@@ -6393,11 +6430,11 @@
+     assert.equal(roInp.value, 'hello')
+     sync({ ...frame([], 2n), focusValue: 'hello' }, false)
+     roInp.value = 'hello-p'
+-    roInp.oncompositionend()
++    emitEvent(roInp, 'compositionend')
+     assert.equal(roInp.value, 'hello')
+     assert.equal(roCommits.length, 0)
+     // Unmapped/non-cancelable beforeinput and non-composition oninput recover after lock/unlock without compositionend.
+-    roInp.oncompositionstart()
++    emitEvent(roInp, 'compositionstart')
+     roInp.value = 'hello-nc'
+     sync(frame([inp(2n, A11Y_FLAG.readOnly, 'Locked', 'hello')], 2n), false)
+     sync(frame([inp(2n, 0, 'Unlocked', 'hello')], 2n), false)
+@@ -6410,7 +6447,7 @@
+     roInp.oninput()
+     assert.equal(roCommits.length, 1)
+     roCommits.length = 0
+-    roInp.oncompositionstart()
++    emitEvent(roInp, 'compositionstart')
+     sync(frame([inp(2n, A11Y_FLAG.readOnly, 'Locked', 'hello!')], 2n), false)
+     sync(frame([inp(2n, 0, 'Unlocked', 'hello!')], 2n), false)
+     roInp.value = 'hello'
+@@ -6420,7 +6457,7 @@
+     // Locking a composing onscreen input in the same frame focus moves to a sibling transfers DOM focus immediately.
+     sync(frame([inp(2n, 0, 'A', 'hello'), inp(3n, 0, 'B', 'world')], 2n), false)
+     const sibInp = access.children[1]
+-    roInp.oncompositionstart()
++    emitEvent(roInp, 'compositionstart')
+     roInp.value = 'hello-z'
+     sync(frame([inp(2n, A11Y_FLAG.readOnly, 'A', 'hello'), inp(3n, 0, 'B', 'world')], 3n), false)
+     assert.equal(roInp.isComposing(), false)
+@@ -6428,7 +6465,7 @@
+     // Parked unfocused composing input canceled by focusValue: null drops and emits focus(0n).
+     sync(frame([inp(2n, 0, 'A', 'hello')], 2n), false)
+     roInp.focus()
+-    roInp.oncompositionstart()
++    emitEvent(roInp, 'compositionstart')
+     sync({ ...frame([], 2n), focusValue: 'hello' }, false)
+     doc.activeElement = extBtn
+     sent.length = 0
