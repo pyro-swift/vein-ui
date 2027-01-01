@@ -1,0 +1,149 @@
+namespace hidden_action_reveal27
+
+enum NestedMsg { Ignore, Activate, Done, Edit(str) }
+struct NestedState { impossible:bool=false, disabled:bool=false, activated:u64=0u64, done:u64=0u64, value:str="" }
+fn nested_outer()->ui.Id {ui.key("root").child("outer")}
+fn nested_inner()->ui.Id {nested_outer().child("inner")}
+fn nested_outer_stop()->ui.Id {nested_outer().child("outer-stop")}
+fn nested_entry()->ui.Id {nested_inner().child("entry")}
+fn nested_inner_stop()->ui.Id {nested_inner().child("inner-stop")}
+fn nested_action()->ui.Id {nested_inner().child("target")}
+fn nested_done()->ui.Id {ui.key("root").child("done")}
+
+fn nested_draw(s:NestedState,mut v:ui.View<NestedMsg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    let outer=v.open_scroll("outer",ui.Box.fill())
+    v.spacer("lead",.Fill,.Fixed(100.0));v.decorative()
+    v.button_box("outer-stop","Outer",.Fill,.Fixed(32.0),ui.StyleId.none(),.Ignore)
+    v.spacer("outer-gap",.Fill,.Fixed(18.0));v.decorative()
+    let inner=v.open_scroll("inner",ui.Box{w:.Fill,h:.Fixed(180.0)})
+    v.field("entry","Name",s.value,ui.FieldSpec{h:.Fixed(32.0)}){move text=>.Edit(move text)}
+    v.spacer("inner-lead",.Fill,.Fixed(48.0));v.decorative()
+    v.button_box("inner-stop","Inner",.Fill,.Fixed(32.0),ui.StyleId.none(),.Ignore)
+    v.spacer("inner-gap",.Fill,.Fixed(90.0));v.decorative()
+    let green=ui.Color.from_rgb(0x00ff00u32,1.0)
+    let style=v.style(ui.Style{bg:.Some(green),hover_bg:.Some(green),pressed_bg:.Some(green)})
+    v.button_box("target","Nested",.Fill,.Fixed(if s.impossible {190.0} else {32.0}),style,.Activate)
+    if s.disabled {v.describe(ui.DISABLED,"")}
+    v.spacer("inner-tail",.Fill,.Fixed(100.0));v.decorative()
+    v.end(move inner)
+    v.spacer("outer-tail",.Fill,.Fixed(90.0));v.decorative()
+    v.end(move outer)
+    v.button_box("done","Done",.Fill,.Fixed(32.0),ui.StyleId.none(),.Done)
+    v.end(move root)
+}
+fn nested_update(mut s:NestedState,move msg:NestedMsg,move c:ui.Cmds<NestedMsg>)->ui.Cmds<NestedMsg> {
+    match move msg {
+        .Ignore=>()
+        .Activate=>{s.activated+=1u64}
+        .Done=>{s.done+=1u64}
+        .Edit(text)=>{s.value=move text}
+    }
+    c
+}
+fn nested_frame(mut scene:ui.Scene<NestedMsg>,mut window:ui.Window,s:NestedState) needs {ui.WindowHost} {
+    let kind=scene.step_host_with(s,mut window,nested_draw)
+    if !(kind is .Idle) {assert window.present_offscreen(mut scene,kind,false)>0u64}
+}
+fn nested_tab(mut scene:ui.Scene<NestedMsg>,mut window:ui.Window,mut s:NestedState,reverse:bool=false) needs {ui.WindowHost} {
+    scene.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:reverse}},nested_draw,nested_update)
+    nested_frame(mut scene,mut window,s)
+}
+fn nested_start(mut scene:ui.Scene<NestedMsg>,mut window:ui.Window,mut s:NestedState) needs {ui.WindowHost} {
+    nested_frame(mut scene,mut window,s)
+    for id in [nested_outer_stop(),nested_entry(),nested_inner_stop()] {
+        nested_tab(mut scene,mut window,mut s)
+        assert scene.focused()==id && scene.control(id).is_some()
+        assert scene.scroll_of(nested_outer())==0.0 && scene.scroll_of(nested_inner())==0.0
+    }
+}
+fn packed_focus(scene:ui.Scene<NestedMsg>)->Option<ui.Id> {
+    let nodes:Vec<ui.engine.A11yNode>=[]
+    let removed:Vec<u64>=[]
+    let names:Vec<u8>=[]
+    scene.a11y.pack_full(mut nodes,mut removed,mut names)
+}
+test "Wholly clipped ordinary action reveals both scroll ancestors before focus and exit" {
+    provide {ui.WindowHost} {
+        let s=NestedState{}
+        let window=ui.Window.open(340.0,300.0,"Nested ordinary action",.Light,.Headless{scale:.Scale1x})
+        defer window.close();assert window.is_open()
+        let scene=ui.Scene.open<NestedMsg>(96,340.0,300.0)
+        defer scene.close();scene.prefer(.Instant)
+        nested_start(mut scene,mut window,mut s)
+        let outer=bounds(scene,nested_outer())
+        let inner=bounds(scene,nested_inner())
+        let hidden=bounds(scene,nested_action())
+        let outer_marker=bounds(scene,nested_outer_stop())
+        let inner_marker=bounds(scene,nested_inner_stop())
+        assert hidden.y>=inner.bottom() && hidden.y>=outer.bottom()
+        // Native accessibility retains logical offscreen scroll descendants.
+        // This is not an accepted hit, active keyboard owner or visible frame.
+        assert scene.control(nested_action()).is_none()
+        let .Some(logical)=scene.a11y.node(nested_action()) else {assert false;return}
+        assert logical.role is .Button
+        let logical_bounds=semantic_bounds(scene,nested_action())
+        assert logical_bounds==hidden && logical_bounds.y>=inner.bottom() && logical_bounds.y>=outer.bottom()
+        assert packed_focus(scene)==.Some(nested_inner_stop()) && s.activated==0u64
+        let _=dbg("NESTED_EARLY logical=${logical_bounds.y}..${logical_bounds.bottom()} hit=false focus=inner")
+        let inner_needed=hidden.bottom()-inner.bottom()
+        let outer_needed=inner.bottom()-outer.bottom()
+        assert inner_needed>0.0 && outer_needed>0.0
+        scene.input_with(mut s,.Key{key:.Tab},nested_draw,nested_update)
+        assert scene.focused()==nested_inner_stop() && scene.control(nested_action()).is_none() && s.activated==0u64
+        assert packed_focus(scene)==.Some(nested_inner_stop())
+        nested_frame(mut scene,mut window,s)
+        let action=bounds(scene,nested_action())
+        let inner_offset=scene.scroll_of(nested_inner())
+        let outer_offset=scene.scroll_of(nested_outer())
+        let _=dbg("NESTED_PRESS focus=${scene.focused()==nested_action()} inner=$inner_offset outer=$outer_offset expected=$inner_needed/$outer_needed action=${action.y}..${action.bottom()}")
+        assert scene.focused()==nested_action() && packed_focus(scene)==.Some(nested_action())
+        assert inner_offset==inner_needed && outer_offset==outer_needed
+        assert bounds(scene,nested_outer_stop()).y==outer_marker.y-outer_offset
+        assert bounds(scene,nested_inner_stop()).y==inner_marker.y-outer_offset-inner_offset
+        assert inside(action,bounds(scene,nested_inner()))
+        check_accepted(scene,nested_action(),nested_outer())
+        assert append_pixel(window,action)
+        scene.input_with(mut s,.Key{key:.Enter},nested_draw,nested_update)
+        nested_frame(mut scene,mut window,s)
+        assert s.activated==1u64
+        // A true pointer route exists only after the revealed presentation.
+        let x=action.x+action.w/2.0;let y=action.y+action.h/2.0
+        scene.input_with(mut s,.Down{x,y},nested_draw,nested_update)
+        nested_frame(mut scene,mut window,s)
+        scene.input_with(mut s,.Up{x,y},nested_draw,nested_update)
+        nested_frame(mut scene,mut window,s)
+        assert s.activated==2u64
+        nested_tab(mut scene,mut window,mut s)
+        assert scene.focused()==nested_done() && packed_focus(scene)==.Some(nested_done())
+        assert scene.scroll_of(nested_inner())==inner_offset && scene.scroll_of(nested_outer())==outer_offset
+        scene.input_with(mut s,.Key{key:.Enter},nested_draw,nested_update)
+        nested_frame(mut scene,mut window,s)
+        assert s.done==1u64 && s.activated==2u64
+    }
+}
+test "Nested impossible or disabled ordinary action cannot steal focus or scroll" {
+    provide {ui.WindowHost} {
+        for impossible in [true,false] {
+            let s=NestedState{impossible,disabled:!impossible}
+            let window=ui.Window.open(340.0,300.0,"Nested refused action",.Light,.Headless{scale:.Scale1x})
+            defer window.close();assert window.is_open()
+            let scene=ui.Scene.open<NestedMsg>(96,340.0,300.0)
+            defer scene.close();scene.prefer(.Instant)
+            nested_start(mut scene,mut window,mut s)
+            let target=bounds(scene,nested_action())
+            let inner=bounds(scene,nested_inner())
+            assert target.y>=inner.bottom() && scene.control(nested_action()).is_none()
+            if s.impossible {assert target.h>inner.h}
+            nested_tab(mut scene,mut window,mut s)
+            assert scene.focused()==nested_done() && scene.control(nested_action()).is_none()
+            assert scene.scroll_of(nested_inner())==0.0 && scene.scroll_of(nested_outer())==0.0
+            scene.input_with(mut s,.Focus{id:nested_action()},nested_draw,nested_update)
+            scene.input_with(mut s,.Key{key:.Enter},nested_draw,nested_update)
+            nested_frame(mut scene,mut window,s)
+            assert scene.focused()==nested_done() && s.done==1u64 && s.activated==0u64
+            assert scene.scroll_of(nested_inner())==0.0 && scene.scroll_of(nested_outer())==0.0
+            let _=dbg("NESTED_REFUSED impossible=${s.impossible} disabled=${s.disabled} inner=0 outer=0")
+        }
+    }
+}
