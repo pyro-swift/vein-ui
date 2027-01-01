@@ -135,3 +135,32 @@ reveal; the focused real input accepts text and clears its invalid state.
 This composes the prior independently reproduced group and clipped
 traversal failures without substituting a new editor or focus route.
 Native platform accessibility and physical input remain unqualified.
+
+## Native logical owner compatibility
+
+The native role/input/anchor-flow profiles previously kept the direct
+Option witness rule even when the accepted logical tree already described
+named Group membership. Their ordinary and outline, field, image, font,
+trace, portable and D3D11 successors append `-groups` (the ordinary Mac
+field successor includes the existing action-reveal layer). The shared
+`passive-group-admission` fragment is bytes 0–2796 of the immutable
+`web-passive-groups` patch, exactly its `pkg/ui/a11y.blood` file diff
+(SHA-256 `d5135daaad424c2ba6b213c08d98505655e22effcfee33af8c1c77b4c392248f`).
+The hierarchy rebase adapts only the context of the existing hierarchy
+patch; its engine edit lines are unchanged. The host and existing
+profiles are not modified.
+
+Run the paired flat/grouped direct Scene probe, ordered input, mixed
+membership, disabled active option pruning and unrelated-owner negatives.
+The runner also stages the exact native predecessor chains and proves
+legacy declaration compatibility. Supply a verified D3D11 workspace
+to include its source-only stage.
+
+```sh
+scripts/native-groups27.sh "$pin" "$verified_d3d11_workspace"
+```
+
+The direct tests use the public Scene and a fake shell with the native
+compiler. They do not verify physical input, AppKit/UIA/AT-SPI or an OS
+screen reader. The covered logical owner is not a new native accessibility
+action or a change to the native bridge.

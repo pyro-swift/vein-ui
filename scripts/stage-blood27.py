@@ -11,6 +11,22 @@ def apply(root, data):
     subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=root, input=data, check=True)
 
 
+def patch_fragment(data, part):
+    """Return an exact bounded byte range of a verified immutable patch."""
+    offset, length, path = part["offset"], part["length"], part["path"]
+    if type(offset) is not int or type(length) is not int or offset < 0 or length <= 0 or offset + length > len(data):
+        raise ValueError("invalid patch fragment range")
+    if (not isinstance(path, str) or not path.startswith("pkg/ui/") or
+            any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./" for c in path) or
+            any(p in ("", ".", "..") for p in path.split("/"))):
+        raise ValueError("invalid patch fragment path")
+    fragment = data[offset:offset + length]
+    header = f"--- a/{path}\n+++ b/{path}\n".encode("ascii")
+    if not fragment.startswith(header) or b"\n--- a/" in fragment or b"\ndiff --git " in fragment:
+        raise ValueError("patch fragment file mismatch")
+    return fragment
+
+
 def stage(root, profile, start, lock, manifest_sha):
     profiles = lock["profiles"]
     chain = []
@@ -27,9 +43,23 @@ def stage(root, profile, start, lock, manifest_sha):
             for patch in profiles[name]["patches"]:
                 version = "0.0.27" if patch in lock["native"] else "0.0.26"
                 filename = f"blood-v{version}-{patch}.patch"
-                source = lock.get("rebase_sources", {}).get(patch, patch)
+                part = lock.get("patch_fragments", {}).get(patch)
+                if part is not None and (not isinstance(part, dict) or set(part) != {"source", "offset", "length", "path"}):
+                    raise ValueError("invalid patch fragment declaration")
+                source = part["source"] if part is not None else lock.get("rebase_sources", {}).get(patch, patch)
+                if part is not None and (not isinstance(source, str) or not source or
+                        any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in source) or
+                        source == patch or source in lock["patch_fragments"] or source not in lock["patches"] or
+                        (source in lock["native"]) != (patch in lock["native"]) or
+                        patch in lock["rebases"] or source in lock["rebases"] or
+                        patch in lock.get("rebase_sources", {})):
+                    raise ValueError("invalid patch fragment source")
                 data = (PATCHES / f"blood-v{version}-{source}.patch").read_bytes()
-                if source != patch and (patch not in lock["rebases"] or sha(data) != lock["patches"][source]):
+                if part is not None:
+                    if sha(data) != lock["patches"][source]:
+                        raise ValueError(f"{source} patch fragment source mismatch")
+                    data = patch_fragment(data, part)
+                elif source != patch and (patch not in lock["rebases"] or sha(data) != lock["patches"][source]):
                     raise ValueError(f"{source} rebase source mismatch")
                 if patch in lock["rebases"]:
                     (work / filename).write_bytes(data)
