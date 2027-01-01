@@ -128,4 +128,27 @@ The replay on d744509 with these fixtures passed 44 portable cases per host
 and 24 headless frames each on Apple Silicon and local Linux amd64 Docker
 with software Vulkan. The first sandboxed Mac run failed to open the headless
 window at line 13. The same fixture passed outside the sandbox. The pixel
-tests use integer backing scales. Fractional geometry is portable evidence only.
+tests in that gate use integer backing scales.
+
+### Fractional Linux readback
+
+The [Linux host fixture](../fixtures/linux-host/host_tests.blood) uses the
+qualified 0.0.22 host lane and engine d9ca396. In one strict offscreen
+session it changes zoom from 125% to 100% and back. The 303 × 205 logical
+window alternates between 379 × 256 and 303 × 205 pixels. At each size it
+checks the initial clear, light and dark palettes at normal and high
+contrast, then the original transparent mode. Every pixel outside the label
+box and every outer edge must match the expected background. The final
+frame at each zoom must equal its initial frame byte for byte.
+
+With the workspace staged by `scripts/linux-host.sh "$pin22"`, run from
+its ws directory with DISPLAY and WAYLAND_DISPLAY unset and a private
+XDG_RUNTIME_DIR.
+
+```sh
+"$blood" --db "$db" test fixtures/linux-host/host_tests.blood fixtures/linux-host/target_tests.blood --engine native --timeout 120
+```
+
+All 16 cases passed in local Linux amd64 Docker with software Vulkan,
+including 18 readbacks in this case. All 18 receipts remained Submitted
+with unknown display status. This verifies backing pixels only.
