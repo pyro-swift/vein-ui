@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
 ld=${WASM_LD:-$(command -v wasm-ld || true)}
@@ -33,7 +33,9 @@ build_preview() (
         python3 "$repo/scripts/stage-blood27.py" . "${4:-web-font}"
         local font_fixture="$repo/fixtures/font-roles26"
         (cd "$font_fixture/fonts" && shasum -a 256 -c SHA256SUMS)
-        cp "$font_fixture/index.html" "$font_fixture/fonts/"{*.ttf,*LICENSE.txt,SHA256SUMS} "$out/$1/"
+        local page="$font_fixture/index.html"
+        if [[ $2 == text-wrap27 ]]; then page="$fixture/index.html"; fi
+        cp "$page" "$font_fixture/fonts/"{*.ttf,*LICENSE.txt,SHA256SUMS} "$out/$1/"
         python3 - <<'PY'
 from pathlib import Path
 for file, old, new in [
@@ -92,6 +94,27 @@ console.log('Verified preview imports', expected)
 JS
     copy_host . "$out/$1"
 )
+
+if [[ ${2:-} == --wrap ]]; then
+    [[ $(uname -sm) == "Darwin arm64" ]] || exit 2
+    fixture="$repo/fixtures/text-wrap27"
+    blood27_workspace "$out/native" mac-font
+    (
+        cd "$out/native"
+        mkdir pkg/preview
+        cp "$fixture/"*.blood pkg/preview/
+        echo 'Package {name:"preview",version:"0.1.0",entry:"preview.main",caps:[.Stdio,.Env],deps:[Dep{name:"ui",allow_ffi:true}]}' >pkg/preview/package.blood
+        # Direct Scene only; the mac-font stage does not adapt ui.app's runner tests.
+        members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
+        echo "Workspace { members:[$members,\"pkg/preview\"] }" >workspace.blood
+        "$blood" --db "$out/db" load .
+        "$blood" --db "$out/db" build preview.main -o "$out/widths"
+    )
+    build_preview fonts text-wrap27 480
+    "$out/widths" "$out/fonts/Figtree.ttf" | tee "$out/metal.txt"
+    echo "Wrap evidence: $out"
+    exit
+fi
 
 if [[ ${2:-} == --lifecycle ]]; then
     build_preview ordinary web-lifecycle27 240 web-hover-focus-choices-lifecycle

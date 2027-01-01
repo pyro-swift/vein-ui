@@ -8,6 +8,7 @@ Fixtures are small independent consumers of the engine. They demonstrate the und
 | Layout and collections | [constraint-flow/](constraint-flow/), [responsive-grid/](responsive-grid/), [anchored-overlays/](anchored-overlays/), [keyed-collection/](keyed-collection/), [portable suite](../scripts/keyed-collection.sh) |
 | Environment, semantics and resources | [environment/](environment/), [composite-semantics/](composite-semantics/), [resource-gauges/](resource-gauges/) |
 | Projected canvas faces | [Independent consumer](blood26-canvas-faces/), [Metal and capacity gate](../scripts/mac-canvas-faces26.sh) |
+| Draw-time and intrinsic text widths on Blood 0.0.27 | [Mac and measured Web wrap probe](text-wrap27/) |
 | Text during a Mac redraw on Blood 0.0.27 | [Runner and native text client](blood27-mac-field-route/), [E01 counterexample](../docs/mac-field-route27.md) |
 | Mac named keys during a 1 Hz refresh on Blood 0.0.27 | [E01 control observer](blood27-mac-navigation/), [capture and replay](../evidence/blood27-mac-navigation/README.md) |
 | Native window receipts and text on Blood 0.0.26 | [blood26-mac-receipts/](blood26-mac-receipts/README.md), [blood26-ordinary-text/](blood26-ordinary-text/README.md) |

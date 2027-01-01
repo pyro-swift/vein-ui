@@ -1,0 +1,30 @@
+// Each pair differs only in whether draw or layout chooses button widths.
+namespace preview
+
+@derive(Copy)
+enum Msg { Click }
+struct Model {}
+
+priv fn pair(mut v: ui.View<Msg>, key: str, face: u8, explicit: bool) {
+    let font = ui.Font.sized(13.0, face)
+    let style = v.style(ui.Style { font, pad: ui.Insets.xy(21.0, 0.0) })
+    let row = v.open_row(key, ui.Box { w: .Fill, h: .Hug, gap: 4.0 })
+    for label in ["Overview", "Settings"] {
+        let width: ui.Sizing = if explicit { .Fixed(v.measure_text(label, font) + 42.0) } else { .Hug }
+        v.button_box(label, label, width, .Fixed(24.0), style, .Click)
+    }
+    v.end(move row)
+    assert v.flow_options(ui.FlowOptions { bounds: ui.LayoutOptions { wrap: .Wrap } })
+}
+
+pub fn draw(_s: Model, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0) })
+    let root = v.open_col("root", ui.Box { w: .Fill, h: .Fill, style })
+    for face in [ui.FACE_REGULAR, ui.FACE_MEDIUM, 16u8, 17u8] {
+        pair(mut v, "draw$face", face, true)
+        pair(mut v, "hug$face", face, false)
+    }
+    v.end(move root)
+}
+
+pub fn on(mut _s: Model, move _msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { cmds }
