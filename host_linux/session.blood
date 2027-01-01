@@ -402,12 +402,16 @@ priv fn LinuxSession.retire_pending_as_dropped(mut s: LinuxSession) {
 }
 
 fn LinuxSession.sync_identity(mut s: LinuxSession) needs { ui.LinuxHost } {
+    let _ = s.refresh_identity()
+}
+
+fn LinuxSession.refresh_identity(mut s: LinuxSession) -> Option<ui.LinuxHostIdentity> needs { ui.LinuxHost } {
     let .Some(ident) = query_identity(s.host_handle) else {
         s.device_gen = 0u64
         s.layer_gen = 0u64
         s.device_lost = true
         s.retire_pending_as_dropped()
-        return
+        return .None
     }
     s.surface_kind = ident.surface_kind
     s.pixel_w = ident.pixel_w
@@ -418,6 +422,7 @@ fn LinuxSession.sync_identity(mut s: LinuxSession) needs { ui.LinuxHost } {
         s.layer_gen = ident.layer_gen
         s.retire_pending_as_dropped()
     }
+    .Some(ident)
 }
 
 /// Shared receipt arm for OutlineText and FreeType; strict selection cannot

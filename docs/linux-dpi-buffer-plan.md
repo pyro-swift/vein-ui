@@ -65,3 +65,25 @@ readiness for another frame only. Strict submissions carry no display time.
 - Validate layer and HUD geometry, zero configure axes, subsurface rounding and compositor preferences independently of top-level surfaces.
 
 The adapter remains opt-in. The default host and release requirements are unchanged.
+
+## Retained window scale
+
+The Linux session reads scale, pixel dimensions and layer generation from
+one renderer identity. At 125% a 303 × 205 logical window has a 379 × 256
+backing. Inferring the scale from one rounded axis would yield 379/303
+(about 1.250825). Keep 1.25 for layout and use the actual endpoints for
+coordinate conversion.
+
+Run `scripts/linux-host.sh <0.0.22-pin> --sway-tree22` for the strict
+window case. A private Sway 1.11 output sent preference 150/120 and the
+client created 379 × 256 buffers for a 303 × 205 viewport. The Tree saw
+1.25. The submission carried no display confirmation and the click was
+rejected as unconfirmed. This gate requires both the test's success marker
+and the staged source and binary hashes.
+
+The default Linux host tests exercise a separate confirmed headless
+frame. Pixel center x=378.5 hit the button and delivered action 77 once
+on release. The logical right boundary x=303 acquired no capture.
+The offline amd64 replay used Blood 0.0.22, engine d9ca396 and llvmpipe.
+One receipt target test and twelve host tests passed. Physical pointer
+delivery, glyph quality and compositor presentation time remain unverified.

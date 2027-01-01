@@ -635,3 +635,44 @@ test "measured commit uses actual host width before layout and refuses unqualifi
         assert !s.has_presented()
     }
 }
+
+test "LinuxSession keeps nominal scale and exact hit edges on an odd fractional backing" {
+    if std.os.target_os() != 0u8 { return }
+    provide { ui.WindowHost, ui.LinuxHost } {
+        let .Some(s) = vein_host_linux.LinuxSession.open(
+            303.0, 205.0, "Fractional edges", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {scale:.Scale1x}, 64u64,
+        ) else { assert false; return }
+        defer vein_host_linux.LinuxSession.close(move s)
+        assert s.set_ui_scale(1250u64)
+        let _ = s.sync_backing()
+        let env = s.environment()
+        assert env.backing_scale == 1.25
+        let .Some(bg) = env.backing else { assert false; return }
+        assert bg.logical_width == 303.0 && bg.logical_height == 205.0
+        assert bg.pixel_width == 379u32 && bg.pixel_height == 256u32
+        s.commit_nodes(0u64, [
+            vein_ui_engine.Node {key:"root", kind:.Column, layout:ui.Box {w:.Fill,h:.Fill}, children:[
+                vein_ui_engine.Node {key:"edge", kind:.Button {label:"Edge",action:77u64}, layout:ui.Box.fixed(303.0,40.0)}
+            ]}
+        ])?
+        assert s.step_and_present()
+        assert s.poll_receipts() is .Promoted { .. }
+        let button = vein_ui_engine.group_id("root").child("edge")
+        let .Ok(px) = s.presented_pixel_rect(button) else { assert false; return }
+        assert px.right == 379i64
+        let .Some(pt) = s.pixel_to_logical(s.presented_stamp(),378.5,20.0) else { assert false; return }
+        assert pt.x > 302.5 && pt.x < 303.0
+        let x = (pt.x*16.0).to_i32()
+        let y = (pt.y*16.0).to_i32()
+        assert s.route_host_event_displayed(ui.engine.HostEvent {
+            kind:ui.engine.EV_DOWN,mods:0u32,a:x,b:y,t_ns:1u64
+        }) is .Some(.Delivered { outcome }) && outcome.target == .Some(button)
+        assert s.route_host_event_displayed(ui.engine.HostEvent {
+            kind:ui.engine.EV_UP,mods:0u32,a:x,b:y,t_ns:2u64
+        }) is .Some(.Delivered { outcome }) && outcome.action == .Some(77u64)
+        let _ = s.route_host_event_displayed(ui.engine.HostEvent {
+            kind:ui.engine.EV_DOWN,mods:0u32,a:303*16,b:y,t_ns:3u64
+        })
+        assert s.capture_owner() is .None
+    }
+}
