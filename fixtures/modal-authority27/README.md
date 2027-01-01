@@ -70,9 +70,7 @@ identical staged UI: 15/15, 32/32, and seven scoped input tests.
 This qualifies native Scene behavior from the pinned compiler and direct
 retained receipt runner, not physical AppKit/Windows/Linux display, native
 screen reader exposure, or general cross-host modal readiness. No existing
-profile has changed. No Web profile is enabled here. Independent browser
-trials passed ordinary modal input and AX checks. A separate persistent
-paint refusal reproduced a hidden pointer action while the accepted frame
-counter and accessibility tree remained on the prior frame. Web presentation
-authority remains unresolved ([#412](https://github.com/pyro-swift/vein-ui/issues/412)).
-[#402](https://github.com/pyro-swift/vein-ui/issues/402) remains open.
+profile has changed. The native leaf itself does not qualify Web. The subsequent
+[paired browser replay](../modal-authority-web27/README.md) preserves the
+persistent paint refusal counterexample and qualifies the new opt-in
+presentation-gap guard separately. No physical native host is implied.

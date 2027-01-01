@@ -1,0 +1,19 @@
+namespace autofit_preferred27
+
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value>2u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.wrapper=true
+    s.model.fit_parent=value!=2u32
+    s.model.mode=if value==2u32 {0u8} else {1u8}
+    s.model.explicit_fit=if value==1u32 {.None} else {.Some(200.0)}
+    true
+}
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    (s.model.selected*1000u64+s.model.hits).to_u32()
+}

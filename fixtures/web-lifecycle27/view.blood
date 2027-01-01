@@ -21,11 +21,21 @@ pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 
 @export("read_surface_initialize")
 pub fn read_surface_initialize(handle: u64, value: u32) -> bool {
-    if value > 1000u32 { return false }
+    // The exact measured ordinary host accepts system faces only. An
+    // explicit fixture flag leaves legacy and registered initialization
+    // unchanged while selecting the matching dependency for this replay.
+    if value > 2047u32 { return false }
+    let count = value&1023u32
+    if count > 1000u32 { return false }
+    let system = (value&1024u32)!=0u32
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.count = value
-    s.model.face = if value==11u32 {17u8} else {16u8}
+    s.model.count = count
+    s.model.face = if system {
+        if count==11u32 {ui.FACE_MONO} else {ui.FACE_REGULAR}
+    } else {
+        if count==11u32 {17u8} else {16u8}
+    }
     true
 }
 
