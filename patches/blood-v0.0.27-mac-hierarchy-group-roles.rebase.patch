@@ -1,0 +1,42 @@
+--- a/blood-v0.0.26-mac-hierarchy-group-roles.patch
++++ b/blood-v0.0.26-mac-hierarchy-group-roles.patch
+@@ -48,17 +48,18 @@
+      let .Some(node) = last_scoped_node(v) else { return }
+ --- a/pkg/ui/a11y.blood
+ +++ b/pkg/ui/a11y.blood
+-@@ -101,12 +101,14 @@
++@@ -101,13 +101,15 @@
+      set_size: u64
+      bounds: ui.Rect
+      composite: Option<ui.CompositeSem> = .None
++     passive_named_group: bool = false
+ +    outline: u16 = 0u16
+  }
+  
+  @budget(max_heap_allocs: 0)
+  priv fn same_sem(a: ui.engine.Sem, b: ui.engine.Sem) -> bool {
+      a.parent == b.parent && a.role == b.role && a.label == b.label && a.value == b.value && a.flags == b.flags
+-         && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite
++         && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite && a.passive_named_group == b.passive_named_group
+ +        && a.outline == b.outline
+  }
+  
+@@ -76,13 +77,14 @@
+                  }
+                  flags = flags | mk.flags
+ +                if mk.extra == MARK_OUTLINE { outline = mk.aux0.to_u16() }
+-                 if mk.composite is .Some(_) { composite = mk.composite; has_composite = true }
+-                 if mk.extra == 0u8 && mk.value_len > 0u32 {
+-                     vat = mk.value_at
+-@@ -1211,6 +1215,7 @@
++                 if mk.composite is .Some(c) {
++                     composite = mk.composite
++                     has_composite = true
++@@ -1211,7 +1215,8 @@
+                  pos_in_set: pos
+                  set_size: of
+                  composite
++                 passive_named_group: final_role is .Group && explicit_label.is_some() && !is_interactive && !has_range && !is_right_click && composite.is_none()
+ +                outline
+                  bounds: ui.Rect {
+                      x: a11y_rel_offset(r.x, o.x),
