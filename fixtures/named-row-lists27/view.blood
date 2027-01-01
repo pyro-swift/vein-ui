@@ -1,0 +1,71 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Advance, Activate(u64), Cover, Close }
+@derive(Copy)
+struct Model {
+    phase:u64=0u64
+    pressed:u64=0u64
+    last:u64=0u64
+    covered:bool=false
+    face:u8=ui.FACE_MEDIUM
+}
+
+fn list_id(windowed:bool)->ui.Id { ui.key("root").child("base").child(if windowed {"window"} else {"short"}) }
+fn row_id(windowed:bool,key:u64)->ui.Id { list_id(windowed).child("item-${key}") }
+fn action_id(windowed:bool,key:u64)->ui.Id { row_id(windowed,key).child("action") }
+
+fn short_key(phase:u64,i:u64)->u64 {
+    if phase==0u64 {i+1u64}
+    else if phase==1u64 {3u64-i}
+    else {if i==0u64 {3u64} else {1u64}}
+}
+
+fn row(key:u64,style:ui.StyleId,mut v:ui.View<Msg>) {
+    let item=v.open_row("item-${key}",ui.Box{w:.Fill,h:.Fixed(32.0),align:.Center,gap:8.0})
+    v.text_box("label","Item ${key}",.Fill,.Fixed(20.0),style)
+    v.decorative()
+    v.button_box("action","Inspect ${key}",.Hug,.Fixed(28.0),style,.Activate(key))
+    if key==2u64 {v.describe(ui.DISABLED,"")}
+    v.end(move item)
+    v.describe_label("Item ${key}")
+}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let style=v.style(ui.Style{font:ui.Font.sized(13.0,s.face)})
+    let root=v.open_stack("root",ui.Box.fill())
+    let base=v.open_col("base",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:8.0})
+    v.button_box("advance","Advance",.Fill,.Fixed(32.0),style,.Advance)
+    let n=if s.phase==1u64 {3u64} else {2u64}
+    let short=v.open_list("short",ui.Box{w:.Fill,h:.Fixed(96.0)},
+        ui.ListAt{first:0u64,end:n,anchor:0u64,top:0.0,sticky:.None,count:n})
+    for i in 0u64..n { row(short_key(s.phase,i),style,mut v) }
+    v.end(move short);v.describe_label("Nearby items")
+    let first=4u64+s.phase
+    let window=v.open_list("window",ui.Box{w:.Fill,h:.Fixed(64.0)},
+        ui.ListAt{first,end:first+2u64,anchor:first,top:0.0,sticky:.None,count:100u64})
+    for i in first..first+2u64 { row(i+10u64,style,mut v) }
+    v.end(move window);v.describe_label("More items")
+    v.button_box("cover","Cover",.Fill,.Fixed(32.0),style,.Cover)
+    v.end(move base)
+    if s.covered {
+        let opaque=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xeeeeeeu32,1.0))})
+        let cover=v.open_stack("cover-layer",ui.Box{w:.Fill,h:.Fill,style:opaque})
+        v.on_click(.Close);v.decorative();v.end(move cover)
+        let sheet=v.open_col("sheet",ui.Box{w:.Fill,h:.Fixed(32.0),style:opaque})
+        v.button_box("close","Dismiss",.Fill,.Fixed(32.0),style,.Close)
+        v.on_key(.Escape,ui.Mods{},.Close)
+        v.end(move sheet)
+    }
+    v.end(move root)
+}
+
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match msg {
+        .Advance=>s.phase=if s.phase<2u64 {s.phase+1u64} else {0u64}
+        .Activate(key)=>{s.last=key;s.pressed+=1u64}
+        .Cover=>{s.covered=true;c.focus(ui.key("root").child("sheet").child("close"))}
+        .Close=>{s.covered=false;c.focus(ui.key("root").child("base").child("cover"))}
+    }
+    c
+}

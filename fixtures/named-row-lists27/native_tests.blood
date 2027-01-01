@@ -1,0 +1,65 @@
+namespace preview
+
+fn name_is(scene:ui.Scene<Msg>,id:ui.Id,name:str)->bool {
+    let .Some(n)=scene.a11y.node(id) else {return false}
+    if n.label_len.to_u64()!=name.len() {return false}
+    let names=scene.a11y.curr.name_bytes()
+    for i in 0u64..name.len() {if names[n.label_at.to_u64()+i]!=name.byte(i) {return false}}
+    true
+}
+
+fn witness(scene:ui.Scene<Msg>,windowed:bool,key:u64,pos:u64,count:u64) {
+    let l=list_id(windowed);let r=row_id(windowed,key);let a=action_id(windowed,key)
+    let .Some(list)=scene.a11y.node(l) else {assert false;return}
+    let .Some(item)=scene.a11y.node(r) else {assert false;return}
+    let .Some(action)=scene.a11y.node(a) else {assert false;return}
+    assert list.role is .List && item.role is .ListItem && action.role is .Button
+    assert item.parent==l && action.parent==r
+    assert item.pos_in_set==pos && item.set_size==count
+    assert name_is(scene,l,if windowed {"More items"} else {"Nearby items"})
+    assert name_is(scene,r,"Item ${key}") && name_is(scene,a,"Inspect ${key}")
+    assert (action.flags & ui.SELECTABLE)==0u8 && (item.flags & ui.SELECTABLE)==0u8
+    assert ((action.flags & ui.DISABLED)!=0u8)==(key==2u64)
+    assert scene.control(l).is_none() && scene.control(r).is_none()
+    let admitted=scene.control(a).is_some()
+    let _=dbg("item=${key} list=${list.id.bits} row=${r.bits} action=${a.bits} pos=${pos} size=${count} admitted=${admitted}")
+    assert admitted==(key!=2u64)
+}
+test "Named native list and keyed passive row own each admitted ordinary action" {
+    let scene=ui.Scene.open<Msg>(96u64,358.0,320.0);defer scene.close()
+    scene.prefer(.Instant)
+    let s=Model{};let shell=ui.FakeShell{}
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    witness(scene,false,1u64,1u64,2u64);witness(scene,false,2u64,2u64,2u64)
+    witness(scene,true,14u64,5u64,100u64);witness(scene,true,15u64,6u64,100u64)
+    scene.input_with(mut s,.Focus{id:action_id(false,1u64)},draw,on)
+    scene.input_with(mut s,.Key{key:.Tab},draw,on)
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    assert scene.focused()==action_id(true,14u64)
+    scene.input_with(mut s,.Focus{id:ui.key("root").child("base").child("advance")},draw,on)
+    scene.input_with(mut s,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    assert s.phase==1u64
+    witness(scene,false,3u64,1u64,3u64);witness(scene,false,1u64,3u64,3u64)
+    witness(scene,true,15u64,6u64,100u64);witness(scene,true,16u64,7u64,100u64)
+    assert scene.control(action_id(true,14u64)).is_none()
+    scene.input_with(mut s,.Focus{id:action_id(false,1u64)},draw,on)
+    scene.input_with(mut s,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    assert s.pressed==1u64 && s.last==1u64
+    scene.input_with(mut s,.Focus{id:ui.key("root").child("base").child("advance")},draw,on)
+    scene.input_with(mut s,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    witness(scene,false,1u64,2u64,2u64);witness(scene,false,3u64,1u64,2u64)
+    witness(scene,true,16u64,7u64,100u64);witness(scene,true,17u64,8u64,100u64)
+    assert scene.control(action_id(false,2u64)).is_none()
+    assert scene.control(action_id(true,15u64)).is_none()
+    scene.input_with(mut s,.Focus{id:ui.key("root").child("base").child("cover")},draw,on)
+    scene.input_with(mut s,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    assert s.covered && scene.control(action_id(false,1u64)).is_none() && scene.control(action_id(true,16u64)).is_none()
+    scene.input_with(mut s,.Key{key:.Enter},draw,on)
+    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+    assert !s.covered && s.pressed==1u64 && s.last==1u64
+    witness(scene,false,1u64,2u64,2u64)
+}
