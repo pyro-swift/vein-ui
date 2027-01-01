@@ -14,6 +14,14 @@ enum { WC_SLOT_COUNT=2, WC_MAX_DIM=2048, WC_MAX_BYTES=16*1024*1024 };
 static inline bool wc_backing_admissible(int w,int h,int scale) {
     return w>0&&h>0&&w<=WC_MAX_DIM&&h<=WC_MAX_DIM&&scale>0&&w%scale==0&&h%scale==0;
 }
+/* A newer surface generation retires the old receipt even if no backing
+ * can be allocated for the new dimensions. Recovery needs a fresh generation. */
+static inline bool wc_advance_geometry(uint64_t *current,uint64_t next,Receipt *active) {
+    if(next<=*current)return false;
+    if(active)receipt_invalidate(active);
+    *current=next;
+    return true;
+}
 static inline bool wc_backing_matches(int w,int h,int scale,int expected_w,int expected_h,int expected_scale) {
     return wc_backing_admissible(w,h,scale)&&w==expected_w&&h==expected_h&&scale==expected_scale;
 }

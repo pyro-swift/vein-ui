@@ -283,6 +283,11 @@ def main():
     binary = out / "presentation_fixture"
     sp.run(common + cpu_flags + ["-pthread", "-O2", "-I", str(out), str(SOURCE / "presentation_fixture.c")] +
            generated + flags + cpu_libs + ["-o", str(binary)], check=True)
+    geometry = sp.check_output([str(binary), "geometry-test"], text=True, timeout=5)
+    if geometry.strip() != "WAYLAND_INVALID_BACKING_REVOKED":
+        raise RuntimeError("invalid backing retained display authority")
+    (out / "geometry.stdout").write_text(geometry)
+    print(geometry.rstrip())
     metadata = {"binary_sha256": sha(binary), "protocol_sha256": {p.name: sha(p) for p in xmls},
                 "source_sha256": {p.name: sha(p) for p in (SOURCE/"receipt125.h",SOURCE/"receipt_test.c",SOURCE/"presentation_fixture.c",SOURCE/"content_admission_test.c", SOURCE/"mapping_gauge_test.c", SOURCE/"scratch_receipt_test.py", SOURCE/"run_fixture.py")}}
     native = SOURCE.parents[1]/"host_linux/native"
