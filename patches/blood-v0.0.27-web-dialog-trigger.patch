@@ -1,0 +1,278 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -433,6 +433,65 @@
+         k = if end > k { end } else { k + 1u64 }
+     }
+     false
++}
++
++// Extend the existing strict owner records. Old readers refuse these tags.
++pub const SEM_DIALOG_OWNER: u16 = 6u16
++pub const SEM_DIALOG_TRIGGER: u16 = 7u16
++
++// One explicit, confirmed anchor scope. Nested/multiple or inferred modal
++// dialogs need separate title/ownership evidence and keep their prior path.
++priv fn collect_dialog_owners<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, mut owners: Vec<ui.engine.A11yNode>) {
++    let owner = ui.Id.none()
++    let anchor = ui.Id.none()
++    if !win.overlay_semantics_current() {return}
++    if win.overlay_scope_count()==1u64 {
++        if win.overlay_scope(0u64) is .Some(scope) && win.a11y.node(scope.id) is .Some(sem)
++            && sem.role is .Dialog && sem.label_len>0u32 && scope.modal==has_active_modal_dialog(win) {
++            let valid=false
++            for a in win.slab.v.decl.anchors {
++                if !a.gate_only && a.anchor==scope.anchor && a.node.to_u64()<win.slab.v.decl.len()
++                    && win.slab.v.decl.id[a.node.to_u64()]==scope.id && a.policy.is_some() {valid=true}
++            }
++            let owner_count=0u64
++            let anchor_count=0u64
++            for id in win.slab.v.decl.id {
++                if id==scope.id {owner_count+=1u64}
++                if id==scope.anchor {anchor_count+=1u64}
++            }
++            if valid && owner_count==1u64 && anchor_count==1u64 {
++                // The owner is not a hit. If a real panel action exists its
++                // current raw control remains independent of this declaration.
++                let witnessed=false
++                for row in controls {
++                    // Match the reader's ordinary-member predicate exactly.
++                    // A composite-only dialog without an admitted named group
++                    // keeps its former projection instead of rejecting the frame.
++                    if (row.flags & CTRL_OVERLAY)!=0u8 && (row.parent==scope.id.bits || row.id==scope.id.bits)
++                        && (row.reserved & 255u16)==0u16 && row.pad==0u32 && (row.reserved & 32768u16)==0u16 {witnessed=true}
++                }
++                for row in owners {
++                    if row.reserved==SEM_PASSIVE_GROUP && row.pad==0u32 && row.parent==scope.id.bits && (row.flags&CTRL_OVERLAY)!=0u8 {witnessed=true}
++                }
++                if witnessed {
++                    owner=scope.id; anchor=scope.anchor
++                    let record=sem.to_abi(sem.label_at,sem.value_at)
++                    owners.push(ui.engine.A11yNode{reserved:SEM_DIALOG_OWNER,parent:anchor.bits,
++                        flags:record.flags | CTRL_OVERLAY,pad:if scope.modal {1u32} else {0u32},..record})
++                }
++            }
++        }
++    }
++    for row in controls {
++        if row.role!=ui.engine.Role.Button.raw() || row.label_len==0u32 {continue}
++        let .Some(sem)=win.a11y.node(ui.Id{bits:row.id}) else {continue}
++        let .Some(c)=sem.composite else {continue}
++        if !(c.role is .DialogTrigger) {continue}
++        if c.expanded && (owner.is_none() || c.controls!=owner || anchor.bits!=row.id) {continue}
++        let target=if c.expanded {owner.bits} else {0u64}
++        owners.push(ui.engine.A11yNode{reserved:SEM_DIALOG_TRIGGER,pad:0u32,
++            pos_in_set:(target&0xffffffffu64).to_u32(),set_size:(target>>32u64).to_u32(),..row})
++    }
+ }
+ 
+ /// Empty `FrameHeader` returned once a surface has received `EV_QUIT` or `Effect.Quit`.
+@@ -615,6 +674,7 @@
+     }
+     collect_semantic_owners(s.win,s.controls,mut s.semantic_owners,mut s.named_lists)
+     collect_group_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen,mut s.grouped_controls,mut s.grouped_choices,mut s.named_lists)
++    collect_dialog_owners(s.win,s.controls,mut s.group_owners)
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+     // field survives control projection (and omits declared label placeholders on empty fields).
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -339,7 +339,7 @@
+       mix(Number(c.id & 0xffffffffn)); mix(Number(c.id >> 32n))
+       mix(Number(c.parent & 0xffffffffn)); mix(Number(c.parent >> 32n))
+       mix(c.choice); mix(c.list); mix(c.flags); mixStr(c.name)
+-      if (c.choice === SEM_ORDINARY_GROUP_MEMBER) { mix(c.posInSet); mix(c.setSize) }
++      if (c.choice === SEM_ORDINARY_GROUP_MEMBER || c.choice === SEM_DIALOG_TRIGGER) { mix(c.posInSet); mix(c.setSize) }
+     }
+   }
+   mix(frame.modal ? 1 : 0)
+@@ -421,6 +421,48 @@
+ // routing remain untouched. Validate against the current real controls.
+ const SEM_PASSIVE_GROUP = 4
+ const SEM_ORDINARY_GROUP_MEMBER = 5
++const SEM_DIALOG_OWNER = 6
++const SEM_DIALOG_TRIGGER = 7
++function prepareDialogs(frame,idFor,real,groups) {
++  const fail=()=>{throw Error('Invalid dialog owner relation')}
++  let dialog=null
++  const triggers=new Map(), members=new Set()
++  for(const m of frame.groupOwners) if(m.choice===SEM_DIALOG_OWNER) {
++    const panel=real.get(m.id)
++    if(dialog || !m.id || !m.parent || m.id===m.parent || m.role!==ROLE.dialog || !m.name ||
++        groups.has(m.id) || m.list>1 || !!m.list!==!!frame.modal || !(m.flags&CTRL_OVERLAY) ||
++        m.posInSet || m.setSize || (panel && (panel.role!==ROLE.dialog || panel.name!==m.name ||
++          !(panel.flags&CTRL_OVERLAY)))) fail()
++    dialog={record:m,id:idFor(m)+'-dialog',modal:!!m.list,children:[]}
++  }
++  if(dialog) {
++    for(const c of frame.controls) {
++      if(c.parent!==dialog.record.id && c.id!==dialog.record.id) continue
++      if(!(c.flags&CTRL_OVERLAY)) fail()
++      // Retain the actual action proxy and ordinary children. Composite
++      // descendants already own their own IDs and must not be reparented.
++      if(c.choice || c.list || c.listAutocomplete) continue
++      members.add(c.id)
++      dialog.children.push(idFor(c))
++    }
++    for(const g of groups.values()) if(g.record.parent===dialog.record.id) {
++      if(!g.overlay || g.record.list) fail()
++      dialog.children.push(g.id)
++    }
++    if(!dialog.children.length) fail()
++  }
++  for(const m of frame.groupOwners) if(m.choice===SEM_DIALOG_TRIGGER) {
++    const c=real.get(m.id), expanded=!!(m.flags&A11Y_FLAG.expanded)
++    const target=BigInt(m.posInSet)|(BigInt(m.setSize)<<32n)
++    if(!c || triggers.has(m.id) || m.role!==ROLE.button || c.role!==m.role ||
++        c.name!==m.name || c.value!==m.value || c.parent!==m.parent || c.flags!==m.flags ||
++        c.choice || c.list || m.list || c.listAutocomplete || !m.rect.every((v,i)=>v===c.rect[i]) ||
++        (expanded ? !dialog || dialog.modal || target!==dialog.record.id || dialog.record.parent!==m.id :
++          target!==0n)) fail()
++    triggers.set(m.id,{expanded,controls:expanded?dialog.id:null})
++  }
++  return {dialog,dialogTriggers:triggers,dialogMembers:members}
++}
+ function prepareGroups(frame,idFor) {
+   if (!frame.groupOwners?.length) return {controls:frame.controls,records:frame.semanticOwners}
+   const fail = () => { throw Error('Invalid passive group relation') }
+@@ -435,7 +477,7 @@
+     } else if (m.choice <= SEM_PASSIVE_LIST_NAME && m.choice > 0) records.push(m)
+   }
+   for (const m of frame.groupOwners) {
+-    if (m.choice <= SEM_PASSIVE_GROUP) continue
++    if (m.choice <= SEM_PASSIVE_GROUP || m.choice===SEM_DIALOG_OWNER || m.choice===SEM_DIALOG_TRIGGER) continue
+     const c=real.get(m.id), group=groups.get(m.parent)
+     if (m.choice === SEM_ORDINARY_GROUP_MEMBER) {
+       const sourceParent = BigInt(m.posInSet) | (BigInt(m.setSize) << 32n)
+@@ -468,14 +510,21 @@
+     group.children.push(idFor(c))
+     members.set(c.id,group)
+   }
+-  if (!groups.size || records.some(m=>groups.has(m.id)||aliases.has(m.id))) fail()
++  const dialogPlan=prepareDialogs(frame,idFor,real,groups)
++  // The extended plane copies legacy semantic records only when a group
++  // projection exists. A dialog-only extension leaves the original plane
++  // authoritative, including select-only relations on the same page.
++  if (!groups.size && (records.length || (!dialogPlan.dialog && !dialogPlan.dialogTriggers.size))) fail()
++  const semanticRecords=groups.size ? records : frame.semanticOwners
++  if (semanticRecords?.some(m=>groups.has(m.id)||aliases.has(m.id) ||
++      dialogPlan.dialogTriggers.has(m.id)||dialogPlan.dialog?.record.id===m.id)) fail()
+   for (const group of groups.values()) {
+     if (!group.children.length || groups.has(group.record.parent)) fail()
+   }
+-  return {controls:frame.controls.map(c=>aliases.get(c.id)??c),records,groups,aliases,members}
++  return {controls:frame.controls.map(c=>aliases.get(c.id)??c),records:semanticRecords,groups,aliases,members,...dialogPlan}
+ }
+ function prepareChoices(frame, idFor) {
+-  const {controls:semanticControls,records,groups,aliases,members}=prepareGroups(frame,idFor)
++  const {controls:semanticControls,records,groups,aliases,members,dialog,dialogTriggers,dialogMembers}=prepareGroups(frame,idFor)
+   const lists = choiceLists(semanticControls, idFor)
+   if (lists && frame.modal) for (const [index, list] of lists) {
+     if (list.passive && !list.overlay) lists.delete(index)
+@@ -496,7 +545,7 @@
+     for (const [list,plan] of plans)
+       list.groupedChildren=[...new Set(list.children.map(id=>plan.owners.get(id)??id))]
+   }
+-  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members}
++  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers}
+   const fail = () => { throw Error('Invalid semantic owner relation') }
+   const controls = new Map()
+   for (const control of semanticControls) {
+@@ -543,7 +592,7 @@
+       }
+     }
+   }
+-  return {lists,triggers,covered,groups,aliases,members}
++  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers}
+ }
+ 
+ // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
+@@ -609,6 +658,24 @@
+       if (node.parentNode !== host) host.appendChild(node)
+     }
+   }
++  let passiveDialog=null, modalDeclaredName=false
++  function syncDialog(dialog) {
++    if(!dialog || dialog.modal) {
++      passiveDialog?.remove(); passiveDialog=null
++      return
++    }
++    if(passiveDialog?.id!==dialog.id) {
++      passiveDialog?.remove()
++      passiveDialog=document.createElement('div')
++      passiveDialog.id=dialog.id
++      passiveDialog.role='dialog'
++      applySrOnlyStyle(passiveDialog)
++    }
++    setChoiceAttribute(passiveDialog,'aria-label',dialog.record.name)
++    setChoiceAttribute(passiveDialog,'aria-owns',dialog.children.join(' '))
++    const host=accessOverlay??access
++    if(passiveDialog.parentNode!==host) host.appendChild(passiveDialog)
++  }
+   const passiveLists = new Map()
+   const coveredOwners = new Map()
+   function removeStaleCovered(covered) {
+@@ -1060,7 +1127,7 @@
+   }
+ 
+   const sync = (frame, pointerDown, prepared = null) => {
+-    const {lists,triggers,covered,groups,aliases,members} = prepared ?? prepareChoices(frame,idFor)
++    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers} = prepared ?? prepareChoices(frame,idFor)
+     const prevSyncing = syncing
+     syncing = true
+     navigationAccepted = false
+@@ -1201,6 +1268,23 @@
+           if (!role) b.removeAttribute('id')
+           delete b.dataset.passiveGroupMember
+         }
++        const popup=dialogTriggers?.get(c.id)
++        if(popup) {
++          b.dataset.dialogTrigger='1'
++          setChoiceAttribute(b,'aria-haspopup','dialog')
++          setChoiceAttribute(b,'aria-expanded',String(popup.expanded))
++          setChoiceAttribute(b,'aria-controls',popup.controls)
++        } else if(b.dataset.dialogTrigger) {
++          b.removeAttribute('aria-haspopup')
++          if(!role) b.removeAttribute('aria-controls')
++          delete b.dataset.dialogTrigger
++        }
++        if(dialogMembers?.has(c.id) && !role) {
++          setChoiceAttribute(b,'id',idFor(c)); b.dataset.dialogMember='1'
++        } else if(b.dataset.dialogMember) {
++          if(!role && !members?.has(c.id)) b.removeAttribute('id')
++          delete b.dataset.dialogMember
++        }
+         const desc = !input && c.value && c.value !== c.name && !isMixedSwitch ? c.value : ''
+         if (desc) b.setAttribute('aria-description', desc)
+         else b.removeAttribute('aria-description')
+@@ -1247,6 +1331,7 @@
+         dropNode(id, b)
+       }
+       syncPassiveGroups(groups)
++      syncDialog(dialog)
+       syncPassiveLists(lists, frame.modal)
+       syncCoveredOwners(covered)
+       const activeStillComposing = !!(activeWasInAccess && active.isComposing?.())
+@@ -1302,6 +1387,14 @@
+         }
+       }
+ 
++      if(wantModal && dialog?.modal) {
++        setChoiceAttribute(accessOverlay,'aria-label',dialog.record.name)
++        modalDeclaredName=true
++      } else if(modalDeclaredName) {
++        if(wantModal) setChoiceAttribute(accessOverlay,'aria-label',
++          prevOverlayAriaLabel ?? (accessOverlay.getAttribute?.('aria-labelledby')==null ? 'Dialog' : null))
++        modalDeclaredName=false
++      }
+       const focusMoved = nextFocus !== prevFocus
+       if (focusMoved) syncedFocus = 0n
+       const target = nextFocus !== 0n && !parked.has(nextFocus) ? nodes.get(nextFocus) ?? null : null
+@@ -1407,6 +1500,8 @@
+     parked.clear()
+     for (const input of fieldRefs.keys()) syncField(input)
+     syncPassiveGroups(null)
++    syncDialog(null)
++    modalDeclaredName=false
+     syncPassiveLists(null, false)
+     removeStaleCovered(null)
+     pendingMoves.clear()

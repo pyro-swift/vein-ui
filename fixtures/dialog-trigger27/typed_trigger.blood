@@ -1,0 +1,8 @@
+namespace preview
+pub fn declare_trigger(mut v:ui.View<Msg>,expanded:bool,target:ui.Id) {
+    v.describe_composite(ui.CompositeSem{role:.DialogTrigger,expanded,controls:target})
+}
+pub fn declare_malformed(mut v:ui.View<Msg>,target:ui.Id) {
+    v.describe_composite(ui.CompositeSem{role:.DialogTrigger,expanded:true,controls:target})
+}
+pub fn typed_popup()->bool {true}
