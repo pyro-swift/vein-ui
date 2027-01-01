@@ -735,12 +735,15 @@ priv fn validate_node(n: Node, parent: ui.Id, depth: u64, mut budget: DeclBudget
     }
     if n.semantics is .Some(sem) {
         budget.composite = true
-        let admissible = match sem.role {
+        // New direct View roles need explicit high-level admission.
+        let .Some(role) = composite_role_for(sem.role) else { fail KeyError.Invalid }
+        let admissible = match role {
             .Option | .Tab | .Range | .Checkbox | .Radio => n.kind is .Button { .. }
             .ListBox => n.kind is .Row | .Column | .Stack | .Scroll | .Responsive { .. } | .Grid { .. } | .VirtualList { .. }
             .TabList | .TabPanel => n.kind is .Row | .Column | .Stack | .Scroll | .Responsive { .. } | .Grid { .. }
             .Alert => n.kind is .Text { .. } | .Row | .Column | .Stack
             .TextEntry => n.kind is .Field { .. }
+            _ => false
         }
         if !admissible { fail KeyError.Invalid }
         if sem.selected && !(sem.role is .Option | .Tab | .Radio) { fail KeyError.Invalid }

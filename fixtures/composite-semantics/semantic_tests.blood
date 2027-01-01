@@ -18,6 +18,10 @@ test "typed choice role and current semantic relation are not inferred from nati
  confirm(mut t, 1)
  let .Some(sem) = t.displayed_composite(item) else { assert false; return }
  assert sem.role == .Option && sem.selected && sem.label == list.child("label")
+ let .Ok(node) = t.semantic_node(item) else { assert false; return }
+ let .Ok(owner) = t.semantic_node(list) else { assert false; return }
+ assert node.role == .Option && node.state.selected && node.label_ref == list.child("label")
+ assert owner.role == .ListBox && node.parent == list
 }
 
 fn choice_decl(filter: bool, selected: bool) -> Vec<vein_ui_engine.Node> {
