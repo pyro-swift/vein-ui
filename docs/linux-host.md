@@ -127,3 +127,20 @@ the configured number of distinct textures per submission returns
 a slot. Settle through `poll_and_settle` before another submission.
 In strict mode a submission alone cannot advance the accessibility
 snapshot. Call `sync_confirmed_a11y` only after confirmed presentation.
+
+## Accessibility bus recovery (#143)
+
+The staged 0.0.22 adapter drops disconnected D-Bus references and clears
+the old desktop identity. The pump, tree update and announcement paths
+share a 500 ms retry interval. Offline writes return failure. Callers must
+resubmit current state after recovery. No announcement queue is replayed.
+Closing a window removes only its own registered paths on a shared bus.
+
+The isolated C probes in `scripts/linux-ime-atspi.sh` run under separate
+private session buses. Before this change, closing the established test
+connection left status at 1. The regression requires status 0, no new open
+across 20 immediate pump/update/announcement cycles, then one reconnect
+and reception of the expected announcement from the new unique sender.
+The fallback probe keeps another connection reference alive and verifies
+path ownership across two window lifetimes. These tests cover transport.
+Registry reattachment, Orca speech and physical X11 idle CPU remain open.

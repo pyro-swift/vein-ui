@@ -42,6 +42,19 @@ int main(void) {
     assert(probes == 3 && ui_linux_a11y_bus_status(a) == 1);
     const uint8_t msg[] = "ready";
     assert(ui_linux_a11y_announce(a, msg, sizeof(msg)-1, true));
+    DBusConnection *shared = __real_dbus_bus_get(DBUS_BUS_SESSION, NULL);
+    assert(shared);
+    const char *path = "/org/a11y/atspi/accessible";
+    void *owner = NULL;
+    assert(dbus_connection_get_object_path_data(shared, path, &owner) && owner == a);
+    UiLinuxA11y *peer = ui_linux_a11y_create("peer");
+    assert(peer);
+    ui_linux_a11y_destroy(peer);
+    assert(dbus_connection_get_object_path_data(shared, path, &owner) && owner == a);
     ui_linux_a11y_destroy(a);
+    assert(dbus_connection_get_object_path_data(shared, path, &owner) && !owner);
+    assert(dbus_connection_get_object_path_data(shared, "/org/a11y/atspi/cache", &owner) && !owner);
+    assert(dbus_connection_get_is_connected(shared));
+    dbus_connection_unref(shared);
     puts("single offline lookup, throttled pump, late session fallback and announcement OK");
 }
