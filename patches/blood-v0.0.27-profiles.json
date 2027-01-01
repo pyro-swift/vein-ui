@@ -19,7 +19,9 @@
     "web-tab-exit",
     "inline-anchor-hug",
     "select-only-semantics",
-    "web-select-only-semantics"
+    "web-select-only-semantics",
+    "field-semantics",
+    "web-field-semantics"
   ],
   "rebases": [
     "layout-environment",
@@ -72,7 +74,9 @@
     "web-tab-exit": "cff2fd5466dc010eb3b206f1d2fc9d93156041c8aeeb8ff90eff92536ba815ee",
     "inline-anchor-hug": "5a3401782c33875c5123103247b9c15ee94e5a545647bac9decdc507a1eee378",
     "select-only-semantics": "ff10f21042fd3cce9909c01716e1d39e3475727f123bda01adf474a44a7d42bd",
-    "web-select-only-semantics": "93390b675f111016883cfd4f239c7ad0c0576b8934c96d0e57440dff3eeca18f"
+    "web-select-only-semantics": "93390b675f111016883cfd4f239c7ad0c0576b8934c96d0e57440dff3eeca18f",
+    "field-semantics": "f0e3a66d2ce01dd06752ae7e63483ee3a849f498740bd932c0590fa9727d7bec",
+    "web-field-semantics": "488a1996a8d1a0228ec60766a66c048c0f033a409b813b73be48d715cf3c428d"
   },
   "profiles": {
     "stock": {
@@ -653,6 +657,21 @@
         "web-select-only-semantics"
       ],
       "sha256": "c92c5759dee721273586c8ea228d50acfda2b66785300feeb5d6ae64f1a52cd4"
+    },
+    "mac-orphan-portal-focus-multiple-lists-inline-anchor-hug-select-only-fields": {
+      "base": "mac-orphan-portal-focus-multiple-lists-inline-anchor-hug-select-only",
+      "patches": [
+        "field-semantics"
+      ],
+      "sha256": "21ccd2ea836adadad41d237034351766067f8b286e04666442a3d499b2618c9b"
+    },
+    "web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus-tab-exit-select-only-fields": {
+      "base": "web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus-tab-exit-select-only",
+      "patches": [
+        "field-semantics",
+        "web-field-semantics"
+      ],
+      "sha256": "92c4ac595939b057b2947b02bef1f0e1b34482a0196ff8474da55acca90734f3"
     }
   }
 }

@@ -1,0 +1,274 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -100,6 +100,7 @@
+     has_modal: bool = false
+     /// Optional, separate semantic-owner records. Not controls or hits.
+     semantic_owners: u32 = 0u32
++    field_owners: u32 = 0u32
+ }
+ 
+ /// Retained window, headless frame buffers, and reusable projection scratch slices.
+@@ -127,6 +128,7 @@
+     priv field_control_nodes: Vec<u32> = []
+     priv semantic_owners: Vec<ui.engine.A11yNode> = []
+     priv named_lists: Vec<u8> = []
++    priv field_owners: Vec<ui.engine.A11yNode> = []
+ }
+ 
+ /// Opens a browser surface with `DEFAULT_CAPACITY` reserved slots.
+@@ -191,6 +193,27 @@
+ pub const SEM_SELECT_ONLY: u16 = 1u16
+ pub const SEM_COVERED_SELECT_ONLY: u16 = 2u16
+ pub const SEM_PASSIVE_LIST_NAME: u16 = 3u16
++
++// Never read a stale tree, derive feedback from a control value or create an
++// input hit. The text on each accepted Label already lives in the names plane.
++priv fn field_label(a: ui.engine.Access, id: ui.Id) -> (u32,u32) {
++    if !id.is_none() && a.node(id) is .Some(s) && s.role is .Label && s.label_len > 0u32 {
++        return (s.label_at,s.label_len)
++    }
++    (0u32,0u32)
++}
++
++priv fn add_field_owner(a: ui.engine.Access, mut fields: Vec<ui.engine.A11yNode>, node: ui.engine.A11yNode, c: ui.CompositeSem) {
++    let (hint,hlen) = field_label(a,c.description)
++    let message = if c.invalid { c.error } else { c.status }
++    let (note,nlen) = if message == c.description { (0u32,0u32) } else { field_label(a,message) }
++    let state = (if c.required {1u16} else {0u16}) | (if c.invalid {2u16} else {0u16})
++    if state == 0u16 && hlen == 0u32 && nlen == 0u32 { return }
++    fields.push(ui.engine.A11yNode {
++        label_at:hint, label_len:hlen, value_at:note, value_len:nlen,
++        reserved:state, pad:0u32, ..node
++    })
++}
+ 
+ // Typed semantic admission has already validated the declared relation. The
+ // Web list must still have an admitted, projected option witness in this frame.
+@@ -376,6 +399,7 @@
+     s.mirror.hits.clear()
+     if hit_cap > 0u64 { s.mirror.hits.reserve(hit_cap) }
+     s.controls.clear()
++    s.field_owners.clear()
+     s.field_control_nodes.clear()
+     let field_cap = s.win.slab.v.fields.len()
+     if field_cap > 0 { s.field_control_nodes.reserve(field_cap) }
+@@ -433,6 +457,9 @@
+             node.h = hit.at.h
+             node.flags = if hit.overlay { node.flags | CTRL_OVERLAY } else { node.flags & (255u8 ^ CTRL_OVERLAY) }
+             if node.id == s.win.eph.focus.bits { focus_in_controls = true }
++            if sem.role is .TextField && sem.composite is .Some(field) && field.role is .TextEntry {
++                add_field_owner(s.win.a11y,mut s.field_owners,node,field)
++            }
+             s.controls.push(node)
+         }
+     }
+@@ -527,6 +554,7 @@
+         focus_value_len
+         has_modal: has_active_modal_dialog(s.win)
+         semantic_owners: clamp_u32(s.semantic_owners.len())
++        field_owners: clamp_u32(s.field_owners.len())
+     }
+ }
+ 
+@@ -765,7 +793,8 @@
+     out[24u64] = fv_at
+     out[25u64] = fv_len
+     out[26u64] = if h.quit {0u32} else {h.semantic_owners}
+-    for i in 27u64..HEADER_WORDS { out[i] = 0u32 }
++    out[27u64] = if h.quit {0u32} else {h.field_owners}
++    for i in 28u64..HEADER_WORDS { out[i] = 0u32 }
+     1u32
+ }
+ 
+@@ -1157,6 +1186,12 @@
+     copy_all(s.semantic_owners.view_of(), mut out)
+ }
+ 
++/// Optional TextEntry metadata. Separate count keeps older choice readers valid.
++pub fn Surface.copy_field_owners<Msg>(s: Surface<Msg>, mut out: [ui.engine.A11yNode]) -> u32 {
++    if s.win.quit {return 0u32}
++    copy_all(s.field_owners.view_of(), mut out)
++}
++
+ pub fn Surface.copy_names<Msg>(s: Surface<Msg>, mut out: [u8]) -> u32 {
+     copy_all(s.win.a11y.curr.name_bytes(), mut out)
+ }
+--- a/pkg/ui/web/js/abi.js
++++ b/pkg/ui/web/js/abi.js
+@@ -90,6 +90,7 @@
+   focusValueAt: 96,
+   focusValueLen: 100,
+   semanticOwners: 104,
++  fieldOwners: 108,
+ })
+ 
+ export const STRIDE = Object.freeze({
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -1,7 +1,7 @@
+ import {
+   ABI_VERSION, HEADER_WORDS, HEADER_BYTES, MAX_EDIT_BYTES,
+   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
+-  HEADER, STRIDE, A11Y, SURFACE, decodeWakeup,
++  HEADER, STRIDE, A11Y, ROLE, SURFACE, decodeWakeup,
+ } from './abi.js'
+ import { readRuns, textFont } from './render.js'
+ import { formatTrap } from './trap.js'
+@@ -210,6 +210,7 @@
+     text: makePlane(1, e.read_surface_text),
+     controls: makePlane(STRIDE.control, e.read_surface_controls),
+     semanticOwners: makePlane(STRIDE.control, e.read_surface_semantic_owners),
++    fieldOwners: makePlane(STRIDE.control, e.read_surface_field_owners),
+     names: makePlane(1, e.read_surface_names),
+     surfaces: makePlane(STRIDE.surface, e.read_surface_surfaces),
+     input: makePlane(1, null),
+@@ -223,10 +224,18 @@
+     return new Uint8Array(e.memory.buffer, plane.ptr, count * plane.stride)
+   }
+ 
++  function pullOwners(plane,count) {
++    if (!count) return
++    if (typeof plane.readFn !== 'function') throw Error('Missing semantic owner export')
++    ensurePlane(plane,count)
++    const got = callExport(() => plane.readFn(handle,plane.ptr,plane.cap)) >>> 0
++    if (got !== count) throw Error('Incomplete semantic owner plane')
++  }
++
+   const semanticDecoder = new TextDecoder('utf-8', {fatal:true,ignoreBOM:true})
+   function readControls(buffer, count, nameBytes, plane = planes.controls) {
+     const controls = []
+-    const decode = plane === planes.semanticOwners ? semanticDecoder : decoder
++    const decode = plane === planes.controls ? decoder : semanticDecoder
+     for (let i = 0; i < count; i++) {
+       const p = plane.ptr + i * STRIDE.control
+       const d = new DataView(buffer, p, STRIDE.control)
+@@ -235,7 +244,7 @@
+       if (at + len > nameBytes || vat + vlen > nameBytes) throw Error('Invalid name range')
+       const flags = d.getUint8(A11Y.flags)
+       const reserved = d.getUint16(A11Y.reserved, true)
+-      if (plane === planes.semanticOwners && reserved > 3) throw Error('Invalid semantic owner kind')
++      if (plane !== planes.controls && reserved > 3) throw Error('Invalid semantic owner kind')
+       controls.push({
+         id: d.getBigUint64(A11Y.id, true),
+         role: d.getUint8(A11Y.role),
+@@ -334,6 +343,7 @@
+         const wantNames = hv.getUint32(HEADER.nameBytes, true)
+         const wantSurf = hv.getUint32(HEADER.surfaces, true)
+         const wantSemantic = hv.getUint32(HEADER.semanticOwners, true)
++        const wantFields = hv.getUint32(HEADER.fieldOwners, true)
+         const focus = hv.getBigUint64(HEADER.focus, true)
+         const deadlineNs = hv.getBigUint64(HEADER.deadlineNs, true)
+         const anchor = hv.getUint32(HEADER.selectionAnchor, true)
+@@ -361,18 +371,26 @@
+         // Every named list has a projected option witness; covered triggers
+         // are bounded by the 32 admitted anchors.
+         if (wantSemantic > nctrl + 32 || ((flags & FLAG_QUIT) && wantSemantic)) throw Error('Invalid semantic owner count')
+-        if (wantSemantic) {
+-          const plane = planes.semanticOwners
+-          if (typeof plane.readFn !== 'function') throw Error('Missing semantic owner export')
+-          ensurePlane(plane,wantSemantic)
+-          const got = callExport(() => plane.readFn(handle,plane.ptr,plane.cap)) >>> 0
+-          if (got !== wantSemantic) throw Error('Incomplete semantic owner plane')
+-        }
++        if (wantFields > nctrl || ((flags & FLAG_QUIT) && wantFields)) throw Error('Invalid field owner count')
++        pullOwners(planes.semanticOwners,wantSemantic)
++        pullOwners(planes.fieldOwners,wantFields)
+ 
+         // Refresh memory.buffer after any blood_alloc that may have called memory.grow.
+         const buffer = e.memory.buffer
+         const clips = viewBytes(planes.clips, nc)
+         const controls = readControls(buffer, nctrl, nnames)
++        if (wantFields) {
++          const byId = new Map(controls.map(c=>[c.id,c]))
++          if (byId.size !== controls.length) throw Error('Duplicate control ID')
++          for (const m of readControls(buffer,wantFields,nnames,planes.fieldOwners)) {
++            const c = byId.get(m.id)
++            if (!c || !m.id || c.field || m.list || c.role !== ROLE.textField || c.role !== m.role ||
++                c.flags !== m.flags || c.parent !== m.parent || !m.rect.every((v,i)=>v===c.rect[i])) {
++              throw Error('Invalid field owner relation')
++            }
++            c.field = { required:!!(m.choice & 1), invalid:!!(m.choice & 2), hint:m.name, feedback:m.value }
++          }
++        }
+         const semanticOwners = readControls(buffer, wantSemantic, nnames, planes.semanticOwners)
+         const surfaces = readSurfaces(buffer, nsurf)
+         const runs = readRuns(buffer, planes.runs.ptr, nr, planes.text.ptr, ntext, clips, nc)
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -312,6 +312,10 @@
+       mix(Number(c.id & 0xffffffffn)); mix(Number((c.id >> 32n) & 0xffffffffn))
+       if (c.choice) { mix(c.choice); mix(c.list) }
+       if (c.ownedNav) { mix(0x4e4156); mix(c.ownedNav) }
++      if (c.field) {
++        mix(0x464c44); mix(+c.field.required); mix(+c.field.invalid)
++        mixStr(c.field.hint); mixStr(c.field.feedback)
++      }
+       if (c.choice & PASSIVE) {
+         mix(Number(c.parent & 0xffffffffn)); mix(Number((c.parent >> 32n) & 0xffffffffn))
+       }
+@@ -471,6 +475,33 @@
+   const idFor = c => 'blood-choice-' + scope + '-' + c.id.toString(16)
+   let suggestionOwner = null, ownedNavigation = null
+   let navigationAccepted = false
++  // Canvas paints the labels. Only their accepted text belongs in the
++  // editor's description, not in its accessible name or another tab stop.
++  const fieldRefs = new Map()
++  function syncField(input, c, host) {
++    const field = c?.field
++    let refs = fieldRefs.get(input)
++    if (!field && !refs) return
++    setChoiceAttribute(input,'aria-required',field?.required ? 'true' : null)
++    setChoiceAttribute(input,'aria-invalid',field?.invalid ? 'true' : null)
++    if (!refs) fieldRefs.set(input,refs = {})
++    const ids = []
++    for (const key of ['hint','feedback']) {
++      if (!field?.[key]) {
++        refs[key]?.remove()
++        delete refs[key]
++        continue
++      }
++      const target = refs[key] ??= document.createElement('span')
++      target.hidden = true
++      target.id = idFor(c) + '-' + key
++      if (target.textContent !== field[key]) target.textContent = field[key]
++      if (target.parentNode !== host) host.appendChild(target)
++      ids.push(target.id)
++    }
++    setChoiceAttribute(input,'aria-describedby',ids.join(' ') || null)
++    if (!field) fieldRefs.delete(input)
++  }
+   const passiveLists = new Map()
+   const coveredOwners = new Map()
+   function removeStaleCovered(covered) {
+@@ -593,6 +624,7 @@
+   const inAccess = target => !!target && containers.some(c => c.contains(target))
+   const setClass = (name, on) => { for (const c of containers) c.classList.toggle(name, on) }
+   const parkNode = b => {
++    syncField(b)
+     if (b.role === 'combobox') {
+       for (const attr of ['role', 'aria-expanded', 'aria-controls', 'aria-activedescendant']) b.removeAttribute(attr)
+     }
+@@ -630,6 +662,7 @@
+     return entry.id
+   }
+   const dropNode = (id, b) => {
++    syncField(b)
+     parked.delete(id)
+     pendingMoves.delete(id)
+     clearBlurDrop(b)
+@@ -954,6 +987,7 @@
+         if (b.disabled !== disabled) b.disabled = disabled
+         const readOnly = !!(c.flags & A11Y_FLAG.readOnly)
+         if (input) {
++          syncField(b,c,host)
+           if (b.readOnly !== readOnly) b.readOnly = readOnly
+           // Match View.field: empty editable fields show their label as hint;
+           // read-only fields stay blank. A11yNode carries field_label only.
+@@ -1209,6 +1243,7 @@
+     for (const b of [...pendingBlurDrops.keys()]) clearBlurDrop(b)
+     for (const id of [...parked]) nodes.get(id)?.remove()
+     parked.clear()
++    for (const input of fieldRefs.keys()) syncField(input)
+     syncPassiveLists(null, false)
+     removeStaleCovered(null)
+     pendingMoves.clear()
