@@ -1,0 +1,32 @@
+namespace preview
+
+test "accepted feedback belongs to its field, never an extra hit" {
+    let s=ui.web.Surface.open<Msg>(358.0,340.0,true)
+    let model=Model{}
+    let h=s.step_with(mut model,1000u64,0u32,0u32,0,0,draw,on)
+    assert h.controls==2u32 && h.field_owners==2u32 && h.semantic_owners==0u32
+    let seed=s.controls[0]
+    let short:[ui.engine.A11yNode;1]=[seed]
+    assert s.copy_field_owners(mut short)==2u32 && short[0]==seed
+    let rows:[ui.engine.A11yNode;2]=[seed,seed]
+    assert s.copy_field_owners(mut rows)==2u32
+    let words:[u32;32]=[0u32;32]
+    assert ui.web.write_header(h,mut words)==1u32 && words[26]==0u32 && words[27]==2u32
+    assert rows[0].id!=rows[1].id
+    for row in rows {
+        let owner=if row.id==ui.key("root").child("home").child("entry").bits {ui.key("root").child("home")} else {ui.key("root").child("work")}
+        assert row.id==owner.child("entry").bits
+        let .Some(hint)=s.win.a11y.node(owner.child("hint")) else {assert false;return}
+        let .Some(error)=s.win.a11y.node(owner.child("feedback")) else {assert false;return}
+        assert row.label_at==hint.label_at && row.label_len==hint.label_len && row.label_len>0u32
+        assert row.value_at==error.label_at && row.value_len==error.label_len && row.value_len>0u32
+        let state=if owner==ui.key("root").child("home"){3u16}else{2u16}
+        assert row.reserved==state
+    }
+    model.home="abc"
+    model.work="abc"
+    s.win.invalidate()
+    let clear=s.step_with(mut model,2000u64,0u32,0u32,0,0,draw,on)
+    assert clear.controls==2u32 && clear.field_owners==0u32
+    assert s.copy_field_owners(mut rows)==0u32
+}

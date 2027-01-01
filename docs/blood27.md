@@ -122,6 +122,8 @@ The next Mac semantic opt-in qualifies [select-only choice relations](../fixture
 
 The [Web choice-owner opt-in](../fixtures/choice-owners27/README.md) qualifies the same accepted relation and independent passive list names through an optional, non-actionable semantic plane.
 
+The [field owner opt-in](../fixtures/field-owners27/README.md) adds independent required and invalid states to the existing editor, with accepted hint and feedback relations on Web. The Mac proof covers the logical semantic tree, not the platform accessibility bridge.
+
 ## Optional layered rounded shadows
 
 The `-focus-srgb-shadows` profiles add [ordered box shadows](https://github.com/anomalyco/blood/issues/5379). Replace the old `Style.shadow_layers` array with one `View.shadow_layer` call per layer, front first. Call immediately after a surface leaf or at the start of a container, before its children.

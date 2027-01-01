@@ -1,0 +1,48 @@
+namespace preview
+
+enum Msg { Home(str), Work(str), Keep }
+struct Model { home: str = "", work: str = "" }
+
+fn draw_field(mut v:ui.View<Msg>,home:bool,text:str) {
+    let section=v.open_col(if home {"home"} else {"work"},ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    let owner=v.scope_id()
+    if home {
+        v.field("entry","Address",text,ui.FieldSpec{h:.Fixed(32.0)}){move t=>.Home(move t)}
+    } else {
+        v.field("entry","Address",text,ui.FieldSpec{h:.Fixed(32.0)}){move t=>.Work(move t)}
+    }
+    describe(mut v,owner,home,text)
+    if text!="abc" {
+        v.text("hint",if home {"Home address"} else {"Work address"},ui.StyleId.none())
+    }
+    if text=="" {
+        v.text("feedback",if home {"Unknown home"} else {"Unknown work"},ui.StyleId.none())
+    } else if text=="a" {
+        v.text("feedback",if home {"Check region"} else {"Known region"},ui.StyleId.none())
+    } else if text=="ab" {
+        v.text("feedback","Region found",ui.StyleId.none())
+    }
+    if !home && text=="a" {
+        let list=v.open_col("choices",ui.Box{w:.Fill,h:.Hug})
+        v.button_box("first","Arizona",.Fill,.Fixed(32.0),ui.StyleId.none(),.Keep)
+        v.describe_composite(ui.CompositeSem{role:.Option})
+        v.end(move list)
+        v.describe_composite(ui.CompositeSem{role:.ListBox})
+    }
+    v.end(move section)
+}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:10.0})
+    draw_field(mut v,true,s.home)
+    draw_field(mut v,false,s.work)
+    v.end(move root)
+}
+pub fn on(mut s:Model,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move m {
+        .Home(t)=>s.home=move t
+        .Work(t)=>s.work=move t
+        .Keep=>()
+    }
+    c
+}

@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners || $2 == --field-owners ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners|--field-owners]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 if [[ ${2:-} != --orphan-focus-mac ]]; then
     clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
@@ -64,6 +64,14 @@ PY
                 cp "$fixture/native_probe.blood" pkg/preview/
             fi
             node pkg/ui/web/js/window_render_test.js
+        elif [[ $2 == field-owners27 ]]; then
+            python3 "$repo/scripts/stage-blood27.py" . "$4"
+            if [[ $1 == parent ]]; then
+                cp "$fixture/legacy.blood" pkg/preview/
+            else
+                cp "$fixture/"{current,export,native_probe}.blood pkg/preview/
+            fi
+            node pkg/ui/web/js/window_render_test.js
         elif [[ $2 == choice-owners27 ]]; then
             python3 "$repo/scripts/stage-blood27.py" . "$4"
             if [[ $1 == parent ]]; then
@@ -97,7 +105,7 @@ PY
     fi
     export BLOOD_STD_STORE=0
     "$blood" --db "$build/db" load .
-    if [[ $1 != fonts && $1 != legacy && ! ( $1 == parent && $2 == choice-owners27 ) && $2 != web-lifecycle27 && $2 != draw-measure27 && $2 != orphan-focus27 ]]; then
+    if [[ $1 != fonts && $1 != legacy && ! ( $1 == parent && ( $2 == choice-owners27 || $2 == field-owners27 ) ) && $2 != web-lifecycle27 && $2 != draw-measure27 && $2 != orphan-focus27 ]]; then
         if [[ $2 == web-popup-nav27 && $1 != parent ]]; then
             "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/preview/wire_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
             grep -Fq 'executed=28 passed=28 failed=0 skipped=0 refused=0' native.log
@@ -124,6 +132,33 @@ console.log('Verified preview imports', expected)
 JS
     copy_host . "$out/$1"
 )
+
+if [[ ${2:-} == --field-owners ]]; then
+    parent=web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus-tab-exit-select-only
+    build_preview parent field-owners27 340 "$parent"
+    build_preview candidate field-owners27 340 "$parent-fields"
+    for pair in 'control parent candidate' 'compat candidate parent'; do
+        read -r target host wasm <<< "$pair"
+        mkdir "$out/$target"
+        cp "$out/$wasm/"{index.html,surface.wasm} "$out/$target/"
+        copy_host "$out/$host-build" "$out/$target"
+    done
+    if [[ $(uname -sm) == "Darwin arm64" ]]; then
+        blood27_workspace "$out/mac" mac-orphan-portal-focus-multiple-lists-inline-anchor-hug-select-only-fields
+        (
+            cd "$out/mac"
+            mkdir probe
+            cp "$repo/fixtures/field-owners27/"{view,current,direct_tests}.blood probe/
+            echo 'Package {name:"preview",deps:[Dep{name:"ui",allow_ffi:true}]}' >probe/package.blood
+            members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
+            echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
+            "$blood" --db "$out/mac-db" test probe/direct_tests.blood --engine native --show-output --timeout 60
+        ) | tee "$out/mac.log"
+        grep -Fq 'executed=2 passed=2 failed=0 skipped=0 refused=0' "$out/mac.log"
+    fi
+    echo "Field owner previews: $out"
+    exit
+fi
 
 if [[ ${2:-} == --choice-owners-parent || ${2:-} == --choice-owners ]]; then
     parent=web-hover-focus-choices-lifecycle-popup-nav-orphan-portal-focus-tab-exit

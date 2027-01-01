@@ -1,0 +1,61 @@
+namespace preview
+
+priv fn check_field(scene:ui.Scene<Msg>,owner:ui.Id,required:bool,invalid:bool,advice:bool,hint:bool) {
+    let id=owner.child("entry")
+    let .Some(field)=scene.a11y.node(id) else {assert false;return}
+    let .Some(c)=field.composite else {assert false;return}
+    assert field.role is .TextField && c.role is .TextEntry
+    assert c.required==required && c.invalid==invalid
+    assert c.description==(if hint {owner.child("hint")} else {ui.Id.none()})
+    assert c.error==(if invalid {owner.child("feedback")} else {ui.Id.none()})
+    assert c.status==(if advice {owner.child("feedback")} else {ui.Id.none()})
+}
+
+test "focused fields update and prune their own feedback" {
+    let scene=ui.Scene.open<Msg>(32,358.0,340.0)
+    defer scene.close()
+    let model=Model{}
+    let shell=ui.FakeShell{}
+    let home=ui.key("root").child("home")
+    let work=ui.key("root").child("work")
+    let id=home.child("entry")
+    scene.prefer(.Instant)
+    let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+    check_field(scene,home,true,true,false,true)
+    check_field(scene,work,false,true,false,true)
+    scene.input_with(mut model,.Focus{id},draw,on)
+    for value in ["a","ab","abc"] {
+        model.home=value.clone()
+        scene.invalidate()
+        let _=scene.step_with(model,mut shell,ui.OutlineText{},draw)
+        assert scene.focused()==id && scene.field_route(id).is_some()
+        check_field(scene,home,value!="abc",false,value!="abc",value!="abc")
+        check_field(scene,work,false,true,false,true)
+    }
+}
+
+priv fn flags_only(mode:u32,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    v.field("entry","Address","fixed",ui.FieldSpec{h:.Fixed(32.0)}){move t=>.Home(move t)}
+    v.describe_composite(ui.CompositeSem{
+        role:.TextEntry, required:mode==2u32, invalid:mode!=3u32,
+        error:ui.key("root").child("message")
+    })
+    if mode==0u32 {v.text("message","Needed",ui.StyleId.none())}
+    v.end(move root)
+}
+
+test "a missing error target does not erase state or survive on the owner" {
+    let scene=ui.Scene.open<Msg>(16,358.0,340.0)
+    defer scene.close()
+    let shell=ui.FakeShell{}
+    let id=ui.key("root").child("entry")
+    for mode in [0u32,1u32,2u32,3u32] {
+        scene.invalidate()
+        let _=scene.step_with(mode,mut shell,ui.OutlineText{},flags_only)
+        let .Some(n)=scene.a11y.node(id) else {assert false;return}
+        let .Some(c)=n.composite else {assert false;return}
+        assert c.invalid==(mode!=3u32) && c.required==(mode==2u32)
+        assert c.error.is_none()==(mode!=0u32)
+    }
+}
