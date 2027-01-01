@@ -139,6 +139,10 @@ async function replay(b,backend,width,lane){
       await hit(ctl('Reveal fields'))
       const field=i=>page.getByRole('textbox',{name:'Entry '+i,exact:true})
       await field(0).waitFor()
+      const settings=find(await tree(),'group','Scroll settings')
+      assert.ok(settings)
+      const compact=find(await tree(),'button','Compact')
+      assert.ok(compact&&compact.parentId===settings.nodeId)
       assert.equal(await field(4).count(),0)
       await hit(field(0));await at(field(0))
       for(let i=1;i<=4;i++) {
@@ -152,6 +156,9 @@ async function replay(b,backend,width,lane){
       assert.equal(await field(4).inputValue(),'q')
       assert.equal(await field(4).getAttribute('aria-invalid'),null)
       assert.equal(await page.getByRole('group',{name:'Display mode'}).count(),0)
+      const settingsAfter=find(await tree(),'group','Scroll settings')
+      assert.ok(settingsAfter)
+      assert.equal(find(await tree(),'button','Compact')?.parentId,settingsAfter.nodeId)
     }
     assert.deepEqual(errors,[])
     console.log('PASS',backend,width,lane,'flat, grouped, mixed, selected state, Escape, removal and malformed relation counterexamples')

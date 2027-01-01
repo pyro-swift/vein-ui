@@ -1,6 +1,6 @@
 namespace preview
 
-enum Msg { Open, Close, Toggle, Mixed, Demo, Edit(u64,str), Pick(u32), First, Last }
+enum Msg { Open, Close, Toggle, Mixed, Demo, Edit(u64,str), Pick(u32), First, Last, Keep }
 struct Model { open:bool=false, grouped:bool=false, mixed:bool=false, demo:bool=false, selected:u32=0u32, face:u8=ui.FACE_MEDIUM, entries:Vec<str>=["","","","","",""] }
 fn trigger_id()->ui.Id {ui.key("root").child("base").child("trigger")}
 fn panel_id()->ui.Id {ui.key("root").child("choices")}
@@ -19,7 +19,13 @@ fn draw_option(s:Model,first:bool,mut v:ui.View<Msg>) {
 }
 fn draw_reveal(s:Model,mut v:ui.View<Msg>) {
     let root=v.open_col("root",ui.Box.fill())
-    v.text_box("title","Full field reveal",.Fill,.Fixed(32.0),ui.StyleId.none())
+    let tools=v.open_row("tools",ui.Box{w:.Fill,h:.Fixed(32.0),gap:4.0})
+    v.button_box("compact","Compact",.Fixed(100.0),.Fill,ui.StyleId.none(),.Keep)
+    v.describe(ui.SELECTABLE|ui.SELECTED,"")
+    v.button_box("wide","Wide",.Fixed(100.0),.Fill,ui.StyleId.none(),.Keep)
+    v.describe(ui.SELECTABLE,"")
+    v.end(move tools)
+    v.describe_label("Scroll settings")
     let pane=v.open_scroll("pane",ui.Box.fill())
     let green=ui.Color.from_rgb(0x00ff00u32,1.0)
     let edit=v.style(ui.Style{font:ui.Font.sized(13.0,s.face),bg:.Some(green)})
@@ -89,6 +95,7 @@ pub fn on(mut s:Model,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
         .Pick(n)=>{s.selected=n;s.open=false;c.focus(trigger_id())}
         .First=>c.focus(option_id(s,true))
         .Last=>c.focus(option_id(s,false))
+        .Keep=>()
     }
     c
 }
