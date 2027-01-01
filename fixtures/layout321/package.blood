@@ -1,0 +1,6 @@
+Package {
+    name: "layout321"
+    caps: []
+    test_caps: [.Stdio]
+    deps: [Dep { name: "ui", allow_ffi: true }]
+}
