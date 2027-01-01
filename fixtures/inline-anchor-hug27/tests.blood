@@ -1,0 +1,233 @@
+namespace inline_anchor_hug
+
+@derive(Copy)
+struct Model {
+    open:bool=false
+    explicit:bool=false
+    anchored:bool=true
+    bottom:bool=false
+    hits:u64=0u64
+    dismissed:u64=0u64
+}
+
+fn trigger()->ui.Id {ui.key("root").child("owner").child("trigger")}
+fn panel()->ui.Id {ui.key("root").child("owner").child("panel")}
+fn done()->ui.Id {panel().child("done")}
+fn after()->ui.Id {ui.key("root").child("after")}
+fn text()->str {"A panel with several words and more content.\n第二行"}
+fn font()->ui.Font {ui.Font.sized(14.0,ui.FACE_REGULAR)}
+
+fn draw(s:Model,mut v:ui.View<u64>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    if s.bottom {v.rect("lead",ui.Box.fixed(1.0,280.0))}
+    let owner=v.open_stack("owner",ui.Box.fixed(80.0,24.0))
+    v.button_box("trigger","Go",.Fill,.Fixed(24.0),ui.StyleId.none(),1u64)
+    if s.open {
+        let surface=v.style(ui.Style{overlay:true,blocks_input:true,clip_children:true,
+            bg:.Some(ui.Color.from_rgb(0x202020u32,1.0)),pad:ui.Insets.all(8.0)})
+        let height:ui.Sizing=if s.explicit {.Fixed(120.0)} else {.Hug}
+        let p=v.open_col("panel",ui.Box{w:.Fixed(240.0),h:height,gap:4.0,style:surface})
+        v.describe_dialog()
+        v.key(.Escape,ui.Mods{},3u64)
+        let body=v.style(ui.Style{font:font(),color:.Some(ui.Color.from_rgb(0xffffffu32,1.0))})
+        v.text_box("text",text(),.Fill,.Hug,body)
+        let action=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x22cc44u32,1.0)),
+            color:.Some(ui.Color.from_rgb(0x000000u32,1.0)),radius:0.0})
+        v.button_box("done","Done",.Fill,.Fixed(24.0),action,2u64)
+        v.end(move p)
+        if s.anchored {
+            assert v.place_anchor(trigger(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:0,offset_cross:0,
+                margin:0,placement:.BottomStart,flip:true,shift:true},false,.Some(ui.OverlayPolicy{}))
+        }
+    }
+    v.end(move owner)
+    v.button_box("after","After",.Fixed(80.0),.Fixed(24.0),ui.StyleId.none(),4u64)
+    v.end(move root)
+}
+
+fn on(mut s:Model,move msg:u64,move c:ui.Cmds<u64>)->ui.Cmds<u64> {
+    if msg==1u64 {s.open=true;c.focus(done())}
+    if msg==2u64 {s.hits+=1u64}
+    if msg==3u64 {s.open=false;s.dismissed+=1u64;c.focus(trigger())}
+    c
+}
+fn click(mut scene:ui.Scene<u64>,mut s:Model,x:f32,y:f32) {
+    scene.input_with(mut s,.Down{x,y},draw,on)
+    scene.input_with(mut s,.Up{x,y},draw,on)
+}
+fn step(mut scene:ui.Scene<u64>,mut win:ui.Window,s:Model) needs {ui.WindowHost} {
+    let k=scene.step_host_with(s,mut win,draw)
+    if !(k is .Idle) {assert win.present_offscreen(mut scene,k,false)>0u64}
+}
+fn resize(mut scene:ui.Scene<u64>,mut win:ui.Window,mut s:Model,w:u32,h:u32) needs {ui.WindowHost} {
+    win.set_logical_size(w,h)
+    scene.input_with(mut s,.Resize{width:w.to_f32(),height:h.to_f32()},draw,on)
+    step(mut scene,mut win,s)
+}
+fn near(a:f32,b:f32)->bool {(a-b).abs()<0.025}
+
+test "direct fixed Stack anchored Hug content preserves flow and control authority" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(420.0,480.0,"Inline anchor",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open() && win.window_display().is_none()
+        defer win.close()
+        let scene=ui.Scene.open<u64>(64,420.0,480.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let s=Model{}
+        step(mut scene,mut win,s)
+        let .Some(tr)=scene.rect_of(trigger()) else {assert false;return}
+        let .Some(next)=scene.rect_of(after()) else {assert false;return}
+        click(mut scene,mut s,tr.x+5.0,tr.y+5.0)
+        step(mut scene,mut win,s)
+        assert s.open
+        if !historical() {assert scene.focused()==done()}
+        let .Some(p)=scene.rect_of(panel()) else {assert false;return}
+        let .Some(t)=scene.rect_of(panel().child("text")) else {assert false;return}
+        let .Some(d)=scene.rect_of(done()) else {assert false;return}
+        let .Some(a)=scene.rect_of(after()) else {assert false;return}
+        assert scene.rect_of(trigger())==.Some(tr) && a==next
+        let _=dbg("wide panel=${p.w}x${p.h} text=${t.h} done=${d.y-p.y},${d.h} next=${a.y}")
+        if historical() {
+            assert p.h==24.0 && d.y+d.h>p.y+p.h
+            let _=dbg("historical action admitted=${scene.control(done()).is_some()} focused=${scene.focused()==done()}")
+            return
+        }
+        let wide=p.h
+        let bytes=std.bytes.of_str(text())
+        let len=bytes.len().to_u32()
+        let measured=win.host_text().wrap(font(),bytes,0u32,len,t.w)
+        assert near(t.h,measured.h) && near(p.h,t.h+44.0)
+        assert win.screenshot("inline-full.png")
+        let _=dbg("full action=${d.x},${d.y},${d.w},${d.h}")
+        assert p.h>tr.h && near(d.y+d.h+8.0,p.y+p.h)
+        let .Some(sem)=scene.a11y.node(done()) else {assert false;return}
+        assert sem.parent==panel() && near(sem.bounds.h,d.h)
+        let .Some(old)=scene.control(done()) else {assert false;return}
+        click(mut scene,mut s,d.x+8.0,d.y+6.0)
+        step(mut scene,mut win,s)
+        assert s.hits==1u64 && scene.focused()==done()
+
+        resize(mut scene,mut win,mut s,160u32,480u32)
+        let .Some(narrow)=scene.rect_of(panel()) else {assert false;return}
+        let .Some(nt)=scene.rect_of(panel().child("text")) else {assert false;return}
+        let .Some(nd)=scene.rect_of(done()) else {assert false;return}
+        let bytes=std.bytes.of_str(text());let len=bytes.len().to_u32()
+        let expected=win.host_text().wrap(font(),bytes,0u32,len,nt.w)
+        let _=dbg("narrow panel=${narrow.w}x${narrow.h} text=${nt.h} measured=${expected.h} done=${nd.y-narrow.y}")
+        assert near(narrow.w,160.0) && near(nt.w,144.0)
+        assert near(nt.h,expected.h) && near(narrow.h,nt.h+44.0) && narrow.h>wide
+        assert near(nd.y+nd.h+8.0,narrow.y+narrow.h) && scene.focused()==done()
+        scene.dispatch_pick_with(mut s,old,draw,on)
+        assert s.hits==1u64
+        click(mut scene,mut s,nd.x+6.0,nd.y+6.0)
+        step(mut scene,mut win,s)
+        assert s.hits==2u64
+        resize(mut scene,mut win,mut s,420u32,480u32)
+        assert scene.rect_of(panel())==.Some(p) && scene.rect_of(done())==.Some(d)
+        assert scene.rect_of(after())==.Some(next) && scene.focused()==done()
+
+        // Constrain vertical space to cut through the action, not its entire row.
+        let limited=(24.0+wide-16.0).to_u32()
+        resize(mut scene,mut win,mut s,420u32,limited)
+        let .Some(cap)=scene.rect_of(panel()) else {assert false;return}
+        let .Some(cd)=scene.rect_of(done()) else {assert false;return}
+        let .Some(clipped)=scene.a11y.node(done()) else {assert false;return}
+        let visible=cap.y+cap.h-cd.y
+        assert cap.h<wide && cap.y+cap.h<=limited.to_f32()+0.025
+        assert visible>0.0 && visible<cd.h && near(clipped.bounds.h,visible)
+        assert win.screenshot("inline-cap.png")
+        let _=dbg("cap panel=${cap.x},${cap.y},${cap.w},${cap.h} done=${cd.x},${cd.y},${cd.w},${cd.h} semantic=${clipped.bounds.h}")
+        click(mut scene,mut s,cd.x+6.0,cd.y+cd.h-1.0)
+        assert s.hits==2u64
+        click(mut scene,mut s,cd.x+6.0,cd.y+visible/2.0)
+        step(mut scene,mut win,s)
+        assert s.hits==3u64
+
+        resize(mut scene,mut win,mut s,420u32,480u32)
+        assert scene.rect_of(panel())==.Some(p) && scene.rect_of(done())==.Some(d)
+        assert scene.rect_of(after())==.Some(next)
+        scene.input_with(mut s,.Key{key:.Escape},draw,on)
+        step(mut scene,mut win,s)
+        assert !s.open && s.dismissed==1u64 && scene.focused()==trigger()
+        assert scene.rect_of(after())==.Some(next)
+        click(mut scene,mut s,tr.x+6.0,tr.y+6.0)
+        step(mut scene,mut win,s)
+        assert s.open
+        assert scene.overlay_outside_pending(400.0,470.0)
+        scene.input_with(mut s,.Cancel,draw,on)
+        assert scene.dismiss_outside_with(mut s,400.0,470.0,draw,on)
+        step(mut scene,mut win,s)
+        assert !s.open && s.dismissed==2u64 && scene.focused()==trigger()
+    }
+}
+
+test "explicit height, unattached overlay, and edge flip retain the declared contracts" {
+    provide {ui.WindowHost} {
+        let win=ui.Window.open(420.0,320.0,"Controls",.Light,.Headless{scale:.Scale1x})
+        assert win.is_open()
+        defer win.close()
+        for mode in [0u64,1u64,2u64] {
+            let s=Model{open:true,explicit:mode==0u64,anchored:mode!=1u64,bottom:mode==2u64}
+            let scene=ui.Scene.open<u64>(64,420.0,320.0)
+            defer scene.close()
+            scene.prefer(.Instant)
+            step(mut scene,mut win,s)
+            let .Some(p)=scene.rect_of(panel()) else {assert false;return}
+            let .Some(t)=scene.rect_of(panel().child("text")) else {assert false;return}
+            let .Some(tr)=scene.rect_of(trigger()) else {assert false;return}
+            if mode==0u64 {assert near(p.h,120.0)}
+            else if mode==1u64 {assert near(p.h,tr.h)}
+            else {
+                assert near(p.y+p.h,tr.y)
+                if historical() {assert near(p.h,tr.h)}
+                else {assert near(p.h,t.h+44.0) && p.h>tr.h}
+            }
+            let _=dbg("control=$mode panel=${p.h} y=${p.y} trigger=${tr.y},${tr.h}")
+        }
+    }
+}
+
+fn scoped_trigger(mut v:ui.View<u64>) {
+    v.button_box("trigger","Go",.Fixed(80.0),.Fixed(24.0),ui.StyleId.none(),1u64)
+}
+fn scoped_panel(mut v:ui.View<u64>) {
+    let style=v.style(ui.Style{overlay:true})
+    let p=v.open_col("panel",ui.Box{w:.Fixed(240.0),h:.Hug,style})
+    v.text_box("body","First\nSecond",.Fill,.Hug,ui.StyleId.none())
+    v.button_box("done","Done",.Fill,.Fixed(24.0),ui.StyleId.none(),2u64)
+    v.end(move p)
+}
+fn attach(mut v:ui.View<u64>) {
+    assert v.place_anchor(trigger(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:0,offset_cross:0,
+        margin:0,placement:.BottomStart,flip:true,shift:true},false)
+}
+fn scoped(s:u64,mut v:ui.View<u64>) {
+    // True root sibling (Stack) vs an identity-only sibling in ordinary Column flow.
+    let root=if s==0u64 {v.open_stack("root",ui.Box.fill())} else {v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0})}
+    v.scope("owner",|move m:u64|->u64{m},|mut c|{scoped_trigger(mut c)})
+    if s!=1u64 {
+        v.scope("owner",|move m:u64|->u64{m},|mut c|{scoped_panel(mut c)})
+        attach(mut v)
+    }
+    v.button_box("after","After",.Fixed(80.0),.Fixed(24.0),ui.StyleId.none(),4u64)
+    v.end(move root)
+}
+test "supported root sibling and identity-only sibling retain their own layout rules" {
+    let scene=ui.Scene.open<u64>(64,420.0,320.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let sh=ui.FakeShell{}
+    let _=scene.step_with(0u64,mut sh,ui.OutlineText{},scoped)
+    let .Some(root_panel)=scene.rect_of(panel()) else {assert false;return}
+    assert root_panel.h>24.0
+    scene.invalidate()
+    let _=scene.step_with(1u64,mut sh,ui.OutlineText{},scoped)
+    let .Some(before)=scene.rect_of(after()) else {assert false;return}
+    scene.invalidate()
+    let _=scene.step_with(2u64,mut sh,ui.OutlineText{},scoped)
+    let .Some(p)=scene.rect_of(panel()) else {assert false;return}
+    let .Some(a)=scene.rect_of(after()) else {assert false;return}
+    assert near(p.h,root_panel.h) && near(a.y-before.y,p.h+4.0)
+    let _=dbg("root and scoped height=${p.h} flow delta=${a.y-before.y}")
+}
