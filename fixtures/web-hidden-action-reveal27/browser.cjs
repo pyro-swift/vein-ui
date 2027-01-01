@@ -137,6 +137,52 @@ async function direct(browser,backend,profile,disabled){
     console.log('PASS '+(disabled?'DISABLED':'DIRECT'),backend,profile)
   }finally{await page.close()}
 }
+async function nested(browser,backend,profile,mode){
+  const {page,errors}=await setup(browser,backend,profile,mode)
+  try{
+    await firstTab(page,button(page,'Outer'))
+    const outerBefore=(await geometry(page,button(page,'Outer'),100)).b
+    await page.keyboard.press('Tab');await focus(page,field(page,'Name'))
+    await geometry(page,field(page,'Name'),150)
+    await page.keyboard.press('Tab');await focus(page,button(page,'Inner'))
+    const innerBefore=(await geometry(page,button(page,'Inner'),230)).b
+    assert.equal(await button(page,'Nested 0').count(),0)
+    await geometry(page,button(page,'Done 0'),268)
+    await page.keyboard.press('Tab')
+    if(mode==='nested'){
+      await focus(page,button(page,'Nested 0'))
+      const action=(await geometry(page,button(page,'Nested 0'),236)).b
+      const outerAfter=(await geometry(page,button(page,'Outer'),38)).b
+      const innerAfter=(await geometry(page,button(page,'Inner'),114)).b
+      const outerDelta=outerBefore.y-outerAfter.y
+      const innerDelta=innerBefore.y-innerAfter.y-outerDelta
+      assert.equal(outerDelta,62);assert.equal(innerDelta,54)
+      await greenPixel(page,action)
+      await page.keyboard.press('Enter');await focus(page,button(page,'Nested 1'))
+      // Actual pointer activation is available after, not before, reveal.
+      await page.mouse.click(action.x+action.width/2,action.y+action.height/2)
+      await focus(page,button(page,'Nested 2'))
+      await page.keyboard.press('Tab')
+      await focus(page,button(page,'Done 0'))
+      await geometry(page,button(page,'Outer'),38)
+      await geometry(page,button(page,'Inner'),114)
+      await geometry(page,button(page,'Nested 2'),236)
+      await page.keyboard.press('Enter');await focus(page,button(page,'Done 1'))
+      await page.keyboard.press('Tab');await focus(page,page.locator('#after'))
+      console.log('PASS NESTED',backend,profile,JSON.stringify({outerDelta,innerDelta,action}))
+    }else{
+      await focus(page,button(page,'Done 0'))
+      assert.equal(await button(page,'Nested 0').count(),0)
+      await geometry(page,button(page,'Outer'),100)
+      await geometry(page,button(page,'Inner'),230)
+      await page.keyboard.press('Enter');await focus(page,button(page,'Done 1'))
+      await page.keyboard.press('Tab');await focus(page,page.locator('#after'))
+      assert.equal(await button(page,'Nested 1').count(),0)
+      console.log('PASS NESTED REFUSED',backend,profile,mode)
+    }
+    assert.deepEqual(errors,[])
+  }finally{await page.close()}
+}
 async function fault(browser,backend,mode){
   const {page}=await setup(browser,backend,'ordinary','field')
   try{
@@ -155,7 +201,16 @@ async function fault(browser,backend,mode){
     await page.keyboard.up('Tab')
     await focus(page,page.locator('#after'))
     await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
-    assert.match(await page.locator('#error').textContent(),/hidden press paint refusal/)
+    if(mode==='persistent'||!process.argv.includes('--presentation-gap')){
+      assert.match(await page.locator('#error').textContent(),/hidden press paint refusal/)
+    }else{
+      // The opt-in presentation-gap successor explicitly clears a rejected
+      // status only after its later healthy accepted frame. Earlier profiles
+      // keep their original error contract, including successful repaint.
+      assert.equal(await page.locator('#status').textContent(),'Blood / Wasm / '+backend)
+      assert.equal(await page.locator('#error').textContent(),'')
+      assert.equal(await page.locator('#error').evaluate(e=>e.hidden),true)
+    }
     const after=await page.locator('#counter').textContent()
     const recovered=await page.evaluate(()=>window.paintRecoveries)
     faults=await page.evaluate(()=>window.paintFaults)
@@ -187,13 +242,20 @@ async function fault(browser,backend,mode){
     args:['--disable-background-networking','--no-first-run','--enable-gpu','--use-angle=metal']})
   try{
     console.log(browser.version())
-    if(!process.argv.includes('--fault-only')){
-      for(const backend of ['Canvas 2D','WebGPU'])for(const profile of ['ordinary','font']){
-        await rows(browser,backend,profile)
-        await direct(browser,backend,profile,false)
-        await direct(browser,backend,profile,true)
+    const nestedOnly=process.argv.includes('--nested-only')
+    if(!nestedOnly){
+      if(!process.argv.includes('--fault-only')){
+        for(const backend of ['Canvas 2D','WebGPU'])for(const profile of ['ordinary','font']){
+          await rows(browser,backend,profile)
+          await direct(browser,backend,profile,false)
+          await direct(browser,backend,profile,true)
+        }
       }
+      for(const backend of ['Canvas 2D','WebGPU'])for(const mode of ['once','persistent'])await fault(browser,backend,mode)
     }
-    for(const backend of ['Canvas 2D','WebGPU'])for(const mode of ['once','persistent'])await fault(browser,backend,mode)
+    if(nestedOnly||process.argv.includes('--include-nested')){
+      for(const backend of ['Canvas 2D','WebGPU'])for(const profile of ['ordinary','font'])
+        for(const mode of ['nested','nested-impossible','nested-disabled'])await nested(browser,backend,profile,mode)
+    }
   }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})
