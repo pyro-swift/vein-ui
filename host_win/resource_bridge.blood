@@ -671,6 +671,7 @@ pub fn WinResourceBridge.begin_resize(
     if br.simulated_loss { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
     if br.is_gpu_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
+    if !valid_logical_size(w_pt, h_pt) { return .Err(br.record_err(.BlockedOnResize)) }
     br.lifecycle.begin_resize()
     s.set_logical_size(w_pt, h_pt)
     let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)

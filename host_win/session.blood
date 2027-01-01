@@ -210,11 +210,17 @@ pub fn WinSession.input(mut s: WinSession, ev: ui.Input) {
 
 pub fn WinSession.set_logical_size(mut s: WinSession, w_pt: u32, h_pt: u32) needs { ui.WindowHost, ui.WinReceiptHost } {
     if s.closed || !s.window.is_open() { return }
+    if !valid_logical_size(w_pt, h_pt) { return }
     s.window.set_logical_size(w_pt, h_pt)
     s.logical_w = w_pt.to_f32()
     s.logical_h = h_pt.to_f32()
     s.sync_identity()
     s.tree.input(.Resize { width: s.logical_w, height: s.logical_h })
+}
+
+// Blood 0.0.22 Window.set_logical_size ignores smaller requests.
+fn valid_logical_size(w_pt: u32, h_pt: u32) -> bool {
+    w_pt >= 10u32 && h_pt >= 10u32
 }
 
 pub fn WinSession.set_ui_scale(mut s: WinSession, scale_milli: u64) -> bool needs { ui.WindowHost, ui.WinReceiptHost } {

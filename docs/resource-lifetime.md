@@ -56,6 +56,14 @@ the old image once and released all four uploads at teardown. Windows
 passed 14 portable cases and type-checked the new windowed assertions.
 Its HWND resize and retirement sequence still needs a desktop run.
 
+Blood 0.0.22 ignores logical sizes below 10 points on either axis.
+The three session setters ignore the same requests before updating layout.
+The bridge returns `BlockedOnResize` for such a request on an idle window
+and leaves the previous surface ready to present. Supply a valid size to
+`begin_resize` before calling `finish_resize`. This minimum applies to
+application requests only. A zero-sized backing reported by the system
+still follows the host's ordinary invalidation path.
+
 ## 2. Mac Native Recovery Bridge (`host_mac/resource_bridge.blood`)
 
 `MacResourceBridge` coordinates `MacSession` (`ui.Window` + `vein_ui_engine.Tree` + `MacReceiptHost`) with `ResourcePool` and `SurfaceLifecycle`:

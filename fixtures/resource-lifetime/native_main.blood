@@ -202,7 +202,9 @@ priv fn run_native_resource_lifetime() -> u8 needs { ui.WindowHost, ui.MacReceip
         }
         // Now trigger real macOS resize -> BlockedOnResize until finish_resize -> new #27 receipt.
         if code == 0u8 {
-            if !(br.begin_resize(mut s, 520u32, 340u32) is .Ok(_)) { code = 27u8 }
+            if code == 0u8 && (!(br.begin_resize(mut s, 9u32, 340u32) is .Err(.BlockedOnResize))
+                || !(br.can_present(s) is .Ok(_))) { code = 101u8 }
+            if code == 0u8 && !(br.begin_resize(mut s, 520u32, 340u32) is .Ok(_)) { code = 27u8 }
             if code == 0u8 && !(br.can_present(s) is .Err(.BlockedOnResize)) { code = 28u8 }
             for _d in 0u64..4u64 {
                 let n = s.poll_events(16u64, mut ev)

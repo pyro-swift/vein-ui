@@ -445,6 +445,8 @@ priv fn run_windowed() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, std.sys.S
             } else { code = 97u8 }
         }
 
+        if code == 0u8 && (!(br.begin_resize(mut s, 9u32, 340u32) is .Err(.BlockedOnResize))
+            || !(br.can_present(s) is .Ok(_))) { code = 101u8 }
         if code == 0u8 && !(br.begin_resize(mut s, 520u32, 340u32) is .Ok(_)) { code = 30u8 }
         if code == 0u8 && !(br.can_present(s) is .Err(.BlockedOnResize)) { code = 31u8 }
         for _d: u64 in 0u64..4u64 {

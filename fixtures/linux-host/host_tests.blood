@@ -352,6 +352,15 @@ test "LinuxResourceBridge manages bounded leases, resize, suspend, recreate, rea
         assert br.stats().reclaimed_gpu_textures == 1u64
 
         // Resize -> BlockedOnResize -> finish_resize -> present.
+        assert s0.sync_backing()
+        let original_layer=s0.layer_gen()
+        let original_env=s0.environment()
+        s0.set_logical_size(9u32,300u32)
+        assert s0.backing_request() is .None && s0.sync_backing()
+        assert s0.environment()==original_env
+        assert br.begin_resize(mut s0,500u32,9u32) is .Err(.BlockedOnResize)
+        assert br.can_present(s0) is .Ok(_) && s0.layer_gen()==original_layer
+        assert s0.backing_request() is .None
         assert br.begin_resize(mut s0, 500u32, 320u32) is .Ok(_)
         assert br.can_present(s0) is .Err(.BlockedOnResize)
         assert br.finish_resize(mut s0) is .Ok(_)
