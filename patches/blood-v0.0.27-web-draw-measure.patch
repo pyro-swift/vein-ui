@@ -1,0 +1,42 @@
+--- a/pkg/ui/text/measure_cache.blood
++++ b/pkg/ui/text/measure_cache.blood
+@@ -41,6 +41,13 @@
+ layer LiveMeasureTextHost: MeasureTextHost needs { ui.WindowHost } {
+     fn measure(handle: u64, text: [u8], size_pt: f32, face: u32) -> f32 {
+         measure_host_text(handle, text, size_pt, face)
++    }
++}
++
++/// Use the same explicit host probe for draw queries and intrinsic layout.
++layer ProbeMeasureTextHost: MeasureTextHost needs { HostTextProbe } {
++    fn measure(handle: u64, text: [u8], size_pt: f32, face: u32) -> f32 {
++        HostTextProbe.measure(handle, text, size_pt, face)
+     }
+ }
+ 
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -1379,13 +1379,21 @@
+     mut w: ui.Scene<Msg>, app: A, mut shell: S, text: ui.engine.HostText,
+     draw: |A, mut ui.View<Msg>| -> () from { draw },
+ ) -> ui.engine.FrameKind needs { ui.engine.HostTextProbe } {
+-    prepare_headless_measure(mut w)
++    provide { ui.engine.ProbeMeasureTextHost } { prepare_host_measure(mut w, text) }
+     let ctx = step_begin(mut w, mut shell)
+     if (ctx.flags & STEP_FLAG_NEED_DRAW) != 0u8 {
+         let drawn = false
+         swap_draw_target(mut w)
+         defer { if !drawn { step_abort_draw(mut w, ctx.kind) } }
+-        draw(app, mut w.draft)
++        let pass: u8 = 0u8
++        loop {
++            draw(app, mut w.draft)
++            let retry = provide { ui.engine.ProbeMeasureTextHost } {
++                finish_or_retry_measure_draw(mut w.draft, pass)
++            }
++            if !retry { break }
++            pass += 1u8
++        }
+         swap_draw_target(mut w)
+         drawn = true
+         step_end_draw(mut w, ctx.kind)

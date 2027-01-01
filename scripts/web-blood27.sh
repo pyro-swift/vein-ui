@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
 ld=${WASM_LD:-$(command -v wasm-ld || true)}
@@ -29,13 +29,14 @@ build_preview() (
     cp tools/ui-preview/{frame,package}.blood "$fixture/view.blood" pkg/preview/
     echo "Workspace { members:[$members,\"std\",\"pkg/ui/web\",\"pkg/preview\"] }" >workspace.blood
     : >imports.txt
-    if [[ $1 == fonts ]]; then
+    if [[ $1 == fonts || $2 == draw-measure27 ]]; then
         python3 "$repo/scripts/stage-blood27.py" . "${4:-web-font}"
         local font_fixture="$repo/fixtures/font-roles26"
         (cd "$font_fixture/fonts" && shasum -a 256 -c SHA256SUMS)
         local page="$font_fixture/index.html"
-        if [[ $2 == text-wrap27 ]]; then page="$fixture/index.html"; fi
+        if [[ $2 == text-wrap27 || $2 == draw-measure27 ]]; then page="$fixture/index.html"; fi
         cp "$page" "$font_fixture/fonts/"{*.ttf,*LICENSE.txt,SHA256SUMS} "$out/$1/"
+        if [[ $1 != import-free ]]; then
         python3 - <<'PY'
 from pathlib import Path
 for file, old, new in [
@@ -50,6 +51,7 @@ for file, old, new in [
     path.write_text(original.replace(old, new))
 PY
         printf '%s\n' blood_web_font_metrics_v1 blood_web_measure_text_v1 >imports.txt
+        fi
     else
         if [[ $2 == web-choices27 ]]; then
             python3 "$repo/scripts/stage-blood27.py" . "$4"
@@ -72,7 +74,7 @@ PY
     fi
     export BLOOD_STD_STORE=0
     "$blood" --db "$build/db" load .
-    if [[ $1 != fonts && $1 != legacy && $2 != web-lifecycle27 ]]; then
+    if [[ $1 != fonts && $1 != legacy && $2 != web-lifecycle27 && $2 != draw-measure27 ]]; then
         "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
         grep -Fq 'executed=27 passed=27 failed=0 skipped=0 refused=0' native.log
     fi
@@ -94,6 +96,18 @@ console.log('Verified preview imports', expected)
 JS
     copy_host . "$out/$1"
 )
+
+if [[ ${2:-} == --draw-measure ]]; then
+    parent=web-font-hover-focus-choices-lifecycle
+    build_preview control draw-measure27 480 "$parent"
+    build_preview candidate draw-measure27 480 "$parent-draw-measure"
+    build_preview import-free draw-measure27 480 "$parent-draw-measure"
+    for file in host.js window.js abi.js render.js editor.js trap.js ui.wgsl Figtree.ttf; do
+        cmp "$out/control/$file" "$out/candidate/$file"
+    done
+    echo "Draw measure evidence: $out"
+    exit
+fi
 
 if [[ ${2:-} == --wrap ]]; then
     [[ $(uname -sm) == "Darwin arm64" ]] || exit 2
