@@ -37,3 +37,24 @@ clear color checked at the final pixel.
 The native specimen covers two densities, two font scales and wide,
 narrow and restored layouts. Mixed-script paragraphs and physical
 accessibility still require separate verification.
+
+## Compare native baselines and line breaks
+
+The [reference trace](../evidence/paragraph-175/chrome.log) is the original
+Chromium 159.0.8154.113 capture from 6d9bb2d3931846576483b5d274ab07ad8c2fbd5f.
+The Metal and software Vulkan traces contain the paragraph rows from the
+Blood 0.0.26 runs at d17a6ae. Each host measures 12 frames and 28 lines.
+Check the baseline within one logical point, the presence of regular and
+bold ink on each line and exact restoration after narrowing.
+
+```sh
+python3 fixtures/font-roles26/check_paragraph.py evidence/paragraph-175/chrome.log \
+    evidence/paragraph-175/metal.log evidence/paragraph-175/linux.log
+```
+
+Pass the gate's fresh paragraph.log files in place of the native traces
+to check another build. To regenerate the browser reference, set CHROME
+to the executable and PLAYWRIGHT_MODULE to a local playwright-core module,
+then run `node fixtures/font-roles26/paragraph.cjs` and capture stdout.
+The comparison uses browser CSS for the same ASCII specimen. It does
+not exercise the Blood Web renderer.
