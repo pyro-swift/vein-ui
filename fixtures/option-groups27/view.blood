@@ -1,0 +1,101 @@
+namespace preview
+
+enum Msg { Open, Close, Toggle, Mixed, Demo, Edit(u64,str), Pick(u32), First, Last, Keep }
+struct Model { open:bool=false, grouped:bool=false, mixed:bool=false, demo:bool=false, selected:u32=0u32, face:u8=ui.FACE_MEDIUM, entries:Vec<str>=["","","","","",""] }
+fn trigger_id()->ui.Id {ui.key("root").child("base").child("trigger")}
+fn panel_id()->ui.Id {ui.key("root").child("choices")}
+fn group_id(first:bool)->ui.Id {panel_id().child(if first{"warm"}else{"cool"})}
+fn option_id(s:Model,first:bool)->ui.Id {
+    let owner=if s.grouped && (!s.mixed || first){group_id(first)}else{panel_id()}
+    owner.child(if first{"red"}else{"blue"})
+}
+fn draw_option(s:Model,first:bool,mut v:ui.View<Msg>) {
+    let number=if first{1u32}else{2u32}
+    let option_style=v.style(ui.Style{font:ui.Font.sized(13.0,s.face)})
+    v.button_box(if first{"red"}else{"blue"},if first{"Red"}else{"Blue"},.Fill,.Fixed(32.0),option_style,.Pick(number))
+    v.describe_composite(ui.CompositeSem{role:.Option,selected:s.selected==number})
+    v.on_key(.Escape,ui.Mods{},.Close)
+    if first {v.on_key(.Down,ui.Mods{},.Last)}else{v.on_key(.Up,ui.Mods{},.First)}
+}
+fn draw_reveal(s:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    let tools=v.open_row("tools",ui.Box{w:.Fill,h:.Fixed(32.0),gap:4.0})
+    v.button_box("compact","Compact",.Fixed(100.0),.Fill,ui.StyleId.none(),.Keep)
+    v.describe(ui.SELECTABLE|ui.SELECTED,"")
+    v.button_box("wide","Wide",.Fixed(100.0),.Fill,ui.StyleId.none(),.Keep)
+    v.describe(ui.SELECTABLE,"")
+    v.end(move tools)
+    v.describe_label("Scroll settings")
+    let pane=v.open_scroll("pane",ui.Box.fill())
+    let green=ui.Color.from_rgb(0x00ff00u32,1.0)
+    let edit=v.style(ui.Style{font:ui.Font.sized(13.0,s.face),bg:.Some(green)})
+    for i in 0u64..s.entries.len() {
+        let row=v.open_col_at("row",i,ui.Box{w:.Fill,h:.Fixed(76.0)})
+        v.spacer("label-room",.Fill,.Fixed(44.0));v.decorative()
+        v.field("entry","Entry $i",s.entries[i],ui.FieldSpec{h:.Fixed(32.0),style:edit}){move text=>.Edit(i,move text)}
+        v.describe_composite(ui.CompositeSem{role:.TextEntry,required:true,invalid:s.entries[i]==""})
+        v.end(move row)
+    }
+    v.end(move pane)
+    v.end(move root)
+}
+
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    if s.demo {draw_reveal(s,mut v);return}
+    let root=v.open_stack("root",ui.Box.fill())
+    let base=v.open_col("base",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    v.button_box("demo","Reveal fields",.Fixed(130.0),.Fixed(30.0),ui.StyleId.none(),.Demo)
+    v.button_box("mixed","Use mixed",.Fixed(130.0),.Fixed(30.0),ui.StyleId.none(),.Mixed)
+    v.button_box("toggle",if s.grouped{"Use flat"}else{"Use groups"},.Fixed(130.0),.Fixed(30.0),ui.StyleId.none(),.Toggle)
+    v.button_box("trigger",if s.selected==1u32{"Color: Red"}else if s.selected==2u32{"Color: Blue"}else{"Choose color"},.Fixed(130.0),.Fixed(30.0),ui.StyleId.none(),.Open)
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:s.open,controls:if s.open{panel_id()}else{ui.Id.none()}})
+    let group=v.open_col("plain_group",ui.Box{w:.Fill,h:.Hug})
+    v.button_box("plain","Plain choice",.Fixed(130.0),.Fixed(30.0),ui.StyleId.none(),.Toggle)
+    v.describe(ui.SELECTABLE|ui.SELECTED,"")
+    v.end(move group)
+    v.describe_label("Display mode")
+    v.end(move base)
+    if s.open {
+        let backdrop=v.style(ui.Style{overlay:true,blocks_input:true})
+        let cover=v.open_stack("cover",ui.Box{w:.Fill,h:.Fill,style:backdrop})
+        v.on_click(.Close)
+        v.decorative()
+        v.end(move cover)
+        let overlay=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xe0e0e0,1.0))})
+        let list=v.open_col("choices",ui.Box{w:.Fixed(130.0),h:.Fixed(150.0),style:overlay,gap:4.0})
+        for first in [true,false] {
+            if s.grouped && (!s.mixed || first) {
+                let group=v.open_col(if first{"warm"}else{"cool"},ui.Box{w:.Fill,h:.Hug,gap:4.0})
+                v.text("caption",if first{"Warm"}else{"Cool"},ui.StyleId.none())
+                draw_option(s,first,mut v)
+                v.end(move group)
+                v.describe_label(if first{"Warm"}else{"Cool"})
+            }else{
+                v.text(if first{"warm_caption"}else{"cool_caption"},if first{"Warm"}else{"Cool"},ui.StyleId.none())
+                draw_option(s,first,mut v)
+            }
+        }
+        v.end(move list)
+        v.describe_label("Colors")
+        v.describe_composite(ui.CompositeSem{role:.ListBox})
+        let _=v.place_anchor(trigger_id(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,
+            offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false,
+            .Some(ui.OverlayPolicy{dismiss_on_escape:true,dismiss_on_outside:true}))
+    }
+    v.end(move root)
+}
+pub fn on(mut s:Model,move m:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move m {
+        .Open=>{s.open=true;c.focus(option_id(s,true))}
+        .Close=>{s.open=false;c.focus(trigger_id())}
+        .Toggle=>{s.grouped=!s.grouped;s.mixed=false;s.open=false}
+        .Mixed=>{s.grouped=true;s.mixed=true;s.open=false}
+        .Demo=>{s.demo=true;s.open=false}
+        .Edit(i,text)=>{if i<s.entries.len(){s.entries[i]=move text}}
+        .Pick(n)=>{s.selected=n;s.open=false;c.focus(trigger_id())}
+        .First=>c.focus(option_id(s,true))
+        .Last=>c.focus(option_id(s,false))
+        .Keep=>()
+    }
+    c
+}

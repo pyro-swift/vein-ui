@@ -31,7 +31,8 @@
     "web-editable-list-semantics",
     "web-empty-backspace",
     "web-composition-events",
-    "web-full-field-reveal"
+    "web-full-field-reveal",
+    "web-passive-groups"
   ],
   "rebases": [
     "layout-environment",
@@ -100,7 +101,8 @@
     "web-editable-list-semantics": "39a28906ab91e5fd9a588c63d2e064a9db51bc4c9995192785085b0709f823fa",
     "web-empty-backspace": "2d3a46284cd39bcc9b332f2d1cfc33686e678b316442bcd3a76f879f6ed274b6",
     "web-composition-events": "9aa8babc12bf30ff8e2c120d99d80ad87407cbdfc36e5c89c685905f93b11adb",
-    "web-full-field-reveal": "3de7ddbe3cd0dc4f42f5985b0f4fc404ac004ee7c5fb2d0019806cf952e5ed40"
+    "web-full-field-reveal": "3de7ddbe3cd0dc4f42f5985b0f4fc404ac004ee7c5fb2d0019806cf952e5ed40",
+    "web-passive-groups": "b92f2a74c276a1045b8b571ffe5d4a626fa5b7c7822471829229ff3f209e5ba9"
   },
   "profiles": {
     "stock": {
@@ -1025,6 +1027,20 @@
         "web-full-field-reveal"
       ],
       "sha256": "e2fbfd2aa66ece829f7356be5f0f60c325587aa8a4fc9a612ed8a5e07a5a55fd"
+    },
+    "web-common-roles-groups": {
+      "base": "web-common-roles-editable-full-reveal",
+      "patches": [
+        "web-passive-groups"
+      ],
+      "sha256": "9e7a7e6ef30a022916adba80a24e09be256810f4594202b583c29f731a88f6d6"
+    },
+    "web-font-common-roles-groups": {
+      "base": "web-font-common-roles-editable-full-reveal",
+      "patches": [
+        "web-passive-groups"
+      ],
+      "sha256": "5a75e0b04132fd61600ab988ec29a6fee9a38a47b1550688f55732a3bcbd01c3"
     }
   },
   "rebase_sources": {
