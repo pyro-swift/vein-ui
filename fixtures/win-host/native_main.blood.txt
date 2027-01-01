@@ -415,7 +415,9 @@ priv fn run_windowed() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, std.sys.S
         }
         if code == 0u8 {
             let held = br.stats()
-            if !(br.suspend(mut s) is .Err(.InFlightBusy)) || !(br.resume(mut s) is .Err(.InFlightBusy))
+            if !(br.begin_resize(mut s, 520u32, 340u32) is .Err(.InFlightBusy))
+                || !(br.finish_resize(mut s) is .Err(.InFlightBusy))
+                || !(br.suspend(mut s) is .Err(.InFlightBusy)) || !(br.resume(mut s) is .Err(.InFlightBusy))
                 || br.stats().pool != held.pool || br.stats().suspends != held.suspends
                 || !s.environment().visible || s.pending_receipt() is .None
                 || br.stats().reclaimed_gpu_textures != 0u64 { code = 99u8 }

@@ -428,6 +428,12 @@ pub fn LinuxResourceBridge.poll_and_settle(
     }
 }
 
+// Resize and visibility changes invalidate pool state. Settle the existing
+// arm through poll_and_settle before either operation.
+priv fn LinuxResourceBridge.surface_change_busy(br: LinuxResourceBridge, s: LinuxSession) -> bool {
+    s.pending_receipt() is .Some(_) || br.pool.stats().in_flight_count != 0u64
+}
+
 pub fn LinuxResourceBridge.begin_resize(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
@@ -437,6 +443,7 @@ pub fn LinuxResourceBridge.begin_resize(
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss || s.device_lost { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
+    if br.surface_change_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
     br.lifecycle.begin_resize()
     s.set_logical_size(w_pt, h_pt)
     let dead_list = br.pool.invalidate_for_recovery(s.device_gen, s.layer_gen, false)
@@ -454,6 +461,7 @@ pub fn LinuxResourceBridge.finish_resize(
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss || s.device_lost { return .Err(br.record_err(.DeviceLost)) }
+    if br.surface_change_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
     if !s.sync_backing() {
         return .Err(br.record_err(.BlockedOnResize))
     }
@@ -471,19 +479,13 @@ pub fn LinuxResourceBridge.finish_resize(
     }
 }
 
-// Hiding a surface is not a receipt. Settle the existing arm through
-// poll_and_settle before changing visibility or invalidating pool state.
-priv fn LinuxResourceBridge.visibility_busy(br: LinuxResourceBridge, s: LinuxSession) -> bool {
-    s.pending_receipt() is .Some(_) || br.pool.stats().in_flight_count != 0u64
-}
-
 pub fn LinuxResourceBridge.suspend(
     mut br: LinuxResourceBridge,
     mut s: LinuxSession,
 ) -> Result<(), vein_ui_engine.RecoveryError> needs { ui.WindowHost, ui.LinuxHost } {
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
-    if br.visibility_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
+    if br.surface_change_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
     let _ = s.window.set_ime_cursor(ui.ImeCursor.inactive())
     s.window.set_visible(false)
     let env = vein_ui_engine.Environment { visible: false, ..s.tree.environment() }
@@ -508,7 +510,7 @@ pub fn LinuxResourceBridge.resume(
     if !br.owns_session(s) { return .Err(br.record_err(.WrongWindow)) }
     if br.simulated_loss || s.device_lost { return .Err(br.record_err(.DeviceLost)) }
     if s.closed || !s.window.is_open() { return .Err(br.record_err(.SurfaceUnavailable)) }
-    if br.visibility_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
+    if br.surface_change_busy(s) { return .Err(br.record_err(.InFlightBusy)) }
     s.window.set_visible(true)
     s.sync_identity()
     let env = vein_ui_engine.Environment { visible: true, ..s.tree.environment() }

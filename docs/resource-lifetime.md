@@ -41,6 +41,21 @@ Ticket `#17` builds on `#16` (`engine/pacing.blood`) and `#27` (`engine/presente
 
 ---
 
+### Application resize during submission
+
+Use the resource bridge for application size changes when images are leased.
+On all three desktop hosts, `begin_resize` and `finish_resize` return
+`InFlightBusy` while the frame or its resources await settlement.
+Keep the requested size, pump `poll_and_settle` and retry the refused step.
+This guard does not intercept system resize events or the raw session setter.
+
+The Linux strict test reproduced early pool invalidation after a replacement.
+On Blood 0.0.22 the headless host and target tests went from 16/17 to 17/17.
+The Mac `--receipts22` foreground run then resized to 520 points, reclaimed
+the old image once and released all four uploads at teardown. Windows
+passed 14 portable cases and type-checked the new windowed assertions.
+Its HWND resize and retirement sequence still needs a desktop run.
+
 ## 2. Mac Native Recovery Bridge (`host_mac/resource_bridge.blood`)
 
 `MacResourceBridge` coordinates `MacSession` (`ui.Window` + `vein_ui_engine.Tree` + `MacReceiptHost`) with `ResourcePool` and `SurfaceLifecycle`:

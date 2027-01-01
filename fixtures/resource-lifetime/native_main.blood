@@ -186,7 +186,9 @@ priv fn run_native_resource_lifetime() -> u8 needs { ui.WindowHost, ui.MacReceip
         // Visibility must wait for this frame, including the retired image.
         if code == 0u8 {
             let before = br.stats()
-            if !(br.suspend(mut s) is .Err(.InFlightBusy)) || !(br.resume(mut s) is .Err(.InFlightBusy))
+            if !(br.begin_resize(mut s, 520u32, 340u32) is .Err(.InFlightBusy))
+                || !(br.finish_resize(mut s) is .Err(.InFlightBusy))
+                || !(br.suspend(mut s) is .Err(.InFlightBusy)) || !(br.resume(mut s) is .Err(.InFlightBusy))
                 || before.pool != br.stats().pool || before.suspends != br.stats().suspends
                 || !s.environment().visible || s.pending_receipt() is .None
                 || br.stats().reclaimed_gpu_textures != 0u64 { code = 38u8 }

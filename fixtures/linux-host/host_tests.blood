@@ -514,6 +514,10 @@ test "strict native API submission retires an image lease without confirmed life
         let before = br.stats()
         let .Some(pending) = s.pending_receipt() else {assert false;return}
         let layer=s.layer_gen()
+        let resized=br.begin_resize(mut s,400u32,300u32)
+        assert br.stats().pool==before.pool && br.stats().reclaimed_gpu_textures==0u64
+        assert resized is .Err(.InFlightBusy)
+        assert br.finish_resize(mut s) is .Err(.InFlightBusy)
         let zoomed=s.set_ui_scale(1250u64)
         assert s.pending_receipt() is .Some(original) && original.submit_serial==pending.submit_serial
         assert !zoomed && s.layer_gen()==layer
