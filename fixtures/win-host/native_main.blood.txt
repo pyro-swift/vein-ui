@@ -406,6 +406,13 @@ priv fn run_windowed() -> u8 needs { ui.WindowHost, ui.WinReceiptHost, std.sys.S
             }
         }
         if code == 0u8 && br.stats().pool.retired_pending_count != 1u64 { code = 27u8 }
+        if code == 0u8 {
+            let held = br.stats()
+            if !(br.suspend(mut s) is .Err(.InFlightBusy)) || !(br.resume(mut s) is .Err(.InFlightBusy))
+                || br.stats().pool != held.pool || br.stats().suspends != held.suspends
+                || !s.environment().visible || s.pending_receipt() is .None
+                || br.stats().reclaimed_gpu_textures != 0u64 { code = 99u8 }
+        }
         if code == 0u8 && pump_until_confirmed(mut br, mut s, mut ev) is .None { code = 28u8 }
         if code == 0u8 && (br.stats().pool.retired_pending_count != 0u64 || br.stats().reclaimed_gpu_textures != 1u64) { code = 29u8 }
         if code == 0u8 {
