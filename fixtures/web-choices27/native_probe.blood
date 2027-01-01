@@ -16,5 +16,6 @@ test "a passive list keeps semantic membership without adding a focusable hit" {
     let row = surface.controls[0]
     assert row.id == ui.key("colors").child("blue").bits
     assert row.parent == ui.key("colors").bits
-    assert row.pad != 0u32 && (row.reserved & 4u16) != 0u16
+    assert row.pad != 0u32 && row.reserved == 108u16
+    assert surface.win.slab.out.hits.len() == 1u64
 }

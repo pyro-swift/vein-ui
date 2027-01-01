@@ -99,6 +99,20 @@ if [[ ${2:-} == --choices ]]; then
         cp "$out/$wasm/"{index.html,surface.wasm} "$out/$target/"
         copy_host "$out/$host-build" "$out/$target"
     done
+    # A previously shipped choices host must not interpret the added owner
+    # bits as a new action target. Rebuild its exact UI source from the parent.
+    mkdir -p "$out/previous-build/pkg" "$out/previous"
+    cp -R "$out/legacy-build/pkg/ui" "$out/previous-build/pkg/"
+    git -C "$repo" show ee47770b42461ae73575dfb9d40f678f3f941998:patches/blood-v0.0.27-web-choices.patch |
+        (cd "$out/previous-build" && git apply --whitespace=nowarn -)
+    PYTHONPATH="$repo/scripts" python3 -B - "$out/previous-build/pkg/ui" <<'PYTHON'
+from blood27_stage import ui_digest
+from pathlib import Path
+import sys
+assert ui_digest(Path(sys.argv[1])) == "fdf26f12b38d1e0caba04385732eca5b3be709636b19a34c5c3178184fcc851e"
+PYTHON
+    cp "$out/choices/"{index.html,surface.wasm} "$out/previous/"
+    copy_host "$out/previous-build" "$out/previous"
     echo "Choice previews: $out"
     exit
 fi
