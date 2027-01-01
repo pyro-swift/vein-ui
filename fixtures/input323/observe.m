@@ -21,8 +21,14 @@ int main(int argc, char **argv) {
         [app activateWithOptions:0];
         AXUIElementRef client = AXUIElementCreateApplication(pid);
         AXUIElementSetMessagingTimeout(client, 0.15);
+        // Ask lazy accessibility adapters for their initial tree before polling focus.
+        if (getenv("TREE323")) {
+            usleep(250000);
+            id window = readAX(client, kAXFocusedWindowAttribute);
+            if (window) readAX((__bridge AXUIElementRef)window, kAXChildrenAttribute);
+        }
         for (int i=0; i<2; i++) {
-            usleep(i ? 1050000 : 500000);
+            usleep(i ? 1050000 : (getenv("TREE323") ? 250000 : 500000));
             id focus = readAX(client, kAXFocusedUIElementAttribute);
             AXUIElementRef node = (__bridge AXUIElementRef)focus;
             NSString *role = focus ? readAX(node, kAXRoleAttribute) : nil;

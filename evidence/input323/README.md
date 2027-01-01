@@ -111,6 +111,25 @@ Only a named element or an unambiguous role can corroborate focus.
 An application focus callback alone cannot establish independent focus.
 No keyboard input is posted through the accessibility API.
 
+### PARTIAL external field evidence
+
+In the baseline, 18 Rune trials returned AXTextField Draft on the second
+poll. Neither replacement trial did. All 56 GPUI polls returned AXWindow.
+
+[Explicit GPUI roles](roles.json) add an ID, TextInput role, label and
+current value to the example's focused div, and roles and labels to the
+buttons. All ten external polls still returned AXWindow.
+[Tree query trials](tree.json) additionally request the focused window's
+AXChildren before polling focus. The observer saw empty Draft before all
+three Rune events and Draft containing x after xd0. After xd2 and fd2 the
+focused element was unavailable and Rune recorded no edits. GPUI returned
+AXWindow on all six polls, including when the new recipient recorded an edit.
+
+These are separate diagnostics. #323 owns independent focus verification
+for GPUI's Mac accessibility adapter and Rune after field replacement.
+Neither case qualifies for field continuity. Missing AX data cannot establish
+focus loss or identify a recipient.
+
 ### Controls and scope
 
 - Blood uses upstream View.field, View.button and ui.app.Runner with a
@@ -165,6 +184,12 @@ python3 "$f/build.py" rune "$RUNE" "$policy" --explicit-buttons
 CONTROLS323=rune CASES323="tb0 sb0 eb0 td0 sd0 ed0 ta0 sa0 ea0 td1 sd1 bd3 ed3 ta1 sa1" \
   scripts/run-mac-onscreen-gates.sh "$policy" --input323
 python3 "$f/trial.py" "$policy"/trials-* --explicit-buttons --save explicit.json
+
+ax=$(mktemp -d)
+python3 "$f/build.py" gpui "$GPUI" "$ax" --explicit-ax
+python3 "$f/build.py" rune "$RUNE" "$ax"
+CONTROLS323=gpui CASES323="xd0 xd2 fd0 td0 bd0" scripts/run-mac-onscreen-gates.sh "$ax" --input323
+TREE323=1 CONTROLS323="gpui rune" CASES323="xd0 xd2 fd2" scripts/run-mac-onscreen-gates.sh "$ax" --input323
 ```
 
 [Build flags](../../fixtures/input323/build.py) use Blood build, ARC,

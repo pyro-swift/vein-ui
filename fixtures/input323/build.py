@@ -3,18 +3,16 @@ import argparse
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parent
-PINS = {
-    "blood": "5efea40fba346e8f81540ba851b9c5e12fbde042",
-    "rune": "a9c429fe8c2e4815d49437b196edeb5909c634c6",
-    "gpui": "17109f07a5a7f75b484de73404341b40497c957a",
-}
+sys.path.insert(0, str(HERE.parent))
+from comparison_checkout import PINS, require_checkout
 
 
-def build_rust(name, source, dest, explicit):
+def build_rust(name, source, dest, explicit, explicit_ax):
     crates = source / "crates"
     deps = (f'rune-core = {{ path = "{crates}/rune-core", default-features = false }}\n'
             f'rune = {{ path = "{crates}/rune", default-features = false, '
@@ -41,6 +39,13 @@ edition = "2024"
         # Keep the primary Rune source identical to the baseline trial.
         assert program.count(".focusable(true)") == 1
         program = program.replace(".focusable(true)", ".focusable(true).tab_always(true).press_on_return()")
+    if explicit_ax:
+        field = ".track_focus(&self.focus_handle(cx))"
+        button = ".track_focus(&self.handles[i + 1])"
+        assert prefix.count(field) == program.count(button) == 1
+        prefix = prefix.replace(field, field + '.id("draft-input").role(gpui::Role::TextInput)'
+                                '.aria_label("Draft").aria_value(self.content.clone())')
+        program = program.replace(button, button + '.role(gpui::Role::Button).aria_label(label)')
     (dest / "src/main.rs").write_text(prefix + program)
     subprocess.run(["clang", "-fobjc-arc", "-c", HERE / "driver.m", "-o", dest / "driver.o"], check=True)
     subprocess.run(["cargo", "rustc", "--release", "--", "-C", f"link-arg={dest}/driver.o",
@@ -72,13 +77,14 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--compiler", type=Path)
     parser.add_argument("--explicit-buttons", action="store_true")
+    parser.add_argument("--explicit-ax", action="store_true")
     args = parser.parse_args()
+    if args.explicit_ax and args.name != "gpui":
+        parser.error("--explicit-ax applies only to GPUI")
     if args.explicit_buttons and args.name != "rune":
         parser.error("--explicit-buttons applies only to Rune")
     source = args.checkout.resolve()
-    rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
-    if rev != PINS[args.name] or subprocess.check_output(["git", "status", "--porcelain"], cwd=source):
-        parser.error(f"need clean {args.name} at {PINS[args.name]}")
+    require_checkout(parser, args.name, source)
     dest = args.out.resolve() / args.name
     dest.mkdir(parents=True, exist_ok=True)
     if args.name == "blood":
@@ -86,7 +92,7 @@ def main():
             parser.error("provide --compiler for Blood")
         build_blood(args.compiler, source, dest)
     else:
-        build_rust(args.name, source, dest, args.explicit_buttons)
+        build_rust(args.name, source, dest, args.explicit_buttons, args.explicit_ax)
 
 
 if __name__ == "__main__":
