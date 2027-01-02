@@ -1,0 +1,75 @@
+namespace preview
+
+fn measure(mut win:ui.Window,mut scene:ui.Scene<Msg>,scale:u64)->u8 needs {ui.WindowHost,std.sys.Stdio} {
+    let frame=scene.step_host_with(Model{},mut win,draw)
+    assert win.present_offscreen(mut scene,frame,false)>0u64
+    let px=win.pixel_size()
+    let w=px.w.to_u64()
+    let h=px.h.to_u64()
+    assert w==128u64*scale && h==280u64*scale
+    let n=w*h*4u64
+    let buf8=std.buf.filled<u8>(n,0u8)
+    let pixels=std.buf.slice_u8_mut(mut buf8,0u64,n)
+    assert win.read_pixels(mut pixels)==n
+    let specimens=cases()
+    for i in 0u64..7u64 {
+        let c=specimens[i]
+        let id=ui.key("root").child("cell-${i}").child("row")
+        let .Some(row)=scene.rect_of(id) else {return 3u8}
+        let .Some(small)=scene.rect_of(id.child("small")) else {return 4u8}
+        let .Some(large)=scene.rect_of(id.child("large")) else {return 5u8}
+        let left=if c.reverse {large} else {small}
+        let right=if c.reverse {small} else {large}
+        assert (row.x-8.0).abs()<0.02 && (row.y-(40.0*i.to_f32()+8.0)).abs()<0.02
+        assert (left.x-row.x).abs()<0.02 && (right.x-left.x-left.w-12.0).abs()<0.02
+        let cut=((left.x+left.w+6.0)*scale.to_f32()).to_u64()
+        let label=if c.descenders {"Hpg"} else {"x"}
+        let bytes=std.bytes.of_str(label)
+        for face in [17u8,16u8] {
+            let rect=if face==17u8 {small} else {large}
+            let font=sample_font(face,c.pitch)
+            let .Some(metrics)=win.font_metrics(font.effective_pt(),face) else {return 6u8}
+            let line=win.host_text().line(font,bytes,0u32,bytes.len().to_u32())
+            assert (line.h-rect.h).abs()<0.02 && (line.w-rect.w).abs()<0.02
+            let first=if c.reverse {face==16u8} else {face==17u8}
+            let x0=if first {0u64} else {cut}
+            let x1=if first {cut} else {w}
+            let y0=i*40u64*scale
+            let y1=y0+40u64*scale
+            let top=h
+            let end=0u64
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if pixels[(y*w+x)*4u64+1u64]>=16u8 {
+                        if y<top {top=y}
+                        end=y+1u64
+                    }
+                }
+            }
+            assert top<end && top>=y0 && end<=y1
+            try {
+                std.sys.Stdio.write_out("$scale $i ${font.size_pt} ${c.pitch} $label ${metrics.ascent} ${metrics.descent} ${row.y} ${row.h} ${rect.x} ${rect.y} ${rect.w} ${rect.h} ${line.base} $top $end\n")?
+            } catch {_=>return 7u8}
+        }
+    }
+    0u8
+}
+
+fn run()->u8 needs {ui.WindowHost,std.sys.Stdio,std.sys.Env} {
+    let args=std.os.args()
+    if args.len()!=2u64 {return 2u8}
+    for scale in [1u64,2u64] {
+        let backing:ui.BackingScale=if scale==1u64 {.Scale1x} else {.Retina2x}
+        let win=ui.Window.open(128.0,280.0,"Mixed baseline",.Light,.Headless{scale:backing})
+        assert win.is_open() && win.window_display().is_none()
+        defer win.close()
+        assert win.font(16u8,args[0u64],0u8) && win.font(17u8,args[1u64],0u8)
+        let scene=ui.Scene.open<Msg>(96u64,128.0,280.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let code=measure(mut win,mut scene,scale)
+        if code!=0u8 {return code}
+    }
+    0u8
+}
+pub fn main()->u8 {provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv} {run()}}
