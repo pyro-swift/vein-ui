@@ -68,7 +68,8 @@
     "web-radio-group",
     "native-tab-entry",
     "native-roving-tab",
-    "native-radio-routing"
+    "native-radio-routing",
+    "custom-radio-content"
   ],
   "rebases": [
     "layout-environment",
@@ -178,7 +179,8 @@
     "web-radio-group": "5ead4657d04a43a9a43351b4e09e00b34fefe5fb1206ae17251af95e76ab2d11",
     "native-tab-entry": "7c8ffe18fd2a7c1da6ecc30262fadbf65bc1b0a7c8a28b23fe7e8a39b0ca94b2",
     "native-roving-tab": "31eee8e7f4cf6441a16471459364901866a4212081e8b02f47142dab93fe3ce3",
-    "native-radio-routing": "b71b288694f66f4b52d8e55da9786776e2ecdd2ffcf85131fd43bf817acb1ff5"
+    "native-radio-routing": "b71b288694f66f4b52d8e55da9786776e2ecdd2ffcf85131fd43bf817acb1ff5",
+    "custom-radio-content": "f9dfb68dd9527bc42468e83cf0358c3300b128fce4bf08bbe30f245d8491e33a"
   },
   "profiles": {
     "stock": {
@@ -2071,6 +2073,34 @@
         "native-radio-routing"
       ],
       "sha256": "95a42e81043f4676d62b3045f6c592961ec70a4d1e34c149c2d9508c096a5ce2"
+    },
+    "web-custom-radio-content": {
+      "base": "web-radio-group",
+      "patches": [
+        "custom-radio-content"
+      ],
+      "sha256": "53c5d5e08882451235e7ba9d142332577e9b79fd17dd3ae6ff3298bc89229df2"
+    },
+    "web-font-custom-radio-content": {
+      "base": "web-font-radio-group",
+      "patches": [
+        "custom-radio-content"
+      ],
+      "sha256": "2259ee758edee91ecd70eca43d20c5e0b791e3b0a498676a73169dadbe8b4bc3"
+    },
+    "portable-custom-radio-content": {
+      "base": "portable-roving-tab",
+      "patches": [
+        "custom-radio-content"
+      ],
+      "sha256": "e6bfab8fec80186efd75a7581efdf7478f19d36ad648f558896ac87f69fe0e83"
+    },
+    "mac-field-custom-radio-content": {
+      "base": "mac-field-roving-tab",
+      "patches": [
+        "custom-radio-content"
+      ],
+      "sha256": "c2b0e823a5c51f3acbfecaaf86725d4461f35815ed194d9a9407b59ee4412031"
     }
   },
   "rebase_sources": {

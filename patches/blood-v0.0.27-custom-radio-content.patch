@@ -1,0 +1,121 @@
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -751,10 +751,45 @@
+     }
+ }
+ 
+-// Only the explicit named base group of direct ordinary leaf Buttons
+-// participates. No new hit, hidden press, or focus admission is created.
+-@budget(max_heap_allocs: 0)
+-priv fn roving_group_size(d:Decl, shown:Shown, node:u32)->Option<(u64,bool)> {
++// A custom Radio has one real Press target. Each immediate content
++// branch must explicitly opt out of semantics; its descendants may not
++// introduce any independent semantic or routed authority. Membership's
++// existing propagated mount flags include scoped keys as well as hits.
++@budget(max_heap_allocs: 0)
++priv fn decorative_radio_content(d:Decl,m:Membership,owner:u64)->bool {
++    if m.flags.len()!=d.len() {return false}
++    let end=d.end[owner].to_u64()
++    let child=owner+1u64
++    let mark=mark_lower_bound(d,child.to_u32())
++    while child<end {
++        let next=d.end[child].to_u64()
++        if d.parent[child].to_u64()!=owner || next<=child || next>end ||
++            (m.flags[child] & MOUNT_WANTED)!=0u8 {return false}
++        let decorated=false
++        // One pass over each subtree and its sorted sparse annotations.
++        for i in child..next {
++            if !(d.kind[i] is .Row | .Col | .Stack | .Grid | .Text | .Spacer | .Icon) {return false}
++            while mark<d.marks.len() && d.marks[mark].node.to_u64()==i {
++                let mk=d.marks[mark]
++                if !mk.decorative || mk.extra!=0u8 || mk.flags!=0u8 || mk.value_len!=0u32 ||
++                    mk.composite.is_some() || mk.is_switch || mk.is_dialog || mk.is_heading ||
++                    mk.multiline_field || mk.field_label.is_some() || mk.draggable ||
++                    mk.input_mask!=0u16 || mk.right_click.is_some() {return false}
++                if i==child {decorated=true}
++                mark+=1u64
++            }
++        }
++        if !decorated {return false}
++        child=next
++    }
++    child==end
++}
++
++// The explicit named base group retains the existing direct leaf Button
++// route; typed horizontal Radios may also own inert decorative content.
++// No new hit, hidden press, or focus admission is created.
++@budget(max_heap_allocs: 0)
++priv fn roving_group_size(d:Decl, m:Membership, shown:Shown, node:u32)->Option<(u64,bool)> {
+     let g=node.to_u64()
+     if g>=d.len() || !(d.kind[g] is .Row | .Col) || d.msg[g].is_some() {return .None}
+     let end=d.end[g].to_u64()
+@@ -788,10 +823,15 @@
+     let count=0u64
+     let radio_group=Option<bool>.None
+     let checked_count=0u64
+-    for i in (g+1u64)..end {
+-        if d.parent[i]!=node || d.end[i].to_u64()!=i+1u64 || !(d.kind[i] is .Button) ||
++    let i=g+1u64
++    while i<end {
++        let next=d.end[i].to_u64()
++        let leaf=d.kind[i] is .Button && next==i+1u64
++        let custom=(d.kind[i] is .Row | .Col | .Stack) && next>i+1u64
++        if d.parent[i]!=node || next<=i || next>end || !(leaf || custom) ||
+             d.msg[i].is_none() || shown.id[i]!=d.id[i] {return .None}
+         let radio=Option<bool>.None
++        let member_named=false
+         let mark=mark_lower_bound(d,i.to_u32())
+         while mark<d.marks.len() && d.marks[mark].node==i.to_u32() {
+             let m=d.marks[mark]
+@@ -799,6 +839,7 @@
+                 m.is_heading || m.field_label.is_some() || m.draggable || m.input_mask!=0u16 ||
+                 m.right_click.is_some() || (m.flags & (ui.READ_ONLY | ui.EXPANDED))!=0u8 ||
+                 !(m.extra==0u8 || m.extra==MARK_LABEL) {return .None}
++            if m.extra==MARK_LABEL && m.value_len>0u32 {member_named=true}
+             if m.composite is .Some(c) {
+                 // Explicit homogeneous horizontal radio groups only. The
+                 // caller retains checked state, focus policy and activation.
+@@ -813,15 +854,17 @@
+         }
+         if radio==.Some(true) {checked_count+=1u64}
+         let typed=radio.is_some()
++        if custom && (!typed || !member_named || !decorative_radio_content(d,m,i)) {return .None}
+         if radio_group.is_some() && radio_group!=.Some(typed) {return .None}
+         radio_group=.Some(typed)
+         if typed && (!(d.kind[g] is .Row) || checked_count>1u64) {return .None}
+-        if node_in_disabled_subtree(d,i) {continue}
++        if node_in_disabled_subtree(d,i) {i=next;continue}
+         let rect=shown.presented[i]
+         if shown.style[i].overlay || !finite_rect(rect) || rect.w<=0.0 || rect.h<=0.0 ||
+             !(shown.alpha[i]>0.0) || !std.f32.is_finite(shown.alpha[i]) ||
+             clip_to(shown.clip[i],rect)!=rect {return .None}
+         count+=1u64
++        i=next
+     }
+     if count==0u64 {.None} else {.Some((count,radio_group==.Some(true)))}
+ }
+@@ -830,12 +873,12 @@
+ // existing Tab entries are traversed in declaration order. Non-members
+ // retain the original sequence and the same live target identities.
+ @budget(max_heap_allocs: 0)
+-priv fn prepare_roving_tabs(mut f:FrameData,d:Decl,shown:Shown) {
++priv fn prepare_roving_tabs(mut f:FrameData,d:Decl,m:Membership,shown:Shown) {
+     if d.has_overlay || d.len()!=shown.live_row_len() {return}
+     let cursor=0u64
+     for mark in d.marks {
+         if mark.extra!=MARK_ROVING_TAB {continue}
+-        let .Some((size,radio_group))=roving_group_size(d,shown,mark.node) else {continue}
++        let .Some((size,radio_group))=roving_group_size(d,m,shown,mark.node) else {continue}
+         let end=d.end[mark.node.to_u64()]
+         while cursor<f.tabs.len() && (f.tabs[cursor].node==ui.NO_NODE || f.tabs[cursor].node<=mark.node) {cursor+=1u64}
+         let start=cursor
+@@ -1060,7 +1103,7 @@
+             }
+         }
+     }
+-    prepare_roving_tabs(mut r.staged,d,shown)
++    prepare_roving_tabs(mut r.staged,d,m,shown)
+     for overlay in r.overlays { r.scratch.rows.push(overlay) }
+     let hover: Option<ui.authority.Pick> = if pick_hover {
+         match pick_primary_below(r.scratch, .Control, px, py, r.scratch.rows.len()) {

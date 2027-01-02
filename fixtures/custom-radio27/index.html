@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Radio group</title>
+<style>
+body{margin:0}
+#surface{position:relative;height:340px}
+#surface canvas,#access{position:absolute;inset:0;width:100%;height:100%}
+</style>
+<div id="surface" data-auto-start="false"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
+<div id="status"></div><div id="counter"></div><div id="error" hidden></div>
+<script type="module">
+import {start} from './host.js'
+window.states=[]
+const query=new URLSearchParams(location.search)
+const registered=query.has('font'),mode=Number(query.get('mode')??0),negative=Number(query.get('negative')??0)
+window.boot=()=>start({
+    initialState:(registered?16:0)+mode+negative*32,onState:n=>states.push(n),
+    ...(registered?{fonts:[{face:16,url:'Figtree.ttf',weight:500,range:[300,900]}]}:{})
+})
+window.ready=boot()
+</script>
