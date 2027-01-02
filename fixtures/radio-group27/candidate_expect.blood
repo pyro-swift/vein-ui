@@ -1,0 +1,2 @@
+namespace preview
+fn candidate()->bool {true}
