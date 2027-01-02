@@ -1,0 +1,360 @@
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -3329,6 +3329,7 @@
+ pub const MARK_LIVE_POLITE: u8 = 3u8
+ pub const MARK_POLITE_NOTICE: u8 = 14u8
+ pub const MARK_MASKED_DIRECTIONS: u8 = 15u8
++pub const MARK_ROVING_TAB: u8 = 16u8
+ pub const MARK_CLICK_LABEL: u8 = 4u8
+ pub const MARK_RANGE: u8 = 5u8
+ pub const MARK_RANGE_ADJ: u8 = 6u8
+@@ -3572,6 +3573,21 @@
+     let at = v.decl.bytes.len().to_u32()
+     v.decl.bytes.push_bytes(digits[0u64..len])
+     push_describe_mark(mut v, node, flags, at, len.to_u32())
++}
++
++/// One sequential Tab entry for a named ordinary Row/Col of direct leaf
++/// Buttons. The caller controls the preferred entry independently of
++/// selection and activation. A currently focused member is the sole stop
++/// while focus is inside the group. Missing/disabled preferred entries use
++/// the first admitted member. Unsupported structures retain ordinary Tab.
++pub fn View.describe_roving_tab<Msg>(mut v: ui.View<Msg>, entry: ui.Id) {
++    let .Some(node)=last_scoped_node(v) else {return}
++    if !(v.decl.kind[node.to_u64()] is .Row | .Col) {return}
++    ui.engine.insert_mark_sorted(mut v.decl,ui.engine.Mark{
++        node,extra:ui.engine.MARK_ROVING_TAB,flags:0u8,value_at:0u32,value_len:0u32,
++        aux0:(entry.bits & 0xffffffffu64).to_u32(),aux1:(entry.bits >> 32u64).to_u32()
++    })
++    v.memo_edit(node.to_u64())
+ }
+ 
+ /// Attach typed portable semantics without changing the native ABI record.
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -161,6 +161,9 @@
+ struct TabEntry {
+     target: ui.authority.Target
+     hidden_press: bool = false
++    node: u32 = ui.NO_NODE
++    roving: u32 = ui.NO_NODE
++    roving_entry: bool = false
+ }
+ 
+ pub struct FrameData {
+@@ -179,6 +182,7 @@
+     dismissals: ui.DismissStack = ui.DismissStack.with_capacity(0)
+     overlay_scopes: Vec<ui.OverlayScope> = []
+     tabs: Vec<TabEntry>
++    has_roving: bool = false
+     scrolls: Vec<ScrollRange>
+     editors: Vec<EditorTarget>
+     fields: Vec<DisplayedField>
+@@ -212,6 +216,7 @@
+     f.policy_modal = .None
+     f.policy_modal_id = ui.Id.none()
+     f.tabs.clear()
++    f.has_roving = false
+     f.scrolls.clear()
+     f.editors.clear()
+     f.fields.clear()
+@@ -406,7 +411,7 @@
+     if target.window != r.window { return }
+     let lane: ui.authority.Lane = if h.kind is .Scroll { .Scroll } else { .Control }
+     add_region(mut r, h.overlay, ui.authority.Region { lane, target: .Some(target), ..area })
+-    if h.kind is .Button && target.action != Action.Secondary.to_u32() { r.staged.tabs.push(TabEntry { target }) }
++    if h.kind is .Button && target.action != Action.Secondary.to_u32() { r.staged.tabs.push(TabEntry { target,node:h.node }) }
+     if h.kind is .Scroll {
+         r.staged.scrolls.push(laid_scroll_range(decl, laid, h.node.to_u64(), h.id))
+     } else if target.action == Action.Field.to_u32() {
+@@ -742,7 +747,105 @@
+             if ix < d.len() && d.id[ix] == id { .Some(ix.to_u32()) } else { d.find(id) }
+         }
+         .None => .None
++    }
++}
++
++// Only the explicit named base group of direct ordinary leaf Buttons
++// participates. No new hit, hidden press, or focus admission is created.
++@budget(max_heap_allocs: 0)
++priv fn roving_group_size(d:Decl, shown:Shown, node:u32)->Option<u64> {
++    let g=node.to_u64()
++    if g>=d.len() || !(d.kind[g] is .Row | .Col) || d.msg[g].is_some() {return .None}
++    let end=d.end[g].to_u64()
++    if end>d.len() || end<=g+1u64 {return .None}
++    let mark=mark_lower_bound(d,node)
++    let named=false
++    let declarations=0u64
++    while mark<d.marks.len() && d.marks[mark].node==node {
++        let m=d.marks[mark]
++        if m.extra==MARK_LABEL && m.value_len>0u32 {named=true}
++        else if m.extra==MARK_ROVING_TAB {declarations+=1u64}
++        else if m.extra!=0u8 || m.value_len!=0u32 {return .None}
++        if m.decorative || m.composite.is_some() || m.is_switch || m.is_dialog ||
++            m.is_heading || m.field_label.is_some() || m.draggable || m.input_mask!=0u16 ||
++            m.right_click.is_some() || m.flags!=0u8 {return .None}
++        mark+=1u64
++    }
++    if !named || declarations!=1u64 {return .None}
++    let parent=d.parent[g]
++    while parent!=ui.NO_NODE {
++        let i=parent.to_u64()
++        if d.kind[i] is .Scroll | .List || d.msg[i].is_some() {return .None}
++        let mark=mark_lower_bound(d,parent)
++        while mark<d.marks.len() && d.marks[mark].node==parent {
++            let m=d.marks[mark]
++            if m.composite.is_some() || m.decorative || m.is_dialog || m.extra==MARK_ROVING_TAB {return .None}
++            mark+=1u64
++        }
++        parent=d.parent[i]
++    }
++    let count=0u64
++    for i in (g+1u64)..end {
++        if d.parent[i]!=node || d.end[i].to_u64()!=i+1u64 || !(d.kind[i] is .Button) ||
++            d.msg[i].is_none() || shown.id[i]!=d.id[i] {return .None}
++        let mark=mark_lower_bound(d,i.to_u32())
++        while mark<d.marks.len() && d.marks[mark].node==i.to_u32() {
++            let m=d.marks[mark]
++            if m.decorative || m.composite.is_some() || m.is_switch || m.is_dialog ||
++                m.is_heading || m.field_label.is_some() || m.draggable || m.input_mask!=0u16 ||
++                m.right_click.is_some() || (m.flags & (ui.READ_ONLY | ui.EXPANDED | ui.CHECKED))!=0u8 ||
++                !(m.extra==0u8 || m.extra==MARK_LABEL) {return .None}
++            mark+=1u64
++        }
++        if node_in_disabled_subtree(d,i) {continue}
++        let rect=shown.presented[i]
++        if shown.style[i].overlay || !finite_rect(rect) || rect.w<=0.0 || rect.h<=0.0 ||
++            !(shown.alpha[i]>0.0) || !std.f32.is_finite(shown.alpha[i]) ||
++            clip_to(shown.clip[i],rect)!=rect {return .None}
++        count+=1u64
++    }
++    if count==0u64 {.None} else {.Some(count)}
++}
++
++// Groups cannot nest under the supported declaration. Both marks and the
++// existing Tab entries are traversed in declaration order. Non-members
++// retain the original sequence and the same live target identities.
++@budget(max_heap_allocs: 0)
++priv fn prepare_roving_tabs(mut f:FrameData,d:Decl,shown:Shown) {
++    if d.has_overlay || d.len()!=shown.live_row_len() {return}
++    let cursor=0u64
++    for mark in d.marks {
++        if mark.extra!=MARK_ROVING_TAB {continue}
++        let .Some(size)=roving_group_size(d,shown,mark.node) else {continue}
++        let end=d.end[mark.node.to_u64()]
++        while cursor<f.tabs.len() && (f.tabs[cursor].node==ui.NO_NODE || f.tabs[cursor].node<=mark.node) {cursor+=1u64}
++        let start=cursor
++        let entry=mark.aux0.to_u64() | (mark.aux1.to_u64()<<32u64)
++        let preferred=Option<u64>.None
++        let valid=true
++        while cursor<f.tabs.len() && f.tabs[cursor].node!=ui.NO_NODE && f.tabs[cursor].node<end {
++            let t=f.tabs[cursor]
++            let i=t.node.to_u64()
++            if d.parent[i]!=mark.node || d.id[i].bits!=t.target.owner.key || t.hidden_press ||
++                t.target.action!=Action.Press.to_u32() || f.is_occluded(d.id[i]) {valid=false}
++            if t.target.owner.key==entry {preferred=.Some(cursor)}
++            cursor+=1u64
++        }
++        if !valid || cursor-start!=size {continue}
++        let pick=preferred ?? start
++        for i in start..cursor {
++            f.tabs[i].roving=mark.node
++            f.tabs[i].roving_entry=i==pick
++        }
++        f.has_roving=true
+     }
++}
++
++@budget(max_heap_allocs: 0)
++fn FrameData.roving_group(f:FrameData,focus:ui.Id)->u32 {
++    if !f.has_roving || focus.is_none() {return ui.NO_NODE}
++    for t in f.tabs {if t.target.owner.key==focus.bits {return t.roving}}
++    ui.NO_NODE
+ }
+ 
+ /// Stages the frame's routes, prepares the displayed latch, and returns the hover pick.
+@@ -937,6 +1040,7 @@
+             }
+         }
+     }
++    prepare_roving_tabs(mut r.staged,d,shown)
+     for overlay in r.overlays { r.scratch.rows.push(overlay) }
+     let hover: Option<ui.authority.Pick> = if pick_hover {
+         match pick_primary_below(r.scratch, .Control, px, py, r.scratch.rows.len()) {
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -4466,6 +4466,7 @@
+     let n = w.routing.displayed.tabs.len()
+     let first = ui.Id.none()
+     let seen = w.eph.focus.is_none()
++    let focused_group=w.routing.displayed.roving_group(w.eph.focus)
+     for k in 0..n {
+         let i = if reverse { n - k - 1 } else { k }
+         let tab = w.routing.displayed.tabs[i]
+@@ -4473,8 +4474,11 @@
+         let p = ui.authority.Pick { stamp: table.stamp, target }
+         if ui.authority.admit(w.authority, p) is .None { continue }
+         let id = ui.Id { bits: target.owner.key }
+-        if first.is_none() && !tab.hidden_press { first = id }
+-        if seen && (!tab.hidden_press || !w.eph.focus.is_none()) { return id }
++        let same_group=tab.roving!=ui.NO_NODE && tab.roving==focused_group
++        let stop=tab.roving==ui.NO_NODE || (if same_group {id==w.eph.focus}else{tab.roving_entry})
++        if stop && first.is_none() && !tab.hidden_press { first = id }
++        if seen && stop && !same_group && (!tab.hidden_press || !w.eph.focus.is_none()) { return id }
++        // Even an excluded member can own actual focus and determine exit.
+         if id == w.eph.focus { seen = true }
+     }
+     if wrap { first } else { ui.Id.none() }
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -504,6 +504,7 @@
+ // The slider uses the existing physical control and accepted button-key mask.
+ // Six extra exact chords are independent of the range's floating-point bits.
+ pub const SEM_RANGE_SLIDER: u16 = 13u16
++pub const SEM_ROVING_TAB_MEMBER: u16 = 14u16
+ priv fn slider_owner<Msg>(win: ui.Scene<Msg>, row: ui.engine.A11yNode, node: u32) -> Option<ui.engine.A11yNode> {
+     if row.role!=ui.engine.Role.Button.raw() || row.label_len==0u32 || row.pad!=0u32
+         || (row.reserved & 255u16)!=0u16 || (row.flags & (ui.SELECTABLE | ui.CHECKED | ui.SELECTED | ui.EXPANDED | ui.READ_ONLY))!=0u8 {return .None}
+@@ -875,6 +876,10 @@
+     s.win.project_controls(mut s.mirror)
+     let focus_in_controls = false
+     let slider_owners: Vec<ui.engine.A11yNode> = []
++    let roving_owners: Vec<ui.engine.A11yNode> = []
++    let accepted=s.win.routing.displayed
++    let focused_group=accepted.roving_group(s.win.eph.focus)
++    let tab_cursor=0u64
+     for hit in s.mirror.hits {
+         if hit.kind is .Button && s.win.a11y.node(hit.id) is .Some(sem) {
+             if has_multiline && sem.role is .TextField && is_multiline_field_id(s.win.slab.v.fields.view_of(), hit.id) {
+@@ -949,6 +954,22 @@
+                     // keep their own meanings.
+                     if s.win.has_owned_key(.Left,ui.Mods{}) {node.reserved|=4096u16}
+                     if s.win.has_owned_key(.Right,ui.Mods{}) {node.reserved|=8192u16}
++                }
++            }
++            // Carry only the corresponding accepted Tab entry. Both visible
++            // projections advance in declaration order; hidden entries are
++            // deliberately ignored. Disabled proxies keep their normal state.
++            if accepted.has_roving {
++                while tab_cursor<accepted.tabs.len() && (accepted.tabs[tab_cursor].node==ui.NO_NODE ||
++                    accepted.tabs[tab_cursor].node<hit.node) {tab_cursor+=1u64}
++                if tab_cursor<accepted.tabs.len() {
++                    let tab=accepted.tabs[tab_cursor]
++                    if tab.node==hit.node && tab.target.owner.key==node.id && tab.roving!=ui.NO_NODE &&
++                        tab.roving.to_u64()<s.win.slab.v.decl.len() && node.parent==s.win.slab.v.decl.id[tab.roving.to_u64()].bits &&
++                        sem.composite.is_none() && sem.role is .Button && !hit.overlay && (node.flags & ui.DISABLED)==0u8 {
++                        let stop=if tab.roving==focused_group {sem.id==s.win.eph.focus}else{tab.roving_entry}
++                        roving_owners.push(ui.engine.A11yNode{reserved:SEM_ROVING_TAB_MEMBER,pad:if stop {1u32}else{0u32},..node})
++                    }
+                 }
+             }
+             s.controls.push(node)
+@@ -963,6 +984,7 @@
+     collect_number_editors(s.win,s.field_control_nodes,mut s.controls,mut s.group_owners)
+     collect_polite_notices(s.win,s.controls,mut s.group_owners)
+     for owner in slider_owners {s.group_owners.push(owner)}
++    for owner in roving_owners {s.group_owners.push(owner)}
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+     // field survives control projection (and omits declared label placeholders on empty fields).
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -736,9 +736,49 @@
+        (!f.required&&!f.hint)) throw Error('Invalid choice field relation')
+     seen.add(m.id)
+     plan.field=f
++  }
++}
++// One existing sequential stop per explicitly projected ordinary Group.
++// Validate the complete real member set, not a browser-derived focus order.
++const SEM_ROVING_TAB_MEMBER = 14
++function prepareRovingTabs(frame, rows, groups, members, records, rangeSliders, dialogTriggers) {
++  if (!rows?.length) return null
++  const fail=()=>{throw Error('Invalid roving Tab relation')}
++  const controls=new Map(frame.controls.map(c=>[c.id,c]))
++  const typed=new Set((records??[]).map(m=>m.id))
++  const plans=new Map(), stops=new Map()
++  for(const m of rows) {
++    const c=controls.get(m.id),group=groups?.get(m.parent)
++    if(frame.modal || !c || !m.id || stops.has(m.id) || !group || group.record.choice!==SEM_PASSIVE_GROUP ||
++       group.record.list || group.overlay || members?.get(c.id)!==group || c.parent!==m.parent ||
++       c.role!==ROLE.button || c.role!==m.role || c.choice || c.list || c.listAutocomplete ||
++       (c.flags&(CTRL_OVERLAY|A11Y_FLAG.disabled|A11Y_FLAG.readOnly|A11Y_FLAG.expanded|A11Y_FLAG.checked)) ||
++       typed.has(c.id) || rangeSliders?.has(c.id) || dialogTriggers?.has(c.id) || m.ownedNav ||
++       (m.list!==0 && m.list!==1) || c.flags!==m.flags || c.name!==m.name || c.value!==m.value ||
++       c.posInSet!==m.posInSet || c.setSize!==m.setSize || !m.rect.every((v,i)=>v===c.rect[i])) fail()
++    let plan=plans.get(group)
++    if(!plan) plans.set(group,plan={entry:0n,count:0})
++    if(m.list) {
++      if(plan.entry) fail()
++      plan.entry=c.id
++    }
++    stops.set(c.id,!!m.list)
++  }
++  for(const c of frame.controls) {
++    const group=members?.get(c.id),plan=plans.get(group)
++    if(!plan) continue
++    if(c.role!==ROLE.button || c.parent!==group.record.id || c.choice || c.list || c.listAutocomplete ||
++       typed.has(c.id) || rangeSliders?.has(c.id) || dialogTriggers?.has(c.id) ||
++       (!(c.flags&A11Y_FLAG.disabled)&&!stops.has(c.id))) fail()
++    if(c.id===frame.focus && plan.entry!==c.id) fail()
++    plan.count++
+   }
++  for(const [group,plan] of plans) if(!plan.entry || plan.count!==group.children.length) fail()
++  return stops
+ }
+ function prepareChoices(frame, idFor) {
++  const rovingRows=frame.groupOwners?.filter(m=>m.choice===SEM_ROVING_TAB_MEMBER)
++  if(rovingRows?.length) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_ROVING_TAB_MEMBER)}
+   const noticeEvents=preparePoliteNotices(frame)
+   if (noticeEvents) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_POLITE_NOTICE)}
+ 
+@@ -750,6 +790,7 @@
+   if (liveValues) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_LIVE_STATUS)}
+ 
+   const {controls:semanticControls,records,groups,aliases,members,dialog,dialogTriggers,dialogMembers}=prepareGroups(frame,idFor)
++  const rovingTabs=prepareRovingTabs(frame,rovingRows,groups,members,records,rangeSliders,dialogTriggers)
+   const lists = choiceLists(semanticControls, idFor)
+   if (lists && frame.modal) for (const [index, list] of lists) {
+     if (list.passive && !list.overlay) lists.delete(index)
+@@ -772,7 +813,7 @@
+   }
+   if (!records?.length) {
+     bindChoiceFields(frame,null,null)
+-    return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders}
++    return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders,rovingTabs}
+   }
+   const fail = () => { throw Error('Invalid semantic owner relation') }
+   const controls = new Map()
+@@ -821,7 +862,7 @@
+     }
+   }
+   bindChoiceFields(frame,triggers,covered)
+-  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders}
++  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders,rovingTabs}
+ }
+ 
+ // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
+@@ -1387,7 +1428,7 @@
+   }
+ 
+   const sync = (frame, pointerDown, prepared = null) => {
+-    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,numberEditors,rangeSliders} = prepared ?? prepareChoices(frame,idFor)
++    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,numberEditors,rangeSliders,rovingTabs} = prepared ?? prepareChoices(frame,idFor)
+     const prevSyncing = syncing
+     syncing = true
+     navigationAccepted = false
+@@ -1447,6 +1488,13 @@
+         if (c.id === nextFocus && c.role === ROLE.button && !disabled && c.ownedNav) {
+           ownedNavigation = {node:b, mask:c.ownedNav, base:!isOverlay}
+         }
++        if(rovingTabs?.has(c.id)) {
++          b.tabIndex=rovingTabs.get(c.id)?0:-1
++          b.dataset.rovingTab='1'
++        } else if(b.dataset.rovingTab) {
++          b.removeAttribute('tabindex')
++          delete b.dataset.rovingTab
++        }
+         if (b.disabled !== disabled) b.disabled = disabled
+         const readOnly = !!(c.flags & A11Y_FLAG.readOnly)
+         if (input && c.id === nextFocus && !disabled && !readOnly && c.emptyBackspace) emptyBackspaceOwner = b

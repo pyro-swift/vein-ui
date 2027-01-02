@@ -1,0 +1,72 @@
+namespace preview
+
+test "one explicit sequential entry retains all real button focus and action routes" {
+    provide {std.sys.SystemStdio} {
+        let w=ui.Scene.open<Msg>(64,520.0,280.0)
+        defer w.close()
+        let shell=ui.FakeShell{}
+        let s=Model{}
+        w.prefer(.Instant)
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert w.control(member(1u32)).is_some() && w.control(member(2u32)).is_some() && w.control(member(4u32)).is_some()
+        w.input_with(mut s,.Focus{id:before()},draw,on)
+        w.input_with(mut s,.Key{key:.Tab},draw,on)
+        assert w.focused()==member(2u32)
+        w.input_with(mut s,.Key{key:.Tab},draw,on)
+        assert w.focused()==after()
+        w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on)
+        assert w.focused()==member(2u32)
+        w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on)
+        assert w.focused()==before()
+        // A real non-entry focus is admitted independently of Tab.
+        w.input_with(mut s,.Focus{id:member(4u32)},draw,on)
+        assert w.focused()==member(4u32) && s.entry==2u32
+        w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on)
+        assert w.focused()==before()
+        w.input_with(mut s,.Key{key:.Tab},draw,on)
+        assert w.focused()==member(2u32)
+        w.input_with(mut s,.Key{key:.Right},draw,on)
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert w.focused()==member(4u32) && s.entry==4u32 && s.moves==1u32 && s.selected==1u32 && s.activations==0u32
+        w.input_with(mut s,.Key{key:.Tab},draw,on)
+        assert w.focused()==after()
+        w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on)
+        assert w.focused()==member(4u32)
+        w.input_with(mut s,.Key{key:.Enter},draw,on)
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert s.selected==4u32 && s.activations==1u32
+        w.input_with(mut s,.Focus{id:before()},draw,on)
+        s.entry=3u32
+        w.invalidate()
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        w.input_with(mut s,.Key{key:.Tab},draw,on)
+        assert w.focused()==member(1u32)
+        w.input_with(mut s,.Focus{id:after()},draw,on)
+        s.entry=99u32;s.reversed=true
+        w.invalidate()
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on)
+        assert w.focused()==member(4u32)
+        w.input_with(mut s,.Focus{id:before()},draw,on)
+        s.entry=2u32;s.removed=true
+        w.invalidate()
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert w.control(member(2u32)).is_none()
+        w.input_with(mut s,.Key{key:.Tab},draw,on)
+        assert w.focused()==member(4u32)
+        w.input_with(mut s,.Focus{id:before()},draw,on)
+        s.all_disabled=true
+        w.invalidate()
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        w.input_with(mut s,.Key{key:.Tab},draw,on)
+        assert w.focused()==after()
+        w.input_with(mut s,.Focus{id:before()},draw,on)
+        s.roving=false;s.reversed=false;s.removed=false;s.all_disabled=false
+        w.invalidate()
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==member(1u32)
+        w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==member(2u32)
+        w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==member(4u32)
+        std.sys.Stdio.eprintln("ROVING direct entry/exit both directions, nonentry focus, focus independent from activation, fallback, reorder, retirement, disabled, ordinary restoration")
+    }
+}
