@@ -82,3 +82,35 @@ exhaustion of Wasm address space, or screen-reader announcements. Clipping of ge
 single-line text remains the existing policy. The engine's existing
 height-to-size wrap classification is retained; this is not a new text
 layout subsystem or completion of #175.
+
+## Anchored panel (#331)
+
+Use the same prerequisites as above. Set `out` to the printed evidence directory.
+The browser rejects a build whose mode does not match.
+
+```sh
+scripts/web-blood27.sh "$pin27" --anchored-runs
+node fixtures/web-wrapped-runs27/browser.cjs "$out" --anchored-runs
+```
+
+Clicking Go opens a 240 × 120 panel below an 80 × 24 trigger in a 320 × 420
+surface. The only child is one unsplit Figtree 400 text box at 14 pt with
+natural leading. A second click replaces `First\nSecond` with 25 W characters.
+The fixture checks the accepted rectangles, actual paint spans and both
+lines’ rightmost screenshot pixels, and saves each screenshot alongside
+the sites.
+
+Chrome 159 on arm64 macOS, DPR 1, reduced motion: Canvas 2D and WebGPU
+agreed. The body was 224 × 34 throughout. The parent
+`web-font-radio-group` painted the hard break on one line and clipped the
+long word at x=232 instead of reaching x=343.75. Both opt-ins
+(`web-font-radio-group-wrapped-runs` and its `-passive-leaves` descendant)
+painted First and Second separately. The 16 + 9 W split had visible right
+edges at x=223 and x=129, matching the expected bounds within one pixel.
+No default profile changed.
+
+A separate local offscreen Metal check (not part of this Web gate) used
+the same declaration and font with `mac-font` at 1×. The measured and
+accepted height was 33.60 pt. Both screenshots showed two ink bands and
+the same right edges as Web. This does not establish physical display
+or general cross-host font parity.

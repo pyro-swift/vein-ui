@@ -1,0 +1,9 @@
+namespace preview
+
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    if s.model.phase==0u32 {return 0u32}
+    s.model.phase*1000000u32+(body_height(s.surface.win)*1024.0).to_u32()
+}
