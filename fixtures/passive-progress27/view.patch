@@ -1,0 +1,98 @@
+--- view.blood
++++ view.blood
+@@ -7,15 +7,17 @@
+ fn root()->ui.Id {ui.key("root")}
+ fn body()->ui.Id {root().child("body")}
+ fn progress(mut v:ui.View<Msg>,m:Model) {
+-    let style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x4488aau32,1.0)),transition:.Snap,opacity:if m.phase==2u32 {0.0}else{1.0}})
++    let style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x4488aau32,1.0)),transition:.Snap,opacity:if m.phase==3u32 {0.0}else{1.0}})
+     v.rect("progress",ui.Box{w:.Fixed(if m.phase==0u32 {60.0}else{75.0}),h:.Fixed(12.0),style})
+     v.describe_label("Progress sample")
+-    if m.phase!=3u32 {v.describe_range(if m.phase==0u32 {60.0}else{75.0},0.0,100.0)}
++    if m.phase==2u32 {v.describe_progress_indeterminate()}
++    else {v.describe_progress(if m.phase==0u32 {60.0}else if m.phase==6u32 {75.125}else{75.0},
++        if m.phase==1u32 {-5.5}else{0.0},if m.phase==1u32 {120.25}else{100.0})}
+     if m.phase==4u32 {v.describe(ui.DISABLED,"")}
+ }
+ fn divider(mut v:ui.View<Msg>,m:Model) {
+     let vertical=m.phase==1u32
+-    let style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xaabbccu32,1.0)),transition:.Snap,opacity:if m.phase==2u32 {0.0}else{1.0}})
++    let style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xaabbccu32,1.0)),transition:.Snap,opacity:if m.phase==3u32 {0.0}else{1.0}})
+     v.rect("divider",ui.Box{w:.Fixed(if vertical {2.0}else{100.0}),h:.Fixed(if vertical {24.0}else{2.0}),style})
+     v.describe_label("Named divider")
+ }
+@@ -25,13 +27,25 @@
+     let col=v.open_col("body",ui.Box{w:.Fill,h:.Fill,gap:4.0,pad:ui.Insets.all(8.0)})
+     let style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x334455u32,1.0)),transition:.Snap})
+     v.button_box("advance","Advance",.Fixed(140.0),.Fixed(30.0),ui.StyleId.none(),.Advance)
+-    if m.phase==3u32 {divider(mut v,m);progress(mut v,m)}
++    if m.phase==2u32 {divider(mut v,m);progress(mut v,m)}
+     else {progress(mut v,m);divider(mut v,m)}
+     v.rect("decoration",ui.Box{w:.Fixed(100.0),h:.Fixed(2.0),style})
+     v.describe_label("Decorative divider")
++    v.describe_progress(10.0,0.0,100.0)
+     v.decorative()
+     v.rect("anonymous",ui.Box{w:.Fixed(50.0),h:.Fixed(8.0),style})
+     v.describe_range(50.0,0.0,100.0)
++    v.rect("invalid",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
++    v.describe_label("Invalid progress")
++    v.describe_progress(101.0,0.0,100.0)
++    v.rect("duplicate",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
++    v.describe_label("Duplicate progress")
++    v.describe_progress(10.0,0.0,100.0)
++    v.describe_progress_indeterminate()
++    v.rect("conflict",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
++    v.describe_label("Generic range conflict")
++    v.describe_range(10.0,0.0,100.0)
++    v.describe_progress(10.0,0.0,100.0)
+     v.text_box("note","Passive note",.Fixed(140.0),.Fixed(20.0),.none())
+     if m.phase==6u32 {
+         v.canvas_static_styled("slider",ui.Size{w:140.0,h:24.0},style,|mut c|{
+@@ -40,6 +54,7 @@
+         v.on_click(.Keep)
+         v.describe_label("Adjustable sample")
+         v.describe_range(m.adjustable,0.0,100.0,true,true)
++        v.describe_progress(60.0,0.0,100.0)
+         v.on_key(.Up,ui.Mods{},.More)
+     }
+     v.button_box("confirm","Confirm",.Fixed(140.0),.Fixed(30.0),ui.StyleId.none(),.Keep)
+@@ -74,13 +89,21 @@
+     } else {
+         assert scene.control(base.child("advance")).is_some()
+         assert scene.control(base.child("confirm")).is_some()
+-        if m.phase==2u32 {
++        if m.phase==3u32 {
+             assert a.node(base.child("progress")).is_none()
+             assert a.node(base.child("divider")).is_none()
+         } else {
+             let .Some(p)=a.node(base.child("progress")) else {assert false;return 99u32}
+             let .Some(d)=a.node(base.child("divider")) else {assert false;return 99u32}
+-            assert p.role is .Group && p.value_len==0u32
++            assert p.role is .Group
++            let .Some(progress)=p.progress else {assert false;return 99u32}
++            assert progress.determinate==(m.phase!=2u32)
++            if progress.determinate {
++                assert p.value_len>0u32
++                assert std.f32.from_bits(progress.current_bits)==(if m.phase==0u32 {60.0}else if m.phase==6u32 {75.125}else{75.0})
++                assert std.f32.from_bits(progress.min_bits)==(if m.phase==1u32 {-5.5}else{0.0})
++                assert std.f32.from_bits(progress.max_bits)==(if m.phase==1u32 {120.25}else{100.0})
++            } else {assert p.value_len==0u32}
+             assert d.role is .Group && d.value_len==0u32
+             assert a.speak(p.id).starts_with("Progress sample")
+             assert a.speak(d.id).starts_with("Named divider")
+@@ -89,9 +112,14 @@
+             else {assert d.bounds.w>d.bounds.h}
+         }
+         let .Some(n)=a.node(base.child("anonymous")) else {assert false;return 99u32}
+-        assert n.role is .Group && n.label_len==0u32 && n.value_len==0u32
++        assert n.role is .Group && n.label_len==0u32 && n.value_len==0u32 && n.progress.is_none()
++        for key in ["invalid","duplicate","conflict"] {
++            let .Some(rejected)=a.node(base.child(key)) else {assert false;return 99u32}
++            assert rejected.progress.is_none() && scene.control(rejected.id).is_none()
++        }
+         assert a.node(base.child("note")) is .Some(n) && n.role is .Label
+         assert scene.control(base.child("slider")).is_some()==(m.phase==6u32)
++        if m.phase==6u32 {assert a.node(base.child("slider")) is .Some(n) && n.progress.is_none()}
+     }
+     m.phase+(m.adjustable-60.0).to_u32()*10u32
+ }
