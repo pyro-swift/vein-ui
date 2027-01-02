@@ -1,0 +1,27 @@
+namespace preview
+
+enum Msg { First(str), Second(str), Toggle, Locked(ui.FieldChange) }
+struct Model { first:str="Sapphire mountain valley", second:str="Amber river meadow",
+    mode:u32=0u32, locked:ui.TextField=ui.TextField{value:"Locked coastal grove",read_only:true} }
+
+pub fn draw(m:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:8.0})
+    let style=v.style(ui.Style{pad:ui.Insets.xy(10.0,4.0),font:ui.Font.sized(13.0,ui.FACE_REGULAR),
+        bg:.Some(ui.Color.from_rgb(0u32,1.0)),radius:0.0,transition:.Snap})
+    let spec=ui.FieldSpec{w:.Fill,h:.Fixed(32.0),style}
+    if m.mode==0u32 {v.field("first","First entry",m.first,spec){move t=>.First(move t)}}
+    else if m.mode==1u32 {v.text_field("first","First entry",m.locked,spec){move t=>.Locked(move t)}}
+    v.field("second","Second entry",m.second,spec){move t=>.Second(move t)}
+    v.button_box("mode","Mode",.Fill,.Fixed(24.0),ui.StyleId.none(),.Toggle)
+    v.end(move root)
+}
+pub fn on(mut m:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {.First(t)=>m.first=move t,.Second(t)=>m.second=move t,.Toggle=>{m.mode=(m.mode+1u32)%3u32},.Locked(_)=>()}
+    c
+}
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.mode*1000000u32+s.model.first.len().to_u32()*1000u32+s.model.second.len().to_u32()
+}
