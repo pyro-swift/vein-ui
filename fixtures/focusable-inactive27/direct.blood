@@ -1,0 +1,58 @@
+namespace preview
+
+test "ordinary disabled leaf rejects focus and its actions, while old owner or enclosing hit can remain authoritative" {
+    provide {std.sys.SystemStdio} {
+        for enclosing in [false,true] {
+            let w=ui.Scene.open<Msg>(64,520.0,280.0)
+            defer w.close()
+            let shell=ui.FakeShell{}
+            let s=Model{enclosing}
+            w.prefer(.Instant)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert w.control(member(3u32)).is_none()
+            assert w.control(root().child("disabled")).is_none()
+            let .Some(n)=w.a11y.node(member(3u32)) else {assert false;return}
+            assert (n.flags & ui.DISABLED)!=0u8
+            w.input_with(mut s,.Focus{id:member(2u32)},draw,on)
+            w.input_with(mut s,.Focus{id:member(3u32)},draw,on)
+            assert w.focused()==member(2u32)
+            w.input_with(mut s,.Activate{id:member(3u32)},draw,on);assert s.activations==0u32
+            w.input_with(mut s,.Key{key:.Right},draw,on)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert w.focused()==member(4u32) && s.keys==1u32
+            w.input_with(mut s,.Focus{id:member(2u32)},draw,on)
+            w.input_with(mut s,.Focus{id:member(3u32)},draw,on)
+            w.input_with(mut s,.Key{key:.Enter},draw,on)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert s.activations==1u32 && s.selected==2u32
+            w.input_with(mut s,.Key{key:.Space},draw,on)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert s.activations==2u32 && s.selected==2u32
+            let .Some(rect)=w.rect_of(member(3u32)) else {assert false;return}
+            let x=rect.x+rect.w/2.0;let y=rect.y+rect.h/2.0
+            let picked=w.pick(.Control,x,y)
+            w.input_with(mut s,.Down{x,y},draw,on)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            let focus_after=w.focused()
+            w.input_with(mut s,.Up{x,y},draw,on)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            std.sys.Stdio.eprintln("DISABLED enclosing=${enclosing}, pointer target=${picked.is_some()}, focus self=${focus_after==member(3u32)}, focus group=${focus_after==group()}, own activations=${s.activations}, ancestor activations=${s.ancestors}")
+            assert focus_after!=member(3u32) && s.activations==2u32
+            assert s.ancestors==(if enclosing {1u32}else{0u32})
+            let .Some(active)=w.rect_of(member(2u32)) else {assert false;return}
+            let ax=active.x+active.w/2.0;let ay=active.y+active.h/2.0
+            w.input_with(mut s,.Down{x:ax,y:ay},draw,on)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            s.disable_current=true;w.invalidate();let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert w.control(member(2u32)).is_none()
+            s.disable_current=false;w.invalidate();let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            w.input_with(mut s,.Up{x:ax,y:ay},draw,on)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert s.activations==2u32
+            w.input_with(mut s,.Focus{id:root().child("readonly")},draw,on)
+            assert w.focused()==root().child("readonly")
+            w.input_with(mut s,.Key{key:.Char{ch:120u32}},draw,on);assert s.edits==0u32 && s.text.value=="fixed"
+            std.sys.Stdio.eprintln("DISABLED ordinary disabled skipped; stale release no activation; readonly focused and unchanged")
+        }
+    }
+}
