@@ -1,0 +1,42 @@
+namespace preview
+
+enum Msg { Next, Edit0(str), Edit1(str) }
+struct Model { phase:u32=0u32, a:str="Sample 123", b:str="Sample 123" }
+
+fn font(phase:u32)->ui.Font {
+    if phase==0u32 || phase==5u32 || phase==7u32 || phase==8u32 {ui.Font.sized(13.0,ui.FACE_REGULAR)}
+    else if phase==1u32 {ui.Font.sized(13.0,16u8)}
+    else if phase==2u32 {ui.Font.sized(22.0,16u8)}
+    else {ui.Font{line_height:28.0,trim_line_height:false,..ui.Font.sized(22.0,16u8)}}
+}
+fn pad(phase:u32)->ui.Insets {
+    if phase==6u32 {ui.Insets.zero()}
+    else if phase==4u32 {ui.Insets{left:32.0,right:36.0,top:3.0,bottom:7.0}}
+    else {ui.Insets.xy(10.0,4.0)}
+}
+fn draw_one(mut v:ui.View<Msg>,m:Model,second:bool) {
+    let parent=v.open_col(if second {"padded"} else {"plain"},ui.Box{w:.Fixed(320.0),h:.Fixed(100.0),
+        pad:if second {ui.Insets.xy(20.0,0.0)} else {ui.Insets.zero()},gap:4.0})
+    let field=v.style(ui.Style{pad:pad(m.phase),font:font(m.phase),bg:.Some(ui.Color.from_rgb(0u32,1.0)),radius:0.0})
+    let spec=ui.FieldSpec{w:.Fixed(260.0),h:.Fixed(40.0),style:field}
+    if second {v.field("entry","Padded entry",m.b,spec){move t=>.Edit1(move t)}}
+    else {v.field("entry","Plain entry",m.a,spec){move t=>.Edit0(move t)}}
+    v.on_key(.Escape,ui.Mods{},.Next)
+    let text=v.style(ui.Style{font:font(m.phase),color:.Some(ui.Color.from_rgb(0xff00ffu32,1.0))})
+    v.text_box("witness","Sample 123",.Fixed(260.0),.Fixed(40.0),text)
+    v.end(move parent)
+}
+pub fn draw(m:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:8.0})
+    v.button_box("next","Next",.Fixed(72.0),.Fixed(24.0),ui.StyleId.none(),.Next)
+    draw_one(mut v,m,false);if m.phase!=7u32 {draw_one(mut v,m,true)}
+    v.end(move root)
+}
+pub fn on(mut m:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Next=>m.phase=(m.phase+1u32)%9u32,
+        .Edit0(t)=>m.a=move t,
+        .Edit1(t)=>m.b=move t
+    }
+    c
+}

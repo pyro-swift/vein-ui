@@ -1,0 +1,8 @@
+namespace preview
+
+@export("read_surface_field_presentations")
+pub fn read_surface_field_presentations(handle:u64,mut out:[ui.web.FieldPresentation])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_field_presentations(mut out)
+}
