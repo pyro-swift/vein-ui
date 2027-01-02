@@ -1,0 +1,63 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Advance, Confirm }
+
+struct Model { phase:u32=0u32, hits:u32=0u32 }
+
+fn title(phase:u32)->str {
+    if phase==1u32 {"Updated title"}
+    else if phase==2u32 {"Ordinary title"}
+    else if phase==3u32 {"Hidden title"}
+    else {"Section title"}
+}
+
+pub fn draw(m:Model,mut v:ui.View<Msg>) {
+    let root_style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0u32,1.0))})
+    let label=v.style(ui.Style{color:.Some(ui.Color.from_rgb(0xffffffu32,1.0)),font:ui.Font.sized(14.0,16u8)})
+    let heading=v.style(ui.Style{color:.Some(ui.Color.from_rgb(0x00ff00u32,1.0)),font:ui.Font.sized(14.0,16u8),
+        opacity:if m.phase==3u32 {0.0} else {1.0},transition:.Snap})
+    let image=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x0000ffu32,1.0))})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:4.0,style:root_style})
+    v.text_box("intro","Intro note",.Fill,.Fixed(24.0),label)
+    v.text_box("title",title(m.phase),.Fill,.Fixed(24.0),heading)
+    if m.phase!=2u32 {v.describe_heading()}
+    v.rect("figure",ui.Box{w:.Fixed(80.0),h:.Fixed(24.0),style:image})
+    v.describe_image("Sample image")
+    v.button_box("advance","Advance",.Fill,.Fixed(32.0),label,.Advance)
+    v.button_box("confirm","Confirm",.Fill,.Fixed(32.0),label,.Confirm)
+    v.end(move root)
+}
+
+pub fn on(mut m:Model,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    if msg is .Advance {m.phase=(m.phase+1u32)%4u32}
+    else {m.hits+=1u32}
+    cmds
+}
+
+// Inspect the actual accepted semantic source, independently of the browser
+// projection. Role/level information is not inferred from text or styling.
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    let tree=s.surface.win.a11y
+    let root=ui.key("root")
+    let phase=s.model.phase
+    let .Some(intro)=tree.node(root.child("intro")) else {assert false;return 0u32}
+    assert intro.role is .Label && intro.bounds.w>0.0 && intro.bounds.h>0.0
+    assert tree.speak(intro.id)=="Intro note, text"
+    if phase==3u32 {assert tree.node(root.child("title")).is_none()}
+    else {
+        let .Some(sem)=tree.node(root.child("title")) else {assert false;return 0u32}
+        assert sem.role==(if phase==2u32 {ui.engine.Role.Label} else {ui.engine.Role.Heading})
+        assert sem.bounds.w>0.0 && sem.bounds.h>0.0
+        assert sem.pos_in_set==0u64 && sem.set_size==0u64 && sem.flags==0u8
+        assert tree.speak(sem.id).starts_with(title(phase))
+    }
+    let .Some(figure)=tree.node(root.child("figure")) else {assert false;return 0u32}
+    assert figure.role is .Image && tree.speak(figure.id).starts_with("Sample image")
+    assert tree.speak(root.child("advance")).starts_with("Advance")
+    assert tree.speak(root.child("confirm")).starts_with("Confirm")
+    s.model.hits*4u32+phase
+}
