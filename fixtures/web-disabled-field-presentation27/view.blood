@@ -1,0 +1,53 @@
+namespace preview
+
+enum Msg { A(str), B(str), Third(str), Locked(ui.FieldChange), Toggle, Keep }
+struct Model { mode:u32=0u32, enabled:bool=false, a:str="", b:str="", c:str="", locked:ui.TextField=ui.TextField{value:"",read_only:true} }
+
+fn spec(mut v:ui.View<Msg>,height:f32)->ui.FieldSpec {
+    let st=v.style(ui.Style{font:ui.Font.sized(14.0,16u8),pad:ui.Insets.xy(10.0,4.0)})
+    ui.FieldSpec{w:.Fixed(240.0),h:.Fixed(height),style:st}
+}
+pub fn draw(m:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0,pad:ui.Insets.all(8.0)})
+    let usual=spec(mut v,32.0)
+    if m.mode!=5u32 && m.mode!=10u32 {
+        v.field("a","Field A",m.a,usual){move t=>.A(move t)}
+        v.field("b","Field B",m.b,usual){move t=>.B(move t)}
+    }
+    if m.mode>=11u32 {v.button_box("toggle","Toggle",.Fixed(80.0),.Fixed(24.0),ui.StyleId.none(),.Toggle)}
+    if m.mode==7u32 {v.spacer("lead",.Fill,.Fixed(340.0));v.decorative()}
+    let slot=v.open_col("slot",ui.Box{w:.Fill,h:.Hug})
+    if m.mode==4u32 || (m.mode==12u32&&!m.enabled) {v.describe(ui.DISABLED,"")}
+    if m.mode==1u32 || m.mode==4u32 || m.mode==5u32 || m.mode==7u32 || m.mode==8u32 || m.mode==11u32 || m.mode==12u32 {
+        let wanted=if m.mode==8u32 {spec(mut v,0.0)} else {usual}
+        v.field("sentinel","Sentinel",m.c,wanted){move t=>.Third(move t)}
+        if m.mode==1u32 || m.mode==5u32 || (m.mode==11u32&&!m.enabled) {v.describe(ui.DISABLED,"")}
+    } else if m.mode==2u32 || m.mode==9u32 || m.mode==10u32 || m.mode==13u32 {
+        v.text_field("sentinel","Sentinel",m.locked,usual){move t=>.Locked(move t)}
+        if m.mode!=2u32 && (m.mode!=13u32||!m.enabled) {v.describe_label("Sentinel");v.describe(ui.DISABLED,"")}
+    } else if m.mode==3u32 || m.mode==6u32 {
+        v.button_box("sentinel","Sentinel",.Fixed(240.0),.Fixed(32.0),ui.StyleId.none(),.Keep)
+        if m.mode==3u32 {v.describe(ui.DISABLED,"")}
+        else {v.describe_composite(ui.CompositeSem{role:.TextEntry})}
+    }
+    v.end(move slot)
+    v.end(move root)
+}
+pub fn on(mut m:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .A(t)=>m.a=move t,
+        .B(t)=>m.b=move t,
+        .Third(t)=>m.c=move t,
+        .Toggle=>m.enabled=!m.enabled,
+        _=>()
+    }
+    c
+}
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value>13u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.mode=value
+    true
+}

@@ -1,0 +1,35 @@
+namespace preview
+
+/// Test-only witness against the actual current projected membership.
+@export("read_surface_unavailable_probe")
+pub fn read_surface_unavailable_probe(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    let id=ui.key("root").child("slot").child("sentinel")
+    for hit in s.surface.mirror.hits {
+        if hit.id!=id {continue}
+        let w=s.surface.win
+        let owner=w.members.unavailable_owner(w.authority,hit)
+        let .Some(sem)=w.a11y.node(id) else {assert false;return 0u32}
+        if (sem.flags&ui.DISABLED)==0u8 {
+            assert owner.is_none()
+            return 1u32
+        }
+        let .Some(own)=owner else {assert false;return 0u32}
+        let .Some(right)=w.authority.right(id.bits) else {assert false;return 0u32}
+        assert own==right.target.owner && !right.enabled
+        assert w.members.projected(hit).is_none() && w.control(id).is_none()
+        assert w.members.unavailable_owner(w.authority,ui.engine.Hit{id:ui.Id.none(),..hit}).is_none()
+        assert w.members.unavailable_owner(w.authority,ui.engine.Hit{node:ui.NO_NODE,..hit}).is_none()
+        let absent=ui.authority.ControlRegistry.new(8u64,8u64)
+        assert w.members.unavailable_owner(absent,hit).is_none()
+        // A real unavailable registry entry under the right key but a
+        // different owner generation must not become a presentation owner.
+        let mount=ui.authority.Mount{window:right.target.window}
+        let .Some(other)=absent.attach(id.bits,mount,right.target.action) else {assert false;return 0u32}
+        assert other!=own && absent.set_enabled(other,false)
+        assert w.members.unavailable_owner(absent,hit).is_none()
+        return 6u32
+    }
+    0u32
+}
