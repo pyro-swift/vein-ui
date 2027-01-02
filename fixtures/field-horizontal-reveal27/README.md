@@ -126,3 +126,45 @@ encountered different unchanged context in the composition-enabled
 editor; the context-only patch correction produced the exact intended
 staged JS on both profiles, and the real JS-only staging helper and
 browser replay passed using the original matched Wasm builds.
+
+## ABI 2 passive-leaf profile
+
+An application already using
+`web-font-radio-group-wrapped-runs-passive-leaves` can choose
+`web-font-radio-group-wrapped-runs-passive-leaves-horizontal-reveal`
+instead. This direct child adds the exact same editor-only patch,
+without adopting ABI 3, field-presentation records, progress or
+separator variants, or any new Wasm export. The existing passive-leaf
+export and all other ABI 2 bindings remain intact. Do not combine an
+ABI 2 surface with the ABI 3 host or replace an existing profile with
+the stock-only reveal leaf.
+
+```sh
+scripts/web-blood27.sh "$pin27" --field-horizontal-reveal-passive-leaves
+node fixtures/field-horizontal-reveal27/browser.cjs "$out" --passive-leaves
+```
+
+This single-compile mode runs the same public two-field witness.
+The staged direct child is verified to differ from its predecessor
+only in editor.js, whose bytes match the already tested opt-in editor.
+The candidate and predecessor sites share the exact Wasm SHA-256:
+`36a1db418dc0e80a94df344accb9cf730e5f2c5bae811421eb54c1ee58f761b3`.
+Both actual Canvas 2D and WebGPU surfaces report ABI 2, have the passive
+export, and lack the field-presentation export.
+
+Both matched predecessor negatives and both candidate journeys passed
+the original checks. End append went from 102 to 114 (native 113) and
+aligned ink difference from 196 to one pixel. The middle-right-edge
+insert went from 102 to 106 (native 107) with zero aligned ink
+difference, independent second-owner append to 86 (native 86), and
+resize/edit to 94 (native 93). Prefix, visible middle, unchanged user
+scroll/selection, real IME preedit/cancel, readonly and retirement
+controls passed. Pristine checks passed 49/49. The UI postimage digest
+for this direct child is
+`295faeb940620e4f29d9c3d1ad11faadd26513d0ede13e5eb5e7c596c8ec9b59`.
+No other profile lock or patch lock changes.
+
+This is qualification of the public ABI 2 witness and the existing
+supported ordinary editor scope above. Each consumer should separately
+verify its actual accepted field does not use an unsupported extended
+editor or text presentation.

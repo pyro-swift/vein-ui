@@ -2,6 +2,7 @@ const assert=require('node:assert/strict'),path=require('node:path'),fs=require(
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core')
 const root=path.resolve(process.argv[2]), evidence=process.env.EVIDENCE_DIR
 const initial='Sapphire mountain valley',append='W',secondInitial='Amber river meadow'
+const passiveLeaves=process.argv.includes('--passive-leaves')
 const settle=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
 async function snapshot(page,input,tag){
   const state=await input.evaluate(e=>{
@@ -66,12 +67,18 @@ async function replay(browser,lane,backend){
       WebAssembly.instantiate=async(...args)=>{
         const r=await instantiate.apply(WebAssembly,args),e=(r.instance??r).exports
         if(!e?.read_surface_state)return r
+        window.surfaceExports={passive:typeof e.read_surface_passive_leaves==='function',presentation:typeof e.read_surface_field_presentations==='function'}
         const exports={...e,edit_surface:(...a)=>{
           const result=e.edit_surface(...a)
           window.editCalls.push({command:a[4],anchor:a[5],caret:a[6],accepted:!!result})
           return result
         },step_surface:(...a)=>{
-          const n=e.step_surface(...a);if(n)window.accepted=e.read_surface_state(a[0]);return n
+          const n=e.step_surface(...a)
+          if(n){
+            window.surfaceABI=new DataView(e.memory.buffer,Number(a[6]),4).getUint32(0,true)
+            window.accepted=e.read_surface_state(a[0])
+          }
+          return n
         }}
         return r.instance?{...r,instance:{exports}}:{exports}
       }
@@ -79,6 +86,11 @@ async function replay(browser,lane,backend){
     await page.goto('http://127.0.0.1/'+(!modern?'?stock=1':''))
     await page.evaluate(()=>window.ready)
     await page.waitForFunction(b=>document.querySelector('#status').textContent==='Blood / Wasm / '+b,backend)
+    if(passiveLeaves){
+      const state=await page.evaluate(()=>({abi:window.surfaceABI,...window.surfaceExports}))
+      assert.deepEqual(state,{abi:2,passive:true,presentation:false})
+      console.log('PASS unchanged ABI 2 surface exports',lane,backend,JSON.stringify(state))
+    }
     const field=page.getByRole('textbox',{name:'First entry'}),second=page.getByRole('textbox',{name:'Second entry'}),reference=page.locator('#reference')
     assert.equal(await field.inputValue(),initial)
     assert.equal(await second.inputValue(),secondInitial)
@@ -277,7 +289,7 @@ async function main(){
   const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true,args:['--disable-background-networking','--no-first-run','--enable-gpu','--use-angle=metal']})
   try{
     const results=[]
-    for(const backend of ['Canvas 2D','WebGPU'])for(const lane of ['baseline','current','baseline-fixed','current-fixed'])results.push(await replay(browser,lane,backend))
+    for(const backend of ['Canvas 2D','WebGPU'])for(const lane of passiveLeaves?['current','current-fixed']:['baseline','current','baseline-fixed','current-fixed'])results.push(await replay(browser,lane,backend))
     console.log('Visibility observations',results)
   }finally{await browser.close()}
 }
