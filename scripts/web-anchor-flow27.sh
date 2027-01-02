@@ -18,6 +18,8 @@ range_slider=false
 range_candidate=false
 field_keys=false
 field_keys_candidate=false
+select_field_meta=false
+select_field_candidate=false
 text_group_native=true
 if [[ ${1:-} == --hover ]]; then hover=true; hover_native=true; shift;
 elif [[ ${1:-} == --hover-web ]]; then hover=true; shift;
@@ -35,8 +37,10 @@ elif [[ ${1:-} == --mixed-group-candidate ]]; then mixed_group=true; mixed_candi
 elif [[ ${1:-} == --range-slider ]]; then range_slider=true; shift;
 elif [[ ${1:-} == --range-slider-candidate ]]; then range_slider=true; range_candidate=true; shift;
 elif [[ ${1:-} == --field-keys ]]; then field_keys=true; shift;
-elif [[ ${1:-} == --field-keys-candidate ]]; then field_keys=true; field_keys_candidate=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+elif [[ ${1:-} == --field-keys-candidate ]]; then field_keys=true; field_keys_candidate=true; shift;
+elif [[ ${1:-} == --select-field-meta ]]; then select_field_meta=true; shift;
+elif [[ ${1:-} == --select-field-meta-candidate ]]; then select_field_meta=true; select_field_candidate=true; shift; fi
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--select-field-meta|--select-field-meta-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -69,6 +73,7 @@ if $notice_event; then fixture="$repo/fixtures/polite-event-notice27"; fi
 if $mixed_group; then fixture="$repo/fixtures/mixed-group27"; fi
 if $range_slider; then fixture="$repo/fixtures/range-slider27"; fi
 if $field_keys; then fixture="$repo/fixtures/field-keys27"; fi
+if $select_field_meta; then fixture="$repo/fixtures/select-field-meta27"; fi
 owners="$repo/fixtures/option-groups27"
 if { $hover_native || { $named_row_lists && ! $ordinary_lists; } || { $text_group && $text_group_native; }; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
     native_name=hover-native
@@ -150,6 +155,18 @@ for kind in ordinary font; do
         next="$profile-ordinary-lists"
         python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
         profile="$next"
+    elif $select_field_meta; then
+        profile=web-masked-field-directions
+        [[ "$kind" != font ]] || profile=web-font-masked-field-directions
+        blood27_workspace "$build" "$profile"
+        if $select_field_candidate; then
+            mkdir -p "$out/previous-host/$kind"
+            cp "$build/pkg/ui/web/js/"{host,window}.js "$out/previous-host/$kind/"
+            next=web-select-field-meta
+            [[ "$kind" != font ]] || next=web-font-select-field-meta
+            python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+            profile="$next"
+        fi
     elif $field_keys; then
         profile=web-range-sliders
         [[ "$kind" != font ]] || profile=web-font-range-sliders
@@ -217,7 +234,7 @@ for kind in ordinary font; do
     if [[ ! -d "$build/std" ]]; then cp -R "$out/stock/std" "$build/"; fi
     cp -R "$out/stock/tools" "$build/"
     cp "$build/tools/ui-preview/"{frame,package}.blood "$fixture/view.blood" "$build/pkg/preview/"
-    if ! $live_status && ! $number_editor && ! $notice_event && ! $mixed_group && ! $range_slider && ! $field_keys; then
+    if ! $live_status && ! $number_editor && ! $notice_event && ! $mixed_group && ! $range_slider && ! $field_keys && ! $select_field_meta; then
         cp "$owners/export.blood" "$owners/candidate/group_export.blood" "$build/pkg/preview/"
         # The field owner export is not specific to this fixture.
         cp "$repo/fixtures/web-anchor-flow27/field_export.blood" "$build/pkg/preview/"
@@ -228,10 +245,22 @@ for kind in ordinary font; do
         if $field_keys_candidate; then grant=candidate_grant; else grant=grant; fi
         cp "$fixture/$grant.blood" "$build/pkg/preview/grant.blood"
     fi
+    if $select_field_meta; then
+        cp "$fixture/model.blood" "$build/pkg/preview/"
+        if $select_field_candidate; then expectation=candidate_expect; else expectation=expect; fi
+        cp "$fixture/$expectation.blood" "$build/pkg/preview/expect.blood"
+    fi
     cp "$fixture/index.html" "$site/"
     (
         cd "$build"
         echo "Workspace { members:[$members,\"std\",\"pkg/ui/web\",\"pkg/preview\"] }" >workspace.blood
+        if $select_field_meta && [[ $kind == ordinary ]]; then
+            cp "$fixture/direct.blood" pkg/preview/
+            BLOOD_STD_STORE=0 "$blood" --db "$out/select-field-direct-db" test pkg/preview/direct.blood --engine native --show-output --timeout 60 2>&1 | tee "$out/select-field-direct.log"
+            grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/select-field-direct.log"
+            rm pkg/preview/direct.blood
+            if [[ -n $artifacts ]]; then cp "$out/select-field-direct.log" "$artifacts/"; fi
+        fi
         if $field_keys && ! $field_keys_candidate && [[ $kind == ordinary ]]; then
             cp "$fixture/direct.blood" pkg/preview/
             BLOOD_STD_STORE=0 "$blood" --db "$out/field-keys-direct-db" test pkg/preview/direct.blood --engine native --show-output --timeout 60 2>&1 | tee "$out/field-keys-direct.log"
@@ -286,7 +315,7 @@ PY
     cd "$out/ordinary-build"
     mkdir bc
     export BLOOD_STD_STORE=0
-    if $number_editor || $notice_event || $mixed_group || $range_slider || $field_keys; then shasum -a 256 workspace.blood pkg/preview/*.blood >"$out/number-binder.sha256"; fi
+    if $number_editor || $notice_event || $mixed_group || $range_slider || $field_keys || $select_field_meta; then shasum -a 256 workspace.blood pkg/preview/*.blood >"$out/number-binder.sha256"; fi
     "$blood" --db db load .
     "$blood" --db db build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o ir
     grep -Fxq 'target: wasm32-unknown-unknown' ir/MANIFEST.txt
@@ -299,14 +328,14 @@ PY
     "$ld" --gc-sections --stack-first -z stack-size=1048576 --no-entry --export-if-defined=__wasm_call_ctors \
         --export-memory --lto-O3 -O3 --strip-all --allow-undefined-file=imports.txt bc/*.bc -o "$out/ordinary/surface.wasm"
 )
-node - "$out/ordinary/surface.wasm" "$hover" "$text_group" "$named_row_lists" "$live_status" "$number_editor" "$notice_event" "$mixed_group" "$range_slider" "$field_keys" <<'JS'
+node - "$out/ordinary/surface.wasm" "$hover" "$text_group" "$named_row_lists" "$live_status" "$number_editor" "$notice_event" "$mixed_group" "$range_slider" "$field_keys" "$select_field_meta" <<'JS'
 const fs=require('node:fs'),assert=require('node:assert/strict')
 const m=new WebAssembly.Module(fs.readFileSync(process.argv[2]))
 assert.deepEqual(WebAssembly.Module.imports(m).map(i=>[i.module,i.kind,i.name]).sort(),[
  ['env','function','blood_web_font_metrics_v1'],['env','function','blood_web_measure_text_v1']])
 const required=['read_surface_semantic_owners','read_surface_field_owners']
 required.push('read_surface_group_owners')
-if(process.argv[3]==='true'||process.argv[4]==='true'||process.argv[5]==='true'||process.argv[6]==='true'||process.argv[7]==='true'||process.argv[8]==='true'||process.argv[9]==='true'||process.argv[10]==='true'||process.argv[11]==='true')required.push('read_surface_initialize','read_surface_state')
+if(process.argv[3]==='true'||process.argv[4]==='true'||process.argv[5]==='true'||process.argv[6]==='true'||process.argv[7]==='true'||process.argv[8]==='true'||process.argv[9]==='true'||process.argv[10]==='true'||process.argv[11]==='true'||process.argv[12]==='true')required.push('read_surface_initialize','read_surface_state')
 for(const name of required)
  assert(WebAssembly.Module.exports(m).some(e=>e.name===name&&e.kind==='function'),name)
 console.log('Verified two original imports and owner exports')
@@ -327,8 +356,8 @@ if [[ -n $artifacts ]]; then
     cp "$out/"{ordinary,font}.sha256 "$out/"{pin.txt,pristine.log} "$artifacts/"
     cp -R "$out/ordinary" "$out/font" "$artifacts/"
     if $ordinary_groups; then cp -R "$out/legacy" "$out/legacy.sha256" "$artifacts/"; fi
-    if $ordinary_lists || $live_status || $number_candidate || $notice_event || $mixed_candidate || $range_candidate; then cp -R "$out/previous-host" "$artifacts/"; fi
-    if $number_editor || $range_slider || $field_keys; then
+    if $ordinary_lists || $live_status || $number_candidate || $notice_event || $mixed_candidate || $range_candidate || $select_field_candidate; then cp -R "$out/previous-host" "$artifacts/"; fi
+    if $number_editor || $range_slider || $field_keys || $select_field_meta; then
         cp "$out/number-binder.sha256" "$out/ordinary-build/"{ir.sha256,ir-check.log} "$artifacts/"
     fi
 fi
@@ -339,6 +368,15 @@ if $ordinary_groups; then
 elif $ordinary_lists; then
     node "$fixture/browser.cjs" "$out" --ordinary-lists 2>&1 | tee "$log"
     node "$fixture/compat.cjs" "$out" "${LEGACY_NAMED_ROW_LISTS_PROOF:-}" 2>&1 | tee -a "$log"
+elif $select_field_meta; then
+    flags=()
+    if $select_field_candidate; then flags=(--strict); fi
+    node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
+    node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
+    if $select_field_candidate; then
+        node "$fixture/browser.cjs" "$out/ordinary" --old-host "$out/previous-host/ordinary" 2>&1 | tee -a "$log"
+        node "$fixture/browser.cjs" "$out/font" --font --old-host "$out/previous-host/font" 2>&1 | tee -a "$log"
+    fi
 elif $field_keys; then
     flags=()
     if $field_keys_candidate; then flags=(--strict); fi

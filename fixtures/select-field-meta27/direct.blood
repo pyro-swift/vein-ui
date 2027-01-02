@@ -1,0 +1,86 @@
+namespace preview
+
+fn matches(t:ui.engine.SemTree,at:u32,len:u32,want:str)->bool {
+    if len.to_u64()!=want.len() {return false}
+    let bytes=t.name_bytes()
+    for i in 0u64..want.len() {if bytes[at.to_u64()+i]!=want.byte(i) {return false}}
+    true
+}
+fn check_closed(w:ui.Scene<Msg>,s:Model) needs {std.sys.Stdio} {
+    let .Some(n)=w.a11y.node(trigger()) else {assert false;return}
+    let .Some(c)=n.composite else {assert false;return}
+    assert n.role is .Button && c.role is .SelectOnlyComboBox && !c.expanded && c.controls.is_none()
+    assert c.required==s.required && c.description==(if s.hint {hint_id()} else {ui.Id.none()})
+    assert matches(w.a11y.curr,n.label_at,n.label_len,"Region")
+    assert matches(w.a11y.curr,n.value_at,n.value_len,selected(s))
+    assert w.control(trigger()).is_some() && w.a11y.curr.choice_owners().len()==0u64
+    let .Some(notes)=w.a11y.node(base_id().child("notes")) else {assert false;return}
+    let .Some(field)=notes.composite else {assert false;return}
+    assert notes.role is .TextField && field.required && field.description==base_id().child("note-hint")
+    std.sys.Stdio.eprintln("CHOICE closed required=${c.required} description=${!c.description.is_none()} value_bytes=${n.value_len} focus=${w.focused()==trigger()}")
+}
+fn check_covered(w:ui.Scene<Msg>,s:Model) needs {std.sys.Stdio} {
+    assert w.control(trigger()).is_none() && w.a11y.node(trigger()).is_none()
+    assert w.a11y.curr.choice_owners().len()==1u64
+    let n=w.a11y.curr.choice_owners()[0]
+    let .Some(c)=n.composite else {assert false;return}
+    assert n.id==trigger() && c.role is .SelectOnlyComboBox && c.expanded && c.controls==panel()
+    assert n.bounds.w==0.0 && n.bounds.h==0.0
+    assert matches(w.a11y.curr,n.label_at,n.label_len,"Region")
+    let hint=w.a11y.node(hint_id())
+    if s.hint {
+        let .Some(label)=hint else {assert false;return}
+        assert label.role is .Label && matches(w.a11y.curr,label.label_at,label.label_len,"Choose a region")
+    } else {assert hint.is_none()}
+    // Historical postcondition: the current covered owner reconstructs only
+    // choice relations, losing individually declared required and value.
+    std.sys.Stdio.eprintln("CHOICE covered required=${c.required} description=${!c.description.is_none()} value_bytes=${n.value_len} hint_current=${hint.is_some()} control=false focus_option=${w.focused()==first() || w.focused()==last()}")
+    assert n.value_len==0u32
+    if candidate() {
+        assert c.required==s.required && c.description==(if s.hint {hint_id()} else {ui.Id.none()})
+    } else {assert !c.required && c.description.is_none()}
+}
+test "covered select-only relation and current independent field metadata" {
+    provide {std.sys.SystemStdio} {
+        let w=ui.Scene.open<Msg>(64,520.0,300.0)
+        defer w.close()
+        let shell=ui.FakeShell{}
+        let s=Model{}
+        w.prefer(.Instant)
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        check_closed(w,s)
+        w.input_with(mut s,.Focus{id:trigger()},draw,on)
+        w.input_with(mut s,.Key{key:.Down},draw,on)
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert s.open && s.opens==1u32 && w.focused()==first()
+        check_covered(w,s)
+        s.hint=false
+        w.invalidate()
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert s.required && w.focused()==first()
+        check_covered(w,s)
+        s.hint=true
+        w.invalidate()
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        check_covered(w,s)
+        w.input_with(mut s,.Activate{id:trigger()},draw,on)
+        assert s.open && s.opens==1u32 && s.closes==0u32
+        w.input_with(mut s,.Key{key:.Escape},draw,on)
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert !s.open && w.focused()==trigger()
+        check_closed(w,s)
+        w.input_with(mut s,.Key{key:.Down},draw,on)
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        w.input_with(mut s,.Key{key:.Down},draw,on)
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert w.focused()==last()
+        w.input_with(mut s,.Key{key:.Enter},draw,on)
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert s.open && !s.required && !s.hint && s.selected
+        check_covered(w,s)
+        w.input_with(mut s,.Key{key:.Escape},draw,on)
+        let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+        assert !s.open && w.focused()==trigger()
+        check_closed(w,s)
+    }
+}

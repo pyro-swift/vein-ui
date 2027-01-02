@@ -1,0 +1,101 @@
+namespace preview
+
+enum Msg { Open, Close, Next, Previous, Clear, Restore, HideHint, ClearRequired, Edit(str), Keep }
+struct Model {
+    variant:u32=0u32
+    open:bool=false
+    required:bool=true
+    hint:bool=true
+    selected:bool=false
+    face:u8=ui.FACE_MEDIUM
+    opens:u32=0u32
+    closes:u32=0u32
+    text:str="memo"
+}
+fn base_id()->ui.Id {ui.key("root").child("base")}
+fn trigger()->ui.Id {base_id().child("trigger")}
+fn hint_id()->ui.Id {base_id().child("hint")}
+fn panel()->ui.Id {ui.key("root").child("panel")}
+fn first()->ui.Id {panel().child("first")}
+fn last()->ui.Id {panel().child("last")}
+fn selected(s:Model)->str {if s.selected {"South"} else {"North"}}
+fn draw(s:Model,mut v:ui.View<Msg>) {
+    let style=v.style(ui.Style{font:ui.Font.sized(14.0,s.face)})
+    let root=v.open_stack("root",ui.Box.fill())
+    let base=v.open_col("base",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    v.button_box("trigger",selected(s),.Fixed(140.0),.Fixed(32.0),style,if s.open {.Close} else {.Open})
+    v.describe_label("Region")
+    v.describe(0u8,selected(s))
+    if !s.open {v.on_key(.Down,ui.Mods{},.Open)}
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,required:s.required,
+        description:hint_id(),expanded:s.open,
+        controls:if s.open {panel()} else {ui.Id.none()}})
+    if s.hint {v.text("hint","Choose a region",style)}
+    else {v.spacer("hint-place",.Fixed(120.0),.Fixed(18.0));v.decorative()}
+    v.field("notes","Notes",s.text,ui.FieldSpec{h:.Fixed(32.0),style:style}){move t=>.Edit(move t)}
+    v.describe_composite(ui.CompositeSem{role:.TextEntry,required:true,description:base_id().child("note-hint")})
+    v.text("note-hint","Optional comment text",style)
+    v.button_box("plain","Ordinary choice",.Fixed(140.0),.Fixed(32.0),style,.Keep)
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox})
+    v.button_box("disabled","Disabled choice",.Fixed(140.0),.Fixed(32.0),style,.Keep)
+    v.describe(ui.DISABLED,"")
+    v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox})
+    let states=v.open_row("states",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    v.button_box("clear","Clear requirement",.Fixed(120.0),.Fixed(32.0),style,.Clear)
+    v.button_box("restore","Restore requirement",.Fixed(120.0),.Fixed(32.0),style,.Restore)
+    v.button_box("hide","Hide hint",.Fixed(120.0),.Fixed(32.0),style,.HideHint)
+    v.button_box("clear-required","Clear required only",.Fixed(120.0),.Fixed(32.0),style,.ClearRequired)
+    v.end(move states)
+    v.end(move base)
+    if s.variant==1u32 {v.describe_label("Region fields")}
+    if s.variant==2u32 {
+        let modal_style=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xdadddf,1.0))})
+        let modal=v.open_col("modal",ui.Box{w:.Fixed(180.0),h:.Hug,gap:4.0,style:modal_style})
+        v.button_box("modal-choice","Modal choice",.Fill,.Fixed(32.0),style,.Keep)
+        v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,required:true,description:ui.key("root").child("modal").child("hint")})
+        v.text("hint","Modal hint",style)
+        v.end(move modal)
+        v.describe_dialog()
+        v.describe_label("Modal")
+        assert v.place_anchor(trigger(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false,.Some(ui.OverlayPolicy{modal:true,dismiss_on_escape:true,dismiss_on_outside:false}))
+    } else if s.open {
+        // A local, nonmodal blocker covers only the trigger. The explicitly
+        // referenced description below it remains a visible Label.
+        let cover_style=v.style(ui.Style{overlay:true,blocks_input:true})
+        let cover=v.open_stack("cover",ui.Box{w:.Fixed(140.0),h:.Fixed(32.0),style:cover_style})
+        v.on_click(.Close)
+        v.end(move cover)
+        let popup_style=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xdadddf,1.0))})
+        let list=v.open_col("panel",ui.Box{w:.Fixed(132.0),h:.Hug,gap:4.0,style:popup_style})
+        v.button_box("first","North",.Fill,.Fixed(32.0),style,.Clear)
+        v.describe_composite(ui.CompositeSem{role:.Option,checked:if s.selected {.Off} else {.On},required:true,description:hint_id()})
+        v.on_key(.Down,ui.Mods{},.Next)
+        v.on_key(.Escape,ui.Mods{},.Close)
+        v.button_box("last","South",.Fill,.Fixed(32.0),style,.Clear)
+        v.describe_composite(ui.CompositeSem{role:.Option,checked:if s.selected {.On} else {.Off}})
+        v.on_key(.Up,ui.Mods{},.Previous)
+        v.on_key(.Escape,ui.Mods{},.Close)
+        v.end(move list)
+        v.describe_label("Regions")
+        v.describe_composite(ui.CompositeSem{role:.ListBox})
+        assert v.place_anchor(trigger(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,
+            offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false,
+            .Some(ui.OverlayPolicy{modal:false,dismiss_on_escape:true,dismiss_on_outside:false}))
+    }
+    v.end(move root)
+}
+fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Open=>{if !s.open {s.open=true;s.opens+=1u32;c.focus(first())}}
+        .Close=>{s.open=false;s.closes+=1u32;c.focus(trigger())}
+        .Next=>c.focus(last())
+        .Previous=>c.focus(first())
+        .Clear=>{s.required=false;s.hint=false;s.selected=true}
+        .Restore=>{s.required=true;s.hint=true;s.selected=false}
+        .HideHint=>s.hint=false
+        .ClearRequired=>s.required=false
+        .Edit(t)=>{s.text=move t}
+        .Keep=>()
+    }
+    c
+}
