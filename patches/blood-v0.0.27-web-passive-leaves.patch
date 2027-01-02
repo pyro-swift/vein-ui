@@ -1,0 +1,409 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -104,13 +104,14 @@
+     passive_named_group: bool = false
+     passive_unnamed_group: bool = false
+     passive_named_list_node: bool = false
++    passive_leaf: bool = false
+ }
+ 
+ @budget(max_heap_allocs: 0)
+ priv fn same_sem(a: ui.engine.Sem, b: ui.engine.Sem) -> bool {
+     a.parent == b.parent && a.role == b.role && a.label == b.label && a.value == b.value && a.flags == b.flags
+         && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite && a.passive_named_group == b.passive_named_group
+-        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node
++        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node && a.passive_leaf == b.passive_leaf
+ }
+ 
+ /// FNV-1a over `len` bytes of `bytes` from `at`: what the diff compares labels and values by.
+@@ -147,6 +148,54 @@
+         bytes: Vec.with_capacity<u8>(cap * 16 + 256)
+         index: ui.engine.IdIndex.new(cap)
+     }
++}
++
++/// Passive leaves of ordinary, unnamed structural containers only. The
++/// ordinal is the number of earlier real controls in this layer. Order is
++/// derived from accepted semantic preorder, never from paint runs.
++pub fn SemTree.passive_leaf_records(t: ui.engine.SemTree, decl: ui.engine.Decl, shown: ui.engine.Shown,
++    controls: [ui.engine.A11yNode], modal: bool, overlay_flag: u8, mut out: Vec<ui.engine.A11yNode>) {
++    out.clear()
++    if t.index.duplicates || modal {return}
++    let cursor=0u64
++    let base=0u32
++    let overlay=0u32
++    for sem in t.nodes {
++        if cursor<controls.len() && controls[cursor].id==sem.id.bits {
++            if (controls[cursor].flags & overlay_flag)!=0u8 {overlay+=1u32}
++            else {base+=1u32}
++            cursor+=1u64
++            continue
++        }
++        if !sem.passive_leaf || (sem.flags & (255u8 ^ ui.DISABLED))!=0u8 {continue}
++        if !passive_leaf_ancestry(t,decl,sem.parent) {continue}
++        let .Some(at)=decl.find(sem.id) else {continue}
++        let n=at.to_u64()
++        if n>=shown.live_row_len() || n>=shown.style.len() || shown.id[n]!=sem.id {continue}
++        let over=shown.style[n].overlay
++        if over {continue}
++        let node=sem.to_abi(sem.label_at,sem.value_at)
++        out.push(ui.engine.A11yNode{pad:if over {overlay}else{base},
++            flags:node.flags | (if over {overlay_flag}else{0u8}),..node})
++    }
++    // No partial order if the controls were not a unique preorder subset.
++    if cursor!=controls.len() {out.clear()}
++}
++
++priv fn passive_leaf_ancestry(t:ui.engine.SemTree,decl:ui.engine.Decl,parent:ui.Id)->bool {
++    let current=parent
++    for _ in 0u64..A11Y_ORIGIN_CAP {
++        if current.is_none() {return true}
++        let .Some(ix)=t.find(current) else {return false}
++        let sem=t.nodes[ix]
++        if !sem.passive_unnamed_group || sem.parent==current {return false}
++        // Stack-covered sibling text may supply a control's derived name.
++        // Do not flatten that distinct ownership path into a duplicate leaf.
++        let .Some(at)=decl.find(current) else {return false}
++        if !(decl.kind[at.to_u64()] is .Row(_) | .Col(_)) {return false}
++        current=sem.parent
++    }
++    false
+ }
+ 
+ /// Packed UTF-8 text referenced by the current semantic nodes.
+@@ -1314,6 +1363,7 @@
+         let is_switch = false
+         let is_radio = false
+         let is_image = false
++        let is_live_polite = false
+         let has_range = false
+         let is_adj_range = false
+         let is_heading = false
+@@ -1338,6 +1388,7 @@
+                     if end > deco_until { deco_until = end }
+                 }
+                 is_heading = is_heading || mk.is_heading
++                is_live_polite = is_live_polite || mk.extra==MARK_LIVE_POLITE
+                 is_dialog = is_dialog || mk.is_dialog
+                 is_draggable = is_draggable || mk.draggable
+                 is_input_handler = is_input_handler || mk.input_mask != 0u16
+@@ -1514,6 +1565,9 @@
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+                 passive_named_list_node: (final_role is .List | .ListItem) && explicit_label.is_some()
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
++                passive_leaf: (final_role is .Label | .Image) && llen>0u32 && vcopied==0u32 && !is_live_polite
++                    && !is_interactive && !has_range && !is_right_click && composite.is_none()
++                    && decl.end[i].to_u64()==i+1u64
+                 bounds: ui.Rect {
+                     x: a11y_rel_offset(r.x, o.x),
+                     y: a11y_rel_offset(r.y, o.y),
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -107,6 +107,7 @@
+     semantic_owners: u32 = 0u32
+     field_owners: u32 = 0u32
+     group_owners: u32 = 0u32
++    passive_leaves: u32 = 0u32
+ }
+ 
+ /// Retained window, headless frame buffers, and reusable projection scratch slices.
+@@ -137,6 +138,7 @@
+     priv named_lists: Vec<u8> = []
+     priv field_owners: Vec<ui.engine.A11yNode> = []
+     priv group_owners: Vec<ui.engine.A11yNode> = []
++    priv passive_leaves: Vec<ui.engine.A11yNode> = []
+     priv group_seen: Vec<u8> = []
+     priv grouped_controls: Vec<ui.engine.A11yNode> = []
+     priv grouped_choices: Vec<ui.engine.A11yNode> = []
+@@ -1016,6 +1018,8 @@
+     for owner in slider_owners {s.group_owners.push(owner)}
+     for owner in roving_owners {s.group_owners.push(owner)}
+     for owner in radio_owners {s.group_owners.push(owner)}
++    s.win.a11y.curr.passive_leaf_records(s.win.slab.v.decl,s.win.slab.shown,
++        s.controls.view_of(),has_active_modal_dialog(s.win),CTRL_OVERLAY,mut s.passive_leaves)
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+     // field survives control projection (and omits declared label placeholders on empty fields).
+@@ -1110,6 +1114,7 @@
+         semantic_owners: clamp_u32(s.semantic_owners.len())
+         field_owners: clamp_u32(s.field_owners.len())
+         group_owners: clamp_u32(s.group_owners.len())
++        passive_leaves: clamp_u32(s.passive_leaves.len())
+     }
+ }
+ 
+@@ -1366,7 +1371,8 @@
+     out[26u64] = if h.quit {0u32} else {h.semantic_owners}
+     out[27u64] = if h.quit {0u32} else {h.field_owners}
+     out[28u64] = if h.quit {0u32} else {h.group_owners}
+-    for i in 29u64..HEADER_WORDS { out[i] = 0u32 }
++    out[29u64] = if h.quit {0u32} else {h.passive_leaves}
++    for i in 30u64..HEADER_WORDS { out[i] = 0u32 }
+     1u32
+ }
+ 
+@@ -1770,6 +1776,12 @@
+     copy_all(s.group_owners.view_of(), mut out)
+ }
+ 
++/// Optional independent passive-leaf plane, without an input route or control-relative cap.
++pub fn Surface.copy_passive_leaves<Msg>(s: Surface<Msg>, mut out: [ui.engine.A11yNode]) -> u32 {
++    if s.win.quit {return 0u32}
++    copy_all(s.passive_leaves.view_of(), mut out)
++}
++
+ pub fn Surface.copy_names<Msg>(s: Surface<Msg>, mut out: [u8]) -> u32 {
+     copy_all(s.win.a11y.curr.name_bytes(), mut out)
+ }
+--- a/pkg/ui/web/js/abi.js
++++ b/pkg/ui/web/js/abi.js
+@@ -94,6 +94,7 @@
+   semanticOwners: 104,
+   fieldOwners: 108,
+   groupOwners: 112,
++  passiveLeaves: 116,
+ })
+ 
+ export const STRIDE = Object.freeze({
+@@ -207,6 +208,7 @@
+   switch: 9,
+   dialog: 10,
+   embed: 11,
++  image: 13,
+ })
+ 
+ export const A11Y_FLAG = Object.freeze({
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -272,6 +272,7 @@
+     semanticOwners: makePlane(STRIDE.control, e.read_surface_semantic_owners),
+     fieldOwners: makePlane(STRIDE.control, e.read_surface_field_owners),
+     groupOwners: makePlane(STRIDE.control, e.read_surface_group_owners),
++    passiveLeaves: makePlane(STRIDE.control, e.read_surface_passive_leaves),
+     names: makePlane(1, e.read_surface_names),
+     surfaces: makePlane(STRIDE.surface, e.read_surface_surfaces),
+     input: makePlane(1, null),
+@@ -409,6 +410,7 @@
+         const wantSemantic = hv.getUint32(HEADER.semanticOwners, true)
+         const wantFields = hv.getUint32(HEADER.fieldOwners, true)
+         const wantGroups = hv.getUint32(HEADER.groupOwners, true)
++        const wantLeaves = hv.getUint32(HEADER.passiveLeaves, true)
+         const focus = hv.getBigUint64(HEADER.focus, true)
+         const deadlineNs = hv.getBigUint64(HEADER.deadlineNs, true)
+         const anchor = hv.getUint32(HEADER.selectionAnchor, true)
+@@ -441,6 +443,8 @@
+         if (wantGroups > nctrl * 4 + 32 || ((flags & FLAG_QUIT) && wantGroups)) throw Error('Invalid group owner count')
+         pullOwners(planes.fieldOwners,wantFields)
+         pullOwners(planes.groupOwners,wantGroups)
++        if ((flags & FLAG_QUIT) && wantLeaves) throw Error("Invalid passive leaf count")
++        pullOwners(planes.passiveLeaves,wantLeaves)
+ 
+         // Refresh memory.buffer after any blood_alloc that may have called memory.grow.
+         const buffer = e.memory.buffer
+@@ -469,6 +473,7 @@
+           }
+         }
+         const groupOwners = readControls(buffer, wantGroups, nnames, planes.groupOwners)
++        const passiveLeaves = readControls(buffer, wantLeaves, nnames, planes.passiveLeaves)
+         const surfaces = readSurfaces(buffer, nsurf)
+         const runs = readRuns(buffer, planes.runs.ptr, nr, planes.text.ptr, ntext, clips, nc)
+         if (fontSet) for (const run of runs) {
+@@ -490,6 +495,7 @@
+           controls,
+           semanticOwners,
+           groupOwners,
++          passiveLeaves,
+           surfaces,
+           ring: !!(flags & FLAG_RING),
+           modal: !(flags & FLAG_QUIT) && !!(flags & FLAG_MODAL),
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -345,6 +345,13 @@
+       if (c.choice === SEM_ORDINARY_GROUP_MEMBER || c.choice === SEM_DIALOG_TRIGGER || c.choice === SEM_ORDINARY_LIST_ITEM || c.choice === SEM_NUMBER_EDITOR) {
+         mix(c.posInSet); mix(c.setSize)
+       }
++    }
++  }
++  if(frame.passiveLeaves?.length) {
++    mix(0x4c454146);mix(frame.passiveLeaves.length)
++    for(const r of frame.passiveLeaves) {
++      mix(Number(r.id&0xffffffffn));mix(Number(r.id>>32n))
++      mix(r.role);mix(r.list);mix(r.flags);mixStr(r.name)
+     }
+   }
+   mix(frame.modal ? 1 : 0)
+@@ -785,7 +792,32 @@
+   for(const [group,plan] of plans) if(!plan.entry || plan.count!==group.children.length) fail()
+   return {stops,radios,radioGroups}
+ }
++function preparePassiveLeaves(frame) {
++  if(!frame.passiveLeaves?.length)return null
++  const fail=()=>{throw Error('Invalid passive leaf relation')}
++  const seen=new Set(), base=[], overlay=[]
++  let bases=0, overlays=0
++  for(const c of frame.controls){
++    if(!c.id||seen.has(c.id))fail()
++    seen.add(c.id)
++    if(c.flags&CTRL_OVERLAY)overlays++
++    else bases++
++  }
++  for(const m of [...frame.semanticOwners??[],...frame.groupOwners??[]])seen.add(m.id)
++  for(const r of frame.passiveLeaves){
++    const over=!!(r.flags&CTRL_OVERLAY),list=over?overlay:base
++    if(!r.id||r.id===r.parent||seen.has(r.id)||![ROLE.label,ROLE.image].includes(r.role)||
++        (r.flags&~A11Y_FLAG.disabled)||frame.modal||over||
++        r.choice||r.ownedNav||r.posInSet||r.setSize||r.value||!r.name||
++        !r.rect.every(Number.isFinite)||!(r.rect[2]>0&&r.rect[3]>0)||
++        !Number.isInteger(r.list)||r.list<0||r.list>(over?overlays:bases)||
++        r.list<(list.at(-1)?.list??0))fail()
++    seen.add(r.id);list.push(r)
++  }
++  return {base,overlay}
++}
+ function prepareChoices(frame, idFor) {
++  const passiveLeaves=preparePassiveLeaves(frame)
+   const isRoving=m=>m.choice===SEM_ROVING_TAB_MEMBER||m.choice===SEM_RADIO_GROUP_MEMBER
+   const rovingRows=frame.groupOwners?.filter(isRoving)
+   if(rovingRows?.length) frame={...frame,groupOwners:frame.groupOwners.filter(m=>!isRoving(m))}
+@@ -824,7 +856,7 @@
+   }
+   if (!records?.length) {
+     bindChoiceFields(frame,null,null)
+-    return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders,rovingTabs,radioMembers,radioGroups}
++    return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders,rovingTabs,radioMembers,radioGroups,passiveLeaves}
+   }
+   const fail = () => { throw Error('Invalid semantic owner relation') }
+   const controls = new Map()
+@@ -873,7 +905,7 @@
+     }
+   }
+   bindChoiceFields(frame,triggers,covered)
+-  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders,rovingTabs,radioMembers,radioGroups}
++  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders,rovingTabs,radioMembers,radioGroups,passiveLeaves}
+ }
+ 
+ // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
+@@ -918,6 +950,53 @@
+     setChoiceAttribute(input,'aria-describedby',ids.join(' ') || null)
+     if (!field) fieldRefs.delete(input)
+   }
++  const leafNodes = new Map()
++  const isLeaf = node=>node?.dataset?.passiveLeaf==='1'
++  function nextControlSibling(node) {
++    let next=node.nextSibling
++    while(isLeaf(next))next=next.nextSibling
++    return next
++  }
++  // A parked editor's deferred move uses the same control-only index.
++  function controlChildAt(host,idx) {
++    if(!leafNodes.size)return host.children[idx]??null
++    let i=0
++    for(const node of host.children)if(!isLeaf(node)&&i++===idx)return node
++    return null
++  }
++  function syncPassiveLeaves(plan,controls) {
++    const live=new Set([...(plan?.base??[]),...(plan?.overlay??[])].map(r=>r.id))
++    for(const [id,node] of leafNodes)if(!live.has(id)){node.remove();leafNodes.delete(id)}
++    if(!plan)return
++    const base=[],overlay=[]
++    for(const c of controls){
++      const node=nodes.get(c.id)
++      if(node)(c.flags&CTRL_OVERLAY?overlay:base).push(node)
++    }
++    function syncLayer(records,anchors,host){
++      let prior=-1,ref=null
++      for(let i=records.length-1;i>=0;i--){
++        const r=records[i]
++        if(r.list!==prior){ref=anchors[r.list]??null;prior=r.list}
++        let node=leafNodes.get(r.id)
++        if(!node){
++          node=document.createElement('span');node.id=idFor(r);node.dataset.passiveLeaf='1'
++          applySrOnlyStyle(node);leafNodes.set(r.id,node)
++        }
++        if(r.role===ROLE.image){
++          setChoiceAttribute(node,'role','img');setChoiceAttribute(node,'aria-label',r.name)
++          if(node.textContent)node.textContent=''
++        }else{
++          setChoiceAttribute(node,'role',null);setChoiceAttribute(node,'aria-label',null)
++          if(node.textContent!==r.name)node.textContent=r.name
++        }
++        if(node.parentNode!==host||node.nextSibling!==ref)host.insertBefore(node,ref)
++        ref=node
++      }
++    }
++    syncLayer(plan.base,base,access)
++    syncLayer(plan.overlay,overlay,accessOverlay??access)
++  }
+   const passiveGroups = new Map()
+   function syncPassiveGroups(groups,radioGroups) {
+     for (const [id,node] of passiveGroups) if (!groups?.has(id)) {
+@@ -1198,8 +1277,8 @@
+     if (!pending || destroyed || nodes.get(id) !== b || b.isComposing?.()) return
+     pendingMoves.delete(id)
+     const { host, idx } = pending
+-    const ref = host.children[idx] ?? null
+-    if (b.parentNode === host && (ref === b || b.nextSibling === ref)) return
++    const ref = controlChildAt(host,idx)
++    if (b.parentNode === host && (ref === b || nextControlSibling(b) === ref)) return
+     const prevSyncing = syncing
+     syncing = true
+     try {
+@@ -1441,7 +1520,7 @@
+   }
+ 
+   const sync = (frame, pointerDown, prepared = null) => {
+-    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,numberEditors,rangeSliders,rovingTabs,radioMembers,radioGroups} = prepared ?? prepareChoices(frame,idFor)
++    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,numberEditors,rangeSliders,rovingTabs,radioMembers,radioGroups,passiveLeaves} = prepared ?? prepareChoices(frame,idFor)
+     const prevSyncing = syncing
+     syncing = true
+     navigationAccepted = false
+@@ -1478,7 +1557,7 @@
+       const live = new Set()
+       suggestionOwner = null
+       removeStaleCovered(covered)
+-      let baseIx = 0, ovIx = 0
++      let baseIx = 0, ovIx = 0, baseSkip=0, ovSkip=0
+       for (const raw of frame.controls) {
+         const c=aliases?.get(raw.id)??raw
+         live.add(c.id)
+@@ -1632,8 +1711,13 @@
+         const desc = !input && c.value && c.value !== c.name && !isMixedSwitch ? c.value : ''
+         if (desc) b.setAttribute('aria-description', desc)
+         else b.removeAttribute('aria-description')
+-        const ref = host.children[idx] ?? null
+-        if (b.parentNode === host && (ref === b || b.nextSibling === ref)) {
++        let rawIx=idx+(host===accessOverlay?ovSkip:baseSkip)
++        while(isLeaf(host.children[rawIx])){
++          rawIx++
++          if(host===accessOverlay)ovSkip++;else baseSkip++
++        }
++        const ref = host.children[rawIx] ?? null
++        if (b.parentNode === host && (ref === b || nextControlSibling(b) === ref)) {
+           pendingMoves.delete(c.id)
+         } else if (b.parentNode && typeof host.moveBefore === 'function' && b.isConnected && host.isConnected && (!b.getRootNode || !host.getRootNode || b.getRootNode() === host.getRootNode())) {
+           pendingMoves.delete(c.id)
+@@ -1674,6 +1758,7 @@
+         }
+         dropNode(id, b)
+       }
++      syncPassiveLeaves(passiveLeaves,frame.controls)
+       syncPassiveGroups(groups,radioGroups)
+       syncDialog(dialog)
+       syncPassiveLists(lists, frame.modal)
+@@ -1845,6 +1930,7 @@
+     for (const id of [...parked]) nodes.get(id)?.remove()
+     parked.clear()
+     for (const input of fieldRefs.keys()) syncField(input)
++    syncPassiveLeaves(null,[])
+     syncPassiveGroups(null)
+     syncDialog(null)
+     modalDeclaredName=false
+@@ -2105,7 +2191,7 @@
+         teardown()
+         return null
+       }
+-      const prepared = frame.semanticOwners?.length || frame.groupOwners?.length ? sync.prepare(frame) : null
++      const prepared = frame.semanticOwners?.length || frame.groupOwners?.length || frame.passiveLeaves?.length ? sync.prepare(frame) : null
+       liveValues = prepared?.liveValues ?? null
+       noticeEvents = prepared?.noticeEvents ?? null
+       if (onState) candidate = ui.state()

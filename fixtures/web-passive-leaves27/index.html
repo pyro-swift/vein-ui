@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Passive leaf semantics</title>
+<style>body{margin:0}#surface{position:relative;height:360px}#surface canvas,#access{position:absolute;inset:0;width:100%;height:100%}</style>
+<button id="before">Before surface</button>
+<div id="surface" data-auto-start="false"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
+<button id="after">After surface</button>
+<div id="status"></div><div id="error" hidden></div>
+<script type="module">
+import {start} from './host.js'
+const pure=new URLSearchParams(location.search).has('pure')
+if(pure)document.querySelector('#surface').style.height='920px'
+window.ready=start({...(pure?{initialState:1}:{}),onState:value=>{window.accepted=value},fonts:[{face:16,url:'Figtree.ttf',weight:400,range:[300,900]}]})
+</script>

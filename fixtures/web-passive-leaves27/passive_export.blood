@@ -1,0 +1,8 @@
+namespace preview
+
+@export("read_surface_passive_leaves")
+pub fn read_surface_passive_leaves(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_passive_leaves(mut out)
+}
