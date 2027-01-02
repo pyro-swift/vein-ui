@@ -1,0 +1,92 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Advance, Confirm }
+@derive(Copy)
+struct Model { phase:u32=0u32, hits:u32=0u32, pure:bool=false }
+
+pub fn draw(m:Model, mut v:ui.View<Msg>) {
+    let bg=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0u32,1.0))})
+    let white=v.style(ui.Style{color:.Some(ui.Color.from_rgb(0xffffffu32,1.0)),font:ui.Font.sized(14.0,16u8)})
+    let green=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x00ff00u32,1.0)),transition:.Snap})
+    let blue=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x0000ffu32,1.0))})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:4.0,style:bg})
+    if m.pure {
+        let scope=v.open_col("scope",ui.Box{w:.Fill,h:.Hug,gap:0.0})
+        for i in 0u32..40u32 {
+            v.text_box("item-${i}","Item ${i}",.Fill,.Fixed(20.0),white)
+        }
+        v.rect("figure",ui.Box{w:.Fixed(80.0),h:.Fixed(30.0),style:green})
+        v.describe_image("Passive chart")
+        v.end(move scope)
+        v.end(move root)
+        return
+    }
+    v.text_box("first",if m.phase==1u32 {"Updated note"} else {"Initial note"},.Fill,.Fixed(24.0),white)
+    if m.phase!=2u32 {
+        v.rect("figure",ui.Box{w:.Fixed(80.0),h:.Fixed(30.0),style:green})
+        v.describe_image(if m.phase==1u32 {"Updated chart"} else {"Sample chart"})
+    }
+    v.rect("ornament",ui.Box{w:.Fixed(80.0),h:.Fixed(18.0),style:blue})
+    v.decorative()
+    v.text_box("ornament-text","Decorative caption",.Fill,.Fixed(24.0),white)
+    v.decorative()
+    v.button_box("advance","Advance",.Fill,.Fixed(32.0),white,.Advance)
+    let second=v.style(ui.Style{opacity:if m.phase==3u32 {0.0} else {1.0},transition:.Snap,
+        color:.Some(ui.Color.from_rgb(0xffffffu32,1.0)),font:ui.Font.sized(14.0,16u8)})
+    v.text_box("second","Trailing note",.Fill,.Fixed(24.0),second)
+    let control=v.open_row("confirm",ui.Box{w:.Fill,h:.Fixed(32.0)})
+    v.on_click(.Confirm)
+    v.text("label","Confirm",white)
+    v.end(move control)
+    v.end(move root)
+}
+
+pub fn on(mut m:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    if msg is .Advance {m.phase=(m.phase+1u32)%4u32}
+    else {m.hits+=1u32}
+    c
+}
+
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    let a=s.surface.win.a11y
+    let root=ui.key("root")
+    let phase=s.model.phase
+    if s.model.pure {
+        let scope=root.child("scope")
+        for i in 0u32..40u32 {
+            let .Some(sem)=a.node(scope.child("item-${i}")) else {assert false;return 0u32}
+            assert sem.role is .Label && sem.bounds.w>0.0 && sem.bounds.h>0.0
+        }
+        let .Some(fig)=a.node(scope.child("figure")) else {assert false;return 0u32}
+        assert fig.role is .Image && fig.bounds.w>0.0 && fig.bounds.h>0.0
+        return 100u32
+    }
+    let .Some(first)=a.node(root.child("first")) else {assert false;return 0u32}
+    assert first.role is .Label && first.bounds.w>0.0 && first.bounds.h>0.0
+    assert a.speak(first.id).contains(if phase==1u32 {"Updated note"} else {"Initial note"})
+    if phase==2u32 {assert a.node(root.child("figure")).is_none()}
+    else {
+        let .Some(fig)=a.node(root.child("figure")) else {assert false;return 0u32}
+        assert fig.role is .Image && fig.bounds.w>0.0 && fig.bounds.h>0.0
+        assert a.speak(fig.id).contains(if phase==1u32 {"Updated chart"} else {"Sample chart"})
+    }
+    if phase==3u32 {assert a.node(root.child("second")).is_none()}
+    else {assert a.node(root.child("second")) is .Some(sem) && sem.role is .Label && sem.bounds.h>0.0}
+    assert a.node(root.child("ornament")).is_none() && a.node(root.child("ornament-text")).is_none()
+    assert a.speak(root.child("confirm")).starts_with("Confirm")
+    s.model.hits*4u32+phase
+}
+
+
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value>1u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.pure=value==1u32
+    true
+}

@@ -1,0 +1,24 @@
+parent Canvas 2D {"state":0,"ax":[["button","Advance"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+parent Canvas 2D {"state":1,"ax":[["button","Advance"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+parent Canvas 2D {"state":2,"ax":[["button","Advance"],["button","Confirm"]],"ink":{"green":0,"blue":1440,"secondWhite":216}}
+parent Canvas 2D {"state":3,"ax":[["button","Advance"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":0}}
+parent Canvas 2D {"state":0,"ax":[["button","Advance"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+candidate Canvas 2D {"state":0,"ax":[["StaticText","Initial note"],["image","Sample chart"],["button","Advance"],["StaticText","Trailing note"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+candidate Canvas 2D {"state":1,"ax":[["StaticText","Updated note"],["image","Updated chart"],["button","Advance"],["StaticText","Trailing note"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+candidate Canvas 2D {"state":2,"ax":[["StaticText","Initial note"],["button","Advance"],["StaticText","Trailing note"],["button","Confirm"]],"ink":{"green":0,"blue":1440,"secondWhite":216}}
+candidate Canvas 2D {"state":3,"ax":[["StaticText","Initial note"],["image","Sample chart"],["button","Advance"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":0}}
+candidate Canvas 2D {"state":0,"ax":[["StaticText","Initial note"],["image","Sample chart"],["button","Advance"],["StaticText","Trailing note"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+PASS incomplete passive transfer refused Canvas 2D
+PASS passive-only nested column 41 leaves and zero controls Canvas 2D
+parent WebGPU {"state":0,"ax":[["button","Advance"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+parent WebGPU {"state":1,"ax":[["button","Advance"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+parent WebGPU {"state":2,"ax":[["button","Advance"],["button","Confirm"]],"ink":{"green":0,"blue":1440,"secondWhite":216}}
+parent WebGPU {"state":3,"ax":[["button","Advance"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":0}}
+parent WebGPU {"state":0,"ax":[["button","Advance"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+candidate WebGPU {"state":0,"ax":[["StaticText","Initial note"],["image","Sample chart"],["button","Advance"],["StaticText","Trailing note"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+candidate WebGPU {"state":1,"ax":[["StaticText","Updated note"],["image","Updated chart"],["button","Advance"],["StaticText","Trailing note"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+candidate WebGPU {"state":2,"ax":[["StaticText","Initial note"],["button","Advance"],["StaticText","Trailing note"],["button","Confirm"]],"ink":{"green":0,"blue":1440,"secondWhite":216}}
+candidate WebGPU {"state":3,"ax":[["StaticText","Initial note"],["image","Sample chart"],["button","Advance"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":0}}
+candidate WebGPU {"state":0,"ax":[["StaticText","Initial note"],["image","Sample chart"],["button","Advance"],["StaticText","Trailing note"],["button","Confirm"]],"ink":{"green":2400,"blue":1440,"secondWhite":216}}
+PASS incomplete passive transfer refused WebGPU
+PASS passive-only nested column 41 leaves and zero controls WebGPU
