@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --wrapped-runs || $2 == --anchored-runs || $2 == --passive-leaves-parent || $2 == --passive-leaves || $2 == --field-presentation || $2 == --disabled-field-presentation || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners || $2 == --field-owners || $2 == --inline-measure ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--wrapped-runs|--anchored-runs|--passive-leaves-parent|--passive-leaves|--field-presentation|--disabled-field-presentation|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners|--field-owners|--inline-measure]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --wrapped-runs || $2 == --anchored-runs || $2 == --passive-leaves-parent || $2 == --passive-leaves || $2 == --field-presentation || $2 == --disabled-field-presentation || $2 == --field-focus-area || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners || $2 == --field-owners || $2 == --inline-measure ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--wrapped-runs|--anchored-runs|--passive-leaves-parent|--passive-leaves|--field-presentation|--disabled-field-presentation|--field-focus-area|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners|--field-owners|--inline-measure]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 if [[ ${2:-} != --orphan-focus-mac ]]; then
     clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
@@ -32,7 +32,7 @@ build_preview() (
     cp tools/ui-preview/{frame,package}.blood "$fixture/view.blood" pkg/preview/
     echo "Workspace { members:[$members,\"std\",\"pkg/ui/web\",\"pkg/preview\"] }" >workspace.blood
     : >imports.txt
-    if [[ $1 == fonts || $2 == draw-measure27 || $2 == web-wrapped-runs27 || $2 == web-passive-leaves27 || $2 == web-field-presentation27 || $2 == web-disabled-field-presentation27 || $2 == web-inline-measure27 ]]; then
+    if [[ $1 == fonts || $2 == draw-measure27 || $2 == web-wrapped-runs27 || $2 == web-passive-leaves27 || $2 == web-field-presentation27 || $2 == web-disabled-field-presentation27 || $2 == field-focus-area27 || $2 == web-inline-measure27 ]]; then
         python3 "$repo/scripts/stage-blood27.py" . "${4:-web-font}"
         if [[ $2 == web-inline-measure27 ]]; then
             cp "$fixture/index.html" "$out/$1/index.html"
@@ -40,7 +40,7 @@ build_preview() (
             local font_fixture="$repo/fixtures/font-roles26"
             (cd "$font_fixture/fonts" && shasum -a 256 -c SHA256SUMS)
             local page="$font_fixture/index.html"
-            if [[ $2 == text-wrap27 || $2 == draw-measure27 || $2 == web-wrapped-runs27 || $2 == web-passive-leaves27 || $2 == web-field-presentation27 || $2 == web-disabled-field-presentation27 ]]; then page="$fixture/index.html"; fi
+            if [[ $2 == text-wrap27 || $2 == draw-measure27 || $2 == web-wrapped-runs27 || $2 == web-passive-leaves27 || $2 == web-field-presentation27 || $2 == web-disabled-field-presentation27 || $2 == field-focus-area27 ]]; then page="$fixture/index.html"; fi
             cp "$page" "$font_fixture/fonts/"{*.ttf,*LICENSE.txt,SHA256SUMS} "$out/$1/"
         fi
         if [[ $1 != import-free ]]; then
@@ -131,6 +131,9 @@ PY
             grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' capacity.log
         )
     fi
+    if [[ $2 == field-focus-area27 ]]; then
+        cp "$fixture/state.blood" "$repo/fixtures/web-passive-leaves27/passive_export.blood" "$repo/fixtures/web-field-presentation27/export.blood" pkg/preview/
+    fi
     if [[ $2 == web-disabled-field-presentation27 ]]; then
         cp "$fixture/state.blood" "$repo/fixtures/web-passive-leaves27/passive_export.blood" "$repo/fixtures/web-field-presentation27/export.blood" pkg/preview/
         if [[ $1 == candidate ]]; then
@@ -156,7 +159,7 @@ DEP
         "$blood" --db "$build/db" test pkg/preview/native_probe.blood --engine native | tee native.log
         grep -Fq 'executed=5 passed=5 failed=0 skipped=0 refused=0' native.log
     fi
-    if [[ $1 != fonts && $1 != legacy && ! ( $1 == parent && ( $2 == choice-owners27 || $2 == field-owners27 ) ) && $2 != web-lifecycle27 && $2 != draw-measure27 && $2 != web-wrapped-runs27 && $2 != web-passive-leaves27 && $2 != web-field-presentation27 && $2 != web-disabled-field-presentation27 && $2 != orphan-focus27 && $2 != web-inline-measure27 ]]; then
+    if [[ $1 != fonts && $1 != legacy && ! ( $1 == parent && ( $2 == choice-owners27 || $2 == field-owners27 ) ) && $2 != web-lifecycle27 && $2 != draw-measure27 && $2 != web-wrapped-runs27 && $2 != web-passive-leaves27 && $2 != web-field-presentation27 && $2 != web-disabled-field-presentation27 && $2 != field-focus-area27 && $2 != orphan-focus27 && $2 != web-inline-measure27 ]]; then
         if [[ $2 == web-popup-nav27 && $1 != parent ]]; then
             "$blood" --db "$build/db" test pkg/preview/native_probe.blood pkg/preview/wire_probe.blood pkg/ui/web/surface_tests.blood --engine native | tee native.log
             grep -Fq 'executed=28 passed=28 failed=0 skipped=0 refused=0' native.log
@@ -183,6 +186,26 @@ console.log('Verified preview imports', expected)
 JS
     copy_host . "$out/$1"
 )
+
+if [[ ${2:-} == --field-focus-area ]]; then
+    profile=web-font-radio-group-wrapped-runs-passive-leaves-field-presentation-disabled
+    build_preview web field-focus-area27 128 "$profile"
+    if [[ $(uname -sm) == 'Darwin arm64' ]]; then
+        members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
+        blood27_workspace "$out/native" mac-field-vertical-radio
+        (
+            cd "$out/native"
+            mkdir probe
+            cp "$repo/fixtures/field-focus-area27/"{view,native}.blood probe/
+            echo 'Package {name:"preview",deps:[Dep{name:"ui",allow_ffi:true}]}' >probe/package.blood
+            echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
+            "$blood" --db "$out/native-db" test probe/native.blood --engine native --show-output --timeout 60
+        ) | tee "$out/native.log"
+        grep -Fq 'executed=2 passed=2 failed=0 skipped=0 refused=0' "$out/native.log"
+    fi
+    echo "Field focus area evidence: $out"
+    exit
+fi
 
 if [[ ${2:-} == --disabled-field-presentation ]]; then
     parent=web-font-radio-group-wrapped-runs-passive-leaves-field-presentation
