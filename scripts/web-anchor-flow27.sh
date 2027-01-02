@@ -134,10 +134,8 @@ for kind in ordinary font; do
         [[ "$kind" != font ]] || profile=web-font-mixed-ordinary-groups
         blood27_workspace "$build" "$profile"
         if $range_candidate; then
-            mkdir -p "$out/previous-host"
-            cp "$build/pkg/ui/web/js/"{host,window}.js "$out/previous-host/"
             mkdir -p "$out/previous-host/$kind"
-            mv "$out/previous-host/"{host,window}.js "$out/previous-host/$kind/"
+            cp "$build/pkg/ui/web/js/"{host,window}.js "$out/previous-host/$kind/"
             next=web-range-sliders
             [[ "$kind" != font ]] || next=web-font-range-sliders
             python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
@@ -303,6 +301,10 @@ elif $range_slider; then
     if $range_candidate; then flags=(--strict); fi
     node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
     node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
+    if $range_candidate; then
+        node "$fixture/browser.cjs" "$out/ordinary" --old-host "$out/previous-host/ordinary" 2>&1 | tee -a "$log"
+        node "$fixture/browser.cjs" "$out/font" --font --old-host "$out/previous-host/font" 2>&1 | tee -a "$log"
+    fi
 elif $mixed_group; then
     flags=()
     if $mixed_candidate; then flags=(--strict); fi

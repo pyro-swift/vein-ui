@@ -58,7 +58,8 @@
     "web-number-editor",
     "polite-notice-declaration",
     "web-polite-notice",
-    "web-mixed-groups"
+    "web-mixed-groups",
+    "web-range-sliders"
   ],
   "rebases": [
     "layout-environment",
@@ -157,7 +158,8 @@
     "web-number-editor": "ec7633c68a454e17447caec1cc26c7cfe8edcddd2f6ac2cce957551bca7ceb70",
     "polite-notice-declaration": "f1ddde7718ca162f119f12d805c8a8f50ba4234d813835e6f755a127fee432bd",
     "web-polite-notice": "164c3c8636e5c376f4777c188aa2abb84ec1a3d352ade4c8ae9b4e681db8836a",
-    "web-mixed-groups": "eb8763d6f6fd1a3970a02454293e85e55bc7ddcd1429e5b61bf47f70ed2a61e9"
+    "web-mixed-groups": "eb8763d6f6fd1a3970a02454293e85e55bc7ddcd1429e5b61bf47f70ed2a61e9",
+    "web-range-sliders": "69589506c5e719d87ab84526a5ecfb5e632084d65ca46ae11232a143f9f3e49e"
   },
   "profiles": {
     "stock": {
@@ -1789,6 +1791,20 @@
         "web-mixed-groups"
       ],
       "sha256": "35d2268af783c581e2e49151f86ae0e323e062c9ead3b26bddeed982dc5f330f"
+    },
+    "web-range-sliders": {
+      "base": "web-mixed-ordinary-groups",
+      "patches": [
+        "web-range-sliders"
+      ],
+      "sha256": "d04092cd452ff114102ba4b9b94bac20aae90512f9db352323e867da5d06c90f"
+    },
+    "web-font-range-sliders": {
+      "base": "web-font-mixed-ordinary-groups",
+      "patches": [
+        "web-range-sliders"
+      ],
+      "sha256": "9b9b5cbe1c3cb0654dc04a79c8f995024cd0b40ed4c8daf3e06e83f0d061f169"
     }
   },
   "rebase_sources": {

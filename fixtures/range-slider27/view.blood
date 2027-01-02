@@ -32,6 +32,7 @@ fn thumb(s:Model,mut v:ui.View<Msg>, upper:bool,style:ui.StyleId) {
     v.on_key(.Home,ui.Mods{},.Bound(upper,false))
     v.on_key(.End,ui.Mods{},.Bound(upper,true))
     v.on_key(.PageUp,ui.Mods{},.Step(upper,4))
+    if upper {v.on_key(.PageDown,ui.Mods{},.Step(upper,-4))}
     v.on_key(.PageDown,ui.Mods{shift:true},.Step(upper,-10))
     v.on_key(.PageUp,ui.Mods{shift:true},.Step(upper,10))
     v.on_drag(|e| match e.kind {.Move=>.Some(Msg.Drag(upper,e.ratio_x())),_=>.None})
@@ -50,10 +51,10 @@ pub fn draw(s:Model,mut v:ui.View<Msg>) {
 pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
     match move msg {
         .Keep=>()
-        .Step(upper,delta)=>{if upper {s.high=std.num.clamp<i32>(s.high+delta,s.low,50)} else {s.low=std.num.clamp<i32>(s.low+delta,0,s.high)};s.steps+=1u32}
-        .Bound(upper,end)=>{if upper {s.high=if end {50} else {s.low}} else {s.low=if end {s.high} else {0}};s.steps+=1u32}
-        .Drag(upper,x)=>{let n=(x*50.0).to_i32();if upper {s.high=std.num.clamp<i32>(n,s.low,50)} else {s.low=std.num.clamp<i32>(n,0,s.high)};s.drags+=1u32}
-        .Shape=>{s.mode=(s.mode+1u32)%6u32}
+        .Step(upper,delta)=>{if upper {s.high=std.num.clamp<i32>(s.high+delta,s.low,50)} else {s.low=std.num.clamp<i32>(s.low+delta,0,if s.mode==5u32 {50} else {s.high})};s.steps+=1u32}
+        .Bound(upper,end)=>{if upper {s.high=if end {50} else {s.low}} else {s.low=if end {if s.mode==5u32 {50} else {s.high}} else {0}};s.steps+=1u32}
+        .Drag(upper,x)=>{let n=(x*50.0).to_i32();if upper {s.high=std.num.clamp<i32>(n,s.low,50)} else {s.low=std.num.clamp<i32>(n,0,if s.mode==5u32 {50} else {s.high})};s.drags+=1u32}
+        .Shape=>{s.mode=(s.mode+1u32)%6u32;if s.mode==0u32 && s.low>s.high {s.high=s.low}}
         .Edit(t)=>{s.text=move t}
     }
     c

@@ -1,0 +1,290 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -453,9 +453,9 @@
+ // the original control identity, geometry, label and draft text.
+ pub const SEM_NUMBER_EDITOR: u16 = 11u16
+ 
+-// Marks are ordered by node. Require one explicit adjustable, non-slider
+-// range declaration; conflicting or invalid metadata does not claim a role.
+-priv fn number_range(decl: ui.engine.Decl, node: u32) -> Option<ui.engine.Mark> {
++// Marks are ordered by node. Require exactly one declared range of the
++// requested kind; conflicting or invalid metadata does not claim a role.
++priv fn exact_range(decl: ui.engine.Decl, node: u32, kind: u8) -> Option<ui.engine.Mark> {
+     let lo=0u64
+     let hi=decl.marks.len()
+     while lo<hi {
+@@ -467,7 +467,7 @@
+         let m=decl.marks[i]
+         if m.node!=node {break}
+         if !(m.extra==ui.engine.MARK_RANGE || m.extra==ui.engine.MARK_RANGE_ADJ || m.extra==ui.engine.MARK_SLIDER) {continue}
+-        if found.is_some() || m.extra!=ui.engine.MARK_RANGE_ADJ {return .None}
++        if found.is_some() || m.extra!=kind {return .None}
+         let current=std.f32.from_bits(m.aux0)
+         let min=std.f32.from_bits(m.aux1)
+         let max=std.f32.from_bits(m.aux2)
+@@ -477,6 +477,28 @@
+     found
+ }
+ 
++// The slider uses the existing physical control and accepted button-key mask.
++// Six extra exact chords are independent of the range's floating-point bits.
++pub const SEM_RANGE_SLIDER: u16 = 13u16
++priv fn slider_owner<Msg>(win: ui.Scene<Msg>, row: ui.engine.A11yNode, node: u32) -> Option<ui.engine.A11yNode> {
++    if row.role!=ui.engine.Role.Button.raw() || row.label_len==0u32 || row.pad!=0u32
++        || (row.reserved & 255u16)!=0u16 || (row.flags & (ui.SELECTABLE | ui.CHECKED | ui.SELECTED | ui.EXPANDED | ui.READ_ONLY))!=0u8 {return .None}
++    let decl=win.slab.v.decl
++    if node.to_u64()>=decl.len() || decl.id[node.to_u64()].bits!=row.id {return .None}
++    let .Some(mark)=exact_range(decl,node,ui.engine.MARK_SLIDER) else {return .None}
++    if (row.flags & CTRL_OVERLAY)==0u8 && has_active_modal_dialog(win) {return .None}
++    let mask=0u16
++    if row.id==win.eph.focus.bits && (row.flags & ui.DISABLED)==0u8 {
++        if win.has_owned_key(.Left,ui.Mods{}) {mask|=256u16}
++        if win.has_owned_key(.Right,ui.Mods{}) {mask|=512u16}
++        if win.has_owned_key(.PageUp,ui.Mods{}) {mask|=1024u16}
++        if win.has_owned_key(.PageDown,ui.Mods{}) {mask|=2048u16}
++        if win.has_owned_key(.PageUp,ui.Mods{shift:true}) {mask|=4096u16}
++        if win.has_owned_key(.PageDown,ui.Mods{shift:true}) {mask|=8192u16}
++    }
++    .Some(ui.engine.A11yNode{reserved:SEM_RANGE_SLIDER|mask,pad:mark.aux0,pos_in_set:mark.aux1,set_size:mark.aux2,..row})
++}
++
+ priv fn collect_number_editors<Msg>(win: ui.Scene<Msg>, field_nodes: Vec<u32>, mut controls: Vec<ui.engine.A11yNode>, mut owners: Vec<ui.engine.A11yNode>) {
+     let decl=win.slab.v.decl
+     let modal=Option<bool>.None
+@@ -493,7 +515,7 @@
+         if ix.to_u64()>=decl.len() || decl.id[ix.to_u64()].bits!=row.id || row.label_len==0u32 || row.pad!=0u32
+             || (row.reserved & (255u16 | 32768u16))!=0u16 {continue}
+         let id=ui.Id{bits:row.id}
+-        let .Some(m)=number_range(decl,ix) else {continue}
++        let .Some(m)=exact_range(decl,ix,ui.engine.MARK_RANGE_ADJ) else {continue}
+         let .Some(sem)=win.a11y.node(id) else {continue}
+         if sem.composite is .Some(c) && !(c.role is .TextEntry) {continue}
+         if modal.is_none() {modal=.Some(has_active_modal_dialog(win))}
+@@ -799,6 +821,7 @@
+     if field_cap > 0 { s.field_control_nodes.reserve(field_cap) }
+     s.win.project_controls(mut s.mirror)
+     let focus_in_controls = false
++    let slider_owners: Vec<ui.engine.A11yNode> = []
+     for hit in s.mirror.hits {
+         if hit.kind is .Button && s.win.a11y.node(hit.id) is .Some(sem) {
+             if has_multiline && sem.role is .TextField && is_multiline_field_id(s.win.slab.v.fields.view_of(), hit.id) {
+@@ -864,6 +887,9 @@
+             if node.id == s.win.eph.focus.bits { focus_in_controls = true }
+             if sem.role is .TextField && sem.composite is .Some(field) && field.role is .TextEntry {
+                 add_field_owner(s.win.a11y,mut s.field_owners,node,field)
++            }
++            if sem.composite.is_none() && node.role==ui.engine.Role.Button.raw() {
++                if slider_owner(s.win,node,hit.node) is .Some(owner) {slider_owners.push(owner)}
+             }
+             s.controls.push(node)
+         }
+@@ -875,6 +901,7 @@
+     collect_live_status(s.win,mut s.group_owners)
+     collect_number_editors(s.win,s.field_control_nodes,mut s.controls,mut s.group_owners)
+     collect_polite_notices(s.win,s.controls,mut s.group_owners)
++    for owner in slider_owners {s.group_owners.push(owner)}
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+     // field survives control projection (and omits declared label placeholders on empty fields).
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -246,7 +246,7 @@
+       if (at + len > nameBytes || vat + vlen > nameBytes) throw Error('Invalid name range')
+       const flags = d.getUint8(A11Y.flags)
+       const reserved = d.getUint16(A11Y.reserved, true)
+-      if (plane === planes.groupOwners && reserved > 255) throw Error('Invalid group owner kind')
++      if (plane === planes.groupOwners && reserved > 255 && ((reserved & 255) !== 13 || (reserved & 0xc000))) throw Error('Invalid group owner kind')
+       if (plane !== planes.controls && plane !== planes.groupOwners && reserved > 3) throw Error('Invalid semantic owner kind')
+       controls.push({
+         id: d.getBigUint64(A11Y.id, true),
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -339,6 +339,7 @@
+       mix(Number(c.id & 0xffffffffn)); mix(Number(c.id >> 32n))
+       mix(Number(c.parent & 0xffffffffn)); mix(Number(c.parent >> 32n))
+       mix(c.choice); mix(c.list); mix(c.flags); mixStr(c.name)
++      if (c.choice === SEM_RANGE_SLIDER) { mix(c.posInSet); mix(c.setSize); mix(c.ownedNav) }
+       if (c.choice === SEM_POLITE_NOTICE) { mix(c.posInSet); mix(c.setSize); mixStr(c.value) }
+       if (c.choice === SEM_ORDINARY_GROUP_MEMBER || c.choice === SEM_DIALOG_TRIGGER || c.choice === SEM_ORDINARY_LIST_ITEM || c.choice === SEM_NUMBER_EDITOR) {
+         mix(c.posInSet); mix(c.setSize)
+@@ -452,6 +453,36 @@
+ }
+ 
+ 
++const SEM_RANGE_SLIDER = 13
++function prepareRangeSliders(frame) {
++  if (!frame.groupOwners?.some(m=>m.choice===SEM_RANGE_SLIDER)) return null
++  const fail=()=>{throw Error('Invalid range slider owner')}
++  const real=new Map(frame.controls.map(c=>[c.id,c]))
++  if(real.size!==frame.controls.length || real.has(0n)) fail()
++  const values=new Map(), bits=new DataView(new ArrayBuffer(4))
++  const f32=n=>{bits.setUint32(0,n,true);return bits.getFloat32(0,true)}
++  for(const m of frame.groupOwners) {
++    if(m.choice!==SEM_RANGE_SLIDER)continue
++    const c=real.get(m.id)
++    if(!c || values.has(m.id) || m.role!==ROLE.button || c.role!==m.role ||
++       c.parent!==m.parent || c.flags!==m.flags || c.name!==m.name || !c.name || c.value!==m.value ||
++       c.choice || c.list || c.listAutocomplete || c.emptyBackspace ||
++       (c.flags & (A11Y_FLAG.selectable|A11Y_FLAG.checked|A11Y_FLAG.selected|A11Y_FLAG.expanded|A11Y_FLAG.readOnly)) ||
++       !m.rect.every((v,i)=>Number.isFinite(v)&&v===c.rect[i]) || !(m.rect[2]>0&&m.rect[3]>0) ||
++       (frame.modal&&!(c.flags&CTRL_OVERLAY)) ||
++       !Number.isInteger(m.ownedNav) || m.ownedNav<0 || m.ownedNav>63 ||
++       ((m.ownedNav || c.ownedNav) && (frame.focus!==c.id || (c.flags&A11Y_FLAG.disabled)))) fail()
++    const codes=[m.list,m.posInSet,m.setSize]
++    if(codes.some(n=>!Number.isInteger(n)||n<0||n>0xffffffff))fail()
++    const [now,min,max]=codes.map(f32)
++    if(![now,min,max].every(Number.isFinite)||min>max||now<min||now>max)fail()
++    values.set(m.id,{now,min,max,mask:m.ownedNav})
++  }
++  if(frame.semanticOwners?.some(m=>values.has(m.id)) ||
++      frame.groupOwners.some(m=>m.choice!==SEM_RANGE_SLIDER&&m.choice!==SEM_ORDINARY_GROUP_MEMBER&&m.choice!==SEM_LIVE_STATUS&&values.has(m.id))) fail()
++  return values
++}
++
+ function prepareNumberEditors(frame) {
+   if (!frame.groupOwners?.some(m=>m.choice===SEM_NUMBER_EDITOR)) return null
+   const fail=()=>{throw Error('Invalid number editor owner')}
+@@ -693,6 +724,8 @@
+   const noticeEvents=preparePoliteNotices(frame)
+   if (noticeEvents) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_POLITE_NOTICE)}
+ 
++  const rangeSliders=prepareRangeSliders(frame)
++  if(rangeSliders) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_RANGE_SLIDER)}
+   const numberEditors=prepareNumberEditors(frame)
+   if(numberEditors) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_NUMBER_EDITOR)}
+   const liveValues=prepareLiveStatus(frame)
+@@ -719,7 +752,7 @@
+     for (const [list,plan] of plans)
+       list.groupedChildren=[...new Set(list.children.map(id=>plan.owners.get(id)??id))]
+   }
+-  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents}
++  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders}
+   const fail = () => { throw Error('Invalid semantic owner relation') }
+   const controls = new Map()
+   for (const control of semanticControls) {
+@@ -766,7 +799,7 @@
+       }
+     }
+   }
+-  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents}
++  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders}
+ }
+ 
+ // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
+@@ -781,7 +814,7 @@
+   const scope = ++nextScope
+   const idFor = c => 'blood-choice-' + scope + '-' + c.id.toString(16)
+   let suggestionOwner = null, ownedNavigation = null
+-  let emptyBackspaceOwner = null, numberOwner = null
++  let emptyBackspaceOwner = null, numberOwner = null, sliderOwner = null
+   let navigationAccepted = false
+   let revealTab = 0
+   // Canvas paints the labels. Only their accepted text belongs in the
+@@ -1249,10 +1282,25 @@
+       }
+       return
+     }
++    const sliderMask = navigationAccepted && e.keyCode !== 229 &&
++      document.activeElement===e.target && nodes.get(lastFocus)===e.target &&
++      sliderOwner?.node===e.target && !e.target.disabled && (!modalOpen || accessOverlay?.contains(e.target))
++      ? sliderOwner.mask : 0
++    const sliderKey = e.shiftKey
++      ? (e.key==='PageUp' && (sliderMask&16) ? 63276 : e.key==='PageDown' && (sliderMask&32) ? 63277 : 0)
++      : (e.key==='ArrowLeft' && (sliderMask&1) ? 63234 : e.key==='ArrowRight' && (sliderMask&2) ? 63235 :
++         e.key==='PageUp' && (sliderMask&4) ? 63276 : e.key==='PageDown' && (sliderMask&8) ? 63277 : 0)
++    if(sliderKey) {
++      noteTab(false)
++      e.preventDefault()
++      setClass('pointer-focus',false)
++      if(!e.repeat) send(ev.key,e.shiftKey ? 2 : 0,sliderKey)
++      return
++    }
+     noteTab(e.key === 'Tab' && e.keyCode !== 229 ? e : false)
+     // Keep the existing overlay-button arrow behavior; base composites use
+     // the current accepted UI role and exact focus owner, never an arbitrary button.
+-    const overlayArrow = navigationAccepted && document.activeElement === e.target
++    const overlayArrow = navigationAccepted && sliderOwner?.node!==e.target && document.activeElement === e.target
+       && !e.target.disabled && e.keyCode !== 229
+       && accessOverlay?.contains(e.target) && e.target?.tagName === 'BUTTON'
+       ? (e.key === 'ArrowUp' ? 63232 : e.key === 'ArrowDown' ? 63233 : 0)
+@@ -1309,7 +1357,7 @@
+   }
+ 
+   const sync = (frame, pointerDown, prepared = null) => {
+-    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,numberEditors} = prepared ?? prepareChoices(frame,idFor)
++    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,numberEditors,rangeSliders} = prepared ?? prepareChoices(frame,idFor)
+     const prevSyncing = syncing
+     syncing = true
+     navigationAccepted = false
+@@ -1317,6 +1365,7 @@
+     ownedNavigation = null
+     emptyBackspaceOwner = null
+     numberOwner = null
++    sliderOwner = null
+     let clearedParkedFocus = false
+     let restoredFocusId = 0n
+     const active = document.activeElement
+@@ -1403,24 +1452,27 @@
+         b.removeAttribute('aria-setsize')
+         const isMixedSwitch = c.role === ROLE.switch && c.value === 'mixed'
+         if (input) setChoiceAttribute(b, 'aria-autocomplete', autocomplete ? 'list' : null)
+-        const numeric=numberEditors?.get(c.id)
+-        const role = numeric ? 'spinbutton' : selectOnly || autocomplete ? 'combobox' : !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
++        const numeric=numberEditors?.get(c.id),slider=rangeSliders?.get(c.id),range=numeric??slider
++        const role = slider ? 'slider' : numeric ? 'spinbutton' : selectOnly || autocomplete ? 'combobox' : !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
+         if (!selectOnly && b.dataset.selectOnly) {
+           b.removeAttribute('id')
+           delete b.dataset.selectOnly
+         }
+-        if (b.role && b.role !== role && (role || ['combobox', 'listbox', 'option', 'spinbutton'].includes(b.role))) {
++        if (b.role && b.role !== role && (role || ['combobox', 'listbox', 'option', 'spinbutton', 'slider'].includes(b.role))) {
+           for (const attr of ['role', 'aria-controls', 'aria-activedescendant', 'aria-owns',
+             'aria-multiselectable', 'aria-selected', 'aria-checked', 'id']) b.removeAttribute(attr)
+         }
+         if (role) {
+           if (b.role !== role) b.role = role
+-          if (numeric) {
++          if (range) {
+             b.dataset.numberEditor='1'
+-            setChoiceAttribute(b,'aria-valuemin',String(numeric.min))
+-            setChoiceAttribute(b,'aria-valuemax',String(numeric.max))
+-            setChoiceAttribute(b,'aria-valuenow',String(numeric.now))
+-            if(c.id===nextFocus && !disabled && !readOnly && numeric.mask) numberOwner={node:b,mask:numeric.mask}
++            setChoiceAttribute(b,'aria-valuemin',String(range.min))
++            setChoiceAttribute(b,'aria-valuemax',String(range.max))
++            setChoiceAttribute(b,'aria-valuenow',String(range.now))
++            if(c.id===nextFocus && !disabled && !readOnly) {
++              if(slider) sliderOwner={node:b,mask:slider.mask}
++              else if(numeric.mask) numberOwner={node:b,mask:numeric.mask}
++            }
+           } else if (selectOnly) {
+             b.dataset.selectOnly = '1'
+             setChoiceAttribute(b,'id',idFor(c))
+@@ -1451,16 +1503,16 @@
+           b.removeAttribute('role')
+           b.removeAttribute('aria-checked')
+         }
+-        if (!numeric && b.dataset.numberEditor) {
++        if (!range && b.dataset.numberEditor) {
+           for(const attr of ['aria-valuemin','aria-valuemax','aria-valuenow']) b.removeAttribute(attr)
+           delete b.dataset.numberEditor
+         }
+-        const memberId=members?.has(c.id) && (!role || role==='spinbutton')
++        const memberId=members?.has(c.id) && (!role || role==='spinbutton' || role==='slider')
+         if (memberId) {
+           setChoiceAttribute(b,'id',idFor(c))
+           b.dataset.passiveGroupMember='1'
+         } else if (b.dataset.passiveGroupMember) {
+-          if (!role || role==='spinbutton') b.removeAttribute('id')
++          if (!role || role==='spinbutton' || role==='slider') b.removeAttribute('id')
+           delete b.dataset.passiveGroupMember
+         }
+         const popup=dialogTriggers?.get(c.id)
+@@ -1663,6 +1715,7 @@
+     ownedNavigation = null
+     emptyBackspaceOwner = null
+     numberOwner = null
++    sliderOwner = null
+     suggestionOwner = null
+   }
+   sync.quiesceEditors = () => {
