@@ -1,0 +1,160 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Advance, Inspect, Confirm }
+@derive(Copy)
+struct Model { phase:u64=0u64, hits:u64=0u64, confirms:u64=0u64 }
+
+fn list_id(key:str)->ui.Id {ui.key("root").child(key)}
+fn row_id(list:str,key:u64)->ui.Id {list_id(list).child("item-${key}")}
+fn count(phase:u64)->u64 {if phase==1u64 {3u64} else {2u64}}
+fn key_at(phase:u64,i:u64)->u64 {
+    if phase==0u64 {i+1u64}
+    else if phase==1u64 {3u64-i}
+    else {if i==0u64 {3u64}else{1u64}}
+}
+fn content(named:bool,key:u64)->str {if named {"Article ${key}"} else {"Note ${key}"}}
+
+fn list(phase:u64,named:bool,mut v:ui.View<Msg>) {
+    let n=count(phase)
+    let root=v.open_list(if named {"named"} else {"unnamed"},ui.Box{w:.Fill,h:.Fixed(96.0)},
+        ui.ListAt{first:0u64,end:n,anchor:0u64,top:0.0,sticky:.None,count:n})
+    for i in 0u64..n {
+        let key=key_at(phase,i)
+        let text=content(named,key)
+        if (named && key==1u64) || (!named && key==2u64) {
+            let row=v.open_row("item-${key}",ui.Box{w:.Fill,h:.Fixed(32.0)})
+            v.text_box("body",text,.Fill,.Fixed(24.0),ui.StyleId.none())
+            if named {v.decorative()}
+            v.end(move row)
+            if named {v.describe_label(text)}
+        } else {
+            // A direct Text child of open_list already has Seat.Row and its
+            // own natural name; no artificial duplicate row label is needed.
+            v.text_box("item-${key}",text,.Fill,.Fixed(32.0),ui.StyleId.none())
+        }
+    }
+    v.end(move root)
+    if named {v.describe_label("Reading list")}
+}
+
+fn draw(s:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:4.0})
+    v.text_box("intro","Ordinary note",.Fill,.Fixed(24.0),ui.StyleId.none())
+    v.button_box("advance","Advance",.Fill,.Fixed(28.0),ui.StyleId.none(),.Advance)
+    list(s.phase,true,mut v)
+    list(s.phase,false,mut v)
+    let actions=v.open_list("actions",ui.Box{w:.Fill,h:.Fixed(40.0)},
+        ui.ListAt{first:0u64,end:1u64,anchor:0u64,top:0.0,sticky:.None,count:1u64})
+    let row=v.open_row("item-1",ui.Box{w:.Fill,h:.Fixed(32.0)})
+    v.text_box("body","Action item",.Fill,.Fixed(24.0),ui.StyleId.none());v.decorative()
+    v.button_box("inspect","Inspect",.Hug,.Fixed(28.0),ui.StyleId.none(),.Inspect)
+    v.end(move row);v.describe_label("Action item")
+    v.end(move actions);v.describe_label("Action list")
+    v.button_box("confirm","Confirm",.Fill,.Fixed(28.0),ui.StyleId.none(),.Confirm)
+    v.end(move root)
+}
+
+fn on(mut s:Model,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match msg {
+        .Advance=>s.phase=(s.phase+1u64)%3u64
+        .Inspect=>s.hits+=1u64
+        .Confirm=>s.confirms+=1u64
+    }
+    cmds
+}
+
+fn name_is(s:ui.web.Surface<Msg>,id:ui.Id,want:str)->bool {
+    let .Some(n)=s.win.a11y.node(id) else {return false}
+    if n.label_len.to_u64()!=want.len(){return false}
+    let bytes=s.win.a11y.curr.name_bytes()
+    for i in 0u64..want.len() {
+        if bytes[n.label_at.to_u64()+i]!=want.byte(i){return false}
+    }
+    true
+}
+fn check_logical(s:ui.web.Surface<Msg>,phase:u64,named:bool) {
+    let key=if named {"named"} else {"unnamed"}
+    let l=list_id(key)
+    let .Some(owner)=s.win.a11y.node(l) else {assert false;return}
+    assert owner.role is .List && name_is(s,l,if named {"Reading list"}else{""})
+    assert s.win.control(l).is_none()
+    assert owner.passive_named_list_node==named
+    let n=count(phase)
+    for i in 0u64..n {
+        let item_key=key_at(phase,i)
+        let row=row_id(key,item_key)
+        let .Some(item)=s.win.a11y.node(row) else {assert false;return}
+        assert item.role is .ListItem && item.parent==l && item.pos_in_set==i+1u64 && item.set_size==n
+        assert item.composite.is_none() && (item.flags & ui.SELECTABLE)==0u8
+        assert s.win.control(row).is_none()
+        let actual_name=content(named,item_key)
+        if !named && item_key==2u64 {
+            // Content is the nested real Label, not an invented row name.
+            assert name_is(s,row,"")
+            let .Some(body)=s.win.a11y.node(row.child("body")) else {assert false;return}
+            assert body.role is .Label && body.parent==row && body.passive_leaf
+            assert name_is(s,body.id,actual_name)
+        } else {
+            assert name_is(s,row,actual_name)
+            assert s.win.a11y.node(row.child("body")).is_none()
+        }
+        // The explicit named row is already recognized by the existing
+        // named-list helper. Its absence below is not a naming failure.
+        assert s.win.a11y.curr.ordinary_list_row(row).is_some()==(named && item_key==1u64)
+        assert !item.passive_leaf
+        let _=dbg("phase=${phase} named=${named} key=${item_key} id=${row.bits} position=${item.pos_in_set}/${item.set_size} logical_name=${item.label_len} ordinary_pair=${named && item_key==1u64}")
+    }
+    if phase==0u64 {assert s.win.a11y.node(row_id(key,3u64)).is_none()}
+    if phase==2u64 {assert s.win.a11y.node(row_id(key,2u64)).is_none()}
+}
+
+fn act(mut s:ui.web.Surface<Msg>,mut model:Model,id:ui.Id,kind:u32,t:u64)->ui.web.FrameHeader {
+    s.step_with(mut model,t,ui.engine.EV_A11Y_ACTION,kind,
+        id.bits.to_u32().to_i32(),(id.bits>>32u64).to_u32().to_i32(),draw,on)
+}
+fn check_packet(s:ui.web.Surface<Msg>,h:ui.web.FrameHeader,phase:u64) {
+    check_logical(s,phase,true);check_logical(s,phase,false)
+    let action=row_id("actions",1u64).child("inspect")
+    let advance=ui.key("root").child("advance")
+    let confirm=ui.key("root").child("confirm")
+    assert h.controls==3u32 && h.semantic_owners==0u32 && h.group_owners==2u32 && h.passive_leaves==1u32
+    assert s.controls[0].id==advance.bits && s.controls[1].id==action.bits && s.controls[2].id==confirm.bits
+    assert s.controls[1].parent==row_id("actions",1u64).bits
+    let seed=s.controls[0]
+    let groups:[ui.engine.A11yNode;2]=[seed;2]
+    assert s.copy_group_owners(mut groups)==2u32
+    assert groups[0].id==list_id("actions").bits && groups[0].reserved==ui.web.SEM_ORDINARY_LIST
+    assert groups[1].id==row_id("actions",1u64).bits && groups[1].reserved==ui.web.SEM_ORDINARY_LIST_ITEM
+    let leaves:[ui.engine.A11yNode;1]=[seed]
+    assert s.copy_passive_leaves(mut leaves)==1u32
+    assert leaves[0].id==ui.key("root").child("intro").bits && leaves[0].role==ui.engine.Role.Label.raw()
+    assert h.runs>3u32
+    // The packet has no list, row or label records for either reading list;
+    // the independent row action and ordinary passive label are positive.
+    let _=dbg("packet phase=${phase} controls=${h.controls} groups=${h.group_owners} leaves=${h.passive_leaves} runs=${h.runs}")
+}
+
+test "ordinary passive rows exist logically but have no Web owner or leaf record" {
+    let s=ui.web.Surface.open<Msg>(358.0,400.0,true)
+    let model=Model{}
+    let h=s.step_with(mut model,1000u64,0u32,0u32,0,0,draw,on)
+    check_packet(s,h,0u64)
+    let advance=ui.key("root").child("advance")
+    let action=row_id("actions",1u64).child("inspect")
+    let confirm=ui.key("root").child("confirm")
+    let _=act(mut s,mut model,row_id("named",1u64),ui.engine.A11Y_ACT_PRESS,2000u64)
+    assert model.phase==0u64 && model.hits==0u64 && model.confirms==0u64
+    let _=act(mut s,mut model,row_id("named",1u64),ui.engine.A11Y_ACT_FOCUS,3000u64)
+    assert s.win.focused()!=row_id("named",1u64)
+    let h=act(mut s,mut model,advance,ui.engine.A11Y_ACT_PRESS,4000u64)
+    assert model.phase==1u64
+    check_packet(s,h,1u64)
+    let _=act(mut s,mut model,action,ui.engine.A11Y_ACT_PRESS,5000u64)
+    assert model.hits==1u64
+    let h=act(mut s,mut model,advance,ui.engine.A11Y_ACT_PRESS,6000u64)
+    assert model.phase==2u64
+    check_packet(s,h,2u64)
+    let _=act(mut s,mut model,confirm,ui.engine.A11Y_ACT_PRESS,7000u64)
+    assert model.confirms==1u64 && model.hits==1u64
+}

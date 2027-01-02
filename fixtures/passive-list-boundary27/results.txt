@@ -1,0 +1,21 @@
+Blood 0.0.27, Mac arm64 native Surface writer; exact cumulative profile ui_sha256=93d526f70dd181a8f6874a3ebb58fdfe356d14fc37074ecdb43f698b3dfbc161
+49 pristine checks; focused witness 1/1 passed.
+phase=0 named=true key=1 id=8182394307490003574 position=1/2 logical_name=9 ordinary_pair=true
+phase=0 named=true key=2 id=5936521155510534757 position=2/2 logical_name=9 ordinary_pair=false
+phase=0 named=false key=1 id=14179102960030721419 position=1/2 logical_name=6 ordinary_pair=false
+phase=0 named=false key=2 id=16656912626336439704 position=2/2 logical_name=0 ordinary_pair=false
+packet phase=0 controls=3 groups=2 leaves=1 runs=9
+phase=1 named=true key=3 id=52994640593376763 position=1/3 logical_name=9 ordinary_pair=false
+phase=1 named=true key=2 id=5936521155510534757 position=2/3 logical_name=9 ordinary_pair=false
+phase=1 named=true key=1 id=8182394307490003574 position=3/3 logical_name=9 ordinary_pair=true
+phase=1 named=false key=3 id=13112152361027881478 position=1/3 logical_name=6 ordinary_pair=false
+phase=1 named=false key=2 id=16656912626336439704 position=2/3 logical_name=0 ordinary_pair=false
+phase=1 named=false key=1 id=14179102960030721419 position=3/3 logical_name=6 ordinary_pair=false
+packet phase=1 controls=3 groups=2 leaves=1 runs=11
+phase=2 named=true key=3 id=52994640593376763 position=1/2 logical_name=9 ordinary_pair=false
+phase=2 named=true key=1 id=8182394307490003574 position=2/2 logical_name=9 ordinary_pair=true
+phase=2 named=false key=3 id=13112152361027881478 position=1/2 logical_name=6 ordinary_pair=false
+phase=2 named=false key=1 id=14179102960030721419 position=2/2 logical_name=6 ordinary_pair=false
+packet phase=2 controls=3 groups=2 leaves=1 runs=9
+Groups: only positive action list and row. Leaves: only ordinary note. Controls: Advance, Inspect, Confirm.
+No browser or platform accessibility rerun; exclusion established before the host receives records.
