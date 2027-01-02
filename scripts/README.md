@@ -24,6 +24,8 @@ Run gates from the repository root. Most scripts are tied to a specific Blood re
 
 For the [Blood 0.0.27 historical profile](../docs/blood27.md), start with [qualify-blood27.sh](qualify-blood27.sh). Select the [verified profile stage](stage-blood27.py), [local Web build](web-blood27.sh) or the serial Mac runner with `--blood27` as needed.
 
+Run `scripts/web-blood27.sh "$pin27" --wrapped-runs` for [ordinary measured Web text wrapping](../fixtures/web-wrapped-runs27/README.md).
+
 Run `scripts/web-blood27.sh "$pin27" --inline-measure` for [inline anchored Hug, draw-time measurement and Tab exit on ordinary Web](../fixtures/web-inline-measure27/README.md).
 
 Run `scripts/web-full-reveal27.sh "$pin27"` for [whole-field focus reveal on the exact editable Web profiles](../fixtures/web-full-reveal27/README.md).

@@ -1,0 +1,49 @@
+Chromium 159.0.8154.113
+parent Canvas 2D 800 soft {"box":[8,28],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":13}
+parent Canvas 2D 800 hard {"box":[60,100],"lines":["First\nSecond"],"inkRight":85.80117797851562,"inkHeight":10}
+parent Canvas 2D 800 token {"box":[132,152],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+parent Canvas 2D 320 soft {"box":[8,48],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":10}
+parent Canvas 2D 320 hard {"box":[80,120],"lines":["First\nSecond"],"inkRight":85.80117797851562,"inkHeight":10}
+parent Canvas 2D 320 token {"box":[152,192],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+parent Canvas 2D 180 soft {"box":[8,88],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":10}
+parent Canvas 2D 180 hard {"box":[120,160],"lines":["First\nSecond"],"inkRight":85.80117797851562,"inkHeight":10}
+parent Canvas 2D 180 token {"box":[192,252],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+parent Canvas 2D 800 soft {"box":[8,28],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":13}
+parent Canvas 2D 800 hard {"box":[60,100],"lines":["First\nSecond"],"inkRight":85.80117797851562,"inkHeight":10}
+parent Canvas 2D 800 token {"box":[132,152],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+candidate Canvas 2D 800 soft {"box":[8,28],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":13}
+candidate Canvas 2D 800 hard {"box":[60,100],"lines":["First","Second"],"inkRight":54.96148681640625,"inkHeight":30}
+candidate Canvas 2D 800 token {"box":[132,152],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+candidate Canvas 2D 320 soft {"box":[8,48],"lines":["A measured line needs to retain its final words","when the available space changes OMEGA"],"inkRight":294.833740234375,"inkHeight":33}
+candidate Canvas 2D 320 hard {"box":[80,120],"lines":["First","Second"],"inkRight":54.96148681640625,"inkHeight":30}
+candidate Canvas 2D 320 token {"box":[152,192],"lines":["WWWWWWWWWWWWWWWWWWWWWW","WWWTAIL"],"inkRight":303.4447326660156,"inkHeight":30}
+candidate Canvas 2D 180 soft {"box":[8,88],"lines":["A measured line needs to","retain its final words when","the available space","changes OMEGA"],"inkRight":170.9702911376953,"inkHeight":73}
+candidate Canvas 2D 180 hard {"box":[120,160],"lines":["First","Second"],"inkRight":54.96148681640625,"inkHeight":30}
+candidate Canvas 2D 180 token {"box":[192,252],"lines":["WWWWWWWWWWWW","WWWWWWWWWWWW","WTAIL"],"inkRight":169.0912322998047,"inkHeight":50}
+candidate Canvas 2D 800 soft {"box":[8,28],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":13}
+candidate Canvas 2D 800 hard {"box":[60,100],"lines":["First","Second"],"inkRight":54.96148681640625,"inkHeight":30}
+candidate Canvas 2D 800 token {"box":[132,152],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+parent WebGPU 800 soft {"box":[8,28],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":13}
+parent WebGPU 800 hard {"box":[60,100],"lines":["First\nSecond"],"inkRight":85.80117797851562,"inkHeight":10}
+parent WebGPU 800 token {"box":[132,152],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+parent WebGPU 320 soft {"box":[8,48],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":10}
+parent WebGPU 320 hard {"box":[80,120],"lines":["First\nSecond"],"inkRight":85.80117797851562,"inkHeight":10}
+parent WebGPU 320 token {"box":[152,192],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+parent WebGPU 180 soft {"box":[8,88],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":10}
+parent WebGPU 180 hard {"box":[120,160],"lines":["First\nSecond"],"inkRight":85.80117797851562,"inkHeight":10}
+parent WebGPU 180 token {"box":[192,252],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+parent WebGPU 800 soft {"box":[8,28],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":13}
+parent WebGPU 800 hard {"box":[60,100],"lines":["First\nSecond"],"inkRight":85.80117797851562,"inkHeight":10}
+parent WebGPU 800 token {"box":[132,152],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+candidate WebGPU 800 soft {"box":[8,28],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":13}
+candidate WebGPU 800 hard {"box":[60,100],"lines":["First","Second"],"inkRight":54.96148681640625,"inkHeight":30}
+candidate WebGPU 800 token {"box":[132,152],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
+candidate WebGPU 320 soft {"box":[8,48],"lines":["A measured line needs to retain its final words","when the available space changes OMEGA"],"inkRight":294.833740234375,"inkHeight":33}
+candidate WebGPU 320 hard {"box":[80,120],"lines":["First","Second"],"inkRight":54.96148681640625,"inkHeight":30}
+candidate WebGPU 320 token {"box":[152,192],"lines":["WWWWWWWWWWWWWWWWWWWWWW","WWWTAIL"],"inkRight":303.4447326660156,"inkHeight":30}
+candidate WebGPU 180 soft {"box":[8,88],"lines":["A measured line needs to","retain its final words when","the available space","changes OMEGA"],"inkRight":170.9702911376953,"inkHeight":73}
+candidate WebGPU 180 hard {"box":[120,160],"lines":["First","Second"],"inkRight":54.96148681640625,"inkHeight":30}
+candidate WebGPU 180 token {"box":[192,252],"lines":["WWWWWWWWWWWW","WWWWWWWWWWWW","WTAIL"],"inkRight":169.0912322998047,"inkHeight":50}
+candidate WebGPU 800 soft {"box":[8,28],"lines":["A measured line needs to retain its final words when the available space changes OMEGA"],"inkRight":565.5158081054688,"inkHeight":13}
+candidate WebGPU 800 hard {"box":[60,100],"lines":["First","Second"],"inkRight":54.96148681640625,"inkHeight":30}
+candidate WebGPU 800 token {"box":[132,152],"lines":["WWWWWWWWWWWWWWWWWWWWWWWWWTAIL"],"inkRight":371.034423828125,"inkHeight":10}
