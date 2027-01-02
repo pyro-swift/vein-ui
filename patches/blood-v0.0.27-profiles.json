@@ -76,7 +76,8 @@
     "web-passive-leaves",
     "web-field-presentation",
     "web-disabled-field-presentation",
-    "web-passive-progress"
+    "web-passive-progress",
+    "web-passive-separator"
   ],
   "rebases": [
     "layout-environment",
@@ -194,7 +195,8 @@
     "web-passive-leaves": "65608a0178e89d43263a43c4d747421285cd00c055637e8d7b006d2935130f50",
     "web-field-presentation": "f5e4c82062021bad3b7353191da73d924501917bc3ba70e8f810c85d4511c969",
     "web-disabled-field-presentation": "dcad97a05424219157c7d6ca6d3852b3fbf5b964543cd3602d825d616db00d52",
-    "web-passive-progress": "b81c070651297c322d625d489023061b196f87b8b7347145343bf2257afb1013"
+    "web-passive-progress": "b81c070651297c322d625d489023061b196f87b8b7347145343bf2257afb1013",
+    "web-passive-separator": "749ce4ec56ebbccff0b5939817dd643ed4842ec527ba1c9604d5c6bb4772fac5"
   },
   "profiles": {
     "stock": {
@@ -2174,6 +2176,11 @@
       "base": "web-font-radio-group-wrapped-runs-passive-leaves-field-presentation-disabled",
       "patches": ["web-passive-progress"],
       "sha256": "7c073e05def59252ab96007ae372f984468f13767a3014cbd7b96def411e3f9f"
+    },
+    "web-font-radio-group-wrapped-runs-passive-leaves-field-presentation-disabled-progress-separator": {
+      "base": "web-font-radio-group-wrapped-runs-passive-leaves-field-presentation-disabled-progress",
+      "patches": ["web-passive-separator"],
+      "sha256": "793efbdac073fb0df7f4beaf169db9c215ec49e30b8ef8a7ac82c2d9a16e0b67"
     }
   },
   "rebase_sources": {

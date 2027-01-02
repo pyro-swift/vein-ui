@@ -1,0 +1,268 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -94,6 +94,9 @@
+ // A native A11yNode is never encoded with these tags or range fields.
+ pub const PASSIVE_PROGRESS_V1: u16 = 1u16
+ pub const PASSIVE_PROGRESS_INDETERMINATE_V1: u16 = 2u16
++// V1 separator variants have no extra payload. Their tags name the direction.
++pub const PASSIVE_SEPARATOR_HORIZONTAL_V1: u16 = 3u16
++pub const PASSIVE_SEPARATOR_VERTICAL_V1: u16 = 4u16
+ 
+ /// One node as a screen reader sees it. `parent` is its nearest emitted ancestor (`Id.none()` at
+ /// the root); its label and value are bytes of its tree's `bytes`, each with its hash for the
+@@ -121,13 +124,14 @@
+     passive_named_list_node: bool = false
+     passive_leaf: bool = false
+     progress: Option<PassiveProgress> = .None
++    separator: Option<ui.SeparatorOrientation> = .None
+ }
+ 
+ @budget(max_heap_allocs: 0)
+ priv fn same_sem(a: ui.engine.Sem, b: ui.engine.Sem) -> bool {
+     a.parent == b.parent && a.role == b.role && a.label == b.label && a.value == b.value && a.flags == b.flags
+         && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite && a.passive_named_group == b.passive_named_group
+-        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node && a.passive_leaf == b.passive_leaf && a.progress == b.progress
++        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node && a.passive_leaf == b.passive_leaf && a.progress == b.progress && a.separator == b.separator
+ }
+ 
+ /// FNV-1a over `len` bytes of `bytes` from `at`: what the diff compares labels and values by.
+@@ -196,6 +200,8 @@
+         // They are never part of native Sem.to_abi or list membership.
+         if sem.progress is .Some(p) {
+             out.push(passive_progress_record_v1(node,p,ordinal))
++        } else if sem.separator is .Some(direction) {
++            out.push(ui.engine.A11yNode{reserved:if direction is .Horizontal {PASSIVE_SEPARATOR_HORIZONTAL_V1}else{PASSIVE_SEPARATOR_VERTICAL_V1},pad:ordinal,..node})
+         } else {
+             out.push(ui.engine.A11yNode{pad:ordinal,
+                 flags:node.flags | (if over {overlay_flag}else{0u8}),..node})
+@@ -1413,6 +1419,8 @@
+         let notice_duplicate = false
+         let progress_mark = Option<u64>.None
+         let progress_duplicate = false
++        let separator_mark = Option<u64>.None
++        let separator_duplicate = false
+         m = loop (q: u64 = m) {
+             if q < decl.marks.len() && decl.marks[q].node.to_u64() == i {
+                 let mk = decl.marks[q]
+@@ -1451,6 +1459,9 @@
+                 }
+                 if mk.extra == MARK_PROGRESS || mk.extra == MARK_PROGRESS_INDETERMINATE {
+                     if progress_mark.is_some() { progress_duplicate = true } else { progress_mark = .Some(q) }
++                }
++                if mk.extra == MARK_SEPARATOR {
++                    if separator_mark.is_some() { separator_duplicate = true } else { separator_mark = .Some(q) }
+                 }
+                 if mk.extra == MARK_POLITE_NOTICE {
+                     if notice.is_some() { notice_duplicate = true } else { notice = .Some(q) }
+@@ -1574,11 +1585,20 @@
+                 sem_parent = owner
+                 o = origin
+             }
+-            let progress = Option<PassiveProgress>.None
+-            if !progress_duplicate && final_role is .Group && explicit_label.is_some() && label_len>0u32
++            let named_passive_leaf = final_role is .Group && explicit_label.is_some() && label_len>0u32
+                 && !is_interactive && !has_range && !is_right_click && !is_live_polite
+                 && composite.is_none() && vlen==0u32 && (flags & (255u8 ^ ui.DISABLED))==0u8
+-                && decl.end[i].to_u64()==i+1u64 && seat is .Plain && progress_mark is .Some(pi) {
++                && decl.end[i].to_u64()==i+1u64 && seat is .Plain
++            let progress = Option<PassiveProgress>.None
++            let separator = Option<ui.SeparatorOrientation>.None
++            if named_passive_leaf && !separator_duplicate && progress_mark.is_none() && separator_mark is .Some(si) {
++                let mk=decl.marks[si]
++                if mk.value_len==0u32 && mk.aux1==0u32 && mk.aux2==0u32 {
++                    if mk.aux0==1u32 {separator=.Some(.Horizontal)}
++                    else if mk.aux0==2u32 {separator=.Some(.Vertical)}
++                }
++            }
++            if named_passive_leaf && !progress_duplicate && separator_mark.is_none() && progress_mark is .Some(pi) {
+                 let mk=decl.marks[pi]
+                 if mk.extra==MARK_PROGRESS_INDETERMINATE {
+                     progress=.Some(PassiveProgress{determinate:false})
+@@ -1615,16 +1635,17 @@
+                 pos_in_set: pos
+                 set_size: of
+                 composite
+-                passive_named_group: final_role is .Group && explicit_label.is_some() && !is_interactive && !has_range && !is_right_click && composite.is_none() && progress.is_none()
++                passive_named_group: final_role is .Group && explicit_label.is_some() && !is_interactive && !has_range && !is_right_click && composite.is_none() && progress.is_none() && separator.is_none()
+                 passive_unnamed_group: ((final_role is .Group && (k is .Row(_) | .Col(_) | .Stack))
+                     || (final_role is .Grid && k is .Grid)) && explicit_label.is_none() && llen == 0u32
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+                 passive_named_list_node: (final_role is .List | .ListItem) && explicit_label.is_some()
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+-                passive_leaf: progress.is_some() || ((final_role is .Label | .Image) && llen>0u32 && vcopied==0u32 && !is_live_polite
++                passive_leaf: progress.is_some() || separator.is_some() || ((final_role is .Label | .Image) && llen>0u32 && vcopied==0u32 && !is_live_polite
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+                     && decl.end[i].to_u64()==i+1u64)
+                 progress
++                separator
+                 bounds: ui.Rect {
+                     x: a11y_rel_offset(r.x, o.x),
+                     y: a11y_rel_offset(r.y, o.y),
+--- a/pkg/ui/sem.blood
++++ b/pkg/ui/sem.blood
+@@ -6,6 +6,9 @@
+ pub enum CompositeRole { ListBox, Option, TabList, Tab, TabPanel, Range, Checkbox, Radio, Alert, TextEntry, SelectOnlyComboBox, DialogTrigger }
+ @derive(Copy, Eq)
+ pub enum CheckState { Unset, Off, On, Mixed }
++/// Explicit semantic direction of a passive separator, independent of paint.
++@derive(Copy, Eq)
++pub enum SeparatorOrientation { Horizontal, Vertical }
+ @derive(Copy, Eq)
+ pub struct RangeSem { min: u64, max: u64, value: u64, step: u64 }
+ @derive(Copy, Eq)
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -3332,6 +3332,7 @@
+ pub const MARK_ROVING_TAB: u8 = 16u8
+ pub const MARK_PROGRESS: u8 = 17u8
+ pub const MARK_PROGRESS_INDETERMINATE: u8 = 18u8
++pub const MARK_SEPARATOR: u8 = 19u8
+ pub const MARK_CLICK_LABEL: u8 = 4u8
+ pub const MARK_RANGE: u8 = 5u8
+ pub const MARK_RANGE_ADJ: u8 = 6u8
+@@ -3515,6 +3516,17 @@
+     v.memo_edit(node.to_u64())
+ }
+ 
++/// Describe a named passive separator. Its semantic orientation is explicit,
++/// not inferred from geometry, and this mark grants no action or focus.
++pub fn View.describe_separator<Msg>(mut v: ui.View<Msg>, orientation: ui.SeparatorOrientation) {
++    let .Some(node)=last_scoped_node(v) else { return }
++    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark{
++        node, extra:ui.engine.MARK_SEPARATOR, flags:0u8, value_at:0u32, value_len:0u32,
++        aux0:if orientation is .Horizontal {1u32}else{2u32},
++    })
++    v.memo_edit(node.to_u64())
++}
++
+ /// Set the target node's (and, for a container, its subtree's) screen-reader traversal index.
+ pub fn View.describe_traversal<Msg>(mut v: ui.View<Msg>, index: i32) {
+     let .Some(node) = last_scoped_node(v) else { return }
+--- a/pkg/ui/web/js/abi.js
++++ b/pkg/ui/web/js/abi.js
+@@ -194,6 +194,9 @@
+   maxBits: A11Y.setSize,
+ })
+ 
++// V1 separator variants use only the discriminant; all value/set fields remain zero.
++export const PASSIVE_SEPARATOR_V1 = Object.freeze({horizontal:3,vertical:4})
++
+ export const SURFACE = Object.freeze({
+   slotId: 0,
+   flags: 4,
+--- a/pkg/ui/web/js/abi_check.js
++++ b/pkg/ui/web/js/abi_check.js
+@@ -290,6 +290,8 @@
+   assert.equal(abi.PASSIVE_PROGRESS_V1.indeterminate,a11yConsts.get('PASSIVE_PROGRESS_INDETERMINATE_V1'))
+   assert.equal(abi.PASSIVE_PROGRESS_V1.minBits,a11yLayout.offsets.get('pos_in_set'))
+   assert.equal(abi.PASSIVE_PROGRESS_V1.maxBits,a11yLayout.offsets.get('set_size'))
++  assert.equal(abi.PASSIVE_SEPARATOR_V1.horizontal,a11yConsts.get('PASSIVE_SEPARATOR_HORIZONTAL_V1'))
++  assert.equal(abi.PASSIVE_SEPARATOR_V1.vertical,a11yConsts.get('PASSIVE_SEPARATOR_VERTICAL_V1'))
+ 
+   for (const [k, c] of [
+     ['checked', 'CHECKED'], ['expanded', 'EXPANDED'], ['selected', 'SELECTED'],
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -1,4 +1,4 @@
+-import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE, PASSIVE_PROGRESS_V1 } from './abi.js'
++import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE, PASSIVE_PROGRESS_V1, PASSIVE_SEPARATOR_V1 } from './abi.js'
+ import { bindEditor } from './editor.js'
+ import { loadTextFonts, openWindow } from './window.js'
+ import { load, renderer } from './render.js'
+@@ -362,6 +362,7 @@
+         mix(r.choice);mixStr(r.value)
+         if(r.progress.kind==='determinate'){mix(r.progress.minBits);mix(r.progress.maxBits)}
+       }
++      if(r.separator)mix(r.choice)
+     }
+   }
+   mix(frame.modal ? 1 : 0)
+@@ -816,14 +817,17 @@
+   for(const m of [...frame.semanticOwners??[],...frame.groupOwners??[]])seen.add(m.id)
+   for(const r of frame.passiveLeaves){
+     const over=!!(r.flags&CTRL_OVERLAY),list=over?overlay:base
+-    const progress=r.progress
+-    const validKind=progress?(
++    const progress=r.progress,separator=r.separator
++    const validKind=progress?(!separator&&
+        r.role===ROLE.group && (
+        (r.choice===PASSIVE_PROGRESS_V1.determinate && progress.kind==='determinate' && !!r.value) ||
+        (r.choice===PASSIVE_PROGRESS_V1.indeterminate && progress.kind==='indeterminate' && !r.value)))
++       :separator?(r.role===ROLE.group&&!r.value&&(
++          (r.choice===PASSIVE_SEPARATOR_V1.horizontal&&separator.orientation==='horizontal')||
++          (r.choice===PASSIVE_SEPARATOR_V1.vertical&&separator.orientation==='vertical')))
+        :([ROLE.label,ROLE.image].includes(r.role)&&!r.choice&&!r.value)
+     if(!r.id||r.id===r.parent||seen.has(r.id)||!validKind||
+-        (r.flags&~A11Y_FLAG.disabled)||frame.modal||over||(progress&&r.id===frame.focus)||
++        (r.flags&~A11Y_FLAG.disabled)||frame.modal||over||((progress||separator)&&r.id===frame.focus)||
+         r.ownedNav||r.posInSet||r.setSize||!r.name||
+         !r.rect.every(Number.isFinite)||!(r.rect[2]>0&&r.rect[3]>0)||
+         !Number.isInteger(r.list)||r.list<0||r.list>(over?overlays:bases)||
+@@ -999,14 +1003,18 @@
+           node=document.createElement('span');node.id=idFor(r);node.dataset.passiveLeaf='1'
+           applySrOnlyStyle(node);leafNodes.set(r.id,node)
+         }
+-        const progress=r.progress
++        const progress=r.progress,separator=r.separator
+         const determinate=progress?.kind==='determinate'
+         setChoiceAttribute(node,'aria-valuemin',determinate?String(progress.min):null)
+         setChoiceAttribute(node,'aria-valuemax',determinate?String(progress.max):null)
+         setChoiceAttribute(node,'aria-valuenow',determinate?String(progress.now):null)
+-        setChoiceAttribute(node,'aria-disabled',progress&&(r.flags&A11Y_FLAG.disabled)?'true':null)
++        setChoiceAttribute(node,'aria-orientation',separator?.orientation??null)
++        setChoiceAttribute(node,'aria-disabled',(progress||separator)&&(r.flags&A11Y_FLAG.disabled)?'true':null)
+         if(progress){
+           setChoiceAttribute(node,'role','progressbar');setChoiceAttribute(node,'aria-label',r.name)
++          if(node.textContent)node.textContent=''
++        }else if(separator){
++          setChoiceAttribute(node,'role','separator');setChoiceAttribute(node,'aria-label',r.name)
+           if(node.textContent)node.textContent=''
+         }else if(r.role===ROLE.image){
+           setChoiceAttribute(node,'role','img');setChoiceAttribute(node,'aria-label',r.name)
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -2,7 +2,7 @@
+   ABI_VERSION, HEADER_WORDS, HEADER_BYTES, MAX_EDIT_BYTES,
+   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
+   FLAG_REVEAL_TAB_FORWARD, FLAG_REVEAL_TAB_REVERSE,
+-  HEADER, STRIDE, A11Y, ROLE, SURFACE, FIELD_PRESENTATION, PASSIVE_PROGRESS_V1, decodeWakeup,
++  HEADER, STRIDE, A11Y, ROLE, SURFACE, FIELD_PRESENTATION, PASSIVE_PROGRESS_V1, PASSIVE_SEPARATOR_V1, decodeWakeup,
+ } from './abi.js'
+ import { readRuns, textFont, registeredTextExtent } from './render.js'
+ import { formatTrap } from './trap.js'
+@@ -347,6 +347,12 @@
+     return {kind:'determinate',now,min,max,minBits,maxBits}
+   }
+ 
++  function decodePassiveSeparatorV1(d, tag, value) {
++    if(d.getUint8(A11Y.role)!==ROLE.group || value ||
++        d.getUint32(A11Y.posInSet,true) || d.getUint32(A11Y.setSize,true)) throw Error('Invalid passive separator V1 record')
++    return {orientation:tag===PASSIVE_SEPARATOR_V1.horizontal?'horizontal':'vertical'}
++  }
++
+   const semanticDecoder = new TextDecoder('utf-8', {fatal:true,ignoreBOM:true})
+   function readControls(buffer, count, nameBytes, plane = planes.controls) {
+     const controls = []
+@@ -360,9 +366,12 @@
+       const flags = d.getUint8(A11Y.flags)
+       const reserved = d.getUint16(A11Y.reserved, true)
+       if (plane === planes.groupOwners && reserved > 255 && ((reserved & 255) !== 13 || (reserved & 0xc000))) throw Error('Invalid group owner kind')
+-      if (plane !== planes.controls && plane !== planes.groupOwners && reserved > 3) throw Error('Invalid semantic owner kind')
++      const passive=plane===planes.passiveLeaves
++      if (plane !== planes.controls && plane !== planes.groupOwners && reserved > 3 &&
++          !(passive&&reserved===PASSIVE_SEPARATOR_V1.vertical)) throw Error('Invalid semantic owner kind')
+       const value=decode.decode(new Uint8Array(buffer, planes.names.ptr + vat, vlen))
+-      const progress=plane===planes.passiveLeaves&&reserved!==0?decodePassiveProgressV1(d,reserved,value):null
++      const separator=passive&&(reserved===PASSIVE_SEPARATOR_V1.horizontal||reserved===PASSIVE_SEPARATOR_V1.vertical)?decodePassiveSeparatorV1(d,reserved,value):null
++      const progress=passive&&reserved!==0&&!separator?decodePassiveProgressV1(d,reserved,value):null
+       controls.push({
+         id: d.getBigUint64(A11Y.id, true),
+         role: d.getUint8(A11Y.role),
+@@ -377,6 +386,7 @@
+         posInSet: progress?0:d.getUint32(A11Y.posInSet, true),
+         setSize: progress?0:d.getUint32(A11Y.setSize, true),
+         ...(progress?{progress}:{}),
++        ...(separator?{separator}:{}),
+         value,
+         name: decode.decode(new Uint8Array(buffer, planes.names.ptr + at, len)),
+         rect: new Float32Array(buffer, p + A11Y.x, 4).slice(),
