@@ -65,7 +65,10 @@
     "web-select-field-meta",
     "web-button-directions",
     "web-roving-tab",
-    "web-radio-group"
+    "web-radio-group",
+    "native-tab-entry",
+    "native-roving-tab",
+    "native-radio-routing"
   ],
   "rebases": [
     "layout-environment",
@@ -80,7 +83,8 @@
     "web-font-select-only-semantics",
     "web-font-field-semantics",
     "mac-hierarchy-group-roles",
-    "modal-scope-authority-after-hidden-action"
+    "modal-scope-authority-after-hidden-action",
+    "native-roving-tab"
   ],
   "patches": {
     "composite": "b1c8cd35f099735cfe20b9bf06422cd2bcdc5288c703a94bb1defc704d80db97",
@@ -171,7 +175,10 @@
     "web-select-field-meta": "293ce152b8cbc4d4a2959039c1d82f325bdd7c92aa7c3c34c9636d29e59fdb18",
     "web-button-directions": "376c5e07b9fae3d44b36e8109d23e682dc15a2f3c143b96e0e7364a003ad6d8d",
     "web-roving-tab": "5a20315b27a07c425eed7aa3f0f570c390b951e8d58bbe8b147b45aef9597e5f",
-    "web-radio-group": "5ead4657d04a43a9a43351b4e09e00b34fefe5fb1206ae17251af95e76ab2d11"
+    "web-radio-group": "5ead4657d04a43a9a43351b4e09e00b34fefe5fb1206ae17251af95e76ab2d11",
+    "native-tab-entry": "7c8ffe18fd2a7c1da6ecc30262fadbf65bc1b0a7c8a28b23fe7e8a39b0ca94b2",
+    "native-roving-tab": "31eee8e7f4cf6441a16471459364901866a4212081e8b02f47142dab93fe3ce3",
+    "native-radio-routing": "b71b288694f66f4b52d8e55da9786776e2ecdd2ffcf85131fd43bf817acb1ff5"
   },
   "profiles": {
     "stock": {
@@ -1966,6 +1973,104 @@
         "web-radio-group"
       ],
       "sha256": "cd024eb81e42ebf136543f779da0f9f2a1ef8916481393383459a4dd5a84e5bb"
+    },
+    "portable-roving-tab": {
+      "base": "portable-field-direction-grant",
+      "patches": [
+        "native-tab-entry",
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "c3915661282de95eec320e457e5d785b4a84517a62c3ba7d4b61ea4234d3c36b"
+    },
+    "mac-roving-tab": {
+      "base": "mac-field-direction-grant",
+      "patches": [
+        "native-tab-entry",
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "e5df41b1bacae0252eb28711dd4c339107e40a3bbfc89711f44538ea47685144"
+    },
+    "mac-field-roving-tab": {
+      "base": "mac-field-field-direction-grant",
+      "patches": [
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "eaeb415ea0f9ce7fe5265bc9b963edf889a18bd59a2b3de019bd935bf784a577"
+    },
+    "mac-outline-roving-tab": {
+      "base": "mac-outline-field-direction-grant",
+      "patches": [
+        "native-tab-entry",
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "b041970135626de15ed34c16d45b1c62a5c9e89920a26017acafd91d34801c5a"
+    },
+    "mac-outline-field-roving-tab": {
+      "base": "mac-outline-field-field-direction-grant",
+      "patches": [
+        "native-tab-entry",
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "5e07b0220936551dc83ee074ace7eaa9bf12f63a60a4df5c31abe15dddf79815"
+    },
+    "mac-image-roving-tab": {
+      "base": "mac-image-field-direction-grant",
+      "patches": [
+        "native-tab-entry",
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "57a21c8d366f428a43c3a884dc8ca5928e1a2a2069882dd1cc65f5b4bf28bb7b"
+    },
+    "mac-font-roving-tab": {
+      "base": "mac-font-field-direction-grant",
+      "patches": [
+        "native-tab-entry",
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "e9a075d86b50a81c2b5bf3c68f5d1e5a1660074d39f93d2df55892a40fe152ea"
+    },
+    "mac-trace-roving-tab": {
+      "base": "mac-trace-field-direction-grant",
+      "patches": [
+        "native-tab-entry",
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "a2b7e68871774da0e576f19d4bdf65e363fb1112aa6470a3481a394f677bc61b"
+    },
+    "mac-active-trace-roving-tab": {
+      "base": "mac-active-trace-field-direction-grant",
+      "patches": [
+        "native-tab-entry",
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "e6ffede5e99ab6d63389918e6db0ac00154641f855d2f17318ecf84cf1193bfe"
+    },
+    "mac-outline-trace-roving-tab": {
+      "base": "mac-outline-trace-field-direction-grant",
+      "patches": [
+        "native-tab-entry",
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "49feb58bd4bb91ba23a8cb85f6dd5e636e3f8cad17ba3ce298da2e77186af2ca"
+    },
+    "win-d3d11-roving-tab": {
+      "base": "win-d3d11-field-direction-grant",
+      "patches": [
+        "native-tab-entry",
+        "native-roving-tab",
+        "native-radio-routing"
+      ],
+      "sha256": "95a42e81043f4676d62b3045f6c592961ec70a4d1e34c149c2d9508c096a5ce2"
     }
   },
   "rebase_sources": {
@@ -1973,7 +2078,8 @@
     "web-font-select-only-semantics": "web-select-only-semantics",
     "web-font-field-semantics": "web-field-semantics",
     "mac-hierarchy-group-roles": "mac-hierarchy",
-    "modal-scope-authority-after-hidden-action": "modal-scope-authority"
+    "modal-scope-authority-after-hidden-action": "modal-scope-authority",
+    "native-roving-tab": "web-roving-tab"
   },
   "patch_fragments": {
     "passive-group-admission": {
@@ -1981,6 +2087,12 @@
       "offset": 0,
       "length": 2797,
       "path": "pkg/ui/a11y.blood"
+    },
+    "native-radio-routing": {
+      "source": "web-radio-group",
+      "offset": 0,
+      "length": 4122,
+      "path": "pkg/ui/routing/routes.blood"
     }
   }
 }
