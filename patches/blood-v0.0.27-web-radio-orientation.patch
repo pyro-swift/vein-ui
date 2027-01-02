@@ -1,0 +1,72 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -990,7 +990,10 @@
+                     }
+                     // Disabled members remain named radio controls, but
+                     // never acquire the sequential stop or a new route.
+-                    radio_owners.push(ui.engine.A11yNode{reserved:SEM_RADIO_GROUP_MEMBER,pad:if stop {1u32}else{0u32},..node})
++                    // Bit 0 is the accepted sequential stop; bit 1
++                    // declares the already qualified column orientation.
++                    let axis=if s.win.slab.v.decl.kind[parent.to_u64()] is .Col {2u32}else{0u32}
++                    radio_owners.push(ui.engine.A11yNode{reserved:SEM_RADIO_GROUP_MEMBER,pad:axis | (if stop {1u32}else{0u32}),..node})
+                 } else if tab_cursor<accepted.tabs.len() {
+                     let tab=accepted.tabs[tab_cursor]
+                     if tab.node==hit.node && tab.target.owner.key==node.id && tab.roving!=ui.NO_NODE &&
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -746,7 +746,7 @@
+   const fail=()=>{throw Error('Invalid roving Tab relation')}
+   const controls=new Map(frame.controls.map(c=>[c.id,c]))
+   const typed=new Set((records??[]).map(m=>m.id))
+-  const plans=new Map(), stops=new Map(), radios=new Map(), radioGroups=new Set()
++  const plans=new Map(), stops=new Map(), radios=new Map(), radioGroups=new Map()
+   for(const m of rows) {
+     const c=controls.get(m.id),group=groups?.get(m.parent),radio=m.choice===SEM_RADIO_GROUP_MEMBER
+     if(frame.modal || !c || !m.id || stops.has(m.id) || radios.has(m.id) || !group || group.record.choice!==SEM_PASSIVE_GROUP ||
+@@ -754,24 +754,25 @@
+        c.role!==ROLE.button || c.role!==m.role || c.choice || c.list || c.listAutocomplete ||
+        (c.flags&(CTRL_OVERLAY|A11Y_FLAG.readOnly|A11Y_FLAG.expanded)) ||
+        (!radio&&(c.flags&(A11Y_FLAG.disabled|A11Y_FLAG.checked))) ||
+-       (radio&&(c.flags&A11Y_FLAG.disabled)&&m.list) ||
++       (radio&&(c.flags&A11Y_FLAG.disabled)&&(m.list&1)) ||
+        typed.has(c.id) || rangeSliders?.has(c.id) || dialogTriggers?.has(c.id) || m.ownedNav ||
+-       (m.list!==0 && m.list!==1) || c.flags!==m.flags || c.name!==m.name || c.value!==m.value ||
++       (m.list!==0 && m.list!==1 && (!radio || (m.list!==2 && m.list!==3))) || c.flags!==m.flags || c.name!==m.name || c.value!==m.value ||
+        c.posInSet!==m.posInSet || c.setSize!==m.setSize || !m.rect.every((v,i)=>v===c.rect[i])) fail()
++    const stop=(m.list&1)!==0, axis=radio&&(m.list&2)?'vertical':'horizontal'
+     let plan=plans.get(group)
+-    if(!plan) plans.set(group,plan={entry:0n,count:0,radio,checked:0})
+-    if(plan.radio!==radio) fail()
++    if(!plan) plans.set(group,plan={entry:0n,count:0,radio,axis,checked:0})
++    if(plan.radio!==radio || plan.axis!==axis) fail()
+     if(radio) {
+       const checked=!!(c.flags&A11Y_FLAG.checked)
+       if(checked&&++plan.checked>1) fail()
+       radios.set(c.id,checked)
+-      radioGroups.add(group.record.id)
+-    }
+-    if(m.list) {
++      radioGroups.set(group.record.id,axis)
++    }
++    if(stop) {
+       if(plan.entry) fail()
+       plan.entry=c.id
+     }
+-    if(!(c.flags&A11Y_FLAG.disabled)) stops.set(c.id,!!m.list)
++    if(!(c.flags&A11Y_FLAG.disabled)) stops.set(c.id,stop)
+   }
+   for(const c of frame.controls) {
+     const group=members?.get(c.id),plan=plans.get(group)
+@@ -932,9 +933,9 @@
+         applySrOnlyStyle(node)
+         passiveGroups.set(id,node)
+       }
+-      const radio=radioGroups?.has(id)
+-      setChoiceAttribute(node,'role',radio?'radiogroup':g.role??'group')
+-      setChoiceAttribute(node,'aria-orientation',radio?'horizontal':null)
++      const axis=radioGroups?.get(id)
++      setChoiceAttribute(node,'role',axis?'radiogroup':g.role??'group')
++      setChoiceAttribute(node,'aria-orientation',axis??null)
+       setChoiceAttribute(node,'aria-label',g.record.name)
+       setChoiceAttribute(node,'aria-owns',g.children.join(' '))
+       const row=g.role==='listitem'
