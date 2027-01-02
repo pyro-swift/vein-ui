@@ -2184,6 +2184,11 @@
       "patches": ["web-passive-separator"],
       "sha256": "793efbdac073fb0df7f4beaf169db9c215ec49e30b8ef8a7ac82c2d9a16e0b67"
     },
+    "web-font-radio-group-wrapped-runs-passive-leaves-horizontal-reveal": {
+      "base": "web-font-radio-group-wrapped-runs-passive-leaves",
+      "patches": ["web-field-horizontal-reveal"],
+      "sha256": "295faeb940620e4f29d9c3d1ad11faadd26513d0ede13e5eb5e7c596c8ec9b59"
+    },
     "web-field-horizontal-reveal": {
       "base": "stock",
       "patches": ["web-field-horizontal-reveal"],

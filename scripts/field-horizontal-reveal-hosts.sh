@@ -2,13 +2,16 @@
 # The reveal patch is JS-only; verify staged inputs, then reuse each exact Wasm.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 ]] || { echo "usage: $0 evidence-directory" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && $2 == --passive-leaves ) ]] || { echo "usage: $0 evidence-directory [--passive-leaves]" >&2; exit 2; }
 out=$(cd "$1" && pwd -P)
-for lane in baseline current; do
+lanes=(baseline current)
+if [[ ${2:-} == --passive-leaves ]]; then lanes=(current); fi
+for lane in "${lanes[@]}"; do
     profile=stock
     fixed=web-field-horizontal-reveal
     if [[ $lane == current ]]; then
         profile=web-font-radio-group-wrapped-runs-passive-leaves-field-presentation-disabled-progress-separator
+        if [[ ${2:-} == --passive-leaves ]]; then profile=web-font-radio-group-wrapped-runs-passive-leaves; fi
         fixed="$profile-horizontal-reveal"
     fi
     (cd "$out/$lane" && shasum -a 256 -c "../$lane.sha256")
