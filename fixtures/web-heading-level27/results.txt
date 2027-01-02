@@ -1,0 +1,31 @@
+Chrome 159.0.8154.113; Blood 0.0.27; ABI 2; 49 pristine checks; abi_check: ok
+backend	phase	authored levels (U=unlevelled, L=label, -=hidden)	AX levels	green pixels
+Canvas 2D	0	1,2,3,4,5,6	1,2,3,4,5,6	226,226,226,226,226,226
+Canvas 2D	1	1,6,3,4,5,6	1,6,3,4,5,6	226,226,226,226,226,226
+Canvas 2D	2	1,U,3,4,5,6	1,2,3,4,5,6	226,226,226,226,226,226
+Canvas 2D	3	1,2,3,4,5,6	1,2,3,4,5,6	226,226,226,226,226,226
+Canvas 2D	4	1,L,3,4,5,6	1,L,3,4,5,6	226,226,226,226,226,226
+Canvas 2D	5	1,-,3,4,5,6	1,-,3,4,5,6	226,0,226,226,226,226
+Canvas 2D	0	1,2,3,4,5,6	1,2,3,4,5,6	226,226,226,226,226,226
+Canvas 2D refused unknown Invalid semantic owner kind
+Canvas 2D refused foreign-role Invalid passive heading V1 record
+Canvas 2D refused set-field Invalid passive heading V1 record
+Canvas 2D refused short Incomplete semantic owner plane
+Canvas 2D refused foreign-plane Invalid live status owner
+WebGPU	0	1,2,3,4,5,6	1,2,3,4,5,6	226,226,226,226,226,226
+WebGPU	1	1,6,3,4,5,6	1,6,3,4,5,6	226,226,226,226,226,226
+WebGPU	2	1,U,3,4,5,6	1,2,3,4,5,6	226,226,226,226,226,226
+WebGPU	3	1,2,3,4,5,6	1,2,3,4,5,6	226,226,226,226,226,226
+WebGPU	4	1,L,3,4,5,6	1,L,3,4,5,6	226,226,226,226,226,226
+WebGPU	5	1,-,3,4,5,6	1,-,3,4,5,6	226,0,226,226,226,226
+WebGPU	0	1,2,3,4,5,6	1,2,3,4,5,6	226,226,226,226,226,226
+WebGPU refused unknown Invalid semantic owner kind
+WebGPU refused foreign-role Invalid passive heading V1 record
+WebGPU refused set-field Invalid passive heading V1 record
+WebGPU refused short Incomplete semantic owner plane
+WebGPU refused foreign-plane Invalid live status owner
+Canvas 2D old host rejected explicit heading tags
+WebGPU old host rejected explicit heading tags
+Retained unlevelled #475 Wasm: 14 snapshots and both short-transfer controls passed; no aria-level fabricated.
+Retained historical #473 field Wasm and exact released editor: original comparator [false,true,false,true], both backends ABI 2.
+All 268 earlier profile entries and 103 earlier patch digests unchanged.

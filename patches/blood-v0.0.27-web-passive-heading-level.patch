@@ -1,0 +1,165 @@
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -3331,4 +3331,6 @@
+ pub const MARK_MASKED_DIRECTIONS: u8 = 15u8
+ pub const MARK_ROVING_TAB: u8 = 16u8
++// 17–19 are reserved by the passive progress and separator variants.
++pub const MARK_HEADING_LEVEL: u8 = 20u8
+ pub const MARK_CLICK_LABEL: u8 = 4u8
+ pub const MARK_RANGE: u8 = 5u8
+@@ -3388,4 +3390,18 @@
+ }
+ 
++/// Mark the preceding Text as a heading with an authored level, independent
++/// of paint. An invalid level or non-Text target does not modify the declaration.
++pub fn View.describe_heading_level<Msg>(mut v: ui.View<Msg>, level:u8)->bool {
++    if level<1u8 || level>6u8 {return false}
++    let .Some(node)=last_scoped_node(v) else {return false}
++    if !(v.decl.kind[node.to_u64()] is ui.engine.Kind.Text) {return false}
++    ui.engine.insert_mark_sorted(mut v.decl,ui.engine.Mark{
++        node, is_heading:true, extra:ui.engine.MARK_HEADING_LEVEL, flags:0u8,
++        value_at:0u32, value_len:0u32, aux0:level.to_u32()
++    })
++    v.memo_edit(node.to_u64())
++    true
++}
++
+ /// Mark the target control as a switch with its checked state.
+ /// Off is distinct from a plain push button. Last write wins across `describe_switch` and
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -80,4 +80,9 @@
+     if v > 4294967295u64 { 4294967295u32 } else { v.to_u32() }
+ }
++
++// Variant-local V1 tag range in the optional passive-leaf plane only.
++// Tags 1–4 belong to progress and separator variants. Tag 0 is unlevelled.
++pub const PASSIVE_HEADING_LEVEL_V1_FIRST:u16=5u16
++pub const PASSIVE_HEADING_LEVEL_V1_LAST:u16=10u16
+ 
+ /// One node as a screen reader sees it. `parent` is its nearest emitted ancestor (`Id.none()` at
+@@ -106,4 +111,5 @@
+     passive_named_list_node: bool = false
+     passive_leaf: bool = false
++    heading_level: Option<u8> = .None
+ }
+ 
+@@ -112,5 +118,5 @@
+     a.parent == b.parent && a.role == b.role && a.label == b.label && a.value == b.value && a.flags == b.flags
+         && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite && a.passive_named_group == b.passive_named_group
+-        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node && a.passive_leaf == b.passive_leaf
++        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node && a.passive_leaf == b.passive_leaf && a.heading_level == b.heading_level
+ }
+ 
+@@ -176,5 +182,10 @@
+         if over {continue}
+         let node=sem.to_abi(sem.label_at,sem.value_at)
+-        out.push(ui.engine.A11yNode{pad:if over {overlay}else{base},
++        let tag=0u16
++        if sem.heading_level is .Some(level) {
++            if !(sem.role is .Heading) || level<1u8 || level>6u8 {continue}
++            tag=PASSIVE_HEADING_LEVEL_V1_FIRST+level.to_u16()-1u16
++        }
++        out.push(ui.engine.A11yNode{pad:if over {overlay}else{base}, reserved:tag,
+             flags:node.flags | (if over {overlay_flag}else{0u8}),..node})
+     }
+@@ -1368,4 +1379,6 @@
+         let is_adj_range = false
+         let is_heading = false
++        let heading_level=Option<u8>.None
++        let invalid_heading_level=false
+         let is_dialog = false
+         let is_draggable = false
+@@ -1389,4 +1402,10 @@
+                 }
+                 is_heading = is_heading || mk.is_heading
++                if mk.extra==MARK_HEADING_LEVEL {
++                    if heading_level.is_some() || !mk.is_heading || mk.aux0<1u32 || mk.aux0>6u32
++                        || mk.aux1!=0u32 || mk.aux2!=0u32 || mk.value_len!=0u32 {
++                        invalid_heading_level=true
++                    } else {heading_level=.Some(mk.aux0.to_u8())}
++                }
+                 is_live_polite = is_live_polite || mk.extra==MARK_LIVE_POLITE
+                 is_dialog = is_dialog || mk.is_dialog
+@@ -1568,5 +1587,7 @@
+                 passive_leaf: (final_role is .Label | .Image | .Heading) && llen>0u32 && vcopied==0u32 && !is_live_polite
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+-                    && decl.end[i].to_u64()==i+1u64
++                    && !invalid_heading_level && decl.end[i].to_u64()==i+1u64
++                heading_level: if final_role is .Heading && !invalid_heading_level && !is_interactive
++                    && !has_range && !is_right_click && composite.is_none() {heading_level} else {.None}
+                 bounds: ui.Rect {
+                     x: a11y_rel_offset(r.x, o.x),
+--- a/pkg/ui/web/js/abi.js
++++ b/pkg/ui/web/js/abi.js
+@@ -177,4 +177,8 @@
+ })
+ 
++// V1 heading tags encode levels 1–6 directly in the passive-leaf plane.
++// No native, control, set-membership or value field is repurposed.
++export const PASSIVE_HEADING_LEVEL_V1 = Object.freeze({first:5,last:10})
++
+ export const SURFACE = Object.freeze({
+   slotId: 0,
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -3,5 +3,5 @@
+   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
+   FLAG_REVEAL_TAB_FORWARD, FLAG_REVEAL_TAB_REVERSE,
+-  HEADER, STRIDE, A11Y, ROLE, SURFACE, decodeWakeup,
++  HEADER, STRIDE, A11Y, ROLE, SURFACE, PASSIVE_HEADING_LEVEL_V1, decodeWakeup,
+ } from './abi.js'
+ import { readRuns, textFont, registeredTextExtent } from './render.js'
+@@ -308,10 +308,15 @@
+       const reserved = d.getUint16(A11Y.reserved, true)
+       if (plane === planes.groupOwners && reserved > 255 && ((reserved & 255) !== 13 || (reserved & 0xc000))) throw Error('Invalid group owner kind')
+-      if (plane !== planes.controls && plane !== planes.groupOwners && reserved > 3) throw Error('Invalid semantic owner kind')
++      const explicitHeading=plane===planes.passiveLeaves &&
++        reserved>=PASSIVE_HEADING_LEVEL_V1.first && reserved<=PASSIVE_HEADING_LEVEL_V1.last
++      if (plane !== planes.controls && plane !== planes.groupOwners && reserved > 3 && !explicitHeading) throw Error('Invalid semantic owner kind')
++      if (explicitHeading && (d.getUint8(A11Y.role)!==ROLE.heading || vlen ||
++          d.getUint32(A11Y.posInSet,true) || d.getUint32(A11Y.setSize,true))) throw Error('Invalid passive heading V1 record')
+       controls.push({
+         id: d.getBigUint64(A11Y.id, true),
+         role: d.getUint8(A11Y.role),
+         parent: d.getBigUint64(A11Y.parent, true),
+-        choice: reserved & 255,
++        choice: explicitHeading?0:reserved & 255,
++        headingLevel: explicitHeading?reserved-PASSIVE_HEADING_LEVEL_V1.first+1:0,
+         ownedNav: (reserved >>> 8) & 63,
+         emptyBackspace: plane === planes.controls && !!(reserved & 16384),
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -353,4 +353,5 @@
+       mix(Number(r.id&0xffffffffn));mix(Number(r.id>>32n))
+       mix(r.role);mix(r.list);mix(r.flags);mixStr(r.name)
++      if(r.headingLevel){mix(0x48454144);mix(r.headingLevel)}
+     }
+   }
+@@ -809,4 +810,6 @@
+     if(!r.id||r.id===r.parent||seen.has(r.id)||![ROLE.label,ROLE.image,ROLE.heading].includes(r.role)||
+         (r.flags&~A11Y_FLAG.disabled)||frame.modal||over||
++        (r.headingLevel && (r.role!==ROLE.heading || r.id===frame.focus ||
++          !Number.isInteger(r.headingLevel) || r.headingLevel<1 || r.headingLevel>6))||
+         r.choice||r.ownedNav||r.posInSet||r.setSize||r.value||!r.name||
+         !r.rect.every(Number.isFinite)||!(r.rect[2]>0&&r.rect[3]>0)||
+@@ -984,9 +987,9 @@
+           applySrOnlyStyle(node);leafNodes.set(r.id,node)
+         }
++        setChoiceAttribute(node,'aria-level',r.headingLevel?String(r.headingLevel):null)
+         if(r.role===ROLE.image){
+           setChoiceAttribute(node,'role','img');setChoiceAttribute(node,'aria-label',r.name)
+           if(node.textContent)node.textContent=''
+         }else{
+-          // The engine declares a heading role, not a numeric level.
+           setChoiceAttribute(node,'role',r.role===ROLE.heading?'heading':null)
+           setChoiceAttribute(node,'aria-label',null)
+--- a/pkg/ui/web/js/abi_check.js
++++ b/pkg/ui/web/js/abi_check.js
+@@ -279,4 +279,6 @@
+ 
+   const a11yConsts = parseBloodConsts(`${a11y}\n${sem}`)
++  assert.equal(abi.PASSIVE_HEADING_LEVEL_V1.first,a11yConsts.get('PASSIVE_HEADING_LEVEL_V1_FIRST'))
++  assert.equal(abi.PASSIVE_HEADING_LEVEL_V1.last,a11yConsts.get('PASSIVE_HEADING_LEVEL_V1_LAST'))
+   for (const [k, c] of [
+     ['checked', 'CHECKED'], ['expanded', 'EXPANDED'], ['selected', 'SELECTED'],
