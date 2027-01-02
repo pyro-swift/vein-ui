@@ -1,0 +1,37 @@
+namespace preview
+
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value%16u32>1u32 || value>=32u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    if value>=16u32 {s.model.face=16u8}
+    s.model.roving=value%16u32==1u32
+
+
+    true
+}
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.activations*10000u32+s.model.moves*100u32+s.model.selected
+}
+@export("read_surface_semantic_owners")
+pub fn read_surface_semantic_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_semantic_owners(mut out)
+}
+@export("read_surface_field_owners")
+pub fn read_surface_field_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_field_owners(mut out)
+}
+@export("read_surface_group_owners")
+pub fn read_surface_group_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_group_owners(mut out)
+}

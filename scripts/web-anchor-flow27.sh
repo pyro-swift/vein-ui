@@ -18,6 +18,7 @@ range_slider=false
 range_candidate=false
 field_keys=false
 field_keys_candidate=false
+radio_group=false
 roving_tab=false
 button_group_keys_candidate=false
 button_group_keys=false
@@ -41,12 +42,13 @@ elif [[ ${1:-} == --range-slider ]]; then range_slider=true; shift;
 elif [[ ${1:-} == --range-slider-candidate ]]; then range_slider=true; range_candidate=true; shift;
 elif [[ ${1:-} == --field-keys ]]; then field_keys=true; shift;
 elif [[ ${1:-} == --field-keys-candidate ]]; then field_keys=true; field_keys_candidate=true; shift;
+elif [[ ${1:-} == --radio-group ]]; then radio_group=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --roving-tab ]]; then roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --button-group-keys-candidate ]]; then button_group_keys=true; button_group_keys_candidate=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --button-group-keys ]]; then button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --select-field-meta ]]; then select_field_meta=true; shift;
 elif [[ ${1:-} == --select-field-meta-candidate ]]; then select_field_meta=true; select_field_candidate=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--roving-tab|--button-group-keys|--button-group-keys-candidate|--select-field-meta|--select-field-meta-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--radio-group|--roving-tab|--button-group-keys|--button-group-keys-candidate|--select-field-meta|--select-field-meta-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -82,6 +84,7 @@ if $field_keys; then fixture="$repo/fixtures/field-keys27"; fi
 if $select_field_meta; then fixture="$repo/fixtures/select-field-meta27"; fi
 if $button_group_keys; then fixture="$repo/fixtures/button-group-keys27"; fi
 if $roving_tab; then fixture="$repo/fixtures/roving-tab27"; fi
+if $radio_group; then fixture="$repo/fixtures/radio-group27"; fi
 owners="$repo/fixtures/option-groups27"
 if { $hover_native || { $named_row_lists && ! $ordinary_lists; } || { $text_group && $text_group_native; }; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
     native_name=hover-native
@@ -404,7 +407,7 @@ elif $select_field_meta; then
     if $select_field_candidate || $button_group_keys_candidate; then flags=(--strict); fi
     node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
     node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
-    if $select_field_candidate || $button_group_keys_candidate || $roving_tab; then
+    if { $select_field_candidate || $button_group_keys_candidate || $roving_tab; } && ! $radio_group; then
         node "$fixture/browser.cjs" "$out/ordinary" --old-host "$out/previous-host/ordinary" 2>&1 | tee -a "$log"
         node "$fixture/browser.cjs" "$out/font" --font --old-host "$out/previous-host/font" 2>&1 | tee -a "$log"
     fi

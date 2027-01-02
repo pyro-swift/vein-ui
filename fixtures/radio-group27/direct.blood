@@ -1,0 +1,43 @@
+namespace preview
+
+test "declared Radio On and Off are retained while explicit focus and activation remain distinct" {
+    provide {std.sys.SystemStdio} {
+        for roving in [false,true] {
+            let w=ui.Scene.open<Msg>(64,520.0,280.0)
+            defer w.close()
+            let shell=ui.FakeShell{}
+            let s=Model{roving}
+            w.prefer(.Instant)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            for i in 1u32..5u32 {
+                let .Some(n)=w.a11y.node(member(i)) else {assert false;return}
+                let .Some(c)=n.composite else {assert false;return}
+                assert n.role is .Button && c.role is .Radio && c.checked==(if i==1u32 {.On}else{.Off})
+                assert c.selected==(i==1u32)
+                assert ((n.flags & ui.DISABLED)!=0u8)==(i==3u32)
+                assert n.parent==group_id()
+            }
+            let .Some(old)=w.a11y.node(root_id().child("legacy")) else {assert false;return}
+            assert old.role is .RadioButton && old.composite.is_none()
+            assert w.control(member(3u32)).is_none()
+            w.input_with(mut s,.Focus{id:before()},draw,on)
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==member(1u32)
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==member(2u32)
+            w.input_with(mut s,.Key{key:.Enter},draw,on)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert s.selected==2u32 && s.activations==1u32
+            w.input_with(mut s,.Key{key:.Right},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert w.focused()==member(4u32) && s.moves==1u32
+            w.input_with(mut s,.Key{key:.Left},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert w.focused()==member(2u32) && s.moves==2u32
+            w.input_with(mut s,.Key{key:.Home},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert w.focused()==member(1u32) && s.moves==3u32
+            w.input_with(mut s,.Key{key:.End},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert w.focused()==member(4u32) && s.moves==4u32
+            assert s.selected==2u32 && s.activations==1u32
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==after()
+            w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on);assert w.focused()==member(4u32)
+            std.sys.Stdio.eprintln("RADIO direct roving_decl=${roving} typed On/Off retained, ordinary Tab 1/2, Right/Left/Home/End 4/2/1/4, selected2 moves4 activation1; legacy role RadioButton")
+        }
+    }
+}
