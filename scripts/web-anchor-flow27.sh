@@ -18,6 +18,8 @@ range_slider=false
 range_candidate=false
 field_keys=false
 field_keys_candidate=false
+button_group_keys_candidate=false
+button_group_keys=false
 select_field_meta=false
 select_field_candidate=false
 text_group_native=true
@@ -38,9 +40,11 @@ elif [[ ${1:-} == --range-slider ]]; then range_slider=true; shift;
 elif [[ ${1:-} == --range-slider-candidate ]]; then range_slider=true; range_candidate=true; shift;
 elif [[ ${1:-} == --field-keys ]]; then field_keys=true; shift;
 elif [[ ${1:-} == --field-keys-candidate ]]; then field_keys=true; field_keys_candidate=true; shift;
+elif [[ ${1:-} == --button-group-keys-candidate ]]; then button_group_keys=true; button_group_keys_candidate=true; select_field_meta=true; shift;
+elif [[ ${1:-} == --button-group-keys ]]; then button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --select-field-meta ]]; then select_field_meta=true; shift;
 elif [[ ${1:-} == --select-field-meta-candidate ]]; then select_field_meta=true; select_field_candidate=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--select-field-meta|--select-field-meta-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--button-group-keys|--button-group-keys-candidate|--select-field-meta|--select-field-meta-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -74,6 +78,7 @@ if $mixed_group; then fixture="$repo/fixtures/mixed-group27"; fi
 if $range_slider; then fixture="$repo/fixtures/range-slider27"; fi
 if $field_keys; then fixture="$repo/fixtures/field-keys27"; fi
 if $select_field_meta; then fixture="$repo/fixtures/select-field-meta27"; fi
+if $button_group_keys; then fixture="$repo/fixtures/button-group-keys27"; fi
 owners="$repo/fixtures/option-groups27"
 if { $hover_native || { $named_row_lists && ! $ordinary_lists; } || { $text_group && $text_group_native; }; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
     native_name=hover-native
@@ -158,7 +163,19 @@ for kind in ordinary font; do
     elif $select_field_meta; then
         profile=web-masked-field-directions
         [[ "$kind" != font ]] || profile=web-font-masked-field-directions
+        if $button_group_keys; then
+            profile=web-select-field-meta
+            [[ "$kind" != font ]] || profile=web-font-select-field-meta
+        fi
         blood27_workspace "$build" "$profile"
+        if $button_group_keys_candidate; then
+            mkdir -p "$out/previous-host/$kind"
+            cp "$build/pkg/ui/web/js/host.js" "$out/previous-host/$kind/host.js"
+            next=web-button-directions
+            [[ "$kind" != font ]] || next=web-font-button-directions
+            python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+            profile="$next"
+        fi
         if $select_field_candidate; then
             mkdir -p "$out/previous-host/$kind"
             cp "$build/pkg/ui/web/js/"{host,window}.js "$out/previous-host/$kind/"
@@ -356,7 +373,7 @@ if [[ -n $artifacts ]]; then
     cp "$out/"{ordinary,font}.sha256 "$out/"{pin.txt,pristine.log} "$artifacts/"
     cp -R "$out/ordinary" "$out/font" "$artifacts/"
     if $ordinary_groups; then cp -R "$out/legacy" "$out/legacy.sha256" "$artifacts/"; fi
-    if $ordinary_lists || $live_status || $number_candidate || $notice_event || $mixed_candidate || $range_candidate || $select_field_candidate; then cp -R "$out/previous-host" "$artifacts/"; fi
+    if $ordinary_lists || $live_status || $number_candidate || $notice_event || $mixed_candidate || $range_candidate || $select_field_candidate || $button_group_keys_candidate; then cp -R "$out/previous-host" "$artifacts/"; fi
     if $number_editor || $range_slider || $field_keys || $select_field_meta; then
         cp "$out/number-binder.sha256" "$out/ordinary-build/"{ir.sha256,ir-check.log} "$artifacts/"
     fi
@@ -370,10 +387,10 @@ elif $ordinary_lists; then
     node "$fixture/compat.cjs" "$out" "${LEGACY_NAMED_ROW_LISTS_PROOF:-}" 2>&1 | tee -a "$log"
 elif $select_field_meta; then
     flags=()
-    if $select_field_candidate; then flags=(--strict); fi
+    if $select_field_candidate || $button_group_keys_candidate; then flags=(--strict); fi
     node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
     node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
-    if $select_field_candidate; then
+    if $select_field_candidate || $button_group_keys_candidate; then
         node "$fixture/browser.cjs" "$out/ordinary" --old-host "$out/previous-host/ordinary" 2>&1 | tee -a "$log"
         node "$fixture/browser.cjs" "$out/font" --font --old-host "$out/previous-host/font" 2>&1 | tee -a "$log"
     fi
