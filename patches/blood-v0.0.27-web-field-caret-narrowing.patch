@@ -1,0 +1,104 @@
+--- a/pkg/ui/web/js/editor.js
++++ b/pkg/ui/web/js/editor.js
+@@ -39,9 +39,9 @@
+ // unambiguous. Unsupported shaping/alignment keeps the native scroll.
+ let caretMeasure = null
+-function revealAcceptedCaret(b, value, at) {
++function caretGeometry(b, value, at, observeFit = false) {
+   if (b.tagName !== 'INPUT' || b.type !== 'text' || b.readOnly || b.disabled ||
+       !b.isConnected || (b.role && b.role !== 'textbox')) return
+   const width = b.clientWidth, max = b.scrollWidth - width
+-  if (!(width > 0 && max > 0) || !/^[\x20-\x7e]*$/.test(value)) return
++  if (!(width > 0) || (!observeFit && !(max > 0)) || !/^[\x20-\x7e]*$/.test(value)) return
+   if (document.activeElement !== b || !b.ownerDocument?.defaultView) return
+   const css = b.ownerDocument.defaultView.getComputedStyle(b)
+@@ -52,8 +52,8 @@
+       css.fontFeatureSettings !== 'normal' || css.fontVariationSettings !== 'normal' || !css.font) return
+   const left = b.scrollLeft
+-  // At the two logical endpoints, use the browser's own scroll bounds.
+-  // The native caret can be exposed one pixel short of the rightmost bound.
+-  if (at === 0) { if (left > 0) b.scrollLeft = 0; return }
+-  if (at === value.length) { if (left < max - 1) b.scrollLeft = max; return }
++  // All text fits; no prefix estimate is needed to qualify prior visibility.
++  if (max <= 0) return {left,width,max,x:0}
++  // At the two logical endpoints use the actual browser extent.
++  if (at === 0 || at === value.length) return {left,width,max,x:at === 0 ? 0 : b.scrollWidth}
+   caretMeasure ??= b.ownerDocument.createElement('canvas').getContext('2d')
+   if (!caretMeasure) return
+@@ -62,5 +62,16 @@
+   // The DOM's own scroll extent is an independent check of the measurement.
+   if (Math.abs(caretMeasure.measureText(value).width - b.scrollWidth) > 1.5) return
+-  const x = caretMeasure.measureText(value.slice(0, at)).width
++  return {left,width,max,x:caretMeasure.measureText(value.slice(0, at)).width}
++}
++function visibleCaret({left,width,max,x}) {
++  return max <= 0 || (x >= left && x <= left + width + 1)
++}
++function revealAcceptedCaret(b, value, at) {
++  const g = caretGeometry(b, value, at)
++  if (!g || g.max <= 0) return
++  const {left,width,max,x} = g
++  // Preserve the existing native-endpoint rounding and middle-edge behavior.
++  if (at === 0) { if (left > 0) b.scrollLeft = 0; return }
++  if (at === value.length) { if (left < max - 1) b.scrollLeft = max; return }
+   // The native input rounds its scroll to whole pixels; permit a subpixel
+   // at the right edge rather than disturbing an already-visible caret.
+@@ -213,5 +224,11 @@
+     onCompositionSettled?.()
+   }
+-  const sync = (c, frame) => {
++  // A parked owner has no full control record; composite and numeric
++  // editors may use a text input internally, but are separate contracts.
++  const ordinaryOwner = (c, frame) => frame.focus === id && c.id === id && c.role === ROLE.textField &&
++    !(c.flags & (A11Y_FLAG.disabled | A11Y_FLAG.readOnly)) && !c.choice && !c.list && !c.listAutocomplete &&
++    !frame.semanticOwners?.some(m => m.id === id) && !frame.groupOwners?.some(m => m.id === id)
++  const unchangedSelection = (value, at) => b.value === value && b.selectionStart === at && b.selectionEnd === at
++  const sync = (c, frame, narrowing = null) => {
+     const focused = frame.focus === id
+     const nextRev = focused ? (frame.focusRev ?? 0n) : (pendingSync ? pendingSync.rev : rev)
+@@ -227,11 +244,24 @@
+     }
+     pendingSync = null
+-    // A parked owner has no full control record; composite and numeric
+-    // editors may use a text input internally, but are separate contracts.
+-    const ordinary = focused && b.value !== c.value && c.id === id && c.role === ROLE.textField &&
+-      !(c.flags & (A11Y_FLAG.disabled | A11Y_FLAG.readOnly)) && !c.choice && !c.list && !c.listAutocomplete &&
+-      !frame.semanticOwners?.some(m => m.id === id) && !frame.groupOwners?.some(m => m.id === id)
++    const ordinary = b.value !== c.value && ordinaryOwner(c, frame)
+     applySync(c.value, focused, nextRev, nextAnchor, nextCaret, true, ordinary)
++    // Only a previously visible, unchanged collapsed caret is eligible.
++    // A deliberate scroll away from it is not a visibility obligation.
++    if (narrowing && !ordinary && ordinaryOwner(c, frame) && !composing && !reparenting &&
++        narrowing.value === c.value && anchor === caret && unitsTo(c.value, caret) === narrowing.at &&
++        unchangedSelection(c.value, narrowing.at) && b.clientWidth < narrowing.width) {
++      revealAcceptedCaret(b, c.value, narrowing.at)
++    }
+   }
++  // Called once, before the host mutates a narrowing presented rectangle.
++  // No stale last-frame scroll sample or width reads on unchanged frames.
++  sync.beforeNarrowing = (c, frame) => {
++    if (!ordinaryOwner(c, frame) || composing || reparenting || b.value !== c.value ||
++        frame.selection[0] !== frame.selection[1]) return null
++    const at = unitsTo(c.value, frame.selection[1])
++    if (!unchangedSelection(c.value, at)) return null
++    const g = caretGeometry(b, c.value, at, true)
++    return g && visibleCaret(g) ? {value:c.value,at,width:g.width} : null
++  }
+   sync.rev = () => rev
+   sync.disposeComposition = () => {
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -1644,4 +1644,6 @@
+         }
+         const [x, y, w, h] = c.rect
++        const narrowing = input && b === active && b.parentNode === host && w < parseFloat(b.style.width)
++          ? b.syncEditor.beforeNarrowing(c,frame) : null
+         b.style.transform = `translate3d(${x}px,${y}px,0)`
+         b.style.width = `${w}px`
+@@ -1672,5 +1674,5 @@
+         else compositeNavigation.delete(b)
+         if (b.ariaLabel !== c.name) b.ariaLabel = c.name
+-        if (input) b.syncEditor(c, frame)
++        if (input) b.syncEditor(c, frame, narrowing)
+         const candidate = lists?.get(c.list)
+         const autocomplete = input && c.listAutocomplete

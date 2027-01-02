@@ -77,6 +77,7 @@
     "web-passive-heading",
     "web-passive-heading-level",
     "web-passive-reading-list",
+    "web-field-caret-narrowing",
     "web-field-presentation",
     "web-disabled-field-presentation",
     "web-passive-progress",
@@ -200,6 +201,7 @@
     "web-passive-heading": "09189d8862637c302de0396d58562ef3195dc88a212b478dab5f85db0495dbd3",
     "web-passive-heading-level": "66276961a968f221924d988fb8bd28e1e21f6a31fbd54873decd068bdb0b14f1",
     "web-passive-reading-list": "b9fdfbee532e336943ec840776f72405d2a001c287ff2422c9ac8e542ed318a3",
+    "web-field-caret-narrowing": "4f7f3ff792162f34070c979ffb485112ccb4e8faea9a55040231431e10373ced",
     "web-field-presentation": "f5e4c82062021bad3b7353191da73d924501917bc3ba70e8f810c85d4511c969",
     "web-disabled-field-presentation": "dcad97a05424219157c7d6ca6d3852b3fbf5b964543cd3602d825d616db00d52",
     "web-passive-progress": "b81c070651297c322d625d489023061b196f87b8b7347145343bf2257afb1013",
@@ -2209,6 +2211,11 @@
       "base": "web-font-radio-group-wrapped-runs-passive-leaves-horizontal-reveal-heading-level",
       "patches": ["web-passive-reading-list"],
       "sha256": "207a51e5ff7705de328198b495e178fbdfcd9061e87a4204cd17bacb044723c1"
+    },
+    "web-font-radio-group-wrapped-runs-passive-leaves-horizontal-reveal-heading-level-reading-list-caret-narrowing": {
+      "base": "web-font-radio-group-wrapped-runs-passive-leaves-horizontal-reveal-heading-level-reading-list",
+      "patches": ["web-field-caret-narrowing"],
+      "sha256": "1c4a72c909459f423cda97fb1fc13695790e6c1cdf8599625acdc0cacfa0d8a9"
     },
     "web-field-horizontal-reveal": {
       "base": "stock",
