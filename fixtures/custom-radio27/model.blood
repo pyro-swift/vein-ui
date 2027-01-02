@@ -86,6 +86,9 @@ fn draw(s:Model,mut v:ui.View<Msg>) {
     v.describe_roving_tab(member(s.selected))
     v.button_box("after","After",.Fill,.Fixed(30.0),style,.Keep)
     v.end(move col)
+    if s.negative==15u8 {v.describe_roving_tab(before())}
+    if s.negative==16u8 {v.on_click(.Keep)}
+    if s.negative==17u8 {v.describe(ui.DISABLED,"")}
 }
 fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
     match move msg {

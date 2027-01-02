@@ -87,3 +87,51 @@ modes (including still unsupported vertical Radio).
 This opt-in does not qualify legacy `describe_radio`, vertical Radio
 groups, interactive descendants, other native host profiles, native
 platform accessibility exposure, or the focus-only Radio experiments.
+
+## Vertical Radio opt-in
+
+A named column can use the same explicit binary Radio and single-entry
+declarations as a named row. No alternate widget or navigation binding
+is required. For a vertical group the caller can bind Up and Down
+through the usual `on_key` calls; no automatic arrow handling is
+introduced. Both leaf buttons and the previously qualified inert
+decorative custom content use the same member validation. Ancestor and
+child authority restrictions still apply.
+
+The staged profiles are `web-vertical-radio`,
+`web-font-vertical-radio`, `portable-vertical-radio`, and
+`mac-field-vertical-radio`, each directly following the corresponding
+custom Radio profile. Only the two Web profiles add the orientation
+reader and writer. A Radio member's existing extension word retains
+bit 0 for the accepted sequential stop and uses bit 1 for the qualified
+column orientation. Ordinary roving records remain 0/1; horizontal
+Radio records also remain 0/1. Every Radio in a group must have the
+same orientation, with exactly one enabled stop. Orientation is not
+derived from geometry. Unsupported words and inconsistent member
+relations reject the frame rather than modifying the accepted tree.
+
+```sh
+scripts/web-anchor-flow27.sh --vertical-radio <Blood-0.0.27-pin> <new evidence directory>
+```
+
+The gate runs both directions of sequential navigation, actual keyboard
+direction and pointer activation, disabled and unbound keys, and DOM
+and Chromium AX roles, checked values and orientations for all four
+leaf/custom horizontal/vertical cases in both Web binders and
+renderers. It also executes the native shared Scene cases, ordinary
+roving encoding, decorative/authority controls and malformed frame
+refusal while preserving already accepted semantic DOM. An old Web
+reader accepts the unchanged horizontal records but refuses vertical
+records before publishing DOM or observed state. For the opposite
+pair, set `HORIZONTAL_RADIO_PROOF` to retained output from the existing
+`--custom-radio-horizontal` gate; the new reader must preserve its
+horizontal success and earlier vertical fallback. These checks do not
+claim forward compatibility of an old reader with a new vertical
+frame.
+
+The native results qualify shared routing, not physical OS
+accessibility or a native RadioGroup orientation. Mixed groups,
+interactive descendants, declared ancestor authority, unsupported
+overlays, legacy describe_radio, runtime reorientation of existing
+groups, and focus-only inactive Radio remain outside this opt-in's
+qualified surface.

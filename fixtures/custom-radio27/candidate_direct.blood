@@ -1,6 +1,6 @@
 namespace preview
 
-test "typed Radio content and layout combinations retain actions but horizontal leaf and decorative custom member have a qualified single entry" {
+test "typed Radio content and layout combinations retain actions but admitted Radio axes have a qualified single entry" {
     provide {std.sys.SystemStdio} {
         for mode in [0u8,1u8,2u8,3u8] {
             let scene=ui.Scene.open<Msg>(64,520.0,340.0)
@@ -27,8 +27,8 @@ test "typed Radio content and layout combinations retain actions but horizontal 
             let entry=scene.focused()
             scene.input_with(mut s,.Key{key:.Tab},draw,on)
             let next=scene.focused()
-            assert entry==(if mode%2u8==0u8 {member(2u32)}else{member(1u32)})
-            assert next==(if mode%2u8==0u8 {after()}else{member(2u32)})
+            assert entry==(if (candidate() || mode%2u8==0u8) {member(2u32)}else{member(1u32)})
+            assert next==(if (candidate() || mode%2u8==0u8) {after()}else{member(2u32)})
             scene.input_with(mut s,.Focus{id:member(2u32)},draw,on)
             scene.input_with(mut s,.Key{key:if vertical(s) {.Down}else{.Right}},draw,on)
             let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
@@ -49,21 +49,39 @@ test "typed Radio content and layout combinations retain actions but horizontal 
 
 test "Radio content rejects independent authority or semantics and accepts nested decorated visual-only branches" {
     provide {std.sys.SystemStdio} {
-        for negative in [1u8,2u8,3u8,4u8,5u8,6u8,7u8,8u8,9u8,10u8,11u8,12u8,13u8,14u8] {
-            let scene=ui.Scene.open<Msg>(64,520.0,340.0)
-            defer scene.close()
-            let shell=ui.FakeShell{}
-            let s=Model{mode:2u8,negative}
-            scene.prefer(.Instant)
-            let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
-            scene.input_with(mut s,.Focus{id:before()},draw,on)
-            scene.input_with(mut s,.Key{key:.Tab},draw,on)
-            let entry=scene.focused()
-            assert entry==(if negative==10u8 {member(2u32)}else{member(1u32)})
-            scene.input_with(mut s,.Key{key:.Tab},draw,on)
-            if negative==10u8 {assert scene.focused()==after()}
-            assert s.activations==0u32 && s.selected==2u32
-            std.sys.Stdio.eprintln("CUSTOM_RADIO_CONTENT negative=${negative}, qualified=${entry==member(2u32)}")
+        for mode in [2u8,3u8] {
+            if mode==3u8 && !candidate() {continue}
+            for negative in [1u8,2u8,3u8,4u8,5u8,6u8,7u8,8u8,9u8,10u8,11u8,12u8,13u8,14u8] {
+                let scene=ui.Scene.open<Msg>(64,520.0,340.0)
+                defer scene.close()
+                let shell=ui.FakeShell{}
+                let s=Model{mode,negative}
+                scene.prefer(.Instant)
+                let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+                scene.input_with(mut s,.Focus{id:before()},draw,on)
+                scene.input_with(mut s,.Key{key:.Tab},draw,on)
+                let entry=scene.focused()
+                assert entry==(if negative==10u8 {member(2u32)}else{member(1u32)})
+                scene.input_with(mut s,.Key{key:.Tab},draw,on)
+                if negative==10u8 {assert scene.focused()==after()}
+                assert s.activations==0u32 && s.selected==2u32
+                std.sys.Stdio.eprintln("CUSTOM_RADIO_CONTENT negative=${negative}, qualified=${entry==member(2u32)}")
+            }
+            if candidate() {
+                for negative in [15u8,16u8,17u8] {
+                    let scene=ui.Scene.open<Msg>(64,520.0,340.0)
+                    defer scene.close()
+                    let shell=ui.FakeShell{}
+                    let s=Model{mode,negative}
+                    scene.prefer(.Instant)
+                    let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+                    scene.input_with(mut s,.Focus{id:before()},draw,on)
+                    scene.input_with(mut s,.Key{key:.Tab},draw,on)
+                    assert scene.focused()==(if negative==17u8 {ui.Id.none()}else{member(1u32)})
+                    assert s.activations==0u32
+                    std.sys.Stdio.eprintln("CUSTOM_RADIO_ANCESTOR mode=${mode}, negative=${negative}, no nominated entry")
+                }
+            }
         }
     }
 }

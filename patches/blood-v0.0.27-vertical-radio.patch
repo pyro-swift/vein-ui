@@ -1,0 +1,20 @@
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -841,7 +841,7 @@
+                 !(m.extra==0u8 || m.extra==MARK_LABEL) {return .None}
+             if m.extra==MARK_LABEL && m.value_len>0u32 {member_named=true}
+             if m.composite is .Some(c) {
+-                // Explicit homogeneous horizontal radio groups only. The
++                // Explicit homogeneous radio groups only. The
+                 // caller retains checked state, focus policy and activation.
+                 if radio.is_some() || !(c.role is .Radio) || !(c.checked is .On | .Off) ||
+                     c.multiple || c.expanded || c.required || c.invalid || c.list_autocomplete ||
+@@ -857,7 +857,7 @@
+         if custom && (!typed || !member_named || !decorative_radio_content(d,m,i)) {return .None}
+         if radio_group.is_some() && radio_group!=.Some(typed) {return .None}
+         radio_group=.Some(typed)
+-        if typed && (!(d.kind[g] is .Row) || checked_count>1u64) {return .None}
++        if typed && checked_count>1u64 {return .None}
+         if node_in_disabled_subtree(d,i) {i=next;continue}
+         let rect=shown.presented[i]
+         if shown.style[i].overlay || !finite_rect(rect) || rect.w<=0.0 || rect.h<=0.0 ||

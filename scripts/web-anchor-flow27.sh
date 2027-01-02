@@ -20,6 +20,7 @@ field_keys=false
 field_keys_candidate=false
 focusable_inactive=false
 custom_radio_candidate=false
+vertical_radio=false
 custom_radio=false
 radio_group_candidate=false
 radio_group=false
@@ -47,6 +48,7 @@ elif [[ ${1:-} == --range-slider-candidate ]]; then range_slider=true; range_can
 elif [[ ${1:-} == --field-keys ]]; then field_keys=true; shift;
 elif [[ ${1:-} == --field-keys-candidate ]]; then field_keys=true; field_keys_candidate=true; shift;
 elif [[ ${1:-} == --focusable-inactive ]]; then focusable_inactive=true; radio_group=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
+elif [[ ${1:-} == --vertical-radio ]]; then vertical_radio=true; custom_radio_candidate=true; custom_radio=true; radio_group=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --custom-radio-horizontal ]]; then custom_radio_candidate=true; custom_radio=true; radio_group=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --custom-radio-baseline ]]; then custom_radio=true; radio_group=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --radio-group-candidate ]]; then radio_group=true; radio_group_candidate=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
@@ -56,7 +58,7 @@ elif [[ ${1:-} == --button-group-keys-candidate ]]; then button_group_keys=true;
 elif [[ ${1:-} == --button-group-keys ]]; then button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --select-field-meta ]]; then select_field_meta=true; shift;
 elif [[ ${1:-} == --select-field-meta-candidate ]]; then select_field_meta=true; select_field_candidate=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--focusable-inactive|--custom-radio-baseline|--custom-radio-horizontal|--radio-group|--radio-group-candidate|--roving-tab|--button-group-keys|--button-group-keys-candidate|--select-field-meta|--select-field-meta-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--focusable-inactive|--custom-radio-baseline|--custom-radio-horizontal|--vertical-radio|--radio-group|--radio-group-candidate|--roving-tab|--button-group-keys|--button-group-keys-candidate|--select-field-meta|--select-field-meta-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -97,7 +99,9 @@ if $custom_radio; then fixture="$repo/fixtures/custom-radio27"; fi
 if $focusable_inactive; then fixture="$repo/fixtures/focusable-inactive27"; fi
 owners="$repo/fixtures/option-groups27"
 if $custom_radio_candidate; then
-    for native_profile in portable-custom-radio-content mac-field-custom-radio-content; do
+    native_profiles=(portable-custom-radio-content mac-field-custom-radio-content)
+    if $vertical_radio; then native_profiles=(portable-vertical-radio mac-field-vertical-radio); fi
+    for native_profile in "${native_profiles[@]}"; do
         native="$out/$native_profile"
         blood27_workspace "$native" "$native_profile"
         (
@@ -105,6 +109,7 @@ if $custom_radio_candidate; then
             mkdir probe
             cp "$fixture/model.blood" probe/
             cp "$fixture/candidate_direct.blood" probe/direct.blood
+            if $vertical_radio; then cp "$fixture/vertical_expect.blood" probe/expect.blood; else cp "$fixture/expect.blood" probe/expect.blood; fi
             printf '%s\n' 'Package { name:"preview",deps:[Dep{name:"ui",allow_ffi:true}] }' >probe/package.blood
             native_members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
             echo "Workspace { members:[$native_members,\"probe\"] }" >workspace.blood
@@ -234,6 +239,13 @@ for kind in ordinary font; do
                 [[ "$kind" != font ]] || next=web-font-custom-radio-content
                 python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
                 profile="$next"
+                if $vertical_radio; then
+                    cp "$build/pkg/ui/web/js/host.js" "$out/previous-host/$kind/host.js"
+                    next=web-vertical-radio
+                    [[ "$kind" != font ]] || next=web-font-vertical-radio
+                    python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+                    profile="$next"
+                fi
             fi
         fi
         if $focusable_inactive; then
@@ -331,6 +343,7 @@ for kind in ordinary font; do
     if $select_field_meta; then
         cp "$fixture/model.blood" "$build/pkg/preview/"
         if $select_field_candidate || $radio_group_candidate; then expectation=candidate_expect; else expectation=expect; fi
+        if $vertical_radio; then expectation=vertical_expect; fi
         cp "$fixture/$expectation.blood" "$build/pkg/preview/expect.blood"
     fi
     cp "$fixture/index.html" "$site/"
@@ -463,8 +476,17 @@ elif $select_field_meta; then
     flags=()
     if $select_field_candidate || $button_group_keys_candidate || $radio_group_candidate; then flags=(--strict); fi
     if $custom_radio_candidate; then flags=(--require-horizontal); fi
+    if $vertical_radio; then flags=(--require-vertical); fi
     node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
     node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
+    if $vertical_radio; then
+        node "$fixture/browser.cjs" "$out/ordinary" --old-host "$out/previous-host/ordinary" 2>&1 | tee -a "$log"
+        node "$fixture/browser.cjs" "$out/font" --font --old-host "$out/previous-host/font" 2>&1 | tee -a "$log"
+        if [[ -n ${HORIZONTAL_RADIO_PROOF:-} ]]; then
+            node "$fixture/browser.cjs" "$HORIZONTAL_RADIO_PROOF/ordinary" --require-horizontal --host-override "$out/ordinary/host.js" 2>&1 | tee -a "$log"
+            node "$fixture/browser.cjs" "$HORIZONTAL_RADIO_PROOF/font" --font --require-horizontal --host-override "$out/font/host.js" 2>&1 | tee -a "$log"
+        fi
+    fi
     if { $select_field_candidate || $button_group_keys_candidate || $roving_tab; } && { ! $radio_group || $radio_group_candidate; }; then
         node "$fixture/browser.cjs" "$out/ordinary" --old-host "$out/previous-host/ordinary" 2>&1 | tee -a "$log"
         node "$fixture/browser.cjs" "$out/font" --font --old-host "$out/previous-host/font" 2>&1 | tee -a "$log"
