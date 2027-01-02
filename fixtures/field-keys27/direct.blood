@@ -1,7 +1,7 @@
 namespace preview
 
-fn snapshot(s:Model,w:ui.Scene<Msg>,phase:str,owned:bool) needs {std.sys.Stdio} {
-    std.sys.Stdio.eprintln("DIRECTION mode=${s.mode} phase=$phase masked=${s.masked} static=${s.static_count} number=${s.number} draft=${s.draft} composing=${w.overlay_composing()} barrier=${s.barrier.get()} marked=${s.marked.get()} focus=${w.focused()==field_id(s)} route=${w.field_route(field_id(s)).is_some()} owned=$owned")
+fn snapshot(s:Model,w:ui.Scene<Msg>,phase:str,key:ui.KeyIn) needs {std.sys.Stdio} {
+    std.sys.Stdio.eprintln("DIRECTION mode=${s.mode} phase=$phase masked=${s.masked} static=${s.static_count} number=${s.number} draft=${s.draft} composing=${w.overlay_composing()} barrier=${s.barrier.get()} marked=${s.marked.get()} focus=${w.focused()==field_id(s)} route=${w.field_route(field_id(s)).is_some()} owned=${static_route(w,key)} masked_route=${masked_route(w)}")
 }
 fn exercise(mode:u32,empty_first:bool) needs {std.sys.Stdio} {
     let s=Model{mode:mode}
@@ -20,22 +20,24 @@ fn exercise(mode:u32,empty_first:bool) needs {std.sys.Stdio} {
     assert s.number==3 && s.draft=="3" && s.masked+s.static_count==2u32
     let previous_masked=s.masked
     let previous_static=s.static_count
-    snapshot(s,w,"before",w.has_owned_key(.Up,ui.Mods{}))
+    snapshot(s,w,"before",.Up)
+    if candidate() && mode==3u32 {assert masked_route(w)}
     w.input_with(mut s,.Preedit{text:"ni",cursor_start:0u32,cursor_end:2u32},draw,on)
     assert w.overlay_composing()
     if mode!=2u32 {assert s.barrier.get() && s.marked.get()}
-    snapshot(s,w,"preedit",w.has_owned_key(.Up,ui.Mods{}))
+    snapshot(s,w,"preedit",.Up)
+    if candidate() {assert !masked_route(w)}
     if empty_first {
         w.input_with(mut s,.Preedit{text:"",cursor_start:0u32,cursor_end:0u32},draw,on)
         assert !w.overlay_composing()
         if mode!=2u32 {assert s.barrier.get() && !s.marked.get()}
-        snapshot(s,w,"unmark",w.has_owned_key(.Down,ui.Mods{}))
+        snapshot(s,w,"unmark",.Down)
     }
     // No accepted frame or finish between composition and this same-turn event.
     w.input_with(mut s,.Key{key:if empty_first {.Down} else {.Up}},draw,on)
-    snapshot(s,w,if empty_first {"same-turn-unmark"} else {"live-preedit"},w.has_owned_key(.Up,ui.Mods{}))
+    snapshot(s,w,if empty_first {"same-turn-unmark"} else {"live-preedit"},.Up)
     assert w.focused()==id
-    if mode==0u32 {
+    if mode==0u32 || mode==3u32 || (candidate() && !empty_first) {
         assert s.masked==previous_masked && s.static_count==previous_static
         assert s.draft=="3" && s.number==3 && w.overlay_composing()==!empty_first
     } else {
@@ -49,17 +51,17 @@ fn exercise(mode:u32,empty_first:bool) needs {std.sys.Stdio} {
     let old=s.masked+s.static_count
     w.input_with(mut s,.Key{key:.Up},draw,on)
     assert s.masked+s.static_count==old+1u32
-    snapshot(s,w,"recovered",w.has_owned_key(.Up,ui.Mods{}))
+    snapshot(s,w,"recovered",.Up)
 }
 test "masked-only preserves confirmed composition and same-turn unmark" {
     provide {std.sys.SystemStdio} {exercise(0u32,false);exercise(0u32,true)}
 }
-test "historical explicit plus masked directions override live barrier" {
+test "explicit plus masked direction during live preedit" {
     provide {std.sys.SystemStdio} {exercise(1u32,false)}
 }
-test "historical explicit plus masked directions override same-turn unmark barrier" {
+test "explicit plus masked direction after same-turn unmark" {
     provide {std.sys.SystemStdio} {exercise(1u32,true)}
 }
-test "historical standalone explicit direction while composing" {
+test "standalone explicit direction during preedit" {
     provide {std.sys.SystemStdio} {exercise(2u32,false)}
 }

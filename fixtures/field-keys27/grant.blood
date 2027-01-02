@@ -1,0 +1,5 @@
+namespace preview
+fn candidate()->bool {false}
+fn declare_grant(_s:Model,mut _v:ui.View<Msg>) {}
+fn masked_route(_w:ui.Scene<Msg>)->bool {false}
+fn static_route(w:ui.Scene<Msg>,key:ui.KeyIn)->str {if w.has_owned_key(key,ui.Mods{}) {"true"} else {"false"}}

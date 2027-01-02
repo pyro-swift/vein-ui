@@ -66,10 +66,75 @@ async function run(browser,backend){
   await page.keyboard.insertText('x');assert.equal(await plain.inputValue(),'textx')
   await page.evaluate(()=>window.oldField=document.querySelector('[aria-label=Quantity]'))
   await click('Next');assert(await page.evaluate(()=>!oldField.isConnected))
+  if(strict){
+    await num.focus();await settle()
+    const before=await state();await press('ArrowUp');const up=await state()
+    await press('ArrowDown');const down=await state()
+    assert.equal(up.masked,before.masked+1);assert.equal(up.number,before.number+1)
+    assert.equal(down.masked,before.masked+2);assert.equal(down.number,before.number)
+    assert.equal(down.static,before.static)
+    for(const key of ['Shift+ArrowUp','Control+ArrowDown','Alt+ArrowUp','Meta+ArrowDown']){
+      await press(key);assert.deepEqual(await state(),down)
+    }
+    for(const init of [{repeat:true},{isComposing:true},{keyCode:229}]){
+      await num.evaluate((e,init)=>e.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true,...init})),init)
+      await settle();assert.deepEqual(await state(),down)
+    }
+    await num.evaluate(e=>e.setSelectionRange(0,e.value.length));await settle()
+    await cdp.send('Input.imeSetComposition',{text:'仮',selectionStart:1,selectionEnd:1});await settle()
+    assert(await num.evaluate(e=>e.isComposing()))
+    const marked=await state()
+    await num.evaluate(e=>e.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true})));await settle()
+    assert.deepEqual(await state(),marked);assert(await num.evaluate(e=>e.isComposing()))
+    await cdp.send('Input.insertText',{text:'仮'});await settle()
+    assert(!await num.evaluate(e=>e.isComposing()));assert.equal(await num.inputValue(),'仮')
+    const recovered=await state();await press('ArrowUp');const stepped=await state()
+    assert.equal(stepped.masked,recovered.masked+1);assert.equal(stepped.static,recovered.static)
+    const retired=await state()
+    await page.evaluate(()=>oldField.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true})))
+    await settle();assert.deepEqual(await state(),retired)
+    cases.push({mode:3,before,up,down,marked,recovered,stepped})
+  }
   await click('Next');assert(await num.isDisabled())
+  if(strict){
+    const disabled=await state()
+    await num.evaluate(e=>e.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true})))
+    await settle();assert.deepEqual(await state(),disabled)
+  }
   await click('Next');assert(await num.evaluate(e=>e.readOnly))
   const ro=await state();await num.evaluate(e=>e.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true})));await settle()
   assert.deepEqual(await state(),ro)
+  if(strict){
+    for(const mode of [6,7,8,9]){
+      await click('Next');await num.focus();await settle()
+      const before=await state();await press('ArrowUp');const up=await state()
+      if(mode===6){assert.equal(up.masked,before.masked+1);assert.equal(up.number,before.number+1)}
+      else assert.deepEqual(up,before,'invalid/conflicting declaration '+mode)
+      await press('ArrowDown');assert.deepEqual(await state(),up,'unowned Down '+mode)
+      cases.push({mode,before,up})
+    }
+    const wire=await page.evaluate(async registered=>{
+      const {openWindow,loadTextFonts}=await import('./window.js'),{EV,A11Y_ACT}=await import('./abi.js')
+      const {semantics}=await import('./host.js')
+      const bytes=await(await fetch('./surface.wasm')).arrayBuffer()
+      const fonts=registered?await loadTextFonts([{face:16,url:'Figtree.ttf',weight:500,range:[300,900]}]):null
+      const want=[0,3,3,3,0,0,1,0,0,0],masks=[]
+      for(let mode=0;mode<want.length;mode++){
+        const ui=registered?await openWindow(bytes,520,280,true,fonts,mode+16):await openWindow(bytes,520,280,true,mode)
+        const sync=semantics(document.createElement('div'),document.createElement('div'),()=>{},()=>{})
+        try{
+          const initial=ui.step(1000,EV.tick),n=initial.controls.find(c=>c.name==='Quantity')
+          if(!n||n.ownedNav)throw Error('missing actual field or unattached mask')
+          const frame=ui.step(1001,EV.a11yAction,A11Y_ACT.focus,Number(n.id&0xffffffffn),Number(n.id>>32n))
+          const plan=sync.prepare(frame),mask=plan.numberEditors?.get(n.id)?.mask??0
+          if(mask!==want[mode])throw Error('wrong exact field grant '+mode+' actual '+mask)
+          masks.push(mask)
+        }finally{sync.destroy();ui.close()}
+      }
+      return masks
+    },registered)
+    console.log('PASS field direction grant matrix',JSON.stringify(wire))
+  }
   assert.deepEqual(errors,[]);assert.equal(await page.locator('#error').isVisible(),false)
   console.log('RESULT',JSON.stringify({backend,registered,cases}))
  }finally{await page.close()}

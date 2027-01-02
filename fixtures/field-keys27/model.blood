@@ -24,7 +24,7 @@ fn draw(s:Model,mut v:ui.View<Msg>) {
     }
     v.describe_range(s.number.to_f32(),-10.0,20.0,true,false)
     if s.mode==4u32 {v.describe(ui.DISABLED,"")}
-    if s.mode!=2u32 {
+    if s.mode!=2u32 && s.mode!=9u32 {
         v.on_input_masked(ui.InputMask.of(.Key).with(.Composing)) {move e=>
             match e.kind {
                 .Composing{text,..}=>{s.barrier.set(true);s.marked.set(!text.is_empty());.Pass}
@@ -37,10 +37,11 @@ fn draw(s:Model,mut v:ui.View<Msg>) {
             }
         }
     }
-    if (s.mode==1u32 || s.mode==2u32) && !s.barrier.get() && !s.marked.get() {
+    if (s.mode==1u32 || s.mode==2u32 || s.mode==7u32) && !s.barrier.get() && !s.marked.get() {
         v.on_key(.Up,ui.Mods{},.Static(1))
         v.on_key(.Down,ui.Mods{},.Static(-1))
     }
+    declare_grant(s,mut v)
     v.field("plain","Notes",s.plain,ui.FieldSpec{h:.Fixed(32.0),style:style}){move t=>.Plain(move t)}
     v.button_box("next","Next",.Fixed(120.0),.Fixed(32.0),style,.Next)
     v.end(move root)
@@ -51,7 +52,7 @@ fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
         .Plain(t)=>{s.plain=move t}
         .Masked(delta)=>{s.masked+=1u32;s.number=std.num.clamp<i32>(s.number+delta,-10,20);s.draft="${s.number}"}
         .Static(delta)=>{s.static_count+=1u32;s.number=std.num.clamp<i32>(s.number+delta,-10,20);s.draft="${s.number}"}
-        .Next=>{s.mode=(s.mode+1u32)%6u32;s.barrier.set(false);s.marked.set(false)}
+        .Next=>{s.mode=(s.mode+1u32)%10u32;s.barrier.set(false);s.marked.set(false)}
     }
     c
 }

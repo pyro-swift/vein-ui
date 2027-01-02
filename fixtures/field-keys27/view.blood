@@ -2,10 +2,11 @@ namespace preview
 
 @export("read_surface_initialize")
 pub fn read_surface_initialize(handle:u64,value:u32)->bool {
-    if value!=0u32 && value!=16u32 {return false}
+    if value%16u32>9u32 || value>=32u32 {return false}
     let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
     defer {std.hot.box_put<State>(handle,move s)}
-    if value==16u32 {s.model.face=16u8}
+    if value>=16u32 {s.model.face=16u8}
+    s.model.mode=value%16u32
     true
 }
 @export("read_surface_state")

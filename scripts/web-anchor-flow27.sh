@@ -17,6 +17,7 @@ mixed_candidate=false
 range_slider=false
 range_candidate=false
 field_keys=false
+field_keys_candidate=false
 text_group_native=true
 if [[ ${1:-} == --hover ]]; then hover=true; hover_native=true; shift;
 elif [[ ${1:-} == --hover-web ]]; then hover=true; shift;
@@ -33,8 +34,9 @@ elif [[ ${1:-} == --mixed-group ]]; then mixed_group=true; shift;
 elif [[ ${1:-} == --mixed-group-candidate ]]; then mixed_group=true; mixed_candidate=true; shift;
 elif [[ ${1:-} == --range-slider ]]; then range_slider=true; shift;
 elif [[ ${1:-} == --range-slider-candidate ]]; then range_slider=true; range_candidate=true; shift;
-elif [[ ${1:-} == --field-keys ]]; then field_keys=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+elif [[ ${1:-} == --field-keys ]]; then field_keys=true; shift;
+elif [[ ${1:-} == --field-keys-candidate ]]; then field_keys=true; field_keys_candidate=true; shift; fi
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -88,6 +90,22 @@ if { $hover_native || { $named_row_lists && ! $ordinary_lists; } || { $text_grou
     if [[ -n $artifacts ]]; then cp "$out/$native_name.log" "$artifacts/"; fi
     rm -rf "$native" "$out/$native_name-db"
 fi
+if $field_keys_candidate; then
+    native="$out/field-keys-portable"
+    blood27_workspace "$native" portable-field-direction-grant
+    (
+        cd "$native"
+        mkdir probe
+        cp "$fixture/"{model,direct,candidate_direct}.blood probe/
+        cp "$fixture/candidate_grant.blood" probe/grant.blood
+        printf '%s\n' 'Package {name:"preview",deps:[Dep{name:"ui",allow_ffi:true}]}' >probe/package.blood
+        echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
+        "$blood" --db "$out/field-keys-portable-db" test probe/ --engine native --show-output --timeout 60
+    ) 2>&1 | tee "$out/field-keys-direct.log"
+    grep -Fq 'executed=5 passed=5 failed=0 skipped=0 refused=0' "$out/field-keys-direct.log"
+    if [[ -n $artifacts ]]; then cp "$out/field-keys-direct.log" "$artifacts/"; fi
+    rm -rf "$native" "$out/field-keys-portable-db"
+fi
 for kind in ordinary font; do
     profile=web-common-roles-groups-anchor-flow
     [[ $kind != font ]] || profile=web-font-common-roles-groups-anchor-flow
@@ -136,6 +154,12 @@ for kind in ordinary font; do
         profile=web-range-sliders
         [[ "$kind" != font ]] || profile=web-font-range-sliders
         blood27_workspace "$build" "$profile"
+        if $field_keys_candidate; then
+            next=web-masked-field-directions
+            [[ "$kind" != font ]] || next=web-font-masked-field-directions
+            python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+            profile="$next"
+        fi
     elif $range_slider; then
         profile=web-mixed-ordinary-groups
         [[ "$kind" != font ]] || profile=web-font-mixed-ordinary-groups
@@ -199,12 +223,16 @@ for kind in ordinary font; do
         cp "$repo/fixtures/web-anchor-flow27/field_export.blood" "$build/pkg/preview/"
     fi
     if $hover || $text_group || $named_row_lists; then cp "$fixture/state_export.blood" "$build/pkg/preview/"; fi
-    if $field_keys; then cp "$fixture/model.blood" "$build/pkg/preview/"; fi
+    if $field_keys; then
+        cp "$fixture/model.blood" "$build/pkg/preview/"
+        if $field_keys_candidate; then grant=candidate_grant; else grant=grant; fi
+        cp "$fixture/$grant.blood" "$build/pkg/preview/grant.blood"
+    fi
     cp "$fixture/index.html" "$site/"
     (
         cd "$build"
         echo "Workspace { members:[$members,\"std\",\"pkg/ui/web\",\"pkg/preview\"] }" >workspace.blood
-        if $field_keys && [[ $kind == ordinary ]]; then
+        if $field_keys && ! $field_keys_candidate && [[ $kind == ordinary ]]; then
             cp "$fixture/direct.blood" pkg/preview/
             BLOOD_STD_STORE=0 "$blood" --db "$out/field-keys-direct-db" test pkg/preview/direct.blood --engine native --show-output --timeout 60 2>&1 | tee "$out/field-keys-direct.log"
             grep -Fq 'executed=4 passed=4 failed=0 skipped=0 refused=0' "$out/field-keys-direct.log"
@@ -312,8 +340,10 @@ elif $ordinary_lists; then
     node "$fixture/browser.cjs" "$out" --ordinary-lists 2>&1 | tee "$log"
     node "$fixture/compat.cjs" "$out" "${LEGACY_NAMED_ROW_LISTS_PROOF:-}" 2>&1 | tee -a "$log"
 elif $field_keys; then
-    node "$fixture/browser.cjs" "$out/ordinary" 2>&1 | tee "$log"
-    node "$fixture/browser.cjs" "$out/font" --font 2>&1 | tee -a "$log"
+    flags=()
+    if $field_keys_candidate; then flags=(--strict); fi
+    node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
+    node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
 elif $range_slider; then
     flags=()
     if $range_candidate; then flags=(--strict); fi
