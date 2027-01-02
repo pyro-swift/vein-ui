@@ -1,0 +1,93 @@
+namespace preview
+
+enum Msg { Keep, Step(bool,i32), Bound(bool,bool), Drag(bool,f32), Shape, Edit(str) }
+struct Model {
+    low:i32=25
+    high:i32=39
+    steps:u32=0u32
+    drags:u32=0u32
+    mode:u32=0u32
+    text:str="text"
+    face:u8=ui.FACE_MEDIUM
+}
+fn value(n:i32)->f32 { n.to_f32()*0.5-5.0 }
+fn thumb(s:Model,mut v:ui.View<Msg>, upper:bool,style:ui.StyleId) {
+    let n=if upper {s.high} else {s.low}
+    let key=if upper {"high"} else if s.mode==2u32 {"replacement"} else {"low"}
+    let label=if upper {"Upper"} else {"Lower"}
+    v.canvas_static_styled(key,ui.Size{w:240.0,h:32.0},style,|mut c| {
+        let ink=ui.Color.srgb(32u8,160u8,96u8,1.0)
+        c.line(ui.canvas.Pt.new(0.0,16.0),ui.canvas.Pt.new(n.to_f32()*4.8,16.0),ui.canvas.StrokeStyle.plain(ink))
+    })
+    v.on_click(.Keep)
+    v.describe_label(label)
+    if !upper && s.mode==1u32 {v.describe_range(value(n),-5.0,20.0,false,false)}
+    else if !upper && s.mode==4u32 {v.describe_range(value(n),20.0,-5.0,true,true)}
+    else {v.describe_range(value(n),if upper {value(s.low)} else {-5.0},if upper || s.mode==5u32 {20.0} else {value(s.high)},true,true)}
+    if !upper && s.mode==3u32 {v.describe(ui.DISABLED,"")}
+    v.on_key(.Left,ui.Mods{},.Step(upper,-1))
+    v.on_key(.Right,ui.Mods{},.Step(upper,1))
+    v.on_key(.Up,ui.Mods{},.Step(upper,1))
+    v.on_key(.Down,ui.Mods{},.Step(upper,-1))
+    v.on_key(.Home,ui.Mods{},.Bound(upper,false))
+    v.on_key(.End,ui.Mods{},.Bound(upper,true))
+    v.on_key(.PageUp,ui.Mods{},.Step(upper,4))
+    if upper {v.on_key(.PageDown,ui.Mods{},.Step(upper,-4))}
+    v.on_key(.PageDown,ui.Mods{shift:true},.Step(upper,-10))
+    v.on_key(.PageUp,ui.Mods{shift:true},.Step(upper,10))
+    v.on_drag(|e| match e.kind {.Move=>.Some(Msg.Drag(upper,e.ratio_x())),_=>.None})
+}
+pub fn draw(s:Model,mut v:ui.View<Msg>) {
+    let style=v.style(ui.Style{font:ui.Font.sized(14.0,s.face)})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:8.0})
+    thumb(s,mut v,false,style)
+    if s.mode!=5u32 {thumb(s,mut v,true,style)}
+    v.button_box("shape","Next shape",.Fixed(140.0),.Fixed(32.0),style,.Shape)
+    v.button_box("progress","Progress",.Fixed(140.0),.Fixed(32.0),style,.Keep)
+    v.describe_range(0.5,0.0,1.0,false,false)
+    v.field("notes","Notes",s.text,ui.FieldSpec{h:.Fixed(32.0),style:style}){move t=>.Edit(move t)}
+    v.end(move root)
+}
+pub fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Keep=>()
+        .Step(upper,delta)=>{if upper {s.high=std.num.clamp<i32>(s.high+delta,s.low,50)} else {s.low=std.num.clamp<i32>(s.low+delta,0,if s.mode==5u32 {50} else {s.high})};s.steps+=1u32}
+        .Bound(upper,end)=>{if upper {s.high=if end {50} else {s.low}} else {s.low=if end {if s.mode==5u32 {50} else {s.high}} else {0}};s.steps+=1u32}
+        .Drag(upper,x)=>{let n=(x*50.0).to_i32();if upper {s.high=std.num.clamp<i32>(n,s.low,50)} else {s.low=std.num.clamp<i32>(n,0,if s.mode==5u32 {50} else {s.high})};s.drags+=1u32}
+        .Shape=>{s.mode=(s.mode+1u32)%6u32;if s.mode==0u32 && s.low>s.high {s.high=s.low}}
+        .Edit(t)=>{s.text=move t}
+    }
+    c
+}
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value!=0u32 && value!=16u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    if value==16u32 {s.model.face=16u8}
+    true
+}
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.low.to_u32()*10000000u32+s.model.high.to_u32()*100000u32+s.model.steps*100u32+s.model.drags*10u32+s.model.mode
+}
+@export("read_surface_semantic_owners")
+pub fn read_surface_semantic_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_semantic_owners(mut out)
+}
+@export("read_surface_field_owners")
+pub fn read_surface_field_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_field_owners(mut out)
+}
+@export("read_surface_group_owners")
+pub fn read_surface_group_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_group_owners(mut out)
+}

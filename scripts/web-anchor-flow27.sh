@@ -14,6 +14,8 @@ notice_event=false
 number_candidate=false
 mixed_group=false
 mixed_candidate=false
+range_slider=false
+range_candidate=false
 text_group_native=true
 if [[ ${1:-} == --hover ]]; then hover=true; hover_native=true; shift;
 elif [[ ${1:-} == --hover-web ]]; then hover=true; shift;
@@ -27,8 +29,10 @@ elif [[ ${1:-} == --number-editor ]]; then number_editor=true; shift;
 elif [[ ${1:-} == --number-editor-candidate ]]; then number_editor=true; number_candidate=true; shift;
 elif [[ ${1:-} == --polite-notice ]]; then notice_event=true; shift;
 elif [[ ${1:-} == --mixed-group ]]; then mixed_group=true; shift;
-elif [[ ${1:-} == --mixed-group-candidate ]]; then mixed_group=true; mixed_candidate=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+elif [[ ${1:-} == --mixed-group-candidate ]]; then mixed_group=true; mixed_candidate=true; shift;
+elif [[ ${1:-} == --range-slider ]]; then range_slider=true; shift;
+elif [[ ${1:-} == --range-slider-candidate ]]; then range_slider=true; range_candidate=true; shift; fi
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -59,6 +63,7 @@ if $live_status; then fixture="$repo/fixtures/live-politeness27"; fi
 if $number_editor; then fixture="$repo/fixtures/number-editor27"; fi
 if $notice_event; then fixture="$repo/fixtures/polite-event-notice27"; fi
 if $mixed_group; then fixture="$repo/fixtures/mixed-group27"; fi
+if $range_slider; then fixture="$repo/fixtures/range-slider27"; fi
 owners="$repo/fixtures/option-groups27"
 if { $hover_native || { $named_row_lists && ! $ordinary_lists; } || { $text_group && $text_group_native; }; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
     native_name=hover-native
@@ -124,6 +129,18 @@ for kind in ordinary font; do
         next="$profile-ordinary-lists"
         python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
         profile="$next"
+    elif $range_slider; then
+        profile=web-mixed-ordinary-groups
+        [[ "$kind" != font ]] || profile=web-font-mixed-ordinary-groups
+        blood27_workspace "$build" "$profile"
+        if $range_candidate; then
+            mkdir -p "$out/previous-host/$kind"
+            cp "$build/pkg/ui/web/js/"{host,window}.js "$out/previous-host/$kind/"
+            next=web-range-sliders
+            [[ "$kind" != font ]] || next=web-font-range-sliders
+            python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+            profile="$next"
+        fi
     elif $mixed_group; then
         if $mixed_candidate; then
             profile=web-polite-event-notice
@@ -169,7 +186,7 @@ for kind in ordinary font; do
     if [[ ! -d "$build/std" ]]; then cp -R "$out/stock/std" "$build/"; fi
     cp -R "$out/stock/tools" "$build/"
     cp "$build/tools/ui-preview/"{frame,package}.blood "$fixture/view.blood" "$build/pkg/preview/"
-    if ! $live_status && ! $number_editor && ! $notice_event && ! $mixed_group; then
+    if ! $live_status && ! $number_editor && ! $notice_event && ! $mixed_group && ! $range_slider; then
         cp "$owners/export.blood" "$owners/candidate/group_export.blood" "$build/pkg/preview/"
         # The field owner export is not specific to this fixture.
         cp "$repo/fixtures/web-anchor-flow27/field_export.blood" "$build/pkg/preview/"
@@ -226,7 +243,7 @@ PY
     cd "$out/ordinary-build"
     mkdir bc
     export BLOOD_STD_STORE=0
-    if $number_editor || $notice_event || $mixed_group; then shasum -a 256 workspace.blood pkg/preview/*.blood >"$out/number-binder.sha256"; fi
+    if $number_editor || $notice_event || $mixed_group || $range_slider; then shasum -a 256 workspace.blood pkg/preview/*.blood >"$out/number-binder.sha256"; fi
     "$blood" --db db load .
     "$blood" --db db build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o ir
     grep -Fxq 'target: wasm32-unknown-unknown' ir/MANIFEST.txt
@@ -239,14 +256,14 @@ PY
     "$ld" --gc-sections --stack-first -z stack-size=1048576 --no-entry --export-if-defined=__wasm_call_ctors \
         --export-memory --lto-O3 -O3 --strip-all --allow-undefined-file=imports.txt bc/*.bc -o "$out/ordinary/surface.wasm"
 )
-node - "$out/ordinary/surface.wasm" "$hover" "$text_group" "$named_row_lists" "$live_status" "$number_editor" "$notice_event" "$mixed_group" <<'JS'
+node - "$out/ordinary/surface.wasm" "$hover" "$text_group" "$named_row_lists" "$live_status" "$number_editor" "$notice_event" "$mixed_group" "$range_slider" <<'JS'
 const fs=require('node:fs'),assert=require('node:assert/strict')
 const m=new WebAssembly.Module(fs.readFileSync(process.argv[2]))
 assert.deepEqual(WebAssembly.Module.imports(m).map(i=>[i.module,i.kind,i.name]).sort(),[
  ['env','function','blood_web_font_metrics_v1'],['env','function','blood_web_measure_text_v1']])
 const required=['read_surface_semantic_owners','read_surface_field_owners']
 required.push('read_surface_group_owners')
-if(process.argv[3]==='true'||process.argv[4]==='true'||process.argv[5]==='true'||process.argv[6]==='true'||process.argv[7]==='true'||process.argv[8]==='true'||process.argv[9]==='true')required.push('read_surface_initialize','read_surface_state')
+if(process.argv[3]==='true'||process.argv[4]==='true'||process.argv[5]==='true'||process.argv[6]==='true'||process.argv[7]==='true'||process.argv[8]==='true'||process.argv[9]==='true'||process.argv[10]==='true')required.push('read_surface_initialize','read_surface_state')
 for(const name of required)
  assert(WebAssembly.Module.exports(m).some(e=>e.name===name&&e.kind==='function'),name)
 console.log('Verified two original imports and owner exports')
@@ -267,8 +284,8 @@ if [[ -n $artifacts ]]; then
     cp "$out/"{ordinary,font}.sha256 "$out/"{pin.txt,pristine.log} "$artifacts/"
     cp -R "$out/ordinary" "$out/font" "$artifacts/"
     if $ordinary_groups; then cp -R "$out/legacy" "$out/legacy.sha256" "$artifacts/"; fi
-    if $ordinary_lists || $live_status || $number_candidate || $notice_event || $mixed_candidate; then cp -R "$out/previous-host" "$artifacts/"; fi
-    if $number_editor; then
+    if $ordinary_lists || $live_status || $number_candidate || $notice_event || $mixed_candidate || $range_candidate; then cp -R "$out/previous-host" "$artifacts/"; fi
+    if $number_editor || $range_slider; then
         cp "$out/number-binder.sha256" "$out/ordinary-build/"{ir.sha256,ir-check.log} "$artifacts/"
     fi
 fi
@@ -279,6 +296,15 @@ if $ordinary_groups; then
 elif $ordinary_lists; then
     node "$fixture/browser.cjs" "$out" --ordinary-lists 2>&1 | tee "$log"
     node "$fixture/compat.cjs" "$out" "${LEGACY_NAMED_ROW_LISTS_PROOF:-}" 2>&1 | tee -a "$log"
+elif $range_slider; then
+    flags=()
+    if $range_candidate; then flags=(--strict); fi
+    node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
+    node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
+    if $range_candidate; then
+        node "$fixture/browser.cjs" "$out/ordinary" --old-host "$out/previous-host/ordinary" 2>&1 | tee -a "$log"
+        node "$fixture/browser.cjs" "$out/font" --font --old-host "$out/previous-host/font" 2>&1 | tee -a "$log"
+    fi
 elif $mixed_group; then
     flags=()
     if $mixed_candidate; then flags=(--strict); fi
