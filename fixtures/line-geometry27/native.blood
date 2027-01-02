@@ -1,0 +1,79 @@
+namespace geometry
+
+struct Sample { font:ui.Font, label:str }
+
+fn draw(s:Sample, mut v:ui.View<u64>) {
+    let bg = v.style(ui.Style { bg:.Some(ui.Color.from_rgb(0u32, 1.0)) })
+    let root = v.open_col("root", ui.Box { w:.Fill, h:.Fill, style:bg, pad:ui.Insets.all(8.0) })
+    let fg = v.style(ui.Style { font:s.font, color:.Some(ui.Color.from_rgb(0xffffffu32, 1.0)) })
+    v.text_box("line", s.label, .Hug, .Hug, fg)
+    v.end(move root)
+}
+
+fn measure(mut win:ui.Window, mut scene:ui.Scene<u64>, s:Sample, scale:u64)
+    -> u8 needs { ui.WindowHost, std.sys.Stdio } {
+    let f = s.font
+    let bytes = std.bytes.of_str(s.label)
+    let .Some(m) = win.font_metrics(f.effective_pt(), f.face) else { return 3u8 }
+    let line = win.host_text().line(f, bytes, 0u32, bytes.len().to_u32())
+    scene.invalidate()
+    let frame = scene.step_host_with(s, mut win, draw)
+    assert win.present_offscreen(mut scene, frame, false) > 0u64
+    let .Some(r) = scene.rect_of(ui.key("root").child("line")) else { return 4u8 }
+    assert r.x == 8.0 && r.y == 8.0
+    assert (r.h - line.h).abs() < 0.02 && (r.w - line.w).abs() < 0.02
+    let px = win.pixel_size()
+    let w = px.w.to_u64()
+    let h = px.h.to_u64()
+    assert w == 64u64 * scale && h == 40u64 * scale
+    let n = w * h * 4u64
+    let buf8 = std.buf.filled<u8>(n, 0u8)
+    let pixels = std.buf.slice_u8_mut(mut buf8, 0u64, n)
+    assert win.read_pixels(mut pixels) == n
+    let top = h
+    let end = 0u64
+    for y in 0u64..h {
+        for x in 0u64..w {
+            if pixels[(y*w+x)*4u64+1u64] >= 16u8 {
+                if y < top { top = y }
+                end = y + 1u64
+            }
+        }
+    }
+    let origin = 8u64 * scale
+    assert top >= origin && top < end && end < h
+    let lo = top - origin
+    let hi = end - origin
+    try {
+        std.sys.Stdio.write_out("$scale ${f.size_pt} ${f.line_height} ${s.label} ${m.ascent} ${m.descent} ${m.leading} ${line.w} ${line.h} ${line.base} $lo $hi\n")?
+    } catch { _ => return 5u8 }
+    0u8
+}
+
+fn run() -> u8 needs { ui.WindowHost, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() != 2u64 { return 2u8 }
+    for scale in [1u64, 2u64] {
+        let backing:ui.BackingScale = if scale == 1u64 { .Scale1x } else { .Retina2x }
+        let win = ui.Window.open(64.0, 40.0, "Line", .Light, .Headless { scale:backing })
+        assert win.is_open() && win.window_display().is_none()
+        defer win.close()
+        assert win.font(16u8, args[0u64], 0u8) && win.font(17u8, args[1u64], 0u8)
+        let scene = ui.Scene.open<u64>(32u64, 64.0, 40.0)
+        defer scene.close()
+        scene.prefer(.Instant)
+        for face in [17u8, 16u8] {
+            let pt = if face == 17u8 { 12.0f32 } else { 14.0f32 }
+            for pitch in [0.0f32, 20.0f32] {
+                let font = ui.Font { line_height:pitch, trim_line_height:false, ..ui.Font.sized(pt, face) }
+                for label in ["x", "Hpg"] {
+                    let code = measure(mut win, mut scene, Sample { font, label:label.clone() }, scale)
+                    if code != 0u8 { return code }
+                }
+            }
+        }
+    }
+    0u8
+}
+
+pub fn main() -> u8 { provide { ui.WindowHost, std.sys.SystemStdio, std.sys.SystemEnv } { run() } }

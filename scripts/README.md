@@ -7,6 +7,8 @@ The [frozen dev experiment](../evidence/blood-head/pin.txt) used commit 2843736.
 
 Run `scripts/local-grid27.sh "$pin27"` for [direct and retained local reflow on the opt-in 0.0.27 focus profile](../fixtures/blood27-local-grid/README.md).
 
+Run `scripts/line-geometry27.sh "$pin27" "$font_directory"` for [ordinary Metal and DOM line baselines and ink](../fixtures/line-geometry27/README.md).
+
 Run `scripts/panel27.sh "$pin27"` for [measured content height and the historical direct orphan-focus counterexample](../fixtures/panel27/README.md).
 
 Run `scripts/anchor-flow27.sh "$pin27"` for [explicit anchored out-of-flow sizing and native controls](../fixtures/anchor-flow27/README.md).
