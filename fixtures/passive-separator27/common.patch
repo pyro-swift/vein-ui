@@ -1,0 +1,107 @@
+--- view.blood
++++ view.blood
+@@ -16,10 +16,16 @@
+     if m.phase==4u32 {v.describe(ui.DISABLED,"")}
+ }
+ fn divider(mut v:ui.View<Msg>,m:Model) {
+-    let vertical=m.phase==1u32
+-    let style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xaabbccu32,1.0)),transition:.Snap,opacity:if m.phase==3u32 {0.0}else{1.0}})
++    if m.phase==7u32 {
++        v.button_box("divider","Named divider",.Fixed(100.0),.Fixed(24.0),ui.StyleId.none(),.Advance)
++        return
++    }
++    let vertical=m.phase!=1u32
++    let style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xaabbccu32,1.0)),transition:.Snap,opacity:if m.phase==4u32 {0.0}else{1.0}})
+     v.rect("divider",ui.Box{w:.Fixed(if vertical {2.0}else{100.0}),h:.Fixed(if vertical {24.0}else{2.0}),style})
+     v.describe_label("Named divider")
++    if m.phase==2u32 {v.describe_progress(30.0,0.0,100.0)}
++    if m.phase==6u32 {v.describe(ui.DISABLED,"")}
+ }
+ pub fn draw(m:Model,mut v:ui.View<Msg>) {
+     let root=if m.phase==5u32 {v.open_stack("root",ui.Box{w:.Fill,h:.Fill})}
+@@ -31,7 +37,6 @@
+     else {progress(mut v,m);divider(mut v,m)}
+     v.rect("decoration",ui.Box{w:.Fixed(100.0),h:.Fixed(2.0),style})
+     v.describe_label("Decorative divider")
+-    v.describe_progress(10.0,0.0,100.0)
+     v.decorative()
+     v.rect("anonymous",ui.Box{w:.Fixed(50.0),h:.Fixed(8.0),style})
+     v.describe_range(50.0,0.0,100.0)
+@@ -46,6 +51,13 @@
+     v.describe_label("Generic range conflict")
+     v.describe_range(10.0,0.0,100.0)
+     v.describe_progress(10.0,0.0,100.0)
++    v.rect("unnamed-decoration",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
++    v.decorative()
++    v.rect("unnamed-separator",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
++    v.rect("separator-duplicate",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
++    v.describe_label("Duplicate separator")
++    v.rect("separator-conflict",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
++    v.describe_label("Conflicting separator")
+     v.text_box("note","Passive note",.Fixed(140.0),.Fixed(20.0),.none())
+     if m.phase==6u32 {
+         v.canvas_static_styled("slider",ui.Size{w:140.0,h:24.0},style,|mut c|{
+@@ -68,6 +80,6 @@
+     v.end(move root)
+ }
+ pub fn on(mut m:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+-    match msg {.Advance=>{m.phase=(m.phase+1u32)%7u32},.More=>{m.adjustable+=1.0},.Keep=>()}
++    match msg {.Advance=>{m.phase=(m.phase+1u32)%9u32;m.adjustable=60.0},.More=>{m.adjustable+=1.0},.Keep=>()}
+     c
+ }
+@@ -76,12 +88,13 @@
+ pub fn inspect(scene:ui.Scene<Msg>,m:Model)->u32 {
+     let a=scene.a11y
+     let base=body()
+-    for key in ["progress","divider","decoration","anonymous","note"] {
++    for key in ["progress","decoration","anonymous","note","unnamed-decoration","unnamed-separator","separator-duplicate","separator-conflict"] {
+         assert scene.control(base.child(key)).is_none()
+     }
+-    assert a.node(base.child("decoration")).is_none()
++    assert scene.control(base.child("divider")).is_some()==(m.phase==7u32)
++    assert a.node(base.child("decoration")).is_none() && a.node(base.child("unnamed-decoration")).is_none()
+     if m.phase==5u32 {
+-        for key in ["advance","progress","divider","anonymous","note","confirm"] {
++        for key in ["advance","progress","divider","anonymous","note","confirm","separator-duplicate","separator-conflict"] {
+             assert a.node(base.child(key)).is_none()
+             assert scene.control(base.child(key)).is_none()
+         }
+@@ -91,10 +104,8 @@
+         assert scene.control(base.child("confirm")).is_some()
+         if m.phase==3u32 {
+             assert a.node(base.child("progress")).is_none()
+-            assert a.node(base.child("divider")).is_none()
+         } else {
+             let .Some(p)=a.node(base.child("progress")) else {assert false;return 99u32}
+-            let .Some(d)=a.node(base.child("divider")) else {assert false;return 99u32}
+             assert p.role is .Group
+             let .Some(progress)=p.progress else {assert false;return 99u32}
+             assert progress.determinate==(m.phase!=2u32)
+@@ -104,12 +115,23 @@
+                 assert std.f32.from_bits(progress.min_bits)==(if m.phase==1u32 {-5.5}else{0.0})
+                 assert std.f32.from_bits(progress.max_bits)==(if m.phase==1u32 {120.25}else{100.0})
+             } else {assert p.value_len==0u32}
+-            assert d.role is .Group && d.value_len==0u32
+             assert a.speak(p.id).starts_with("Progress sample")
+-            assert a.speak(d.id).starts_with("Named divider")
+             assert ((p.flags & ui.DISABLED)!=0u8)==(m.phase==4u32)
+-            if m.phase==1u32 {assert d.bounds.w<d.bounds.h}
+-            else {assert d.bounds.w>d.bounds.h}
++        }
++        if m.phase==4u32 {assert a.node(base.child("divider")).is_none()}
++        else if m.phase==7u32 {
++            let .Some(d)=a.node(base.child("divider")) else {assert false;return 99u32}
++            assert d.role is .Button && d.progress.is_none()
++        } else {
++            let .Some(d)=a.node(base.child("divider")) else {assert false;return 99u32}
++            assert d.role is .Group && a.speak(d.id).starts_with("Named divider")
++            assert ((d.flags & ui.DISABLED)!=0u8)==(m.phase==6u32)
++            if m.phase==1u32 {assert d.bounds.w>d.bounds.h}
++            else {assert d.bounds.w<d.bounds.h}
++            if m.phase==2u32 {
++                assert d.progress is .Some(p) && p.determinate && std.f32.from_bits(p.current_bits)==30.0
++                assert d.value_len>0u32
++            } else {assert d.progress.is_none() && d.value_len==0u32}
+         }
+         let .Some(n)=a.node(base.child("anonymous")) else {assert false;return 99u32}
+         assert n.role is .Group && n.label_len==0u32 && n.value_len==0u32 && n.progress.is_none()

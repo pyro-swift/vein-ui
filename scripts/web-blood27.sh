@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --wrapped-runs || $2 == --anchored-runs || $2 == --passive-leaves-parent || $2 == --passive-leaves || $2 == --field-presentation || $2 == --disabled-field-presentation || $2 == --field-focus-area || $2 == --passive-range || $2 == --passive-progress || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners || $2 == --field-owners || $2 == --inline-measure ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--wrapped-runs|--anchored-runs|--passive-leaves-parent|--passive-leaves|--field-presentation|--disabled-field-presentation|--field-focus-area|--passive-range|--passive-progress|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners|--field-owners|--inline-measure]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --wrapped-runs || $2 == --anchored-runs || $2 == --passive-leaves-parent || $2 == --passive-leaves || $2 == --field-presentation || $2 == --disabled-field-presentation || $2 == --field-focus-area || $2 == --passive-range || $2 == --passive-progress || $2 == --passive-separator || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners || $2 == --field-owners || $2 == --inline-measure ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--wrapped-runs|--anchored-runs|--passive-leaves-parent|--passive-leaves|--field-presentation|--disabled-field-presentation|--field-focus-area|--passive-range|--passive-progress|--passive-separator|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners|--field-owners|--inline-measure]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 if [[ ${2:-} != --orphan-focus-mac ]]; then
     clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
@@ -137,6 +137,13 @@ PY
             (cd pkg/preview && patch -s -p0 <"$repo/fixtures/passive-progress27/view.patch")
         elif [[ ${5:-} == progress-baseline ]]; then
             (cd pkg/preview && patch -s -p0 <"$repo/fixtures/passive-progress27/baseline.patch")
+        elif [[ ${5:-} == separator || ${5:-} == separator-baseline ]]; then
+            (
+                cd pkg/preview
+                patch -s -p0 <"$repo/fixtures/passive-progress27/view.patch"
+                patch -s -p0 <"$repo/fixtures/passive-separator27/common.patch"
+                if [[ $5 == separator ]]; then patch -s -p0 <"$repo/fixtures/passive-separator27/candidate.patch"; fi
+            )
         fi
         if [[ $4 != stock ]]; then
             cp "$repo/fixtures/web-passive-leaves27/passive_export.blood" "$repo/fixtures/web-field-presentation27/export.blood" pkg/preview/
@@ -199,24 +206,29 @@ JS
     copy_host . "$out/$1"
 )
 
-if [[ ${2:-} == --passive-progress ]]; then
+if [[ ${2:-} == --passive-progress || ${2:-} == --passive-separator ]]; then
     profile=web-font-radio-group-wrapped-runs-passive-leaves-field-presentation-disabled
-    build_preview baseline passive-range27 240 "$profile" progress-baseline
-    build_preview current passive-range27 240 "$profile-progress" progress
+    variant=progress
+    if [[ $2 == --passive-separator ]]; then profile="$profile-progress"; variant=separator; fi
+    build_preview baseline passive-range27 240 "$profile" "$variant-baseline"
+    build_preview current passive-range27 240 "$profile-$variant" "$variant"
     (
         members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
-        blood27_workspace "$out/progress-native" "$profile-progress"
+        blood27_workspace "$out/progress-native" "$profile-$variant"
         cd "$out/progress-native"
         mkdir probe
         cp "$out/current-build/pkg/preview/view.blood" probe/
-        sed 's/stock passive range and divider/passive progress/' "$repo/fixtures/passive-range27/native.blood" >probe/native.blood
+        cp "$repo/fixtures/passive-range27/native.blood" probe/native.blood
+        if [[ $variant == separator ]]; then (cd probe && patch -s -p0 <"$repo/fixtures/passive-separator27/native.patch"); fi
+        sed -i.bak "s/stock passive range and divider/passive $variant/" probe/native.blood
+        rm probe/native.blood.bak
         echo 'Package {name:"preview",deps:[Dep{name:"ui",allow_ffi:true}]}' >probe/package.blood
         echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
         "$blood" --db "$out/progress-native-db" test probe/native.blood --engine native --show-output --timeout 60
     ) | tee "$out/progress-native.log"
     grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/progress-native.log"
     (cd "$out/current-build" && node pkg/ui/web/js/abi_check.js)
-    echo "Passive progress evidence: $out"
+    echo "Passive $variant evidence: $out"
     exit
 fi
 

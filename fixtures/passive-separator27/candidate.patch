@@ -1,0 +1,84 @@
+--- view.blood
++++ view.blood
+@@ -25,6 +25,7 @@
+     v.rect("divider",ui.Box{w:.Fixed(if vertical {2.0}else{100.0}),h:.Fixed(if vertical {24.0}else{2.0}),style})
+     v.describe_label("Named divider")
+     if m.phase==2u32 {v.describe_progress(30.0,0.0,100.0)}
++    else {v.describe_separator(if m.phase==1u32 || m.phase==6u32 {.Vertical}else{.Horizontal})}
+     if m.phase==6u32 {v.describe(ui.DISABLED,"")}
+ }
+ pub fn draw(m:Model,mut v:ui.View<Msg>) {
+@@ -37,6 +38,7 @@
+     else {progress(mut v,m);divider(mut v,m)}
+     v.rect("decoration",ui.Box{w:.Fixed(100.0),h:.Fixed(2.0),style})
+     v.describe_label("Decorative divider")
++    v.describe_separator(.Horizontal)
+     v.decorative()
+     v.rect("anonymous",ui.Box{w:.Fixed(50.0),h:.Fixed(8.0),style})
+     v.describe_range(50.0,0.0,100.0)
+@@ -52,12 +54,18 @@
+     v.describe_range(10.0,0.0,100.0)
+     v.describe_progress(10.0,0.0,100.0)
+     v.rect("unnamed-decoration",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
++    v.describe_separator(.Horizontal)
+     v.decorative()
+     v.rect("unnamed-separator",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
++    v.describe_separator(.Vertical)
+     v.rect("separator-duplicate",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
+     v.describe_label("Duplicate separator")
++    v.describe_separator(.Horizontal)
++    v.describe_separator(.Vertical)
+     v.rect("separator-conflict",ui.Box{w:.Fixed(10.0),h:.Fixed(1.0),style})
+     v.describe_label("Conflicting separator")
++    v.describe_separator(.Horizontal)
++    v.describe_progress(20.0,0.0,100.0)
+     v.text_box("note","Passive note",.Fixed(140.0),.Fixed(20.0),.none())
+     if m.phase==6u32 {
+         v.canvas_static_styled("slider",ui.Size{w:140.0,h:24.0},style,|mut c|{
+@@ -67,6 +75,7 @@
+         v.describe_label("Adjustable sample")
+         v.describe_range(m.adjustable,0.0,100.0,true,true)
+         v.describe_progress(60.0,0.0,100.0)
++        v.describe_separator(.Vertical)
+         v.on_key(.Up,ui.Mods{},.More)
+     }
+     v.button_box("confirm","Confirm",.Fixed(140.0),.Fixed(30.0),ui.StyleId.none(),.Keep)
+@@ -121,7 +130,7 @@
+         if m.phase==4u32 {assert a.node(base.child("divider")).is_none()}
+         else if m.phase==7u32 {
+             let .Some(d)=a.node(base.child("divider")) else {assert false;return 99u32}
+-            assert d.role is .Button && d.progress.is_none()
++            assert d.role is .Button && d.progress.is_none() && d.separator.is_none()
+         } else {
+             let .Some(d)=a.node(base.child("divider")) else {assert false;return 99u32}
+             assert d.role is .Group && a.speak(d.id).starts_with("Named divider")
+@@ -131,7 +140,12 @@
+             if m.phase==2u32 {
+                 assert d.progress is .Some(p) && p.determinate && std.f32.from_bits(p.current_bits)==30.0
+                 assert d.value_len>0u32
+-            } else {assert d.progress.is_none() && d.value_len==0u32}
++                assert d.separator.is_none()
++            } else {
++                assert d.progress.is_none() && d.value_len==0u32
++                let .Some(direction)=d.separator else {assert false;return 99u32}
++                assert (direction is .Vertical)==(m.phase==1u32 || m.phase==6u32)
++            }
+         }
+         let .Some(n)=a.node(base.child("anonymous")) else {assert false;return 99u32}
+         assert n.role is .Group && n.label_len==0u32 && n.value_len==0u32 && n.progress.is_none()
+@@ -139,9 +153,14 @@
+             let .Some(rejected)=a.node(base.child(key)) else {assert false;return 99u32}
+             assert rejected.progress.is_none() && scene.control(rejected.id).is_none()
+         }
++        for key in ["separator-duplicate","separator-conflict","unnamed-separator"] {
++            if a.node(base.child(key)) is .Some(rejected) {
++                assert rejected.separator.is_none() && rejected.progress.is_none()
++            }
++        }
+         assert a.node(base.child("note")) is .Some(n) && n.role is .Label
+         assert scene.control(base.child("slider")).is_some()==(m.phase==6u32)
+-        if m.phase==6u32 {assert a.node(base.child("slider")) is .Some(n) && n.progress.is_none()}
++        if m.phase==6u32 {assert a.node(base.child("slider")) is .Some(n) && n.progress.is_none() && n.separator.is_none()}
+     }
+     m.phase+(m.adjustable-60.0).to_u32()*10u32
+ }
