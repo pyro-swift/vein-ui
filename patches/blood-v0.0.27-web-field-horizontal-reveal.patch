@@ -1,0 +1,67 @@
+--- a/pkg/ui/web/js/editor.js
++++ b/pkg/ui/web/js/editor.js
+@@ -2,3 +2,3 @@
+ // selection, autocorrect and preedit. Only the committed range mutates Blood.
+-import { EDIT_OP } from './abi.js'
++import { EDIT_OP, ROLE, A11Y_FLAG } from './abi.js'
+ 
+@@ -36,2 +36,36 @@
+ 
++// Controlled value assignment does not run the browser's native reveal.
++// Measure only the simple left-aligned LTR text whose prefix advance is
++// unambiguous. Unsupported shaping/alignment keeps the native scroll.
++let caretMeasure = null
++function revealAcceptedCaret(b, value, at) {
++  if (b.tagName !== 'INPUT' || b.type !== 'text' || b.readOnly || b.disabled ||
++      !b.isConnected || (b.role && b.role !== 'textbox')) return
++  const width = b.clientWidth, max = b.scrollWidth - width
++  if (!(width > 0 && max > 0) || !/^[\x20-\x7e]*$/.test(value)) return
++  if (document.activeElement !== b || !b.ownerDocument?.defaultView) return
++  const css = b.ownerDocument.defaultView.getComputedStyle(b)
++  const zero = v => v === 'normal' || v === '0px'
++  if (css.direction !== 'ltr' || css.writingMode !== 'horizontal-tb' ||
++      !['left', 'start'].includes(css.textAlign) || css.textTransform !== 'none' ||
++      !zero(css.letterSpacing) || !zero(css.wordSpacing) || !zero(css.textIndent) ||
++      css.fontFeatureSettings !== 'normal' || css.fontVariationSettings !== 'normal' || !css.font) return
++  const left = b.scrollLeft
++  // At the two logical endpoints, use the browser's own scroll bounds.
++  // The native caret can be exposed one pixel short of the rightmost bound.
++  if (at === 0) { if (left > 0) b.scrollLeft = 0; return }
++  if (at === value.length) { if (left < max - 1) b.scrollLeft = max; return }
++  caretMeasure ??= b.ownerDocument.createElement('canvas').getContext('2d')
++  if (!caretMeasure) return
++  caretMeasure.font = css.font
++  if ('fontKerning' in caretMeasure) caretMeasure.fontKerning = css.fontKerning
++  // The DOM's own scroll extent is an independent check of the measurement.
++  if (Math.abs(caretMeasure.measureText(value).width - b.scrollWidth) > 1.5) return
++  const x = caretMeasure.measureText(value.slice(0, at)).width
++  // The native input rounds its scroll to whole pixels; permit a subpixel
++  // at the right edge rather than disturbing an already-visible caret.
++  if (x < left) b.scrollLeft = Math.max(0, Math.floor(x))
++  else if (x > left + width + 1) b.scrollLeft = Math.min(max, Math.floor(x - width))
++}
++
+ export function bindEditor(b, id, commit, onCompositionSettled = null) {
+@@ -60,5 +94,6 @@
+     e.inputType === 'insertFromComposition' || e.inputType === 'deleteByComposition')
+-  const applySync = (value, focused, nextRev, nextAnchor, nextCaret, updateSelection = true) => {
++  const applySync = (value, focused, nextRev, nextAnchor, nextCaret, updateSelection = true, ordinary = false) => {
+     current = value
+-    if (b.value !== current) b.value = current
++    const overwritten = b.value !== current
++    if (overwritten) b.value = current
+     rev = nextRev
+@@ -73,2 +108,3 @@
+     }
++    if (ordinary && overwritten && a === z && !composing && !reparenting) revealAcceptedCaret(b, current, z)
+   }
+@@ -180,3 +216,8 @@
+     pendingSync = null
+-    applySync(c.value, focused, nextRev, nextAnchor, nextCaret, true)
++    // A parked owner has no full control record; composite and numeric
++    // editors may use a text input internally, but are separate contracts.
++    const ordinary = focused && b.value !== c.value && c.id === id && c.role === ROLE.textField &&
++      !(c.flags & (A11Y_FLAG.disabled | A11Y_FLAG.readOnly)) && !c.choice && !c.list && !c.listAutocomplete &&
++      !frame.semanticOwners?.some(m => m.id === id) && !frame.groupOwners?.some(m => m.id === id)
++    applySync(c.value, focused, nextRev, nextAnchor, nextCaret, true, ordinary)
+   }
