@@ -1,0 +1,49 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Ignore }
+struct Model {}
+
+@derive(Copy)
+struct RowCase { aligned:bool, pitch:f32, descenders:bool, reverse:bool }
+
+fn cases()->[RowCase;7] {
+    [RowCase{aligned:true,pitch:0.0,descenders:false,reverse:false},
+     RowCase{aligned:true,pitch:20.0,descenders:false,reverse:false},
+     RowCase{aligned:false,pitch:0.0,descenders:false,reverse:false},
+     RowCase{aligned:false,pitch:20.0,descenders:false,reverse:false},
+     RowCase{aligned:true,pitch:20.0,descenders:true,reverse:false},
+     RowCase{aligned:true,pitch:20.0,descenders:true,reverse:true},
+     RowCase{aligned:true,pitch:0.0,descenders:true,reverse:true}]
+}
+
+fn sample_font(face:u8,pitch:f32)->ui.Font {
+    let pt=if face==17u8 {12.0f32} else {14.0f32}
+    ui.Font{line_height:pitch,trim_line_height:false,..ui.Font.sized(pt,face)}
+}
+
+// Identical public declaration on the headless native and Web surfaces.
+// Only the ordinary row's alignment, line pitch and source order vary.
+pub fn draw(_m:Model,mut v:ui.View<Msg>) {
+    let bg=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0u32,1.0))})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,style:bg,gap:0.0})
+    let specimens=cases()
+    for i in 0u64..7u64 {
+        let c=specimens[i]
+        let align=if c.aligned {ui.Align.Baseline} else {ui.Align.Start}
+        let cell=v.open_col("cell-${i}",ui.Box{w:.Fill,h:.Fixed(40.0),pad:ui.Insets.all(8.0)})
+        let row=v.open_row("row",ui.Box{w:.Fill,h:.Hug,gap:12.0,align})
+        let faces=if c.reverse {[16u8,17u8]} else {[17u8,16u8]}
+        let label=if c.descenders {"Hpg"} else {"x"}
+        for face in faces {
+            let style=v.style(ui.Style{font:sample_font(face,c.pitch),color:.Some(ui.Color.from_rgb(0xffffffu32,1.0))})
+            let key=if face==17u8 {"small"} else {"large"}
+            v.text_box(key,label,.Hug,.Hug,style)
+        }
+        v.end(move row)
+        v.end(move cell)
+    }
+    v.end(move root)
+}
+
+pub fn on(mut _m:Model,move _msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {c}

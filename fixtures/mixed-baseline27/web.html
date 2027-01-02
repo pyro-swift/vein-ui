@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mixed baseline geometry</title>
+<style>
+body {margin:0;background:black}
+#surface {position:relative;width:128px;height:280px;background:black}
+canvas {position:absolute;inset:0;width:100%;height:100%}
+</style>
+<div id="surface"><canvas id="back"></canvas><canvas id="labels"></canvas></div>
+<script type="module">
+import {loadTextFonts,openWindow} from './window.js'
+import {renderer} from './render.js'
+import {EV} from './abi.js'
+window.ready=(async()=>{
+  const width=128,height=280,scale=devicePixelRatio
+  for(const c of document.querySelectorAll('canvas')){
+    c.width=width*scale;c.height=height*scale
+  }
+  const fonts=await loadTextFonts([400,600].map((weight,i)=>({
+    face:16+i,url:'figtree-latin-'+weight+'-normal.woff2',weight
+  })))
+  const bytes=await (await fetch('surface.wasm')).arrayBuffer()
+  const ui=await openWindow(bytes,width,height,true,fonts)
+  const [backend,draw,dispose]=await renderer(document.querySelector('#back'),e=>{window.deviceError=String(e)})
+  // This is the same accepted Surface frame and draw function used in host.js.
+  // Inspect that frame before painting rather than reconstructing layout in JS.
+  const frame=ui.step(1,EV.resize,0,width*16,height*16)
+  if(frame.quit)throw Error('Surface quit')
+  const baseInk=document.querySelector('#labels').getContext('2d')
+  const runs=frame.runs.map(r=>{
+    // Canvas may normalize weight 400 and fallback-list whitespace.
+    baseInk.font=r.font
+    return {...r,canvasFont:baseInk.font,bounds:Array.from(r.bounds)}
+  })
+  draw(frame,width,height,scale,{baseInk,showShapes:true,showLabels:true})
+  window.closeWitness=()=>{dispose();ui.close();fonts.close()}
+  return {backend,runs}
+})()
+</script>
