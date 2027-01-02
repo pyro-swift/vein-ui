@@ -62,7 +62,8 @@
     "web-range-sliders",
     "field-direction-grant",
     "web-masked-field-directions",
-    "web-select-field-meta"
+    "web-select-field-meta",
+    "web-button-directions"
   ],
   "rebases": [
     "layout-environment",
@@ -165,7 +166,8 @@
     "web-range-sliders": "69589506c5e719d87ab84526a5ecfb5e632084d65ca46ae11232a143f9f3e49e",
     "field-direction-grant": "691426779051fa1cabdb0bbbad741c9ef61310856dc7266f37449f65224a6573",
     "web-masked-field-directions": "2fed4a8e1882fed3f74f23f42b692f71b4f9e9a3794ecb1faa5b0cded8f0aff6",
-    "web-select-field-meta": "293ce152b8cbc4d4a2959039c1d82f325bdd7c92aa7c3c34c9636d29e59fdb18"
+    "web-select-field-meta": "293ce152b8cbc4d4a2959039c1d82f325bdd7c92aa7c3c34c9636d29e59fdb18",
+    "web-button-directions": "376c5e07b9fae3d44b36e8109d23e682dc15a2f3c143b96e0e7364a003ad6d8d"
   },
   "profiles": {
     "stock": {
@@ -1918,6 +1920,20 @@
         "web-select-field-meta"
       ],
       "sha256": "962e421efa9bfa8fcfc3b6e1b52add88582eedb975ee9476421505287deaaf29"
+    },
+    "web-button-directions": {
+      "base": "web-select-field-meta",
+      "patches": [
+        "web-button-directions"
+      ],
+      "sha256": "8b2695d98ee9e9c0a558c62cdaf70bc6e2f7444b63c16973b1fd95c025e47326"
+    },
+    "web-font-button-directions": {
+      "base": "web-font-select-field-meta",
+      "patches": [
+        "web-button-directions"
+      ],
+      "sha256": "16ee8f9668e1d91b5a895ce2db49afda4be1a451595538b29499de6df460fcbe"
     }
   },
   "rebase_sources": {

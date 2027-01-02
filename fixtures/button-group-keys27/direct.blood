@@ -8,33 +8,33 @@ test "explicit button directions move focus without selecting or activating; ord
         let s=Model{}
         w.prefer(.Instant)
         let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
-        let .Some(disabled)=w.a11y.node(member(3u32)) else {assert false;return}
+        let .Some(disabled)=w.a11y.node(member(s,3u32)) else {assert false;return}
         assert (disabled.flags & ui.DISABLED)!=0u8
         w.input_with(mut s,.Focus{id:before()},draw,on)
         w.input_with(mut s,.Key{key:.Tab},draw,on)
-        assert w.focused()==member(1u32)
+        assert w.focused()==member(s,1u32)
         w.input_with(mut s,.Key{key:.Tab},draw,on)
-        assert w.focused()==member(2u32)
+        assert w.focused()==member(s,2u32)
         w.input_with(mut s,.Key{key:.Enter},draw,on)
         let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
         assert s.selected==2u32 && s.activations==1u32
         w.input_with(mut s,.Key{key:.Right},draw,on)
         let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
-        assert w.focused()==member(4u32) && s.moves==1u32
+        assert w.focused()==member(s,4u32) && s.moves==1u32
         w.input_with(mut s,.Key{key:.Left},draw,on)
         let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
-        assert w.focused()==member(2u32) && s.moves==2u32
+        assert w.focused()==member(s,2u32) && s.moves==2u32
         w.input_with(mut s,.Key{key:.Home},draw,on)
         let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
-        assert w.focused()==member(1u32) && s.moves==3u32
+        assert w.focused()==member(s,1u32) && s.moves==3u32
         w.input_with(mut s,.Key{key:.End},draw,on)
         let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
-        assert w.focused()==member(4u32) && s.moves==4u32
+        assert w.focused()==member(s,4u32) && s.moves==4u32
         assert s.selected==2u32 && s.activations==1u32
         w.input_with(mut s,.Key{key:.Tab},draw,on)
         assert w.focused()==after()
         w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on)
-        assert w.focused()==member(4u32)
+        assert w.focused()==member(s,4u32)
         w.input_with(mut s,.Key{key:.Home},draw,on)
         let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
         w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on)

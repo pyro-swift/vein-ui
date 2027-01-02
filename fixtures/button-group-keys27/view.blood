@@ -14,7 +14,7 @@ pub fn read_surface_initialize(handle:u64,value:u32)->bool {
 pub fn read_surface_state(handle:u64)->u32 {
     let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
     defer {std.hot.box_put<State>(handle,move s)}
-    s.model.activations*10000u32+s.model.moves*100u32+s.model.selected
+    s.model.overlay_moves*1000000u32+s.model.activations*10000u32+s.model.moves*100u32+s.model.selected
 }
 @export("read_surface_semantic_owners")
 pub fn read_surface_semantic_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {

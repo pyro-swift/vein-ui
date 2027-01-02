@@ -1,0 +1,54 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -943,6 +943,13 @@
+             }
+             if sem.composite.is_none() && node.role==ui.engine.Role.Button.raw() {
+                 if slider_owner(s.win,node,hit.node) is .Some(owner) {slider_owners.push(owner)}
++                else if !hit.overlay && sem.id==s.win.eph.focus && (sem.flags & (ui.DISABLED | ui.READ_ONLY))==0u8 {
++                    // Base buttons share bits 12/13 with the mutually exclusive
++                    // overlay Tab exit. Existing slider and choice transports
++                    // keep their own meanings.
++                    if s.win.has_owned_key(.Left,ui.Mods{}) {node.reserved|=4096u16}
++                    if s.win.has_owned_key(.Right,ui.Mods{}) {node.reserved|=8192u16}
++                }
+             }
+             s.controls.push(node)
+         }
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -1341,7 +1341,7 @@
+     if (e.key === 'Tab' && e.keyCode !== 229 && accessOverlay?.contains(e.target)
+         && e.target.tagName === 'BUTTON' && document.activeElement === e.target
+         && nodes.get(lastFocus) === e.target && !e.target.disabled) {
+-      const exit = !modalOpen && ownedNavigation?.node === e.target && (ownedNavigation.mask & (e.shiftKey ? 32 : 16))
++      const exit = !modalOpen && ownedNavigation?.node === e.target && !ownedNavigation.base && (ownedNavigation.mask & (e.shiftKey ? 32 : 16))
+       if (modalOpen || exit) {
+         setClass('pointer-focus', false)
+         const frame = navigationAccepted && !e.repeat && send(ev.key, e.shiftKey ? 2 : 0, 9)
+@@ -1359,10 +1359,16 @@
+       && ownedNavigation?.node === e.target && !e.target.disabled
+       && (!modalOpen || accessOverlay?.contains(e.target))
+     const mask = focusedOwned ? ownedNavigation.mask : 0
++    // Bits 4/5 of ownedNav mean Left/Right only for an accepted base
++    // button. Overlay membership keeps its existing Tab exit meaning.
++    const baseOwned = focusedOwned && ownedNavigation.base && !modalOpen &&
++      access.contains(e.target) && !accessOverlay?.contains(e.target)
+     const ownedKey = e.key === 'ArrowUp' && (mask & 1) ? 63232
+       : e.key === 'ArrowDown' && (mask & 2) ? 63233
+       : e.key === 'Home' && (mask & 4) ? 63273
+-      : e.key === 'End' && (mask & 8) ? 63275 : 0
++      : e.key === 'End' && (mask & 8) ? 63275
++      : baseOwned && e.key === 'ArrowLeft' && (mask & 16) ? 63234
++      : baseOwned && e.key === 'ArrowRight' && (mask & 32) ? 63235 : 0
+     const code = keyCode(e.key) || overlayArrow || compositeKey || ownedKey
+     if (code || isNavKey(e.key)) setClass('pointer-focus', false)
+     if (!code) {
+@@ -1439,7 +1445,7 @@
+         b.style.height = `${h}px`
+         const disabled = !!(c.flags & A11Y_FLAG.disabled)
+         if (c.id === nextFocus && c.role === ROLE.button && !disabled && c.ownedNav) {
+-          ownedNavigation = {node:b, mask:c.ownedNav}
++          ownedNavigation = {node:b, mask:c.ownedNav, base:!isOverlay}
+         }
+         if (b.disabled !== disabled) b.disabled = disabled
+         const readOnly = !!(c.flags & A11Y_FLAG.readOnly)
