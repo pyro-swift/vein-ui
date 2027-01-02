@@ -1,0 +1,348 @@
+--- a/pkg/ui/slab/layout.blood
++++ b/pkg/ui/slab/layout.blood
+@@ -214,7 +214,7 @@
+ 
+ /// Medium-aware inner label rect for a button or single-line field (matching `button_pad`).
+ @budget(max_heap_allocs: 0)
+-fn button_text_rect_in(at: ui.Rect, pad: ui.Insets, cell: bool) -> ui.Rect {
++pub fn button_text_rect_in(at: ui.Rect, pad: ui.Insets, cell: bool) -> ui.Rect {
+     if cell { text_rect_with_default(at, pad, CELL_BUTTON_PAD_X, CELL_BUTTON_PAD_Y) }
+     else { text_rect_with_default(at, pad, BUTTON_PAD_X, BUTTON_PAD_Y) }
+ }
+--- a/pkg/ui/web/js/abi.js
++++ b/pkg/ui/web/js/abi.js
+@@ -2,7 +2,7 @@
+ // Verified directly against `pkg/ui/mac/ui_types.h`, `pkg/ui/*.blood`,
+ // `pkg/ui/linux/shaders.wgsl.inc`, and `pkg/ui/web/surface.blood` by `abi_check.js`.
+ 
+-export const ABI_VERSION = 2
++export const ABI_VERSION = 3
+ export const HEADER_WORDS = 32
+ export const HEADER_BYTES = HEADER_WORDS * 4
+ export const MAX_EDIT_BYTES = 1048576
+@@ -95,6 +95,8 @@
+   fieldOwners: 108,
+   groupOwners: 112,
+   passiveLeaves: 116,
++  fieldPresentations: 120,
++  fieldSerial: 124,
+ })
+ 
+ export const STRIDE = Object.freeze({
+@@ -108,8 +110,14 @@
+   clip: 32,
+   control: 64,
+   surface: 64,
++  fieldPresentation: 48,
+   uniforms: 16,
+   targetPx: 8,
++})
++
++export const FIELD_PRESENTATION = Object.freeze({
++  id: 0, ownerGen: 8, serial: 16, face: 20, size: 24,
++  left: 28, top: 32, right: 36, bottom: 40, align: 44,
+ })
+ 
+ export const QUAD = Object.freeze({
+--- a/pkg/ui/web/js/abi_check.js
++++ b/pkg/ui/web/js/abi_check.js
+@@ -133,8 +133,14 @@
+     ['pad0', 'pad0'], ['pad1', 'pad1'],
+   ]) assert.equal(abi.SURFACE[k], surfLayout.offsets.get(f), `offsetof(SurfaceWire, ${f}) drift`)
+ 
++  const fieldLayout = parsePackedStruct(surface,'FieldPresentation')
++  assert.equal(abi.STRIDE.fieldPresentation,fieldLayout.size)
++  for (const [k,f] of [['id','id'],['ownerGen','owner_gen'],['serial','serial'],['face','face'],
++    ['size','size'],['left','left'],['top','top'],['right','right'],['bottom','bottom'],['align','align']]) {
++    assert.equal(abi.FIELD_PRESENTATION[k],fieldLayout.offsets.get(f),`FieldPresentation.${f} drift`)
++  }
+   const surfConsts = parseBloodConsts(surface)
+-  assert.equal(abi.ABI_VERSION, 2)
++  assert.equal(abi.ABI_VERSION, 3)
+   assert.equal(abi.ABI_VERSION, surfConsts.get('ABI_VERSION'))
+   assert.equal(abi.HEADER_WORDS, surfConsts.get('HEADER_WORDS'))
+   assert.equal(abi.HEADER_BYTES, surfConsts.get('HEADER_WORDS') * 4)
+@@ -210,6 +216,8 @@
+     ['focusRev', 22, 'h.focus_rev.to_u32()'],
+     ['focusValueAt', 24, 'fv_at'],
+     ['focusValueLen', 25, 'fv_len'],
++    ['fieldPresentations', 30, 'if h.quit {0u32} else {h.field_presentations}'],
++    ['fieldSerial', 31, 'if h.quit {0u32} else {h.field_serial}'],
+   ]
+   for (const [k, word, expr] of expectedWords) {
+     assert.equal(abi.HEADER[k], word * 4, `HEADER.${k} byte offset drift`)
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -323,6 +323,12 @@
+       }
+       mix(c.role); mix(c.flags); mix(c.posInSet || 0); mix(c.setSize || 0)
+       mixF32(c.rect[0]); mixF32(c.rect[1]); mixF32(c.rect[2]); mixF32(c.rect[3])
++      if (c.presentation) {
++        const p=c.presentation
++        mixStr(p.font);mixStr(p.align)
++        for(const v of p.pad)mixF32(v)
++        mix(Number(p.generation&0xffffffffn));mix(Number(p.generation>>32n))
++      }
+       mixStr(c.name); mixStr(c.value)
+     }
+   }
+@@ -1566,7 +1572,10 @@
+         const idx = host === accessOverlay ? ovIx++ : baseIx++
+         const input = c.role === ROLE.textField
+         let b = nodes.get(c.id)
+-        if (b && input !== isInputElement(b)) { dropNode(c.id, b); b = null }
++        // A stable ID can represent a new field owner after retirement.
++        // Never let its old editor (including composition) edit the new owner.
++        if (b && (input !== isInputElement(b) ||
++          (input && b.fieldGeneration!==c.presentation?.generation))) { dropNode(c.id, b); b = null }
+         b ??= create(c.id, input)
+         if (parked.delete(c.id)) {
+           clearBlurDrop(b)
+@@ -1591,6 +1600,13 @@
+         const readOnly = !!(c.flags & A11Y_FLAG.readOnly)
+         if (input && c.id === nextFocus && !disabled && !readOnly && c.emptyBackspace) emptyBackspaceOwner = b
+         if (input) {
++          if(c.presentation) {
++            const p=c.presentation, [l,t,r,d]=p.pad
++            b.fieldGeneration=p.generation
++            b.style.font=p.font
++            b.style.padding=`${t}px ${r}px ${d}px ${l}px`
++            b.style.textAlign=p.align
++          }
+           syncField(b,c,host)
+           if (b.readOnly !== readOnly) b.readOnly = readOnly
+           // Match View.field: empty editable fields show their label as hint;
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -2,7 +2,7 @@
+   ABI_VERSION, HEADER_WORDS, HEADER_BYTES, MAX_EDIT_BYTES,
+   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
+   FLAG_REVEAL_TAB_FORWARD, FLAG_REVEAL_TAB_REVERSE,
+-  HEADER, STRIDE, A11Y, ROLE, SURFACE, decodeWakeup,
++  HEADER, STRIDE, A11Y, ROLE, SURFACE, FIELD_PRESENTATION, decodeWakeup,
+ } from './abi.js'
+ import { readRuns, textFont, registeredTextExtent } from './render.js'
+ import { formatTrap } from './trap.js'
+@@ -159,6 +159,41 @@
+ // The control names, ordering, values and clipped positions all come from Blood.
+ // Every plane buffer grows lazily on demand via `blood_alloc` / `blood_free` so no
+ // fixed item cap exists and unused planes allocate nothing.
++// This plane is Web-only. Validate the whole relation before exposing any
++// presentation to the host; the host still owns no second edit model.
++export function bindFieldPresentations(buffer, ptr, count, serial, controls, fontSet, previous = new Map()) {
++  const expected = new Map()
++  for (const c of controls) {
++    if (c.role!==ROLE.textField) continue
++    if (!c.id || expected.has(c.id)) throw Error('Invalid field presentation control identity')
++    expected.set(c.id,c)
++  }
++  for (const c of controls) {
++    if (c.role!==ROLE.textField && expected.has(c.id)) throw Error('Ambiguous field control identity')
++  }
++  if (!serial || expected.size !== count) throw Error('Invalid field presentation count')
++  const seen = new Set(), resolved = []
++  for (let i=0;i<count;i++) {
++    const d = new DataView(buffer,ptr+i*STRIDE.fieldPresentation,STRIDE.fieldPresentation)
++    const p=FIELD_PRESENTATION
++    const id=d.getBigUint64(p.id,true), generation=d.getBigUint64(p.ownerGen,true)
++    const face=d.getUint32(p.face,true), size=d.getFloat32(p.size,true)
++    const pad=[p.left,p.top,p.right,p.bottom].map(k=>d.getFloat32(k,true))
++    const align=d.getUint32(p.align,true), c=expected.get(id)
++    if (!c || seen.has(id) || !generation || generation<(previous.get(id)??0n) || d.getUint32(p.serial,true)!==serial ||
++        !(face<=6 || face>=16&&face<=255) || !Number.isFinite(size) || !(size>0) ||
++        !c.rect.every(Number.isFinite) || c.rect[2]<=0 || c.rect[3]<=0 ||
++        !pad.every(v=>Number.isFinite(v)&&v>=0) ||
++        pad[0]+pad[2]>c.rect[2] || pad[1]+pad[3]>c.rect[3] || align>2) throw Error('Invalid field presentation')
++    const font=face<=6?textFont(face,size):fontSet?.font(face,size)
++    if (!font) throw Error('Unregistered editor face')
++    seen.add(id)
++    resolved.push([c,{generation,font,pad,align:['left','center','right'][align]}])
++  }
++  for (const [c,presentation] of resolved) c.presentation=presentation
++  return new Map(resolved.map(([c,p])=>[c.id,p.generation]))
++}
++
+ export async function openWindow(bytes, width, height, reduced, fontSet = null, initialState) {
+   const text = createTextBridge(fontSet)
+   const module = await WebAssembly.compile(bytes)
+@@ -168,6 +203,8 @@
+   let dead = false
+   let lastFocus = 0n
+   let lastFocusRev = 0n
++  let lastFieldSerial = 0
++  let lastFieldOwners = new Map()
+ 
+   // Any exception escaping a Wasm export (including `RangeError` on call-stack exhaustion,
+   // not only `WebAssembly.RuntimeError`) retires the instance; JS-side validation and
+@@ -273,6 +310,7 @@
+     fieldOwners: makePlane(STRIDE.control, e.read_surface_field_owners),
+     groupOwners: makePlane(STRIDE.control, e.read_surface_group_owners),
+     passiveLeaves: makePlane(STRIDE.control, e.read_surface_passive_leaves),
++    fieldPresentations: makePlane(STRIDE.fieldPresentation,e.read_surface_field_presentations),
+     names: makePlane(1, e.read_surface_names),
+     surfaces: makePlane(STRIDE.surface, e.read_surface_surfaces),
+     input: makePlane(1, null),
+@@ -411,6 +449,14 @@
+         const wantFields = hv.getUint32(HEADER.fieldOwners, true)
+         const wantGroups = hv.getUint32(HEADER.groupOwners, true)
+         const wantLeaves = hv.getUint32(HEADER.passiveLeaves, true)
++        const wantPresentations=hv.getUint32(HEADER.fieldPresentations,true)
++        const fieldSerial=hv.getUint32(HEADER.fieldSerial,true)
++        if (flags&FLAG_QUIT) {
++          if (wantPresentations || fieldSerial) throw Error('Invalid retired field presentation')
++        } else {
++          if (fieldSerial<=lastFieldSerial || typeof planes.fieldPresentations.readFn!=='function')
++            throw Error('Stale or missing field presentation capability')
++        }
+         const focus = hv.getBigUint64(HEADER.focus, true)
+         const deadlineNs = hv.getBigUint64(HEADER.deadlineNs, true)
+         const anchor = hv.getUint32(HEADER.selectionAnchor, true)
+@@ -445,11 +491,15 @@
+         pullOwners(planes.groupOwners,wantGroups)
+         if ((flags & FLAG_QUIT) && wantLeaves) throw Error("Invalid passive leaf count")
+         pullOwners(planes.passiveLeaves,wantLeaves)
++        if (wantPresentations>nctrl || nctrl!==wantCtrl) throw Error('Invalid field presentation count')
++        pullOwners(planes.fieldPresentations,wantPresentations)
+ 
+         // Refresh memory.buffer after any blood_alloc that may have called memory.grow.
+         const buffer = e.memory.buffer
+         const clips = viewBytes(planes.clips, nc)
+         const controls = readControls(buffer, nctrl, nnames)
++        const fieldOwners = flags&FLAG_QUIT ? new Map() : bindFieldPresentations(
++          buffer,planes.fieldPresentations.ptr,wantPresentations,fieldSerial,controls,fontSet,lastFieldOwners)
+         const semanticOwners = readControls(buffer, wantSemantic, nnames, planes.semanticOwners)
+         if (wantFields) {
+           const byId = new Map(controls.map(c=>[c.id,c]))
+@@ -486,6 +536,8 @@
+             ? decoder.decode(new Uint8Array(buffer, planes.text.ptr + focusValueAt, focusValueLen))
+             : ''
+         }
++        lastFieldOwners = fieldOwners
++        lastFieldSerial = fieldSerial || lastFieldSerial
+         lastFocus = focus
+         lastFocusRev = focusRev
+         return {
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -11,7 +11,7 @@
+ namespace ui.web
+ 
+ /// Wire version written to `header[0]`.
+-pub const ABI_VERSION: u32 = 2u32
++pub const ABI_VERSION: u32 = 3u32
+ /// Number of `u32` words in the serialized frame header (128 bytes).
+ pub const HEADER_WORDS: u64 = 32u64
+ /// Initial live-node reservation for `Surface.open`; grows automatically on demand.
+@@ -71,6 +71,22 @@
+     clip_h: f32
+     pad0: u32
+     pad1: u32
++}
++
++/// Presentation of one admitted single-line HTML editor. Insets are relative
++/// to its accepted control rectangle, not a parent or a CSS layout box.
++@repr(C, nopad) @derive(Copy, Eq, abi.C)
++pub struct FieldPresentation {
++    id: u64
++    owner_gen: u64
++    serial: u32
++    face: u32
++    size: f32
++    left: f32
++    top: f32
++    right: f32
++    bottom: f32
++    align: u32
+ }
+ 
+ /// Exact counts and scheduling metadata for the most recently stepped frame.
+@@ -108,6 +124,8 @@
+     field_owners: u32 = 0u32
+     group_owners: u32 = 0u32
+     passive_leaves: u32 = 0u32
++    field_presentations: u32 = 0u32
++    field_serial: u32 = 0u32
+ }
+ 
+ /// Retained window, headless frame buffers, and reusable projection scratch slices.
+@@ -139,6 +157,8 @@
+     priv field_owners: Vec<ui.engine.A11yNode> = []
+     priv group_owners: Vec<ui.engine.A11yNode> = []
+     priv passive_leaves: Vec<ui.engine.A11yNode> = []
++    priv field_presentations: Vec<FieldPresentation> = []
++    priv field_serial: u32 = 0u32
+     priv group_seen: Vec<u8> = []
+     priv grouped_controls: Vec<ui.engine.A11yNode> = []
+     priv grouped_choices: Vec<ui.engine.A11yNode> = []
+@@ -800,6 +820,9 @@
+ /// Shared post-step projection, selection capture, surfaces, and frame summary.
+ priv fn finish_step<Msg>(mut s: Surface<Msg>, key_sel_changed: bool) -> FrameHeader {
+     let fb = s.shell.core.fb
++    if s.field_serial == std.u32.MAX { return quit_header() }
++    s.field_serial += 1u32
++    s.field_presentations.clear()
+ 
+     let anchor = 0u32
+     let caret = 0u32
+@@ -894,7 +917,29 @@
+             if has_multiline && sem.role is .TextField && is_multiline_field_id(s.win.slab.v.fields.view_of(), hit.id) {
+                 continue
+             }
+-            if sem.role is .TextField { s.field_control_nodes.push(hit.node) }
++            if sem.role is .TextField {
++                s.field_control_nodes.push(hit.node)
++                let i = hit.node.to_u64()
++                let frame = s.win.slab
++                if i < frame.shown.live_row_len() && i < frame.v.decl.font.len() &&
++                    frame.shown.id[i] == hit.id && s.win.members.projected(hit) is .Some(target) {
++                    let at = frame.shown.presented[i]
++                    let style = frame.shown.style[i]
++                    let font = frame.v.decl.font[i]
++                    let tr = ui.engine.button_text_rect_in(at, style.pad, frame.laid.is_cell_medium())
++                    let zoom = frame.shown.scale_at(i)
++                    let align = match style.text_align {.Some(a)=>a, .None=>font.align}
++                    let size = if zoom == frame.shown.scale_y_at(i) && !font.tabular_digits &&
++                        font.letter_spacing == 0.0 {font.effective_pt()*zoom} else {0.0}
++                    s.field_presentations.push(FieldPresentation {
++                        id: hit.id.bits, owner_gen: target.owner.gen, serial: s.field_serial,
++                        face: ui.engine.effective_face(font, style).to_u32(), size,
++                        left: tr.x-hit.at.x, top: tr.y-hit.at.y,
++                        right: hit.at.x+hit.at.w-tr.x-tr.w, bottom: hit.at.y+hit.at.h-tr.y-tr.h,
++                        align: match align {.Left=>0u32, .Center=>1u32, .Right=>2u32}
++                    })
++                }
++            }
+             let node = sem.to_abi(sem.label_at, sem.value_at)
+             // Only this Web projection uses the spare words. Bind each control to
+             // a list in this exact semantic tree, never a string or a prior frame.
+@@ -1115,6 +1160,8 @@
+         field_owners: clamp_u32(s.field_owners.len())
+         group_owners: clamp_u32(s.group_owners.len())
+         passive_leaves: clamp_u32(s.passive_leaves.len())
++        field_presentations: clamp_u32(s.field_presentations.len())
++        field_serial: s.field_serial
+     }
+ }
+ 
+@@ -1372,7 +1419,8 @@
+     out[27u64] = if h.quit {0u32} else {h.field_owners}
+     out[28u64] = if h.quit {0u32} else {h.group_owners}
+     out[29u64] = if h.quit {0u32} else {h.passive_leaves}
+-    for i in 30u64..HEADER_WORDS { out[i] = 0u32 }
++    out[30u64] = if h.quit {0u32} else {h.field_presentations}
++    out[31u64] = if h.quit {0u32} else {h.field_serial}
+     1u32
+ }
+ 
+@@ -1782,6 +1830,11 @@
+     copy_all(s.passive_leaves.view_of(), mut out)
+ }
+ 
++pub fn Surface.copy_field_presentations<Msg>(s: Surface<Msg>, mut out: [FieldPresentation]) -> u32 {
++    if s.win.quit {return 0u32}
++    copy_all(s.field_presentations.view_of(), mut out)
++}
++
+ pub fn Surface.copy_names<Msg>(s: Surface<Msg>, mut out: [u8]) -> u32 {
+     copy_all(s.win.a11y.curr.name_bytes(), mut out)
+ }

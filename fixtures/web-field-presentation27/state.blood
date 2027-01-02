@@ -1,0 +1,39 @@
+namespace preview
+
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    let shown=s.surface.win.slab.shown
+    let decl=s.surface.win.slab.v.decl
+    let fb=s.surface.shell.core.fb
+    let f=s.surface.win.slab.v.fields
+    assert f.len()==if s.model.phase==7u32 {1u64} else {2u64}
+    for j in 0u64..f.len() {
+        let i=f[j].node.to_u64()
+        let at=shown.presented[i]
+        let tr=ui.engine.button_text_rect(at,shown.style[i].pad)
+        let ft=font(s.model.phase)
+        let pad=pad(s.model.phase)
+        assert decl.font[i].face==ft.face && decl.font[i].effective_pt()==ft.effective_pt() && decl.font[i].line_height==ft.line_height
+        assert at.x==if j==0u64 {8.0} else {28.0}
+        assert at.w==260.0 && at.h==40.0
+        assert tr.x-at.x==pad.left && at.x+at.w-tr.x-tr.w==pad.right
+        assert tr.y-at.y==pad.top && at.y+at.h-tr.y-tr.h==pad.bottom
+        let off=decl.text_at[i]
+        let raw=0u32
+        for r in fb.runs {
+            if r.byte_off==off {
+                let rc=std.simd.f32x4.to_array(r.rect)
+                assert r.face==ft.face && (r.size_pt()-ft.effective_pt()).abs()<0.05
+                // A long focused value shifts its run; its content rectangle stays fixed.
+                if f[j].value_len<20u32 {assert (rc[0u64]-tr.x).abs()<0.05}
+                assert (rc[1u64]+rc[3u64]*0.5-tr.y-tr.h*0.5).abs()<0.05
+                raw+=1u32
+            }
+        }
+        assert raw==1u32
+        for r in s.surface.runs {assert r.byte_off!=off}
+    }
+    s.model.phase*1000000u32+s.model.a.len.to_u32()*1000u32+s.model.b.len.to_u32()
+}
