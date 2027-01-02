@@ -19,6 +19,7 @@ range_candidate=false
 field_keys=false
 field_keys_candidate=false
 select_field_meta=false
+select_field_candidate=false
 text_group_native=true
 if [[ ${1:-} == --hover ]]; then hover=true; hover_native=true; shift;
 elif [[ ${1:-} == --hover-web ]]; then hover=true; shift;
@@ -37,8 +38,9 @@ elif [[ ${1:-} == --range-slider ]]; then range_slider=true; shift;
 elif [[ ${1:-} == --range-slider-candidate ]]; then range_slider=true; range_candidate=true; shift;
 elif [[ ${1:-} == --field-keys ]]; then field_keys=true; shift;
 elif [[ ${1:-} == --field-keys-candidate ]]; then field_keys=true; field_keys_candidate=true; shift;
-elif [[ ${1:-} == --select-field-meta ]]; then select_field_meta=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--select-field-meta] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+elif [[ ${1:-} == --select-field-meta ]]; then select_field_meta=true; shift;
+elif [[ ${1:-} == --select-field-meta-candidate ]]; then select_field_meta=true; select_field_candidate=true; shift; fi
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--select-field-meta|--select-field-meta-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -157,6 +159,14 @@ for kind in ordinary font; do
         profile=web-masked-field-directions
         [[ "$kind" != font ]] || profile=web-font-masked-field-directions
         blood27_workspace "$build" "$profile"
+        if $select_field_candidate; then
+            mkdir -p "$out/previous-host/$kind"
+            cp "$build/pkg/ui/web/js/"{host,window}.js "$out/previous-host/$kind/"
+            next=web-select-field-meta
+            [[ "$kind" != font ]] || next=web-font-select-field-meta
+            python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+            profile="$next"
+        fi
     elif $field_keys; then
         profile=web-range-sliders
         [[ "$kind" != font ]] || profile=web-font-range-sliders
@@ -235,7 +245,11 @@ for kind in ordinary font; do
         if $field_keys_candidate; then grant=candidate_grant; else grant=grant; fi
         cp "$fixture/$grant.blood" "$build/pkg/preview/grant.blood"
     fi
-    if $select_field_meta; then cp "$fixture/model.blood" "$build/pkg/preview/"; fi
+    if $select_field_meta; then
+        cp "$fixture/model.blood" "$build/pkg/preview/"
+        if $select_field_candidate; then expectation=candidate_expect; else expectation=expect; fi
+        cp "$fixture/$expectation.blood" "$build/pkg/preview/expect.blood"
+    fi
     cp "$fixture/index.html" "$site/"
     (
         cd "$build"
@@ -342,7 +356,7 @@ if [[ -n $artifacts ]]; then
     cp "$out/"{ordinary,font}.sha256 "$out/"{pin.txt,pristine.log} "$artifacts/"
     cp -R "$out/ordinary" "$out/font" "$artifacts/"
     if $ordinary_groups; then cp -R "$out/legacy" "$out/legacy.sha256" "$artifacts/"; fi
-    if $ordinary_lists || $live_status || $number_candidate || $notice_event || $mixed_candidate || $range_candidate; then cp -R "$out/previous-host" "$artifacts/"; fi
+    if $ordinary_lists || $live_status || $number_candidate || $notice_event || $mixed_candidate || $range_candidate || $select_field_candidate; then cp -R "$out/previous-host" "$artifacts/"; fi
     if $number_editor || $range_slider || $field_keys || $select_field_meta; then
         cp "$out/number-binder.sha256" "$out/ordinary-build/"{ir.sha256,ir-check.log} "$artifacts/"
     fi
@@ -355,8 +369,14 @@ elif $ordinary_lists; then
     node "$fixture/browser.cjs" "$out" --ordinary-lists 2>&1 | tee "$log"
     node "$fixture/compat.cjs" "$out" "${LEGACY_NAMED_ROW_LISTS_PROOF:-}" 2>&1 | tee -a "$log"
 elif $select_field_meta; then
-    node "$fixture/browser.cjs" "$out/ordinary" 2>&1 | tee "$log"
-    node "$fixture/browser.cjs" "$out/font" --font 2>&1 | tee -a "$log"
+    flags=()
+    if $select_field_candidate; then flags=(--strict); fi
+    node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
+    node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
+    if $select_field_candidate; then
+        node "$fixture/browser.cjs" "$out/ordinary" --old-host "$out/previous-host/ordinary" 2>&1 | tee -a "$log"
+        node "$fixture/browser.cjs" "$out/font" --font --old-host "$out/previous-host/font" 2>&1 | tee -a "$log"
+    fi
 elif $field_keys; then
     flags=()
     if $field_keys_candidate; then flags=(--strict); fi

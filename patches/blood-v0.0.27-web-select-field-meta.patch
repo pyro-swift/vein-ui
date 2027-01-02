@@ -1,0 +1,196 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -1236,7 +1236,7 @@
+         label_at, label_len, label: 0u64,
+         value_at: 0u32, value_len: 0u32, value: std.hash.FNV_BASIS,
+         flags: ui.EXPANDED, pos_in_set: 0, set_size: 0, bounds: ui.Rect.zero(),
+-        composite: .Some(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:true,controls:c.controls,active:c.active})
++        composite: .Some(ui.CompositeSem{role:.SelectOnlyComboBox,expanded:true,controls:c.controls,active:c.active,required:c.required,description:c.description})
+     })
+ }
+ 
+@@ -1279,6 +1279,13 @@
+         let (at,len) = put_text(mut t, decl.bytes, n.label_at, n.label_len)
+         if len == 0u32 { continue }
+         c.active = valid_choice_active(t,c)
++        // Only an actual current Label can remain a covered owner's independent
++        // description; never recover text from the prior tree or hidden node.
++        if !c.description.is_none() {
++            if t.find(c.description) is .Some(ix) {
++                if !(t.nodes[ix].role is .Label) || t.nodes[ix].label_len==0u32 {c.description=ui.Id.none()}
++            } else {c.description=ui.Id.none()}
++        }
+         t.choice_owners[kept] = ui.engine.Sem { label_at: at, label_len: len, label: text_hash(t.bytes,at,len), composite:.Some(c), ..n }
+         kept += 1u64
+     }
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -274,6 +274,30 @@
+     }
+ }
+ 
++// Decorate only the already admitted legacy choice records. Group projection
++// may emit an equivalent copy of those relations, never another field record.
++priv fn collect_choice_field_owners<Msg>(win:ui.Scene<Msg>,owners:Vec<ui.engine.A11yNode>,mut fields:Vec<ui.engine.A11yNode>) {
++    let modal=Option<bool>.None
++    let covered=win.a11y.curr.choice_owners()
++    for owner in owners {
++        let id=ui.Id{bits:owner.id}
++        let sem=Option<ui.engine.Sem>.None
++        if owner.reserved==SEM_SELECT_ONLY {sem=win.a11y.node(id)}
++        else if owner.reserved==SEM_COVERED_SELECT_ONLY {
++            for candidate in covered {if candidate.id==id {sem=.Some(candidate);break}}
++        } else {continue}
++        let .Some(n)=sem else {continue}
++        let .Some(c)=n.composite else {continue}
++        if !(c.role is .SelectOnlyComboBox) || (!c.required && c.description.is_none()) {continue}
++        if modal.is_none() {modal=.Some(has_active_modal_dialog(win))}
++        if modal==.Some(false) {
++            // Required and actual current Label only; no value/feedback change.
++            add_field_owner(win.a11y,mut fields,owner,ui.CompositeSem{
++                role:.SelectOnlyComboBox,required:c.required,description:c.description})
++        }
++    }
++}
++
+ // Extension v2 uses the existing 64-byte records, keeping the legacy plane
+ // and actual control route intact. Only witnessed passive groups opt in.
+ pub const SEM_PASSIVE_GROUP: u16 = 4u16
+@@ -924,6 +948,7 @@
+         }
+     }
+     collect_semantic_owners(s.win,s.controls,mut s.semantic_owners,mut s.named_lists)
++    collect_choice_field_owners(s.win,s.semantic_owners,mut s.field_owners)
+     collect_group_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen,mut s.grouped_controls,mut s.grouped_choices,mut s.named_lists)
+     collect_dialog_owners(s.win,s.controls,mut s.group_owners)
+     collect_ordinary_list_owners(s.win,s.controls,s.semantic_owners,mut s.group_owners,mut s.group_seen)
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -377,7 +377,7 @@
+         // Every named list has a projected option witness; covered triggers
+         // are bounded by the 32 admitted anchors.
+         if (wantSemantic > nctrl + 32 || ((flags & FLAG_QUIT) && wantSemantic)) throw Error('Invalid semantic owner count')
+-        if (wantFields > nctrl || ((flags & FLAG_QUIT) && wantFields)) throw Error('Invalid field owner count')
++        if (wantFields > nctrl + Math.min(32,wantSemantic) || ((flags & FLAG_QUIT) && wantFields)) throw Error('Invalid field owner count')
+         pullOwners(planes.semanticOwners,wantSemantic)
+         if (wantGroups > nctrl * 4 + 32 || ((flags & FLAG_QUIT) && wantGroups)) throw Error('Invalid group owner count')
+         pullOwners(planes.fieldOwners,wantFields)
+@@ -387,19 +387,28 @@
+         const buffer = e.memory.buffer
+         const clips = viewBytes(planes.clips, nc)
+         const controls = readControls(buffer, nctrl, nnames)
++        const semanticOwners = readControls(buffer, wantSemantic, nnames, planes.semanticOwners)
+         if (wantFields) {
+           const byId = new Map(controls.map(c=>[c.id,c]))
+           if (byId.size !== controls.length) throw Error('Duplicate control ID')
++          let choices = null
+           for (const m of readControls(buffer,wantFields,nnames,planes.fieldOwners)) {
+-            const c = byId.get(m.id)
+-            if (!c || !m.id || c.field || m.list || c.role !== ROLE.textField || c.role !== m.role ||
+-                c.flags !== m.flags || c.parent !== m.parent || !m.rect.every((v,i)=>v===c.rect[i])) {
++            const choice=m.role===ROLE.button
++            if(choice && !choices) {
++              const owners=semanticOwners.filter(c=>c.choice===1||c.choice===2)
++              choices=new Map(owners.map(c=>[c.id,c]))
++              if(choices.size!==owners.length) throw Error('Duplicate choice field owner')
++            }
++            const c=choice?choices.get(m.id):byId.get(m.id)
++            if (!c || !m.id || c.field || m.list || c.role !== m.role ||
++                c.flags !== m.flags || c.parent !== m.parent || !m.rect.every((v,i)=>v===c.rect[i]) ||
++                (choice ? m.choice>1 || !!m.value || (!m.choice&&!m.name) ||
++                          m.posInSet!==c.posInSet || m.setSize!==c.setSize : c.role!==ROLE.textField)) {
+               throw Error('Invalid field owner relation')
+             }
+             c.field = { required:!!(m.choice & 1), invalid:!!(m.choice & 2), hint:m.name, feedback:m.value }
+           }
+         }
+-        const semanticOwners = readControls(buffer, wantSemantic, nnames, planes.semanticOwners)
+         const groupOwners = readControls(buffer, wantGroups, nnames, planes.groupOwners)
+         const surfaces = readSurfaces(buffer, nsurf)
+         const runs = readRuns(buffer, planes.runs.ptr, nr, planes.text.ptr, ntext, clips, nc)
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -331,6 +331,7 @@
+     for (const c of frame.semanticOwners) {
+       mix(Number(c.id & 0xffffffffn)); mix(Number((c.id >> 32n) & 0xffffffffn))
+       mix(c.choice); mix(c.list); mix(c.flags); mixStr(c.name)
++      if(c.field) { mix(0x43464c44); mix(+c.field.required); mixStr(c.field.hint) }
+     }
+   }
+   if (frame.groupOwners?.length) {
+@@ -720,6 +721,23 @@
+   for (const [id,owner] of ordinaryLists??[]) groups.set(id,owner)
+   return {controls:frame.controls.map(c=>aliases.get(c.id)??c),records:semanticRecords,groups,aliases,members,...dialogPlan}
+ }
++// Bind metadata only after the existing choice relation has been admitted.
++// Group projection may use an equivalent copy of the legacy choice record;
++// a stale, foreign or conflicting owner never acquires a description.
++function bindChoiceFields(frame,triggers,covered) {
++  const seen=new Set()
++  for(const m of frame.semanticOwners??[]) {
++    if(!m.field) continue
++    const plan=triggers?.get(m.id)??covered?.get(m.id), r=plan?.record, f=m.field
++    if(frame.modal || !r || seen.has(m.id) || r.choice!==m.choice || r.parent!==m.parent || r.role!==m.role ||
++       r.list!==m.list || r.flags!==m.flags || r.name!==m.name || r.value!==m.value ||
++       !r.rect.every((v,i)=>v===m.rect[i]) || r.posInSet!==m.posInSet || r.setSize!==m.setSize ||
++       typeof f.required!=='boolean' || f.invalid!==false || typeof f.hint!=='string' || f.feedback!=='' ||
++       (!f.required&&!f.hint)) throw Error('Invalid choice field relation')
++    seen.add(m.id)
++    plan.field=f
++  }
++}
+ function prepareChoices(frame, idFor) {
+   const noticeEvents=preparePoliteNotices(frame)
+   if (noticeEvents) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_POLITE_NOTICE)}
+@@ -752,7 +770,10 @@
+     for (const [list,plan] of plans)
+       list.groupedChildren=[...new Set(list.children.map(id=>plan.owners.get(id)??id))]
+   }
+-  if (!records?.length) return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders}
++  if (!records?.length) {
++    bindChoiceFields(frame,null,null)
++    return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders}
++  }
+   const fail = () => { throw Error('Invalid semantic owner relation') }
+   const controls = new Map()
+   for (const control of semanticControls) {
+@@ -799,6 +820,7 @@
+       }
+     }
+   }
++  bindChoiceFields(frame,triggers,covered)
+   return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders}
+ }
+ 
+@@ -891,13 +913,14 @@
+   const coveredOwners = new Map()
+   function removeStaleCovered(covered) {
+     for (const [id,node] of coveredOwners) if (!covered?.has(id)) {
++      syncField(node)
+       node.remove()
+       coveredOwners.delete(id)
+     }
+   }
+   function syncCoveredOwners(covered) {
+     removeStaleCovered(covered)
+-    for (const [id,{record,list}] of covered ?? []) {
++    for (const [id,{record,list,field}] of covered ?? []) {
+       let node = coveredOwners.get(id)
+       if (!node) {
+         node = document.createElement('div')
+@@ -912,6 +935,7 @@
+       setChoiceAttribute(node,'aria-controls',list.id)
+       const host = accessOverlay && list.overlay ? accessOverlay : access
+       if (node.parentNode !== host) host.appendChild(node)
++      syncField(node,field?{id,field}:null,host)
+     }
+   }
+   function syncPassiveLists(lists, modal) {
+@@ -1439,6 +1463,7 @@
+         const list = autocomplete && (c.choice !== EDITOR || !candidate?.children.length)
+           ? null : candidate?.passive && (c.choice & OPTION) && (!(c.choice & PASSIVE) || candidate.owner !== c.parent) ? null : candidate
+         const selectOnly = triggers?.get(c.id)
++        if(!input) syncField(b,selectOnly?.field?{id:c.id,field:selectOnly.field}:null,host)
+         const isPlainButton = !input && c.role !== ROLE.switch && !list && !selectOnly
+         if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
+         else b.removeAttribute('aria-pressed')

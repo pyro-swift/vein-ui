@@ -1,7 +1,8 @@
 namespace preview
 
-enum Msg { Open, Close, Next, Previous, Clear, Restore, Edit(str), Keep }
+enum Msg { Open, Close, Next, Previous, Clear, Restore, HideHint, ClearRequired, Edit(str), Keep }
 struct Model {
+    variant:u32=0u32
     open:bool=false
     required:bool=true
     hint:bool=true
@@ -27,7 +28,7 @@ fn draw(s:Model,mut v:ui.View<Msg>) {
     v.describe(0u8,selected(s))
     if !s.open {v.on_key(.Down,ui.Mods{},.Open)}
     v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,required:s.required,
-        description:if s.hint {hint_id()} else {ui.Id.none()},expanded:s.open,
+        description:hint_id(),expanded:s.open,
         controls:if s.open {panel()} else {ui.Id.none()}})
     if s.hint {v.text("hint","Choose a region",style)}
     else {v.spacer("hint-place",.Fixed(120.0),.Fixed(18.0));v.decorative()}
@@ -39,10 +40,25 @@ fn draw(s:Model,mut v:ui.View<Msg>) {
     v.button_box("disabled","Disabled choice",.Fixed(140.0),.Fixed(32.0),style,.Keep)
     v.describe(ui.DISABLED,"")
     v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox})
-    v.button_box("clear","Clear requirement",.Fixed(140.0),.Fixed(32.0),style,.Clear)
-    v.button_box("restore","Restore requirement",.Fixed(140.0),.Fixed(32.0),style,.Restore)
+    let states=v.open_row("states",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    v.button_box("clear","Clear requirement",.Fixed(120.0),.Fixed(32.0),style,.Clear)
+    v.button_box("restore","Restore requirement",.Fixed(120.0),.Fixed(32.0),style,.Restore)
+    v.button_box("hide","Hide hint",.Fixed(120.0),.Fixed(32.0),style,.HideHint)
+    v.button_box("clear-required","Clear required only",.Fixed(120.0),.Fixed(32.0),style,.ClearRequired)
+    v.end(move states)
     v.end(move base)
-    if s.open {
+    if s.variant==1u32 {v.describe_label("Region fields")}
+    if s.variant==2u32 {
+        let modal_style=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xdadddf,1.0))})
+        let modal=v.open_col("modal",ui.Box{w:.Fixed(180.0),h:.Hug,gap:4.0,style:modal_style})
+        v.button_box("modal-choice","Modal choice",.Fill,.Fixed(32.0),style,.Keep)
+        v.describe_composite(ui.CompositeSem{role:.SelectOnlyComboBox,required:true,description:ui.key("root").child("modal").child("hint")})
+        v.text("hint","Modal hint",style)
+        v.end(move modal)
+        v.describe_dialog()
+        v.describe_label("Modal")
+        assert v.place_anchor(trigger(),ui.AnchorSpec{anchor:ui.PtRect.zero(),offset_main:4*64,offset_cross:0,margin:4*64,placement:.RightStart,flip:true,shift:true},false,.Some(ui.OverlayPolicy{modal:true,dismiss_on_escape:true,dismiss_on_outside:false}))
+    } else if s.open {
         // A local, nonmodal blocker covers only the trigger. The explicitly
         // referenced description below it remains a visible Label.
         let cover_style=v.style(ui.Style{overlay:true,blocks_input:true})
@@ -52,7 +68,7 @@ fn draw(s:Model,mut v:ui.View<Msg>) {
         let popup_style=v.style(ui.Style{overlay:true,blocks_input:true,bg:.Some(ui.Color.from_rgb(0xdadddf,1.0))})
         let list=v.open_col("panel",ui.Box{w:.Fixed(132.0),h:.Hug,gap:4.0,style:popup_style})
         v.button_box("first","North",.Fill,.Fixed(32.0),style,.Clear)
-        v.describe_composite(ui.CompositeSem{role:.Option,checked:if s.selected {.Off} else {.On}})
+        v.describe_composite(ui.CompositeSem{role:.Option,checked:if s.selected {.Off} else {.On},required:true,description:hint_id()})
         v.on_key(.Down,ui.Mods{},.Next)
         v.on_key(.Escape,ui.Mods{},.Close)
         v.button_box("last","South",.Fill,.Fixed(32.0),style,.Clear)
@@ -76,6 +92,8 @@ fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
         .Previous=>c.focus(first())
         .Clear=>{s.required=false;s.hint=false;s.selected=true}
         .Restore=>{s.required=true;s.hint=true;s.selected=false}
+        .HideHint=>s.hint=false
+        .ClearRequired=>s.required=false
         .Edit(t)=>{s.text=move t}
         .Keep=>()
     }
