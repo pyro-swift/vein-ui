@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --wrapped-runs || $2 == --anchored-runs || $2 == --passive-leaves-parent || $2 == --passive-leaves || $2 == --field-presentation || $2 == --disabled-field-presentation || $2 == --field-focus-area || $2 == --field-horizontal-reveal || $2 == --field-horizontal-reveal-passive-leaves || $2 == --passive-range || $2 == --passive-progress || $2 == --passive-separator || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners || $2 == --field-owners || $2 == --inline-measure ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--wrapped-runs|--anchored-runs|--passive-leaves-parent|--passive-leaves|--field-presentation|--disabled-field-presentation|--field-focus-area|--field-horizontal-reveal|--field-horizontal-reveal-passive-leaves|--passive-range|--passive-progress|--passive-separator|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners|--field-owners|--inline-measure]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --wrapped-runs || $2 == --anchored-runs || $2 == --passive-leaves-parent || $2 == --passive-leaves || $2 == --field-presentation || $2 == --disabled-field-presentation || $2 == --field-focus-area || $2 == --field-horizontal-reveal || $2 == --field-horizontal-reveal-passive-leaves || $2 == --passive-range || $2 == --passive-progress || $2 == --passive-separator || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners || $2 == --field-owners || $2 == --inline-measure || $2 == --line-geometry ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--wrapped-runs|--anchored-runs|--passive-leaves-parent|--passive-leaves|--field-presentation|--disabled-field-presentation|--field-focus-area|--field-horizontal-reveal|--field-horizontal-reveal-passive-leaves|--passive-range|--passive-progress|--passive-separator|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners|--field-owners|--inline-measure|--line-geometry]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 if [[ ${2:-} != --orphan-focus-mac ]]; then
     clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
@@ -34,7 +34,13 @@ build_preview() (
     : >imports.txt
     if [[ $1 == fonts || $2 == draw-measure27 || $2 == web-wrapped-runs27 || $2 == web-passive-leaves27 || $2 == web-field-presentation27 || $2 == web-disabled-field-presentation27 || $2 == field-focus-area27 || $2 == field-horizontal-reveal27 || $2 == passive-range27 || $2 == web-inline-measure27 ]]; then
         if [[ ${4:-web-font} != stock ]]; then python3 "$repo/scripts/stage-blood27.py" . "${4:-web-font}"; fi
-        if [[ $2 == web-inline-measure27 ]]; then
+        if [[ $2 == line-geometry27 ]]; then
+            local fonts
+            fonts=$(cd "${LINE_GEOMETRY_FONTS:?Set LINE_GEOMETRY_FONTS to the static WOFF2 directory}" && pwd -P)
+            (cd "$fonts" && shasum -a 256 -c "$fixture/SHA256SUMS")
+            cp "$fixture/web.html" "$out/$1/index.html"
+            cp "$fonts"/figtree-latin-{400,600}-normal.woff2 "$out/$1/"
+        elif [[ $2 == web-inline-measure27 ]]; then
             cp "$fixture/index.html" "$out/$1/index.html"
         else
             local font_fixture="$repo/fixtures/font-roles26"
@@ -336,6 +342,13 @@ if [[ ${2:-} == --wrapped-runs || ${2:-} == --anchored-runs ]]; then
         cmp "$out/parent/$file" "$out/candidate/$file"
     done
     echo "Wrapped runs evidence: $out"
+    exit
+fi
+
+if [[ ${2:-} == --line-geometry ]]; then
+    build_preview fonts line-geometry27 320 web-font
+    node "$repo/fixtures/line-geometry27/web.cjs" "$out/fonts" | tee "$out/web-geometry.jsonl"
+    echo "Web line geometry evidence: $out"
     exit
 fi
 

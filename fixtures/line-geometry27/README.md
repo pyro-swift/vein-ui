@@ -60,3 +60,70 @@ In the TSV, pitch 0 selects each host's own natural line. Only top/end
 columns and snapPx are in device pixels. Both scans count green ≥ 16
 on white text over black, from the framebuffer or the DOM screenshot.
 No physical display, multiline, other browser, or change of defaults.
+
+## Actual measured Web differential
+
+With the same static fonts and local Web toolchain, run:
+
+```sh
+LINE_GEOMETRY_FONTS="$font_directory" scripts/web-blood27.sh "$pin27" --line-geometry
+```
+
+This builds only the registered-face `web-font` preview. The page uses
+the production `openWindow` and `renderer` bindings directly, drawing
+the accepted Wasm Surface frame in both Canvas 2D and WebGPU. There is
+no alternate text layout or CSS label paint. The eight specimens are
+individual 64×40 cells with the original inset. Each backing density
+selects the matching eight rows of the hash-bound historical Metal/DOM
+TSV; it does not rerun or replace that historical measurement.
+
+Record the provider's font-box ascent/descent, the accepted run box,
+the actual alphabetic `fillText` baseline in logical coordinates and
+thresholded composed screenshot ink. The View baseline is also
+calculated from the measured font box and the stock untrimmed surplus
+rule; it is not a separate runtime observation. Both backends must
+agree on accepted geometry, measured metrics and emitted baselines
+within 0.02 logical points. Reject missing specimens, a different Chrome build, wrong registered
+role/size/advance, unsupported backends, invisible ink and wrong origin.
+Keep the historical column values unchanged.
+
+Use natural pitch as the identity control. If Web geometry/paint
+already agrees with DOM at explicit pitch while native differs, isolate
+the native layout policy first. If the View baseline and Web paint
+differ even with the same provider, qualify a coordinated layout/paint
+contract rather than treating DOM spacing as a renderer offset.
+Do not require pixel-identical ink, hide the logical differences, or
+choose a line-distribution policy from these two pitches alone.
+Contraction, trimmed multiline, physical displays and a new policy
+are outside this first differential.
+
+### Observed
+
+The [32 Web observations](web-geometry.tsv) are paired to the original
+16 rows; both Web backends returned identical geometry and thresholded
+ink for these samples. The file stores one row per pair.
+
+| Face | Pitch | Native ascent / descent | Web ascent / descent | Native baseline | Web View baseline (calculated) | Web paint baseline | DOM baseline |
+|---|---:|---|---|---:|---:|---:|---:|
+| 12/600 | Natural | 11.4 / 3 | 11 / 3 | 11.4 | 11 | 11 | 11 |
+| 12/600 | 20 | 11.4 / 3 | 11 / 3 | 15.8333 | 15.7143 | 14 | 14 |
+| 14/400 | Natural | 13.3 / 3.5 | 13 / 4 | 13.3 | 13 | 13 | 13 |
+| 14/400 | 20 | 13.3 / 3.5 | 13 / 4 | 15.8333 | 15.2941 | 14.5 | 14 |
+
+This exposes a disagreement within measured Web: the ordinary View
+uses a proportional surplus, but the registered paint path centers its
+font box. The provider also rounds the natural font-box metrics
+differently from native. At 14/400 and pitch 20 the browser DOM marker
+is another half point above Web paint, consistent with different
+baseline quantization. All Web ink edges agree with DOM except that
+14/400 at pitch 20 is one device pixel lower at each density. Equal
+leading alone therefore cannot qualify exact CSS equivalence.
+
+The Web build passed its pristine controls and produced both required
+measurement imports. Headless Chrome initially aborted within the
+restricted execution environment. The browser replay was resumed
+against the unchanged, hash-verified site and passed on Chrome
+159.0.8154.113. To resume without rebuilding, verify the generated site's
+manifest and run `node fixtures/line-geometry27/web.cjs <output>/fonts`.
+No engine code, defaults, line geometry ABI, wrapping or rendering
+policy has changed.

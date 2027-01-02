@@ -1,0 +1,27 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Ignore }
+struct Model {}
+
+// Each cell reproduces the original 64x40, eight-point-inset native specimen.
+// One accepted frame contains all eight cases at a given backing density.
+pub fn draw(_m:Model, mut v:ui.View<Msg>) {
+    let bg=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0u32,1.0))})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,style:bg,gap:0.0})
+    for face in [17u8,16u8] {
+        let pt=if face==17u8 {12.0f32} else {14.0f32}
+        for pitch in [0.0f32,20.0f32] {
+            let font=ui.Font{line_height:pitch,trim_line_height:false,..ui.Font.sized(pt,face)}
+            let fg=v.style(ui.Style{font,color:.Some(ui.Color.from_rgb(0xffffffu32,1.0))})
+            for label in ["x","Hpg"] {
+                let cell=v.open_col("cell-${face}-${pitch}-${label}",ui.Box{w:.Fill,h:.Fixed(40.0),pad:ui.Insets.all(8.0)})
+                v.text_box("line",label,.Hug,.Hug,fg)
+                v.end(move cell)
+            }
+        }
+    }
+    v.end(move root)
+}
+
+pub fn on(mut _m:Model, move _msg:Msg, move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {c}
