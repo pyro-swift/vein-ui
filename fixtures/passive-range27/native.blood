@@ -1,0 +1,29 @@
+namespace preview
+test "stock passive range and divider accepted Scene" {
+    let scene=ui.Scene.open<Msg>(64,320.0,240.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let sh=ui.FakeShell{}
+    let m=Model{}
+    for phase in 0u32..7u32 {
+        m.phase=phase
+        scene.invalidate()
+        let _=scene.step_with(m,mut sh,ui.OutlineText{},draw)
+        assert inspect(scene,m)==phase
+        scene.input_with(mut m,.Focus{id:ui.Id.none()},draw,on)
+        scene.input_with(mut m,.Key{key:.Tab},draw,on)
+        let first=if phase==5u32 {root().child("modal").child("close")} else {body().child("advance")}
+        assert scene.focused()==first
+        if phase!=5u32 {
+            scene.input_with(mut m,.Key{key:.Tab},draw,on)
+            if phase==6u32 {
+                assert scene.focused()==body().child("slider")
+                scene.input_with(mut m,.Key{key:.Up},draw,on)
+                assert m.adjustable==61.0
+                scene.input_with(mut m,.Key{key:.Tab},draw,on)
+            }
+            assert scene.focused()==body().child("confirm")
+        }
+        let _=dbg("phase=${phase} accepted semantic and route controls passed")
+    }
+}
