@@ -1,0 +1,328 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -79,6 +79,21 @@
+ priv fn clamp_u32(v: u64) -> u32 {
+     if v > 4294967295u64 { 4294967295u32 } else { v.to_u32() }
+ }
++
++/// Accepted progress is independent of generic ranges and interactive controls.
++/// Bit fields retain exact f32 values for determinate progress.
++@derive(Copy, Eq)
++pub struct PassiveProgress {
++    determinate: bool
++    current_bits: u32 = 0u32
++    min_bits: u32 = 0u32
++    max_bits: u32 = 0u32
++}
++
++// Variant-local V1 tags in the optional Web passive-leaf plane only.
++// A native A11yNode is never encoded with these tags or range fields.
++pub const PASSIVE_PROGRESS_V1: u16 = 1u16
++pub const PASSIVE_PROGRESS_INDETERMINATE_V1: u16 = 2u16
+ 
+ /// One node as a screen reader sees it. `parent` is its nearest emitted ancestor (`Id.none()` at
+ /// the root); its label and value are bytes of its tree's `bytes`, each with its hash for the
+@@ -105,13 +120,14 @@
+     passive_unnamed_group: bool = false
+     passive_named_list_node: bool = false
+     passive_leaf: bool = false
++    progress: Option<PassiveProgress> = .None
+ }
+ 
+ @budget(max_heap_allocs: 0)
+ priv fn same_sem(a: ui.engine.Sem, b: ui.engine.Sem) -> bool {
+     a.parent == b.parent && a.role == b.role && a.label == b.label && a.value == b.value && a.flags == b.flags
+         && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite && a.passive_named_group == b.passive_named_group
+-        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node && a.passive_leaf == b.passive_leaf
++        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node && a.passive_leaf == b.passive_leaf && a.progress == b.progress
+ }
+ 
+ /// FNV-1a over `len` bytes of `bytes` from `at`: what the diff compares labels and values by.
+@@ -175,11 +191,26 @@
+         let over=shown.style[n].overlay
+         if over {continue}
+         let node=sem.to_abi(sem.label_at,sem.value_at)
+-        out.push(ui.engine.A11yNode{pad:if over {overlay}else{base},
+-            flags:node.flags | (if over {overlay_flag}else{0u8}),..node})
++        let ordinal=if over {overlay}else{base}
++        // Only this tagged passive-leaf variant owns the two range slots.
++        // They are never part of native Sem.to_abi or list membership.
++        if sem.progress is .Some(p) {
++            out.push(passive_progress_record_v1(node,p,ordinal))
++        } else {
++            out.push(ui.engine.A11yNode{pad:ordinal,
++                flags:node.flags | (if over {overlay_flag}else{0u8}),..node})
++        }
+     }
+     // No partial order if the controls were not a unique preorder subset.
+     if cursor!=controls.len() {out.clear()}
++}
++
++@budget(max_heap_allocs: 0)
++priv fn passive_progress_record_v1(node: ui.engine.A11yNode, p:PassiveProgress, ordinal:u32) -> ui.engine.A11yNode {
++    ui.engine.A11yNode{
++        reserved:if p.determinate {PASSIVE_PROGRESS_V1}else{PASSIVE_PROGRESS_INDETERMINATE_V1},
++        pos_in_set:p.min_bits, set_size:p.max_bits, pad:ordinal, ..node
++    }
+ }
+ 
+ priv fn passive_leaf_ancestry(t:ui.engine.SemTree,decl:ui.engine.Decl,parent:ui.Id)->bool {
+@@ -1380,6 +1411,8 @@
+         let vlen: u32 = 0u32
+         let notice = Option<u64>.None
+         let notice_duplicate = false
++        let progress_mark = Option<u64>.None
++        let progress_duplicate = false
+         m = loop (q: u64 = m) {
+             if q < decl.marks.len() && decl.marks[q].node.to_u64() == i {
+                 let mk = decl.marks[q]
+@@ -1415,6 +1448,9 @@
+                     composite = mk.composite
+                     has_composite = true
+                     if c.role is .SelectOnlyComboBox { has_choice_owner = true }
++                }
++                if mk.extra == MARK_PROGRESS || mk.extra == MARK_PROGRESS_INDETERMINATE {
++                    if progress_mark.is_some() { progress_duplicate = true } else { progress_mark = .Some(q) }
+                 }
+                 if mk.extra == MARK_POLITE_NOTICE {
+                     if notice.is_some() { notice_duplicate = true } else { notice = .Some(q) }
+@@ -1538,6 +1574,26 @@
+                 sem_parent = owner
+                 o = origin
+             }
++            let progress = Option<PassiveProgress>.None
++            if !progress_duplicate && final_role is .Group && explicit_label.is_some() && label_len>0u32
++                && !is_interactive && !has_range && !is_right_click && !is_live_polite
++                && composite.is_none() && vlen==0u32 && (flags & (255u8 ^ ui.DISABLED))==0u8
++                && decl.end[i].to_u64()==i+1u64 && seat is .Plain && progress_mark is .Some(pi) {
++                let mk=decl.marks[pi]
++                if mk.extra==MARK_PROGRESS_INDETERMINATE {
++                    progress=.Some(PassiveProgress{determinate:false})
++                } else {
++                    let current=std.f32.from_bits(mk.aux0)
++                    let min=std.f32.from_bits(mk.aux1)
++                    let max=std.f32.from_bits(mk.aux2)
++                    if mk.value_len>0u32 && std.f32.is_finite(current) && std.f32.is_finite(min)
++                        && std.f32.is_finite(max) && min<max && current>=min && current<=max {
++                        progress=.Some(PassiveProgress{determinate:true,current_bits:mk.aux0,min_bits:mk.aux1,max_bits:mk.aux2})
++                        vat=mk.value_at
++                        vlen=mk.value_len
++                    }
++                }
++            }
+             let (lat, llen) = if label_len != 0u32 { put_text(mut a.curr, decl.bytes, label_at, label_len) } else { (0u32, 0u32) }
+             let (vstart, vcopied) = if vlen == 0u32 { (0u32, 0u32) } else { put_text(mut a.curr, decl.bytes, vat, vlen) }
+             let pos: u64 = if seat is ui.engine.Seat.Row { pos, of: _ } { pos } else { 0 }
+@@ -1559,15 +1615,16 @@
+                 pos_in_set: pos
+                 set_size: of
+                 composite
+-                passive_named_group: final_role is .Group && explicit_label.is_some() && !is_interactive && !has_range && !is_right_click && composite.is_none()
++                passive_named_group: final_role is .Group && explicit_label.is_some() && !is_interactive && !has_range && !is_right_click && composite.is_none() && progress.is_none()
+                 passive_unnamed_group: ((final_role is .Group && (k is .Row(_) | .Col(_) | .Stack))
+                     || (final_role is .Grid && k is .Grid)) && explicit_label.is_none() && llen == 0u32
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+                 passive_named_list_node: (final_role is .List | .ListItem) && explicit_label.is_some()
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+-                passive_leaf: (final_role is .Label | .Image) && llen>0u32 && vcopied==0u32 && !is_live_polite
++                passive_leaf: progress.is_some() || ((final_role is .Label | .Image) && llen>0u32 && vcopied==0u32 && !is_live_polite
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+-                    && decl.end[i].to_u64()==i+1u64
++                    && decl.end[i].to_u64()==i+1u64)
++                progress
+                 bounds: ui.Rect {
+                     x: a11y_rel_offset(r.x, o.x),
+                     y: a11y_rel_offset(r.y, o.y),
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -3330,6 +3330,8 @@
+ pub const MARK_POLITE_NOTICE: u8 = 14u8
+ pub const MARK_MASKED_DIRECTIONS: u8 = 15u8
+ pub const MARK_ROVING_TAB: u8 = 16u8
++pub const MARK_PROGRESS: u8 = 17u8
++pub const MARK_PROGRESS_INDETERMINATE: u8 = 18u8
+ pub const MARK_CLICK_LABEL: u8 = 4u8
+ pub const MARK_RANGE: u8 = 5u8
+ pub const MARK_RANGE_ADJ: u8 = 6u8
+@@ -3483,6 +3485,36 @@
+     v.memo_edit(node.to_u64())
+ }
+ 
++/// Describe a named passive progress leaf. This does not grant an action or focus.
++/// Invalid or conflicting marks do not expose a progress semantic.
++pub fn View.describe_progress<Msg>(mut v: ui.View<Msg>, current: f32, min: f32, max: f32) {
++    let .Some(node) = last_scoped_node(v) else { return }
++    let text = ""
++    if std.f32.is_finite(current) && std.f32.is_finite(min) && std.f32.is_finite(max)
++        && min < max && current >= min && current <= max {
++        text.push_f32_shortest(current)
++    }
++    let at = v.decl.bytes.len()
++    let len = text.len()
++    if at > std.u32.MAX.to_u64() || len > std.u32.MAX.to_u64() - at { return }
++    v.decl.bytes.push_bytes(text)
++    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark{
++        node, extra:ui.engine.MARK_PROGRESS, flags:0u8,
++        value_at:at.to_u32(), value_len:len.to_u32(),
++        aux0:std.f32.to_bits(current), aux1:std.f32.to_bits(min), aux2:std.f32.to_bits(max),
++    })
++    v.memo_edit(node.to_u64())
++}
++
++/// Explicitly indeterminate passive progress: no numerical current value.
++pub fn View.describe_progress_indeterminate<Msg>(mut v: ui.View<Msg>) {
++    let .Some(node) = last_scoped_node(v) else { return }
++    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark{
++        node, extra:ui.engine.MARK_PROGRESS_INDETERMINATE, flags:0u8, value_at:0u32, value_len:0u32,
++    })
++    v.memo_edit(node.to_u64())
++}
++
+ /// Set the target node's (and, for a container, its subtree's) screen-reader traversal index.
+ pub fn View.describe_traversal<Msg>(mut v: ui.View<Msg>, index: i32) {
+     let .Some(node) = last_scoped_node(v) else { return }
+--- a/pkg/ui/web/js/abi.js
++++ b/pkg/ui/web/js/abi.js
+@@ -184,6 +184,16 @@
+   pad: 60,
+ })
+ 
++// V1 tagged union local to the optional passive-leaf plane. The legacy
++// record uses zero tag and zero set fields. Only this variant interprets
++// bytes 48/52 as floating-point bounds; native and control records do not.
++export const PASSIVE_PROGRESS_V1 = Object.freeze({
++  determinate: 1,
++  indeterminate: 2,
++  minBits: A11Y.posInSet,
++  maxBits: A11Y.setSize,
++})
++
+ export const SURFACE = Object.freeze({
+   slotId: 0,
+   flags: 4,
+--- a/pkg/ui/web/js/abi_check.js
++++ b/pkg/ui/web/js/abi_check.js
+@@ -286,6 +286,11 @@
+   ]) assert.equal(abi.FACE[k], gpuConsts.get(c), `${c} drift`)
+ 
+   const a11yConsts = parseBloodConsts(`${a11y}\n${sem}`)
++  assert.equal(abi.PASSIVE_PROGRESS_V1.determinate,a11yConsts.get('PASSIVE_PROGRESS_V1'))
++  assert.equal(abi.PASSIVE_PROGRESS_V1.indeterminate,a11yConsts.get('PASSIVE_PROGRESS_INDETERMINATE_V1'))
++  assert.equal(abi.PASSIVE_PROGRESS_V1.minBits,a11yLayout.offsets.get('pos_in_set'))
++  assert.equal(abi.PASSIVE_PROGRESS_V1.maxBits,a11yLayout.offsets.get('set_size'))
++
+   for (const [k, c] of [
+     ['checked', 'CHECKED'], ['expanded', 'EXPANDED'], ['selected', 'SELECTED'],
+     ['disabled', 'DISABLED'], ['selectable', 'SELECTABLE'], ['readOnly', 'READ_ONLY'],
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -1,4 +1,4 @@
+-import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './abi.js'
++import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE, PASSIVE_PROGRESS_V1 } from './abi.js'
+ import { bindEditor } from './editor.js'
+ import { loadTextFonts, openWindow } from './window.js'
+ import { load, renderer } from './render.js'
+@@ -358,6 +358,10 @@
+     for(const r of frame.passiveLeaves) {
+       mix(Number(r.id&0xffffffffn));mix(Number(r.id>>32n))
+       mix(r.role);mix(r.list);mix(r.flags);mixStr(r.name)
++      if(r.progress){
++        mix(r.choice);mixStr(r.value)
++        if(r.progress.kind==='determinate'){mix(r.progress.minBits);mix(r.progress.maxBits)}
++      }
+     }
+   }
+   mix(frame.modal ? 1 : 0)
+@@ -812,9 +816,15 @@
+   for(const m of [...frame.semanticOwners??[],...frame.groupOwners??[]])seen.add(m.id)
+   for(const r of frame.passiveLeaves){
+     const over=!!(r.flags&CTRL_OVERLAY),list=over?overlay:base
+-    if(!r.id||r.id===r.parent||seen.has(r.id)||![ROLE.label,ROLE.image].includes(r.role)||
+-        (r.flags&~A11Y_FLAG.disabled)||frame.modal||over||
+-        r.choice||r.ownedNav||r.posInSet||r.setSize||r.value||!r.name||
++    const progress=r.progress
++    const validKind=progress?(
++       r.role===ROLE.group && (
++       (r.choice===PASSIVE_PROGRESS_V1.determinate && progress.kind==='determinate' && !!r.value) ||
++       (r.choice===PASSIVE_PROGRESS_V1.indeterminate && progress.kind==='indeterminate' && !r.value)))
++       :([ROLE.label,ROLE.image].includes(r.role)&&!r.choice&&!r.value)
++    if(!r.id||r.id===r.parent||seen.has(r.id)||!validKind||
++        (r.flags&~A11Y_FLAG.disabled)||frame.modal||over||(progress&&r.id===frame.focus)||
++        r.ownedNav||r.posInSet||r.setSize||!r.name||
+         !r.rect.every(Number.isFinite)||!(r.rect[2]>0&&r.rect[3]>0)||
+         !Number.isInteger(r.list)||r.list<0||r.list>(over?overlays:bases)||
+         r.list<(list.at(-1)?.list??0))fail()
+@@ -989,7 +999,16 @@
+           node=document.createElement('span');node.id=idFor(r);node.dataset.passiveLeaf='1'
+           applySrOnlyStyle(node);leafNodes.set(r.id,node)
+         }
+-        if(r.role===ROLE.image){
++        const progress=r.progress
++        const determinate=progress?.kind==='determinate'
++        setChoiceAttribute(node,'aria-valuemin',determinate?String(progress.min):null)
++        setChoiceAttribute(node,'aria-valuemax',determinate?String(progress.max):null)
++        setChoiceAttribute(node,'aria-valuenow',determinate?String(progress.now):null)
++        setChoiceAttribute(node,'aria-disabled',progress&&(r.flags&A11Y_FLAG.disabled)?'true':null)
++        if(progress){
++          setChoiceAttribute(node,'role','progressbar');setChoiceAttribute(node,'aria-label',r.name)
++          if(node.textContent)node.textContent=''
++        }else if(r.role===ROLE.image){
+           setChoiceAttribute(node,'role','img');setChoiceAttribute(node,'aria-label',r.name)
+           if(node.textContent)node.textContent=''
+         }else{
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -2,7 +2,7 @@
+   ABI_VERSION, HEADER_WORDS, HEADER_BYTES, MAX_EDIT_BYTES,
+   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
+   FLAG_REVEAL_TAB_FORWARD, FLAG_REVEAL_TAB_REVERSE,
+-  HEADER, STRIDE, A11Y, ROLE, SURFACE, FIELD_PRESENTATION, decodeWakeup,
++  HEADER, STRIDE, A11Y, ROLE, SURFACE, FIELD_PRESENTATION, PASSIVE_PROGRESS_V1, decodeWakeup,
+ } from './abi.js'
+ import { readRuns, textFont, registeredTextExtent } from './render.js'
+ import { formatTrap } from './trap.js'
+@@ -332,6 +332,21 @@
+     if (got !== count) throw Error('Incomplete semantic owner plane')
+   }
+ 
++  function decodePassiveProgressV1(d, tag, value) {
++    const p=PASSIVE_PROGRESS_V1
++    const fail=()=>{throw Error('Invalid passive progress V1 record')}
++    if (d.getUint8(A11Y.role)!==ROLE.group) fail()
++    const minBits=d.getUint32(p.minBits,true),maxBits=d.getUint32(p.maxBits,true)
++    if(tag===p.indeterminate) {
++      if(minBits||maxBits||value)fail()
++      return {kind:'indeterminate'}
++    }
++    if(tag!==p.determinate || !/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(value))fail()
++    const min=d.getFloat32(p.minBits,true),max=d.getFloat32(p.maxBits,true),now=Math.fround(Number(value))
++    if(![min,max,now].every(Number.isFinite)||!(min<max)||now<min||now>max)fail()
++    return {kind:'determinate',now,min,max,minBits,maxBits}
++  }
++
+   const semanticDecoder = new TextDecoder('utf-8', {fatal:true,ignoreBOM:true})
+   function readControls(buffer, count, nameBytes, plane = planes.controls) {
+     const controls = []
+@@ -346,6 +361,8 @@
+       const reserved = d.getUint16(A11Y.reserved, true)
+       if (plane === planes.groupOwners && reserved > 255 && ((reserved & 255) !== 13 || (reserved & 0xc000))) throw Error('Invalid group owner kind')
+       if (plane !== planes.controls && plane !== planes.groupOwners && reserved > 3) throw Error('Invalid semantic owner kind')
++      const value=decode.decode(new Uint8Array(buffer, planes.names.ptr + vat, vlen))
++      const progress=plane===planes.passiveLeaves&&reserved!==0?decodePassiveProgressV1(d,reserved,value):null
+       controls.push({
+         id: d.getBigUint64(A11Y.id, true),
+         role: d.getUint8(A11Y.role),
+@@ -357,9 +374,10 @@
+         list: d.getUint32(A11Y.pad, true),
+         flags,
+         overlay: !!(flags & CTRL_OVERLAY),
+-        posInSet: d.getUint32(A11Y.posInSet, true),
+-        setSize: d.getUint32(A11Y.setSize, true),
+-        value: decode.decode(new Uint8Array(buffer, planes.names.ptr + vat, vlen)),
++        posInSet: progress?0:d.getUint32(A11Y.posInSet, true),
++        setSize: progress?0:d.getUint32(A11Y.setSize, true),
++        ...(progress?{progress}:{}),
++        value,
+         name: decode.decode(new Uint8Array(buffer, planes.names.ptr + at, len)),
+         rect: new Float32Array(buffer, p + A11Y.x, 4).slice(),
+       })
