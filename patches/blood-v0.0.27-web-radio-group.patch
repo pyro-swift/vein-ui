@@ -1,0 +1,369 @@
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -164,6 +164,7 @@
+     node: u32 = ui.NO_NODE
+     roving: u32 = ui.NO_NODE
+     roving_entry: bool = false
++    radio_group: bool = false
+ }
+ 
+ pub struct FrameData {
+@@ -753,7 +754,7 @@
+ // Only the explicit named base group of direct ordinary leaf Buttons
+ // participates. No new hit, hidden press, or focus admission is created.
+ @budget(max_heap_allocs: 0)
+-priv fn roving_group_size(d:Decl, shown:Shown, node:u32)->Option<u64> {
++priv fn roving_group_size(d:Decl, shown:Shown, node:u32)->Option<(u64,bool)> {
+     let g=node.to_u64()
+     if g>=d.len() || !(d.kind[g] is .Row | .Col) || d.msg[g].is_some() {return .None}
+     let end=d.end[g].to_u64()
+@@ -785,18 +786,36 @@
+         parent=d.parent[i]
+     }
+     let count=0u64
++    let radio_group=Option<bool>.None
++    let checked_count=0u64
+     for i in (g+1u64)..end {
+         if d.parent[i]!=node || d.end[i].to_u64()!=i+1u64 || !(d.kind[i] is .Button) ||
+             d.msg[i].is_none() || shown.id[i]!=d.id[i] {return .None}
++        let radio=Option<bool>.None
+         let mark=mark_lower_bound(d,i.to_u32())
+         while mark<d.marks.len() && d.marks[mark].node==i.to_u32() {
+             let m=d.marks[mark]
+-            if m.decorative || m.composite.is_some() || m.is_switch || m.is_dialog ||
+-                m.is_heading || m.field_label.is_some() || m.draggable || m.input_mask!=0u16 ||
+-                m.right_click.is_some() || (m.flags & (ui.READ_ONLY | ui.EXPANDED | ui.CHECKED))!=0u8 ||
++            if m.decorative || m.is_switch || m.is_dialog ||
++                m.is_heading || m.field_label.is_some() || m.draggable || m.input_mask!=0u16 ||
++                m.right_click.is_some() || (m.flags & (ui.READ_ONLY | ui.EXPANDED))!=0u8 ||
+                 !(m.extra==0u8 || m.extra==MARK_LABEL) {return .None}
++            if m.composite is .Some(c) {
++                // Explicit homogeneous horizontal radio groups only. The
++                // caller retains checked state, focus policy and activation.
++                if radio.is_some() || !(c.role is .Radio) || !(c.checked is .On | .Off) ||
++                    c.multiple || c.expanded || c.required || c.invalid || c.list_autocomplete ||
++                    !c.label.is_none() || !c.description.is_none() || !c.error.is_none() ||
++                    !c.controls.is_none() || !c.active.is_none() || !c.status.is_none() ||
++                    c.range.is_some() {return .None}
++                radio=.Some(c.checked is .On)
++            } else if (m.flags & ui.CHECKED)!=0u8 {return .None}
+             mark+=1u64
+         }
++        if radio==.Some(true) {checked_count+=1u64}
++        let typed=radio.is_some()
++        if radio_group.is_some() && radio_group!=.Some(typed) {return .None}
++        radio_group=.Some(typed)
++        if typed && (!(d.kind[g] is .Row) || checked_count>1u64) {return .None}
+         if node_in_disabled_subtree(d,i) {continue}
+         let rect=shown.presented[i]
+         if shown.style[i].overlay || !finite_rect(rect) || rect.w<=0.0 || rect.h<=0.0 ||
+@@ -804,7 +823,7 @@
+             clip_to(shown.clip[i],rect)!=rect {return .None}
+         count+=1u64
+     }
+-    if count==0u64 {.None} else {.Some(count)}
++    if count==0u64 {.None} else {.Some((count,radio_group==.Some(true)))}
+ }
+ 
+ // Groups cannot nest under the supported declaration. Both marks and the
+@@ -816,7 +835,7 @@
+     let cursor=0u64
+     for mark in d.marks {
+         if mark.extra!=MARK_ROVING_TAB {continue}
+-        let .Some(size)=roving_group_size(d,shown,mark.node) else {continue}
++        let .Some((size,radio_group))=roving_group_size(d,shown,mark.node) else {continue}
+         let end=d.end[mark.node.to_u64()]
+         while cursor<f.tabs.len() && (f.tabs[cursor].node==ui.NO_NODE || f.tabs[cursor].node<=mark.node) {cursor+=1u64}
+         let start=cursor
+@@ -836,6 +855,7 @@
+         for i in start..cursor {
+             f.tabs[i].roving=mark.node
+             f.tabs[i].roving_entry=i==pick
++            f.tabs[i].radio_group=radio_group
+         }
+         f.has_roving=true
+     }
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -306,14 +306,17 @@
+ // No physical control or semantic-owner record is modified.
+ pub const SEM_ORDINARY_GROUP_MEMBER: u16 = 5u16
+ 
+-priv fn collect_group_owners<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, mut groups: Vec<ui.engine.A11yNode>, mut seen: Vec<u8>, mut projected: Vec<ui.engine.A11yNode>, mut choices: Vec<ui.engine.A11yNode>, mut named: Vec<u8>) {
++priv fn collect_group_owners<Msg>(win: ui.Scene<Msg>, controls: Vec<ui.engine.A11yNode>, mut groups: Vec<ui.engine.A11yNode>, mut seen: Vec<u8>, mut projected: Vec<ui.engine.A11yNode>, mut choices: Vec<ui.engine.A11yNode>, mut named: Vec<u8>, radio_members: Vec<ui.engine.A11yNode>) {
+     groups.clear()
+     seen.clear()
+     projected.clear()
+     choices.clear()
+     let modal=has_active_modal_dialog(win)
++    let radio_ix=0u64
+     for i in 0..controls.len() {
+         let row = controls[i]
++        let radio=radio_ix<radio_members.len() && radio_members[radio_ix].id==row.id
++        if radio {radio_ix+=1u64}
+         let field = row.role == ui.engine.Role.TextField.raw()
+         if (row.role != ui.engine.Role.Button.raw() && !field) || row.parent == 0u64 || (modal && (row.flags & CTRL_OVERLAY)==0u8) { continue }
+         let .Some(sem) = win.a11y.node(ui.Id{bits:row.id}) else { continue }
+@@ -323,9 +326,9 @@
+         if legacy.is_none() {
+             if (row.reserved & (255u16 | 32768u16)) != 0u16 || row.pad != 0u32 {continue}
+             if sem.composite is .Some(c) {
+-                if (field && !(c.role is .TextEntry)) || (!field && !(c.role is .SelectOnlyComboBox)) {continue}
++                if (field && !(c.role is .TextEntry)) || (!field && !(c.role is .SelectOnlyComboBox) && !(radio && c.role is .Radio)) {continue}
+             }
+-            candidate = win.a11y.curr.ordinary_group_ancestor(parent)
++            candidate = if radio {win.a11y.curr.named_group(parent)} else {win.a11y.curr.ordinary_group_ancestor(parent)}
+         }
+         let .Some(group) = candidate else {continue}
+         if win.control(group.id).is_some() { continue }
+@@ -505,6 +508,7 @@
+ // Six extra exact chords are independent of the range's floating-point bits.
+ pub const SEM_RANGE_SLIDER: u16 = 13u16
+ pub const SEM_ROVING_TAB_MEMBER: u16 = 14u16
++pub const SEM_RADIO_GROUP_MEMBER: u16 = 15u16
+ priv fn slider_owner<Msg>(win: ui.Scene<Msg>, row: ui.engine.A11yNode, node: u32) -> Option<ui.engine.A11yNode> {
+     if row.role!=ui.engine.Role.Button.raw() || row.label_len==0u32 || row.pad!=0u32
+         || (row.reserved & 255u16)!=0u16 || (row.flags & (ui.SELECTABLE | ui.CHECKED | ui.SELECTED | ui.EXPANDED | ui.READ_ONLY))!=0u8 {return .None}
+@@ -877,9 +881,11 @@
+     let focus_in_controls = false
+     let slider_owners: Vec<ui.engine.A11yNode> = []
+     let roving_owners: Vec<ui.engine.A11yNode> = []
++    let radio_owners: Vec<ui.engine.A11yNode> = []
+     let accepted=s.win.routing.displayed
+     let focused_group=accepted.roving_group(s.win.eph.focus)
+     let tab_cursor=0u64
++    let previous_radio=ui.NO_NODE
+     for hit in s.mirror.hits {
+         if hit.kind is .Button && s.win.a11y.node(hit.id) is .Some(sem) {
+             if has_multiline && sem.role is .TextField && is_multiline_field_id(s.win.slab.v.fields.view_of(), hit.id) {
+@@ -961,8 +967,31 @@
+             // deliberately ignored. Disabled proxies keep their normal state.
+             if accepted.has_roving {
+                 while tab_cursor<accepted.tabs.len() && (accepted.tabs[tab_cursor].node==ui.NO_NODE ||
+-                    accepted.tabs[tab_cursor].node<hit.node) {tab_cursor+=1u64}
+-                if tab_cursor<accepted.tabs.len() {
++                    accepted.tabs[tab_cursor].node<hit.node) {
++                    if accepted.tabs[tab_cursor].radio_group {previous_radio=accepted.tabs[tab_cursor].roving}
++                    tab_cursor+=1u64
++                }
++                let parent=s.win.slab.v.decl.parent[hit.node.to_u64()]
++                let group_radio=parent!=ui.NO_NODE && (parent==previous_radio || (tab_cursor<accepted.tabs.len() &&
++                    accepted.tabs[tab_cursor].radio_group && accepted.tabs[tab_cursor].roving==parent))
++                if group_radio && sem.role is .Button && !hit.overlay && node.parent==s.win.slab.v.decl.id[parent.to_u64()].bits &&
++                    sem.composite is .Some(c) && c.role is .Radio && (c.checked is .On | .Off) {
++                    let disabled=(node.flags & ui.DISABLED)!=0u8
++                    let stop=false
++                    if !disabled && tab_cursor<accepted.tabs.len() {
++                        let tab=accepted.tabs[tab_cursor]
++                        if tab.node==hit.node && tab.target.owner.key==node.id && tab.roving==parent && tab.radio_group {
++                            stop=if tab.roving==focused_group {sem.id==s.win.eph.focus}else{tab.roving_entry}
++                            if sem.id==s.win.eph.focus {
++                                if s.win.has_owned_key(.Left,ui.Mods{}) {node.reserved|=4096u16}
++                                if s.win.has_owned_key(.Right,ui.Mods{}) {node.reserved|=8192u16}
++                            }
++                        }
++                    }
++                    // Disabled members remain named radio controls, but
++                    // never acquire the sequential stop or a new route.
++                    radio_owners.push(ui.engine.A11yNode{reserved:SEM_RADIO_GROUP_MEMBER,pad:if stop {1u32}else{0u32},..node})
++                } else if tab_cursor<accepted.tabs.len() {
+                     let tab=accepted.tabs[tab_cursor]
+                     if tab.node==hit.node && tab.target.owner.key==node.id && tab.roving!=ui.NO_NODE &&
+                         tab.roving.to_u64()<s.win.slab.v.decl.len() && node.parent==s.win.slab.v.decl.id[tab.roving.to_u64()].bits &&
+@@ -977,7 +1006,7 @@
+     }
+     collect_semantic_owners(s.win,s.controls,mut s.semantic_owners,mut s.named_lists)
+     collect_choice_field_owners(s.win,s.semantic_owners,mut s.field_owners)
+-    collect_group_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen,mut s.grouped_controls,mut s.grouped_choices,mut s.named_lists)
++    collect_group_owners(s.win,s.controls,mut s.group_owners,mut s.group_seen,mut s.grouped_controls,mut s.grouped_choices,mut s.named_lists,radio_owners)
+     collect_dialog_owners(s.win,s.controls,mut s.group_owners)
+     collect_ordinary_list_owners(s.win,s.controls,s.semantic_owners,mut s.group_owners,mut s.group_seen)
+     collect_live_status(s.win,mut s.group_owners)
+@@ -985,6 +1014,7 @@
+     collect_polite_notices(s.win,s.controls,mut s.group_owners)
+     for owner in slider_owners {s.group_owners.push(owner)}
+     for owner in roving_owners {s.group_owners.push(owner)}
++    for owner in radio_owners {s.group_owners.push(owner)}
+ 
+     // An HTML `<input>` paints its own selection, caret, and editable text while its single-line
+     // field survives control projection (and omits declared label placeholders on empty fields).
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -740,45 +740,55 @@
+ }
+ // One existing sequential stop per explicitly projected ordinary Group.
+ // Validate the complete real member set, not a browser-derived focus order.
+-const SEM_ROVING_TAB_MEMBER = 14
++const SEM_ROVING_TAB_MEMBER = 14, SEM_RADIO_GROUP_MEMBER = 15
+ function prepareRovingTabs(frame, rows, groups, members, records, rangeSliders, dialogTriggers) {
+   if (!rows?.length) return null
+   const fail=()=>{throw Error('Invalid roving Tab relation')}
+   const controls=new Map(frame.controls.map(c=>[c.id,c]))
+   const typed=new Set((records??[]).map(m=>m.id))
+-  const plans=new Map(), stops=new Map()
++  const plans=new Map(), stops=new Map(), radios=new Map(), radioGroups=new Set()
+   for(const m of rows) {
+-    const c=controls.get(m.id),group=groups?.get(m.parent)
+-    if(frame.modal || !c || !m.id || stops.has(m.id) || !group || group.record.choice!==SEM_PASSIVE_GROUP ||
++    const c=controls.get(m.id),group=groups?.get(m.parent),radio=m.choice===SEM_RADIO_GROUP_MEMBER
++    if(frame.modal || !c || !m.id || stops.has(m.id) || radios.has(m.id) || !group || group.record.choice!==SEM_PASSIVE_GROUP ||
+        group.record.list || group.overlay || members?.get(c.id)!==group || c.parent!==m.parent ||
+        c.role!==ROLE.button || c.role!==m.role || c.choice || c.list || c.listAutocomplete ||
+-       (c.flags&(CTRL_OVERLAY|A11Y_FLAG.disabled|A11Y_FLAG.readOnly|A11Y_FLAG.expanded|A11Y_FLAG.checked)) ||
++       (c.flags&(CTRL_OVERLAY|A11Y_FLAG.readOnly|A11Y_FLAG.expanded)) ||
++       (!radio&&(c.flags&(A11Y_FLAG.disabled|A11Y_FLAG.checked))) ||
++       (radio&&(c.flags&A11Y_FLAG.disabled)&&m.list) ||
+        typed.has(c.id) || rangeSliders?.has(c.id) || dialogTriggers?.has(c.id) || m.ownedNav ||
+        (m.list!==0 && m.list!==1) || c.flags!==m.flags || c.name!==m.name || c.value!==m.value ||
+        c.posInSet!==m.posInSet || c.setSize!==m.setSize || !m.rect.every((v,i)=>v===c.rect[i])) fail()
+     let plan=plans.get(group)
+-    if(!plan) plans.set(group,plan={entry:0n,count:0})
++    if(!plan) plans.set(group,plan={entry:0n,count:0,radio,checked:0})
++    if(plan.radio!==radio) fail()
++    if(radio) {
++      const checked=!!(c.flags&A11Y_FLAG.checked)
++      if(checked&&++plan.checked>1) fail()
++      radios.set(c.id,checked)
++      radioGroups.add(group.record.id)
++    }
+     if(m.list) {
+       if(plan.entry) fail()
+       plan.entry=c.id
+     }
+-    stops.set(c.id,!!m.list)
++    if(!(c.flags&A11Y_FLAG.disabled)) stops.set(c.id,!!m.list)
+   }
+   for(const c of frame.controls) {
+     const group=members?.get(c.id),plan=plans.get(group)
+     if(!plan) continue
+     if(c.role!==ROLE.button || c.parent!==group.record.id || c.choice || c.list || c.listAutocomplete ||
+        typed.has(c.id) || rangeSliders?.has(c.id) || dialogTriggers?.has(c.id) ||
+-       (!(c.flags&A11Y_FLAG.disabled)&&!stops.has(c.id))) fail()
++       (!(c.flags&A11Y_FLAG.disabled)&&!stops.has(c.id)) || (plan.radio&&!radios.has(c.id))) fail()
+     if(c.id===frame.focus && plan.entry!==c.id) fail()
+     plan.count++
+   }
+   for(const [group,plan] of plans) if(!plan.entry || plan.count!==group.children.length) fail()
+-  return stops
++  return {stops,radios,radioGroups}
+ }
+ function prepareChoices(frame, idFor) {
+-  const rovingRows=frame.groupOwners?.filter(m=>m.choice===SEM_ROVING_TAB_MEMBER)
+-  if(rovingRows?.length) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_ROVING_TAB_MEMBER)}
++  const isRoving=m=>m.choice===SEM_ROVING_TAB_MEMBER||m.choice===SEM_RADIO_GROUP_MEMBER
++  const rovingRows=frame.groupOwners?.filter(isRoving)
++  if(rovingRows?.length) frame={...frame,groupOwners:frame.groupOwners.filter(m=>!isRoving(m))}
+   const noticeEvents=preparePoliteNotices(frame)
+   if (noticeEvents) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_POLITE_NOTICE)}
+ 
+@@ -790,7 +800,8 @@
+   if (liveValues) frame={...frame,groupOwners:frame.groupOwners.filter(m=>m.choice!==SEM_LIVE_STATUS)}
+ 
+   const {controls:semanticControls,records,groups,aliases,members,dialog,dialogTriggers,dialogMembers}=prepareGroups(frame,idFor)
+-  const rovingTabs=prepareRovingTabs(frame,rovingRows,groups,members,records,rangeSliders,dialogTriggers)
++  const roving=prepareRovingTabs(frame,rovingRows,groups,members,records,rangeSliders,dialogTriggers)
++  const rovingTabs=roving?.stops,radioMembers=roving?.radios,radioGroups=roving?.radioGroups
+   const lists = choiceLists(semanticControls, idFor)
+   if (lists && frame.modal) for (const [index, list] of lists) {
+     if (list.passive && !list.overlay) lists.delete(index)
+@@ -813,7 +824,7 @@
+   }
+   if (!records?.length) {
+     bindChoiceFields(frame,null,null)
+-    return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders,rovingTabs}
++    return {lists,triggers:null,covered:null,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders,rovingTabs,radioMembers,radioGroups}
+   }
+   const fail = () => { throw Error('Invalid semantic owner relation') }
+   const controls = new Map()
+@@ -862,7 +873,7 @@
+     }
+   }
+   bindChoiceFields(frame,triggers,covered)
+-  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders,rovingTabs}
++  return {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,liveValues,numberEditors,noticeEvents,rangeSliders,rovingTabs,radioMembers,radioGroups}
+ }
+ 
+ // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
+@@ -908,7 +919,7 @@
+     if (!field) fieldRefs.delete(input)
+   }
+   const passiveGroups = new Map()
+-  function syncPassiveGroups(groups) {
++  function syncPassiveGroups(groups,radioGroups) {
+     for (const [id,node] of passiveGroups) if (!groups?.has(id)) {
+       node.remove()
+       passiveGroups.delete(id)
+@@ -921,7 +932,9 @@
+         applySrOnlyStyle(node)
+         passiveGroups.set(id,node)
+       }
+-      setChoiceAttribute(node,'role',g.role??'group')
++      const radio=radioGroups?.has(id)
++      setChoiceAttribute(node,'role',radio?'radiogroup':g.role??'group')
++      setChoiceAttribute(node,'aria-orientation',radio?'horizontal':null)
+       setChoiceAttribute(node,'aria-label',g.record.name)
+       setChoiceAttribute(node,'aria-owns',g.children.join(' '))
+       const row=g.role==='listitem'
+@@ -1428,7 +1441,7 @@
+   }
+ 
+   const sync = (frame, pointerDown, prepared = null) => {
+-    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,numberEditors,rangeSliders,rovingTabs} = prepared ?? prepareChoices(frame,idFor)
++    const {lists,triggers,covered,groups,aliases,members,dialog,dialogTriggers,dialogMembers,numberEditors,rangeSliders,rovingTabs,radioMembers,radioGroups} = prepared ?? prepareChoices(frame,idFor)
+     const prevSyncing = syncing
+     syncing = true
+     navigationAccepted = false
+@@ -1518,7 +1531,8 @@
+           ? null : candidate?.passive && (c.choice & OPTION) && (!(c.choice & PASSIVE) || candidate.owner !== c.parent) ? null : candidate
+         const selectOnly = triggers?.get(c.id)
+         if(!input) syncField(b,selectOnly?.field?{id:c.id,field:selectOnly.field}:null,host)
+-        const isPlainButton = !input && c.role !== ROLE.switch && !list && !selectOnly
++        const radio=radioMembers?.has(c.id)
++        const isPlainButton = !input && c.role !== ROLE.switch && !list && !selectOnly && !radio
+         if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
+         else b.removeAttribute('aria-pressed')
+         // Only emit aria-expanded="true" on plain buttons: the 6-bit A11Y_FLAG ABI has no EXPANDABLE
+@@ -1532,12 +1546,12 @@
+         const isMixedSwitch = c.role === ROLE.switch && c.value === 'mixed'
+         if (input) setChoiceAttribute(b, 'aria-autocomplete', autocomplete ? 'list' : null)
+         const numeric=numberEditors?.get(c.id),slider=rangeSliders?.get(c.id),range=numeric??slider
+-        const role = slider ? 'slider' : numeric ? 'spinbutton' : selectOnly || autocomplete ? 'combobox' : !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
++        const role = radio ? 'radio' : slider ? 'slider' : numeric ? 'spinbutton' : selectOnly || autocomplete ? 'combobox' : !list ? null : c.choice === EDITOR ? 'combobox' : c.choice & OPTION ? 'option' : 'listbox'
+         if (!selectOnly && b.dataset.selectOnly) {
+           b.removeAttribute('id')
+           delete b.dataset.selectOnly
+         }
+-        if (b.role && b.role !== role && (role || ['combobox', 'listbox', 'option', 'spinbutton', 'slider'].includes(b.role))) {
++        if (b.role && b.role !== role && (role || ['combobox', 'listbox', 'option', 'spinbutton', 'slider', 'radio'].includes(b.role))) {
+           for (const attr of ['role', 'aria-controls', 'aria-activedescendant', 'aria-owns',
+             'aria-multiselectable', 'aria-selected', 'aria-checked', 'id']) b.removeAttribute(attr)
+         }
+@@ -1552,6 +1566,10 @@
+               if(slider) sliderOwner={node:b,mask:slider.mask}
+               else if(numeric.mask) numberOwner={node:b,mask:numeric.mask}
+             }
++          } else if (radio) {
++            setChoiceAttribute(b,'id',idFor(c))
++            setChoiceAttribute(b,'aria-checked',String(radioMembers.get(c.id)))
++            b.removeAttribute('aria-selected')
+           } else if (selectOnly) {
+             b.dataset.selectOnly = '1'
+             setChoiceAttribute(b,'id',idFor(c))
+@@ -1586,7 +1604,7 @@
+           for(const attr of ['aria-valuemin','aria-valuemax','aria-valuenow']) b.removeAttribute(attr)
+           delete b.dataset.numberEditor
+         }
+-        const memberId=members?.has(c.id) && (!role || role==='spinbutton' || role==='slider')
++        const memberId=members?.has(c.id) && (!role || role==='spinbutton' || role==='slider' || role==='radio')
+         if (memberId) {
+           setChoiceAttribute(b,'id',idFor(c))
+           b.dataset.passiveGroupMember='1'
+@@ -1656,7 +1674,7 @@
+         }
+         dropNode(id, b)
+       }
+-      syncPassiveGroups(groups)
++      syncPassiveGroups(groups,radioGroups)
+       syncDialog(dialog)
+       syncPassiveLists(lists, frame.modal)
+       syncCoveredOwners(covered)

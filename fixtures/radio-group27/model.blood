@@ -1,0 +1,64 @@
+namespace preview
+
+enum Msg { Move(u32), Activate(u32), Toggle, Keep, Mark, Mixed, Invalid, Conflict, DisableSelected }
+struct Model { selected:u32=1u32, moves:u32=0u32, activations:u32=0u32, checked:bool=false, roving:bool=false, negative:u32=0u32, disable_selected:bool=false, face:u8=ui.FACE_MEDIUM }
+fn root_id()->ui.Id {ui.key("root")}
+fn group_id()->ui.Id {root_id().child("choices")}
+fn member(i:u32)->ui.Id {group_id().child("member-${i}")}
+fn before()->ui.Id {root_id().child("before")}
+fn after()->ui.Id {root_id().child("after")}
+fn draw(s:Model,mut v:ui.View<Msg>) {
+    let style=v.style(ui.Style{font:ui.Font.sized(14.0,s.face)})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:8.0,pad:ui.Insets.all(8.0)})
+    v.button_box("before","Before",.Fill,.Fixed(30.0),style,.Keep)
+    let group=v.open_row("choices",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    for i in 1u32..5u32 {
+        v.button_box("member-${i}","Choice ${i}",.Fill,.Fixed(32.0),style,.Activate(i))
+        let disabled=i==3u32 || (s.disable_selected && i==s.selected)
+        if disabled {v.describe(ui.DISABLED,"")}
+        if !(s.negative==1u32 && i==4u32) {
+            let checked:ui.CheckState=if s.negative==2u32 && i==4u32 {.Mixed}
+                else if s.selected==i || (s.negative==3u32 && i==4u32) {.On}else{.Off}
+            v.describe_composite(ui.CompositeSem{role:.Radio,checked,selected:s.selected==i})
+        }
+        if !disabled {
+            let left=if i==1u32 {4u32} else if i==2u32 {1u32} else {2u32}
+            let right=if i==1u32 {2u32} else if i==2u32 {4u32} else {1u32}
+            v.on_key(.Left,ui.Mods{},.Move(left))
+            v.on_key(.Right,ui.Mods{},.Move(right))
+            v.on_key(.Home,ui.Mods{},.Move(1u32))
+            v.on_key(.End,ui.Mods{},.Move(4u32))
+        }
+    }
+    v.end(move group);v.describe_label("Display choices")
+    if s.roving {v.describe_roving_tab(member(s.selected))}
+    v.button_box("after","After",.Fill,.Fixed(30.0),style,.Keep)
+    v.button_box("ordinary","Ordinary pressed",.Fill,.Fixed(30.0),style,.Keep)
+    v.describe(ui.SELECTABLE | ui.SELECTED,"")
+    v.button_box("toggle","Ordinary toggle",.Fill,.Fixed(30.0),style,.Toggle)
+    v.describe_switch(s.checked)
+    v.button_box("legacy","Legacy radio",.Fill,.Fixed(30.0),style,.Keep)
+    v.describe_radio(false)
+    let controls=v.open_row("controls",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    v.button_box("mark","Toggle group",.Fill,.Fixed(28.0),style,.Mark)
+    v.button_box("mixed","Mixed group",.Fill,.Fixed(28.0),style,.Mixed)
+    v.button_box("invalid","Invalid checked",.Fill,.Fixed(28.0),style,.Invalid)
+    v.button_box("conflict","Multiple checked",.Fill,.Fixed(28.0),style,.Conflict)
+    v.end(move controls)
+    v.button_box("disabled-selected","Disable checked",.Fill,.Fixed(28.0),style,.DisableSelected)
+    v.end(move root)
+}
+fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Move(i)=>{s.moves+=1u32;c.focus(member(i))}
+        .Activate(i)=>{s.activations+=1u32;s.selected=i}
+        .Toggle=>s.checked=!s.checked
+        .Mark=>s.roving=!s.roving
+        .Mixed=>s.negative=if s.negative==1u32 {0u32}else{1u32}
+        .Invalid=>s.negative=if s.negative==2u32 {0u32}else{2u32}
+        .Conflict=>s.negative=if s.negative==3u32 {0u32}else{3u32}
+        .DisableSelected=>s.disable_selected=!s.disable_selected
+        .Keep=>()
+    }
+    c
+}

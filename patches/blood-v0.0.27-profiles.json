@@ -64,7 +64,8 @@
     "web-masked-field-directions",
     "web-select-field-meta",
     "web-button-directions",
-    "web-roving-tab"
+    "web-roving-tab",
+    "web-radio-group"
   ],
   "rebases": [
     "layout-environment",
@@ -169,7 +170,8 @@
     "web-masked-field-directions": "2fed4a8e1882fed3f74f23f42b692f71b4f9e9a3794ecb1faa5b0cded8f0aff6",
     "web-select-field-meta": "293ce152b8cbc4d4a2959039c1d82f325bdd7c92aa7c3c34c9636d29e59fdb18",
     "web-button-directions": "376c5e07b9fae3d44b36e8109d23e682dc15a2f3c143b96e0e7364a003ad6d8d",
-    "web-roving-tab": "5a20315b27a07c425eed7aa3f0f570c390b951e8d58bbe8b147b45aef9597e5f"
+    "web-roving-tab": "5a20315b27a07c425eed7aa3f0f570c390b951e8d58bbe8b147b45aef9597e5f",
+    "web-radio-group": "5ead4657d04a43a9a43351b4e09e00b34fefe5fb1206ae17251af95e76ab2d11"
   },
   "profiles": {
     "stock": {
@@ -1950,6 +1952,20 @@
         "web-roving-tab"
       ],
       "sha256": "1610026747de7a449ae97772b7f249041515f5bc5449892c82d813f058b30653"
+    },
+    "web-radio-group": {
+      "base": "web-roving-tab",
+      "patches": [
+        "web-radio-group"
+      ],
+      "sha256": "1b01002f0ee7aa3fe726fcc7e36fb3bdb4c692cf09129973040f797f29b2a313"
+    },
+    "web-font-radio-group": {
+      "base": "web-font-roving-tab",
+      "patches": [
+        "web-radio-group"
+      ],
+      "sha256": "cd024eb81e42ebf136543f779da0f9f2a1ef8916481393383459a4dd5a84e5bb"
     }
   },
   "rebase_sources": {
