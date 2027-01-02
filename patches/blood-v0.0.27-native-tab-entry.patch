@@ -1,0 +1,63 @@
+--- a/pkg/ui/routing/routes.blood
++++ b/pkg/ui/routing/routes.blood
+@@ -154,6 +154,14 @@
+ @derive(Copy, Eq)
+ pub struct DisplayedKey { node: u32, overlay: bool, occluded: bool = false }
+ 
++/// One ordered Tab entry. An offscreen ordinary press may nominate a
++/// reveal from an existing focus, but is never an initial or wrapping stop.
++@derive(Copy)
++struct TabEntry {
++    target: ui.authority.Target
++    hidden_press: bool = false
++}
++
+ pub struct FrameData {
+     block: Option<u64> = .None
+     focus: Option<ui.authority.Target> = .None
+@@ -167,7 +175,7 @@
+     top_modal: Option<u32> = .None
+     dismissals: ui.DismissStack = ui.DismissStack.with_capacity(0)
+     overlay_scopes: Vec<ui.OverlayScope> = []
+-    tabs: Vec<ui.authority.Target>
++    tabs: Vec<TabEntry>
+     scrolls: Vec<ScrollRange>
+     editors: Vec<EditorTarget>
+     fields: Vec<DisplayedField>
+@@ -383,7 +391,7 @@
+     if target.window != r.window { return }
+     let lane: ui.authority.Lane = if h.kind is .Scroll { .Scroll } else { .Control }
+     add_region(mut r, h.overlay, ui.authority.Region { lane, target: .Some(target), ..area })
+-    if h.kind is .Button && target.action != Action.Secondary.to_u32() { r.staged.tabs.push(target) }
++    if h.kind is .Button && target.action != Action.Secondary.to_u32() { r.staged.tabs.push(TabEntry { target }) }
+     if h.kind is .Scroll {
+         r.staged.scrolls.push(laid_scroll_range(decl, laid, h.node.to_u64(), h.id))
+     } else if target.action == Action.Field.to_u32() {
+@@ -704,7 +712,7 @@
+ 
+ @budget(max_heap_allocs: 0)
+ fn Routing.staged_has_tab(r: Routing, target: ui.authority.Target) -> bool {
+-    for t in r.staged.tabs { if t == target { return true } }
++    for t in r.staged.tabs { if t.target == target { return true } }
+     false
+ }
+ 
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -4244,12 +4244,13 @@
+     let seen = w.eph.focus.is_none()
+     for k in 0..n {
+         let i = if reverse { n - k - 1 } else { k }
+-        let target = w.routing.displayed.tabs[i]
++        let tab = w.routing.displayed.tabs[i]
++        let target = tab.target
+         let p = ui.authority.Pick { stamp: table.stamp, target }
+         if ui.authority.admit(w.authority, p) is .None { continue }
+         let id = ui.Id { bits: target.owner.key }
+-        if first.is_none() { first = id }
+-        if seen { return id }
++        if first.is_none() && !tab.hidden_press { first = id }
++        if seen && (!tab.hidden_press || !w.eph.focus.is_none()) { return id }
+         if id == w.eph.focus { seen = true }
+     }
+     first

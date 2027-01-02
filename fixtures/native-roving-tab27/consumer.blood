@@ -1,0 +1,104 @@
+namespace native_roving_tab27
+
+enum Msg { Move(u32), Activate(u32), Keep }
+struct Model {
+    radio:bool=false
+    marked:bool=true
+    selected:u32=1u32
+    entry:u32=2u32
+    moves:u32=0u32
+    activations:u32=0u32
+    disable_entry:bool=false
+}
+fn root()->ui.Id {ui.key("root")}
+fn group()->ui.Id {root().child("commands")}
+fn button(i:u32)->ui.Id {group().child("member-${i}")}
+fn before()->ui.Id {root().child("before")}
+fn after()->ui.Id {root().child("after")}
+fn draw(s:Model,mut v:ui.View<Msg>) {
+    let col=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:4.0})
+    v.button_box("before","Before",.Fill,.Fixed(30.0),ui.StyleId.none(),.Keep)
+    let row=v.open_row("commands",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    for i in 1u32..5u32 {
+        let disabled=i==3u32 || (s.disable_entry && i==s.entry)
+        v.button_box("member-${i}","Command ${i}",.Fill,.Fixed(30.0),ui.StyleId.none(),.Activate(i))
+        if disabled {v.describe(ui.DISABLED,"")}
+        if s.radio {
+            v.describe_composite(ui.CompositeSem{role:.Radio,checked:if s.selected==i {.On}else{.Off},selected:s.selected==i})
+        } else {v.describe(ui.SELECTABLE | (if s.selected==i {ui.SELECTED}else{0u8}),"")}
+        if !disabled {
+            let left=if i==1u32 {4u32} else if i==2u32 {1u32} else {2u32}
+            let right=if i==1u32 {2u32}else if i==2u32 {4u32}else{1u32}
+            v.on_key(.Left,ui.Mods{},.Move(left))
+            v.on_key(.Right,ui.Mods{},.Move(right))
+            v.on_key(.Home,ui.Mods{},.Move(1u32))
+            v.on_key(.End,ui.Mods{},.Move(4u32))
+            // These explicit bindings are consumer policy, not a claim that
+            // all horizontal controls acquire vertical native defaults.
+            v.on_key(.Up,ui.Mods{},.Move(left))
+            v.on_key(.Down,ui.Mods{},.Move(right))
+        }
+    }
+    v.end(move row);v.describe_label("Commands")
+    if s.marked {v.describe_roving_tab(button(s.entry))}
+    v.button_box("after","After",.Fill,.Fixed(30.0),ui.StyleId.none(),.Keep)
+    let plain=v.open_row("plain",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    v.button_box("one","Plain one",.Fill,.Fixed(30.0),ui.StyleId.none(),.Keep)
+    v.button_box("two","Plain two",.Fill,.Fixed(30.0),ui.StyleId.none(),.Keep)
+    v.end(move plain);v.describe_label("Ordinary group")
+    v.end(move col)
+}
+fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Move(i)=>{s.entry=i;s.moves+=1u32;c.focus(button(i))}
+        .Activate(i)=>{s.selected=i;s.entry=i;s.activations+=1u32}
+        .Keep=>()
+    }
+    c
+}
+test "one shared declaration preserves native admission and separates sequential focus from activation" {
+    provide {std.sys.SystemStdio} {
+        for radio in [false,true] {
+            let w=ui.Scene.open<Msg>(64,520.0,220.0)
+            defer w.close()
+            let s=Model{radio}
+            let shell=ui.FakeShell{}
+            w.prefer(.Instant)
+            let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert w.control(button(1u32)).is_some() && w.control(button(2u32)).is_some() && w.control(button(4u32)).is_some()
+            assert w.control(button(3u32)).is_none()
+            w.input_with(mut s,.Focus{id:before()},draw,on)
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==button(2u32)
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==after()
+            w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on);assert w.focused()==button(2u32)
+            w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on);assert w.focused()==before()
+            w.input_with(mut s,.Focus{id:button(4u32)},draw,on);assert w.focused()==button(4u32) && s.entry==2u32
+            w.input_with(mut s,.Key{key:.Tab,mods:ui.Mods{shift:true}},draw,on);assert w.focused()==before()
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==button(2u32)
+            w.input_with(mut s,.Key{key:.Right},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw);assert w.focused()==button(4u32)
+            w.input_with(mut s,.Key{key:.Left},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw);assert w.focused()==button(2u32)
+            w.input_with(mut s,.Key{key:.Up},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw);assert w.focused()==button(1u32)
+            w.input_with(mut s,.Key{key:.Down},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw);assert w.focused()==button(2u32)
+            w.input_with(mut s,.Key{key:.End},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw);assert w.focused()==button(4u32)
+            w.input_with(mut s,.Key{key:.Home},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw);assert w.focused()==button(1u32)
+            assert s.moves==6u32 && s.selected==1u32 && s.activations==0u32
+            w.input_with(mut s,.Key{key:.End},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            w.input_with(mut s,.Key{key:.Enter},draw,on);let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert s.selected==4u32 && s.activations==1u32
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==after()
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==root().child("plain").child("one")
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==root().child("plain").child("two")
+            w.input_with(mut s,.Focus{id:before()},draw,on)
+            s.disable_entry=true;w.invalidate();let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert w.control(button(4u32)).is_none()
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==button(1u32)
+            w.input_with(mut s,.Focus{id:button(4u32)},draw,on);assert w.focused()!=button(4u32)
+            w.input_with(mut s,.Focus{id:before()},draw,on)
+            s.marked=false;s.disable_entry=false;w.invalidate();let _=w.step_with(s,mut shell,ui.OutlineText{},draw)
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==button(1u32)
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==button(2u32)
+            w.input_with(mut s,.Key{key:.Tab},draw,on);assert w.focused()==button(4u32)
+            std.sys.Stdio.eprintln("Native roving radio=${radio}: entry/exit both ways, live nonentry focus, six explicit directions, disabled fallback, plain Tab and activation distinct")
+        }
+    }
+}
