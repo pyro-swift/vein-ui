@@ -1,0 +1,7 @@
+backend	dpr	coverageEdge	whiteEdge	grayEdge	halfOpacityEdge	halfOpacityInterior	maxOracleError
+Metal	1	191	137	66	207	188	0
+WebGPU	1	191	64	32	159	127	1
+Canvas 2D	1	191	64	32	159	127	1
+Metal	2	128	188	92	225	188	1
+WebGPU	2	128	127	64	191	127	1
+Canvas 2D	2	128	128	64	191	127	1

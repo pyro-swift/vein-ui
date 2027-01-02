@@ -1,0 +1,25 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Ignore }
+struct Model {}
+
+// The same local, all-soft, neutral triangle over three destinations.
+// The fourth cell changes only source opacity, isolating interior blend.
+pub fn draw(_m:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:0.0})
+    for i in 0u64..4u64 {
+        let bg:Option<ui.Color> = if i==0u64 {.None}
+            else if i==2u64 {.Some(ui.Color.from_rgb(0x808080u32,1.0))}
+            else {.Some(ui.Color.from_rgb(0xffffffu32,1.0))}
+        let style=v.style(ui.Style{bg})
+        let cell=v.open_col("cell-${i}",ui.Box{w:.Fixed(64.0),h:.Fixed(64.0),style})
+        let alpha=if i==3u64 {0.5f32} else {1.0f32}
+        let ink=ui.Color.from_rgb(0u32,alpha)
+        v.tri(ui.engine.tri_solid(8.0,10.25,56.0,10.25,8.0,58.25,ink,1.0,ui.engine.NO_CLIP,0u32))
+        v.end(move cell)
+    }
+    v.end(move root)
+}
+
+pub fn on(mut _m:Model,move _msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {c}
