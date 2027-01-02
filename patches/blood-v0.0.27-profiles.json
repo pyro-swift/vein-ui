@@ -71,7 +71,8 @@
     "native-radio-routing",
     "custom-radio-content",
     "vertical-radio",
-    "web-radio-orientation"
+    "web-radio-orientation",
+    "web-wrapped-runs"
   ],
   "rebases": [
     "layout-environment",
@@ -184,7 +185,8 @@
     "native-radio-routing": "b71b288694f66f4b52d8e55da9786776e2ecdd2ffcf85131fd43bf817acb1ff5",
     "custom-radio-content": "f9dfb68dd9527bc42468e83cf0358c3300b128fce4bf08bbe30f245d8491e33a",
     "vertical-radio": "e19054281129b4a36d586391fb570354a165817172f8d7bb5ba47e5133fd30fc",
-    "web-radio-orientation": "f0697625f7828d5ab59317eadc1fe2f35c302918af47537c66fbe6919812e0c2"
+    "web-radio-orientation": "f0697625f7828d5ab59317eadc1fe2f35c302918af47537c66fbe6919812e0c2",
+    "web-wrapped-runs": "475648c498a46d93e8ab39ceeb01adf1ffbec4a21ce54ebc0fff38ad12dd89ca"
   },
   "profiles": {
     "stock": {
@@ -2135,6 +2137,13 @@
         "vertical-radio"
       ],
       "sha256": "9b2734623a6353eb612b0111361570824186e50270126f4eaa8016718fee838c"
+    },
+    "web-font-radio-group-wrapped-runs": {
+      "base": "web-font-radio-group",
+      "patches": [
+        "web-wrapped-runs"
+      ],
+      "sha256": "e9f70dd45347982b2560fd5b173c3c3ae0b93a422eff08396b74d09740ba7b46"
     }
   },
   "rebase_sources": {

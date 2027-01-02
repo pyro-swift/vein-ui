@@ -1,0 +1,26 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Click }
+@derive(Copy)
+struct Model {}
+
+priv fn specimen(mut v:ui.View<Msg>, key:str, content:str, rgb:u32, next:str) {
+    let style = v.style(ui.Style{
+        font:ui.Font{line_height:20.0,trim_line_height:false,..ui.Font.sized(14.0,16u8)},
+        color:.Some(ui.Color.from_rgb(rgb,1.0))
+    })
+    v.text_box(key,content,.Fill,.Hug,style)
+    v.button_box("after-${key}",next,.Fill,.Fixed(24.0),ui.StyleId.none(),.Click)
+}
+
+pub fn draw(_m:Model,mut v:ui.View<Msg>) {
+    let style=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0u32,1.0)),clip_children:true})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:4.0,style})
+    specimen(mut v,"soft","A measured line needs to retain its final words when the available space changes OMEGA",0x00ff00u32,"After soft")
+    specimen(mut v,"hard","First\nSecond",0xff00ffu32,"After hard")
+    specimen(mut v,"token","WWWWWWWWWWWWWWWWWWWWWWWWWTAIL",0x00ffffu32,"After token")
+    v.end(move root)
+}
+
+pub fn on(mut _m:Model,move _msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> { c }
