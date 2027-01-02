@@ -8,8 +8,31 @@ const samples = [
   {key:'token',color:'#00ffff',text:'WWWWWWWWWWWWWWWWWWWWWWWWWTAIL',end:'TAIL'}
 ]
 
+const anchored=process.argv[3]==='--anchored-runs'
+assert.equal(process.argv.length,anchored?4:3,'usage: browser.cjs <output> [--anchored-runs]')
+assert.equal(require('node:fs').existsSync(path.join(root,'passive','surface.wasm')),anchored,
+  'The browser mode must match the built fixture')
+async function readInk(page,options) {
+  const snapshot=await page.locator('#surface').screenshot(options)
+  return page.evaluate(async data=>{
+    const im=new Image();im.src=data;await im.decode()
+    const c=document.createElement('canvas');c.width=im.width;c.height=im.height
+    const ctx=c.getContext('2d');ctx.drawImage(im,0,0)
+    const pixels=ctx.getImageData(0,0,c.width,c.height).data,bands={}
+    for (let j=0;j<pixels.length;j+=4) {
+      const [r,g,b]=pixels.subarray(j,j+3)
+      const color=g>128&&r<40&&b<40?'#00ff00':r>128&&b>128&&g<40?'#ff00ff':g>128&&b>128&&r<40?'#00ffff':null
+      if (!color) continue
+      const y=Math.floor(j/4/c.width),x=j/4%c.width
+      const line=(bands[color]??={})[y]??=[c.width,0]
+      line[0]=Math.min(line[0],x);line[1]=Math.max(line[1],x+1)
+    }
+    return bands
+  },'data:image/png;base64,'+snapshot.toString('base64'))
+}
+
 async function replay(browser, lane, backend) {
-  const page = await browser.newPage({viewport:{width:800,height:480},deviceScaleFactor:1,reducedMotion:'reduce'})
+  const page = await browser.newPage({viewport:anchored?{width:320,height:420}:{width:800,height:480},deviceScaleFactor:1,reducedMotion:'reduce'})
   page.setDefaultTimeout(5000)
   const errors = []
   page.on('pageerror',e=>errors.push(e.message))
@@ -29,7 +52,7 @@ async function replay(browser, lane, backend) {
         const color=this.fillStyle
         if (['#00ff00','#ff00ff','#00ffff'].includes(color)) {
           const m=this.measureText(text), t=this.getTransform()
-          trace.push({color,text,left:t.a*(x-m.actualBoundingBoxLeft)+t.e,right:t.a*(x+m.actualBoundingBoxRight)+t.e,
+          trace.push({color,text,font:this.font,left:t.a*(x-m.actualBoundingBoxLeft)+t.e,right:t.a*(x+m.actualBoundingBoxRight)+t.e,
             top:t.d*(y-m.actualBoundingBoxAscent)+t.f,bottom:t.d*(y+m.actualBoundingBoxDescent)+t.f,
             viewport:this.canvas.width})
         }
@@ -39,6 +62,11 @@ async function replay(browser, lane, backend) {
     await page.goto('http://127.0.0.1/')
     await page.evaluate(()=>window.ready)
     await page.locator('#status').filter({hasText:'Blood / Wasm / '+backend}).waitFor()
+    if(anchored) {
+      const result=await require('./anchor/replay.cjs')(page,root,lane,backend,readInk)
+      assert.deepEqual(errors,[])
+      return result
+    }
     let ids, wide, reduced
     const receipts=[]
     for (const width of [800,320,180,800]) {
@@ -57,22 +85,7 @@ async function replay(browser, lane, backend) {
       assert.deepEqual(controls.map(b=>b.id),ids)
       receipts.push(controls)
       const rows=await page.evaluate(width=>trace.filter(r=>r.viewport===width),width)
-      const snapshot=await page.locator('#surface').screenshot()
-      const ink=await page.evaluate(async data=>{
-        const im=new Image();im.src=data;await im.decode()
-        const c=document.createElement('canvas');c.width=im.width;c.height=im.height
-        const ctx=c.getContext('2d');ctx.drawImage(im,0,0)
-        const pixels=ctx.getImageData(0,0,c.width,c.height).data,bands={}
-        for (let j=0;j<pixels.length;j+=4) {
-          const [r,g,b]=pixels.subarray(j,j+3)
-          const color=g>128&&r<40&&b<40?'#00ff00':r>128&&b>128&&g<40?'#ff00ff':g>128&&b>128&&r<40?'#00ffff':null
-          if (!color) continue
-          const y=Math.floor(j/4/c.width),x=j/4%c.width
-          const line=(bands[color]??={})[y]??=[c.width,0]
-          line[0]=Math.min(line[0],x);line[1]=Math.max(line[1],x+1)
-        }
-        return bands
-      },'data:image/png;base64,'+snapshot.toString('base64'))
+      const ink=await readInk(page)
       for(const [i,s] of samples.entries()){
         // Multiple identical frame paints are allowed; retain each unique
         // actual call, ordered vertically rather than relying on call counts.
@@ -125,6 +138,7 @@ async function main(){
     for(const backend of ['Canvas 2D','WebGPU']){
       const parent=await replay(browser,'parent',backend)
       assert.deepEqual(await replay(browser,'candidate',backend),parent)
+      if(anchored)assert.deepEqual(await replay(browser,'passive',backend),parent)
     }
   } finally { await browser.close() }
 }

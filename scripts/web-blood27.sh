@@ -2,8 +2,8 @@
 # Build pristine and opt-in Web probes. Use --browser for loopback-only Chrome checks.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --wrapped-runs || $2 == --passive-leaves-parent || $2 == --passive-leaves || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners || $2 == --field-owners || $2 == --inline-measure ) ) ]] ||
-    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--wrapped-runs|--passive-leaves-parent|--passive-leaves|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners|--field-owners|--inline-measure]" >&2; exit 2; }
+[[ $# == 1 || ( $# == 2 && ( $2 == --browser || $2 == --choices || $2 == --lifecycle || $2 == --wrap || $2 == --draw-measure || $2 == --wrapped-runs || $2 == --anchored-runs || $2 == --passive-leaves-parent || $2 == --passive-leaves || $2 == --popup-nav-parent || $2 == --popup-nav || $2 == --popup-exit-parent || $2 == --popup-exit || $2 == --orphan-focus || $2 == --orphan-focus-mac || $2 == --multi-list || $2 == --choice-owners-parent || $2 == --choice-owners || $2 == --field-owners || $2 == --inline-measure ) ) ]] ||
+    { echo "usage: $0 <Blood-0.0.27-pin> [--browser|--choices|--lifecycle|--wrap|--draw-measure|--wrapped-runs|--anchored-runs|--passive-leaves-parent|--passive-leaves|--popup-nav-parent|--popup-nav|--popup-exit-parent|--popup-exit|--orphan-focus|--orphan-focus-mac|--multi-list|--choice-owners-parent|--choice-owners|--field-owners|--inline-measure]" >&2; exit 2; }
 source "$repo/scripts/prepare-blood27.sh" "$1"
 if [[ ${2:-} != --orphan-focus-mac ]]; then
     clang=${WASM_CLANG:-$(command -v "$BLOOD_CC")}
@@ -24,6 +24,7 @@ copy_host() {
 
 build_preview() (
     local build="$out/$1-build" fixture="$repo/fixtures/$2"
+    if [[ $2 == web-wrapped-runs27 && ${5:-} == anchor ]]; then fixture="$fixture/anchor"; fi
     mkdir -p "$build/bc" "$out/$1"
     cp -R "$out/stock/pkg" "$out/stock/std" "$out/stock/tools" "$build/"
     cd "$build"
@@ -111,7 +112,10 @@ PY
     if [[ $2 == web-inline-measure27 && $1 == import-free ]]; then
         cp "$fixture/native_probe.blood" pkg/preview/
     fi
-    if [[ $2 == web-wrapped-runs27 && $1 == candidate ]]; then
+    if [[ $2 == web-wrapped-runs27 && ${5:-} == anchor ]]; then
+        cp "$fixture/state.blood" pkg/preview/
+        if [[ $1 == passive ]]; then cp "$repo/fixtures/web-passive-leaves27/passive_export.blood" pkg/preview/; fi
+    elif [[ $2 == web-wrapped-runs27 && $1 == candidate ]]; then
         # The browser preview imports two Wasm-only services. Test the shared
         # expansion helper in a separate native package with no browser entry.
         (
@@ -172,9 +176,14 @@ if [[ ${2:-} == --passive-leaves-parent || ${2:-} == --passive-leaves ]]; then
     exit
 fi
 
-if [[ ${2:-} == --wrapped-runs ]]; then
-    build_preview parent web-wrapped-runs27 440 web-font-radio-group
-    build_preview candidate web-wrapped-runs27 440 web-font-radio-group-wrapped-runs
+if [[ ${2:-} == --wrapped-runs || ${2:-} == --anchored-runs ]]; then
+    variant=ordinary height=440
+    if [[ $2 == --anchored-runs ]]; then variant=anchor height=420; fi
+    build_preview parent web-wrapped-runs27 "$height" web-font-radio-group "$variant"
+    build_preview candidate web-wrapped-runs27 "$height" web-font-radio-group-wrapped-runs "$variant"
+    if [[ $2 == --anchored-runs ]]; then
+        build_preview passive web-wrapped-runs27 "$height" web-font-radio-group-wrapped-runs-passive-leaves "$variant"
+    fi
     for file in abi.js editor.js host.js render.js trap.js window.js ui.wgsl Figtree.ttf index.html; do
         cmp "$out/parent/$file" "$out/candidate/$file"
     done

@@ -1,0 +1,42 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Go }
+@derive(Copy)
+struct Model { phase:u32=0u32 }
+
+fn owner()->ui.Id {ui.key("root").child("owner")}
+fn panel()->ui.Id {owner().child("panel")}
+fn content(phase:u32)->str {if phase==1u32 {"First\nSecond"} else {"WWWWWWWWWWWWWWWWWWWWWWWWW"}}
+fn font()->ui.Font {ui.Font.sized(14.0,16u8)}
+
+pub fn draw(m:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    let stack=v.open_stack("owner",ui.Box.fixed(80.0,24.0))
+    v.button_box("trigger","Go",.Fill,.Fill,ui.StyleId.none(),.Go)
+    if m.phase!=0u32 {
+        let style=v.style(ui.Style{overlay:true,clip_children:true,pad:ui.Insets.all(8.0),
+            bg:.Some(ui.Color.from_rgb(0u32,1.0))})
+        let p=v.open_col("panel",ui.Box{w:.Fixed(240.0),h:.Fixed(120.0),style})
+        let body=v.style(ui.Style{font:font(),color:.Some(ui.Color.from_rgb(0xff00ffu32,1.0))})
+        v.text_box("body",content(m.phase),.Fill,.Hug,body)
+        v.end(move p)
+        assert v.place_anchor(owner().child("trigger"),ui.AnchorSpec{anchor:ui.PtRect.zero(),
+            placement:.BottomStart,offset_main:0,offset_cross:0,margin:0,flip:true,shift:true},false)
+    }
+    v.end(move stack)
+    v.end(move root)
+}
+
+pub fn on(mut m:Model,move _msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    m.phase=(m.phase+1u32)%3u32
+    c
+}
+
+fn body_height(scene:ui.Scene<Msg>)->f32 {
+    let .Some(p)=scene.rect_of(panel()) else {assert false;return 0.0}
+    let .Some(t)=scene.rect_of(panel().child("body")) else {assert false;return 0.0}
+    assert p.x==0.0 && p.y==24.0 && p.w==240.0 && p.h==120.0
+    assert t.x==8.0 && t.y==32.0 && t.w==224.0 && t.h>24.0 && t.h<=104.0
+    t.h
+}
