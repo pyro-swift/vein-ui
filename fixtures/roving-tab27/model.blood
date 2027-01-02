@@ -1,0 +1,72 @@
+namespace preview
+
+enum Msg { Move(u32), Activate(u32), Keep, Toggle, Invalid, Missing, Reorder, Remove, DisableAll }
+struct Model {
+    selected:u32=1u32
+    entry:u32=2u32
+    moves:u32=0u32
+    activations:u32=0u32
+    roving:bool=true
+    reversed:bool=false
+    removed:bool=false
+    all_disabled:bool=false
+    face:u8=ui.FACE_MEDIUM
+}
+fn root_id()->ui.Id {ui.key("root")}
+fn group_id()->ui.Id {root_id().child("choices")}
+fn member(i:u32)->ui.Id {group_id().child("member-${i}")}
+fn before()->ui.Id {root_id().child("before")}
+fn after()->ui.Id {root_id().child("after")}
+fn draw(s:Model,mut v:ui.View<Msg>) {
+    let style=v.style(ui.Style{font:ui.Font.sized(14.0,s.face)})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,gap:8.0,pad:ui.Insets.all(8.0)})
+    v.button_box("before","Before",.Fill,.Fixed(30.0),style,.Keep)
+    let tools=v.open_row("choices",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    let order=if s.reversed {[4u32,3u32,2u32,1u32]}else{[1u32,2u32,3u32,4u32]}
+    for i in order {
+        if i==2u32 && s.removed {continue}
+        let disabled=s.all_disabled || i==3u32
+        v.button_box("member-${i}","Action ${i}",.Fill,.Fixed(32.0),style,.Activate(i))
+        v.describe(ui.SELECTABLE | (if s.selected==i {ui.SELECTED} else {0u8}) | (if disabled {ui.DISABLED} else {0u8}),"")
+        if !disabled {
+            let left=if i==1u32 {4u32} else if i==2u32 {1u32} else if s.removed {1u32}else{2u32}
+            let right=if i==1u32 {if s.removed {4u32}else{2u32}} else if i==2u32 {4u32} else {1u32}
+            v.on_key(.Left,ui.Mods{},.Move(left))
+            v.on_key(.Right,ui.Mods{},.Move(right))
+            v.on_key(.Home,ui.Mods{},.Move(1u32))
+            v.on_key(.End,ui.Mods{},.Move(4u32))
+        }
+    }
+    v.end(move tools);v.describe_label("Command group")
+    if s.roving {v.describe_roving_tab(member(s.entry))}
+    v.button_box("after","After",.Fill,.Fixed(30.0),style,.Keep)
+    let plain=v.open_row("plain",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    v.button_box("a","Plain A",.Fill,.Fixed(30.0),style,.Keep)
+    v.button_box("b","Plain B",.Fill,.Fixed(30.0),style,.Keep)
+    v.end(move plain);v.describe_label("Ordinary group")
+    let controls=v.open_row("controls",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    v.button_box("toggle","Toggle roving",.Fill,.Fixed(30.0),style,.Toggle)
+    v.button_box("invalid","Disabled entry",.Fill,.Fixed(30.0),style,.Invalid)
+    v.button_box("missing","Missing entry",.Fill,.Fixed(30.0),style,.Missing)
+    v.end(move controls)
+    let states=v.open_row("states",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    v.button_box("reorder","Reverse order",.Fill,.Fixed(30.0),style,.Reorder)
+    v.button_box("remove","Remove entry",.Fill,.Fixed(30.0),style,.Remove)
+    v.button_box("disable","Disable all",.Fill,.Fixed(30.0),style,.DisableAll)
+    v.end(move states)
+    v.end(move root)
+}
+fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Move(i)=>{s.entry=i;s.moves+=1u32;c.focus(member(i))}
+        .Activate(i)=>{s.entry=i;s.activations+=1u32;s.selected=i}
+        .Toggle=>s.roving=!s.roving
+        .Invalid=>s.entry=3u32
+        .Missing=>s.entry=99u32
+        .Reorder=>s.reversed=!s.reversed
+        .Remove=>{s.entry=2u32;s.removed=!s.removed}
+        .DisableAll=>s.all_disabled=!s.all_disabled
+        .Keep=>()
+    }
+    c
+}

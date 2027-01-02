@@ -63,7 +63,8 @@
     "field-direction-grant",
     "web-masked-field-directions",
     "web-select-field-meta",
-    "web-button-directions"
+    "web-button-directions",
+    "web-roving-tab"
   ],
   "rebases": [
     "layout-environment",
@@ -167,7 +168,8 @@
     "field-direction-grant": "691426779051fa1cabdb0bbbad741c9ef61310856dc7266f37449f65224a6573",
     "web-masked-field-directions": "2fed4a8e1882fed3f74f23f42b692f71b4f9e9a3794ecb1faa5b0cded8f0aff6",
     "web-select-field-meta": "293ce152b8cbc4d4a2959039c1d82f325bdd7c92aa7c3c34c9636d29e59fdb18",
-    "web-button-directions": "376c5e07b9fae3d44b36e8109d23e682dc15a2f3c143b96e0e7364a003ad6d8d"
+    "web-button-directions": "376c5e07b9fae3d44b36e8109d23e682dc15a2f3c143b96e0e7364a003ad6d8d",
+    "web-roving-tab": "5a20315b27a07c425eed7aa3f0f570c390b951e8d58bbe8b147b45aef9597e5f"
   },
   "profiles": {
     "stock": {
@@ -1934,6 +1936,20 @@
         "web-button-directions"
       ],
       "sha256": "16ee8f9668e1d91b5a895ce2db49afda4be1a451595538b29499de6df460fcbe"
+    },
+    "web-roving-tab": {
+      "base": "web-button-directions",
+      "patches": [
+        "web-roving-tab"
+      ],
+      "sha256": "1fc2498e815022787089076a7245abd380cbb74b6c001e25979a11973601730a"
+    },
+    "web-font-roving-tab": {
+      "base": "web-font-button-directions",
+      "patches": [
+        "web-roving-tab"
+      ],
+      "sha256": "1610026747de7a449ae97772b7f249041515f5bc5449892c82d813f058b30653"
     }
   },
   "rebase_sources": {
