@@ -1,0 +1,27 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -1566,5 +1566,5 @@
+                 passive_named_list_node: (final_role is .List | .ListItem) && explicit_label.is_some()
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+-                passive_leaf: (final_role is .Label | .Image) && llen>0u32 && vcopied==0u32 && !is_live_polite
++                passive_leaf: (final_role is .Label | .Image | .Heading) && llen>0u32 && vcopied==0u32 && !is_live_polite
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+                     && decl.end[i].to_u64()==i+1u64
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -807,5 +807,5 @@
+   for(const r of frame.passiveLeaves){
+     const over=!!(r.flags&CTRL_OVERLAY),list=over?overlay:base
+-    if(!r.id||r.id===r.parent||seen.has(r.id)||![ROLE.label,ROLE.image].includes(r.role)||
++    if(!r.id||r.id===r.parent||seen.has(r.id)||![ROLE.label,ROLE.image,ROLE.heading].includes(r.role)||
+         (r.flags&~A11Y_FLAG.disabled)||frame.modal||over||
+         r.choice||r.ownedNav||r.posInSet||r.setSize||r.value||!r.name||
+@@ -988,5 +988,7 @@
+           if(node.textContent)node.textContent=''
+         }else{
+-          setChoiceAttribute(node,'role',null);setChoiceAttribute(node,'aria-label',null)
++          // The engine declares a heading role, not a numeric level.
++          setChoiceAttribute(node,'role',r.role===ROLE.heading?'heading':null)
++          setChoiceAttribute(node,'aria-label',null)
+           if(node.textContent!==r.name)node.textContent=r.name
+         }

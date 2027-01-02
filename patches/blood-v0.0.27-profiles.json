@@ -74,6 +74,7 @@
     "web-radio-orientation",
     "web-wrapped-runs",
     "web-passive-leaves",
+    "web-passive-heading",
     "web-field-presentation",
     "web-disabled-field-presentation",
     "web-passive-progress",
@@ -194,6 +195,7 @@
     "web-radio-orientation": "f0697625f7828d5ab59317eadc1fe2f35c302918af47537c66fbe6919812e0c2",
     "web-wrapped-runs": "5ed088844035df250dce53e68cb02ac92f67a69667321d7d3d01d12d5c04fe84",
     "web-passive-leaves": "65608a0178e89d43263a43c4d747421285cd00c055637e8d7b006d2935130f50",
+    "web-passive-heading": "09189d8862637c302de0396d58562ef3195dc88a212b478dab5f85db0495dbd3",
     "web-field-presentation": "f5e4c82062021bad3b7353191da73d924501917bc3ba70e8f810c85d4511c969",
     "web-disabled-field-presentation": "dcad97a05424219157c7d6ca6d3852b3fbf5b964543cd3602d825d616db00d52",
     "web-passive-progress": "b81c070651297c322d625d489023061b196f87b8b7347145343bf2257afb1013",
@@ -2163,6 +2165,11 @@
         "web-passive-leaves"
       ],
       "sha256": "9816c3944308ca7dacabb24e7a8d700e4711db63907668e4a58b5bc76e484d70"
+    },
+    "web-font-radio-group-wrapped-runs-passive-leaves-heading": {
+      "base": "web-font-radio-group-wrapped-runs-passive-leaves",
+      "patches": ["web-passive-heading"],
+      "sha256": "7a97914eaf158aa1ca92b8ca8aad01839449b1142192595d9ad1a811b3e737ab"
     },
     "web-font-radio-group-wrapped-runs-passive-leaves-field-presentation": {
       "base": "web-font-radio-group-wrapped-runs-passive-leaves",

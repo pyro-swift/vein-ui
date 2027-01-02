@@ -1,0 +1,22 @@
+Chrome 159.0.8154.113, Blood 0.0.27
+Each backend: four phases, restore, 240px resize, 480px restore.
+backend	phase	parent title	candidate title	AX level	green pixels	blue pixels
+Canvas 2D	0	absent	heading Section title	2	269	1920
+Canvas 2D	1	absent	heading Updated title	2	312	1920
+Canvas 2D	2	StaticText Ordinary title	StaticText Ordinary title	-	274	1920
+Canvas 2D	3	absent	absent	-	0	1920
+Canvas 2D	0	absent	heading Section title	2	269	1920
+Canvas 2D	0	absent	heading Section title	2	269	1920
+Canvas 2D	0	absent	heading Section title	2	269	1920
+WebGPU	0	absent	heading Section title	2	269	1920
+WebGPU	1	absent	heading Updated title	2	312	1920
+WebGPU	2	StaticText Ordinary title	StaticText Ordinary title	-	274	1920
+WebGPU	3	absent	absent	-	0	1920
+WebGPU	0	absent	heading Section title	2	269	1920
+WebGPU	0	absent	heading Section title	2	269	1920
+WebGPU	0	absent	heading Section title	2	269	1920
+Both profiles and both backends: stable button owners, Tab sequence and Confirm action passed.
+Both profiles and both backends: incomplete passive transfer refused; prior accepted snapshot retained and no new names or paint published.
+Initial stricter old-snapshot-clearing assertion failed on the parent. Replaying the unchanged parent Wasm and host confirmed the existing transaction preserves prior acceptance.
+Both builds: pristine 1+48 checks, 77 IR shards, only the two measured-text imports.
+Matched staged sites differ only in host.js and surface.wasm.
