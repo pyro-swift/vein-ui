@@ -1,0 +1,49 @@
+--- a/pkg/ui/routing/authority.blood
++++ b/pkg/ui/routing/authority.blood
+@@ -433,6 +433,19 @@
+ @budget(max_heap_allocs: 0)
+ pub fn Membership.projected(m: Membership, hit: Hit) -> Option<ui.authority.Target> {
+     m.projected_node(hit.node, hit.id)
++}
++
++/// Resolve an unavailable mounted owner's identity for accessibility paint,
++/// not a target or grant. The declared row and live registry must agree.
++@budget(max_heap_allocs: 0)
++pub fn Membership.unavailable_owner(m: Membership, a: ui.authority.ControlRegistry, hit: Hit) -> Option<ui.authority.Owner> {
++    let i = hit.node.to_u64()
++    if i >= m.ids.len() || i >= m.cold_ix.len() || m.ids[i] != hit.id { return .None }
++    let .Some(owner) = node_owner(m, i) else { return .None }
++    if owner.key != hit.id.bits { return .None }
++    let .Some(right) = a.right(owner.key) else { return .None }
++    if right.enabled || right.target.owner != owner { return .None }
++    .Some(owner)
+ }
+ 
+ /// Membership identity alone is not a hit or a displayed route.
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -921,8 +921,14 @@
+                 s.field_control_nodes.push(hit.node)
+                 let i = hit.node.to_u64()
+                 let frame = s.win.slab
++                // Disabled semantic controls are visible without input
++                // targets. Bind their mounted owner, not an action grant.
++                let field_owner: Option<ui.authority.Owner> = if (sem.flags & ui.DISABLED) != 0u8 {
++                    s.win.members.unavailable_owner(s.win.authority, hit)
++                } else if s.win.members.projected(hit) is .Some(target) { .Some(target.owner) }
++                else { .None }
+                 if i < frame.shown.live_row_len() && i < frame.v.decl.font.len() &&
+-                    frame.shown.id[i] == hit.id && s.win.members.projected(hit) is .Some(target) {
++                    frame.shown.id[i] == hit.id && field_owner is .Some(owner) {
+                     let at = frame.shown.presented[i]
+                     let style = frame.shown.style[i]
+                     let font = frame.v.decl.font[i]
+@@ -932,7 +938,7 @@
+                     let size = if zoom == frame.shown.scale_y_at(i) && !font.tabular_digits &&
+                         font.letter_spacing == 0.0 {font.effective_pt()*zoom} else {0.0}
+                     s.field_presentations.push(FieldPresentation {
+-                        id: hit.id.bits, owner_gen: target.owner.gen, serial: s.field_serial,
++                        id: hit.id.bits, owner_gen: owner.gen, serial: s.field_serial,
+                         face: ui.engine.effective_face(font, style).to_u32(), size,
+                         left: tr.x-hit.at.x, top: tr.y-hit.at.y,
+                         right: hit.at.x+hit.at.w-tr.x-tr.w, bottom: hit.at.y+hit.at.h-tr.y-tr.h,

@@ -1,0 +1,34 @@
+namespace preview
+
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    let id=ui.key("root").child("slot").child("sentinel")
+    let flags=0u32
+    if s.surface.win.a11y.node(id) is .Some(sem) {
+        flags|=1u32
+        if sem.role is .TextField {flags|=2u32}
+        if (sem.flags&ui.DISABLED)!=0u8 {flags|=4u32}
+        if (sem.flags&ui.READ_ONLY)!=0u8 {flags|=8u32}
+    }
+    for c in s.surface.controls {if c.id==id.bits {flags|=16u32}}
+    for hit in s.surface.mirror.hits {
+        if hit.id==id {
+            flags|=32u32
+            if s.surface.win.members.projected(hit).is_some() {flags|=64u32}
+        }
+    }
+    if s.surface.win.authority.right(id.bits) is .Some(r) {
+        flags|=128u32
+        if r.enabled {flags|=256u32}
+    }
+    for f in s.surface.win.slab.v.fields {
+        if f.id==id {
+            flags|=512u32
+            if f.read_only {flags|=1024u32}
+        }
+    }
+    if s.surface.win.control(id).is_some() {flags|=2048u32}
+    flags
+}
