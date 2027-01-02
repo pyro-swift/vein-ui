@@ -1,9 +1,9 @@
 const assert=require('node:assert/strict'),path=require('node:path')
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core')
-const site=path.resolve(process.argv[2]),font=process.argv.includes('--font'),requireTyped=process.argv.includes('--require-typed')
+const site=path.resolve(process.argv[2]),font=process.argv.includes('--font'),requireTyped=process.argv.includes('--require-typed'),requireHorizontal=process.argv.includes('--require-horizontal')
 let productFailures=0
 const loc=(p,n)=>p.locator('#surface [aria-label="'+n+'"]')
-async function run(browser,backend,mode){
+async function run(browser,backend,mode,negative=0){
  const page=await browser.newPage({viewport:{width:520,height:400},reducedMotion:'reduce'})
  page.setDefaultTimeout(3500)
  const errors=[];page.on('pageerror',e=>errors.push(e.message))
@@ -16,7 +16,7 @@ async function run(browser,backend,mode){
  })
  if(backend==='Canvas 2D')await page.addInitScript(()=>{if(navigator.gpu)navigator.gpu.requestAdapter=async()=>null})
  try{
-  await page.goto('http://127.0.0.1/?'+(font?'font=1&':'')+'mode='+mode)
+  await page.goto('http://127.0.0.1/?'+(font?'font=1&':'')+'mode='+mode+'&negative='+negative)
   await page.evaluate(async()=>{await ready})
   await page.waitForFunction(b=>document.querySelector('#status').textContent==='Blood / Wasm / '+b,backend)
   if(font)assert(await page.evaluate(()=>[...document.fonts].some(f=>f.status==='loaded'&&f.family.includes('BloodFace'))))
@@ -24,7 +24,7 @@ async function run(browser,backend,mode){
   const snapshot=()=>page.evaluate(()=>({focus:document.activeElement?.ariaLabel,state:states.at(-1)}))
   const focus=async n=>{await loc(page,n).evaluate(e=>e.focus());await settle();return snapshot()}
   const press=async k=>{await page.keyboard.press(k);await settle();return snapshot()}
-  await focus('Choice 2')
+  if(await loc(page,'Choice 2').count())await focus('Choice 2')
   const dom=await page.evaluate(()=>[...document.querySelectorAll('#surface [aria-label]')].map(e=>({
    name:e.ariaLabel,role:e.role,checked:e.getAttribute('aria-checked'),pressed:e.getAttribute('aria-pressed'),
    tab:e.tabIndex,disabled:e.disabled,orientation:e.getAttribute('aria-orientation')
@@ -35,6 +35,17 @@ async function run(browser,backend,mode){
   await focus('Before')
   const tab=[];for(let i=0;i<4;i++)tab.push(await press('Tab'))
   await focus('After');const reverse=await press('Shift+Tab')
+  if(negative){
+   const typed=ax.find(a=>a.name==='Display choices')?.role==='radiogroup'
+   const entry=tab[0].focus
+   const own=dom.filter(c=>/^Choice [1234]$/.test(c.name))
+   console.log('CUSTOM_RADIO_ADVERSARIAL',JSON.stringify({backend,font,negative,typed,entry,dom,ax,tab}))
+   assert.equal(typed,negative===10)
+   assert.equal(entry,negative===10?'Choice 2':'Choice 1')
+   assert(own.length>=3&&own.length<=4)
+   assert.deepEqual(errors,[]);assert.equal(await page.locator('#error').isVisible(),false)
+   return
+  }
   await focus('Choice 2');const direction=await press(mode%2?'ArrowDown':'ArrowRight')
   const b=await loc(page,'Choice 4').boundingBox();assert(b)
   await page.mouse.click(b.x+(mode>=2?9:b.width/2),b.y+b.height/2);await settle()
@@ -58,7 +69,7 @@ async function run(browser,backend,mode){
    direction:direction.focus==='Choice 4'&&direction.state===102&&!!(wire.controls.find(c=>c.name==='Choice 2')?.nav&(mode%2?2:32))
   }
   const missing=Object.entries(requirements).filter(([,ok])=>!ok).map(([name])=>name)
-  productFailures+=missing.length
+  if(requireTyped||!requireHorizontal||mode%2===0)productFailures+=missing.length
   console.log('CUSTOM_RADIO',JSON.stringify({backend,font,mode,dom,ax,tab,reverse,direction,activated,wire,requirements,missing}))
   const qualified=mode===0
   assert.deepEqual(dom.filter(d=>d.name.startsWith('Choice ')).map(d=>d.name),['Choice 1','Choice 2','Choice 3','Choice 4'])
@@ -66,7 +77,7 @@ async function run(browser,backend,mode){
   assert.equal(wire.focus,true)
   assert.equal(activated.focus,'Choice 4')
   assert.equal(activated.state,direction.state+10002)
-  if(!requireTyped){
+  if(!requireTyped && !(requireHorizontal&&mode%2===0)){
    // Only the explicit diagnostic mode asserts the observed predecessor
    // regressions. The strict mode above remains suitable for a successor.
    for(let i=1;i<=4;i++){
@@ -94,11 +105,15 @@ async function run(browser,backend,mode){
     assert.equal(activated.state,10104)
    }
   }
+  if(requireHorizontal&&mode%2===1)assert(missing.includes('typedRadio')&&missing.includes('oneEntry'))
   assert.deepEqual(errors,[]);assert.equal(await page.locator('#error').isVisible(),false)
  }finally{await page.close()}
 }
 ;(async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true,args:['--disable-background-networking','--no-first-run','--enable-gpu','--use-angle=metal']})
- try{for(const backend of ['Canvas 2D','WebGPU'])for(const mode of [0,1,2,3])await run(browser,backend,mode)}finally{await browser.close()}
- if(requireTyped&&productFailures){console.error('PRODUCT REQUIREMENTS NOT MET:',productFailures);process.exitCode=1}
+ try{
+  for(const backend of ['Canvas 2D','WebGPU'])for(const mode of [0,1,2,3])await run(browser,backend,mode)
+  if(requireHorizontal&&!font)for(const negative of [1,2,6,9,10,11,12,13,14])await run(browser,'Canvas 2D',2,negative)
+ }finally{await browser.close()}
+ if((requireTyped||requireHorizontal)&&productFailures){console.error('PRODUCT REQUIREMENTS NOT MET:',productFailures);process.exitCode=1}
 })().catch(e=>{console.error(e);process.exitCode=1})

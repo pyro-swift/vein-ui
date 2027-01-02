@@ -1,7 +1,7 @@
 namespace preview
 
 enum Msg { Move(u32), Activate(u32), Keep }
-struct Model { mode:u8=0u8, selected:u32=2u32, activations:u32=0u32, moves:u32=0u32, face:u8=ui.FACE_MEDIUM }
+struct Model { mode:u8=0u8, negative:u8=0u8, selected:u32=2u32, activations:u32=0u32, moves:u32=0u32, face:u8=ui.FACE_MEDIUM }
 fn root()->ui.Id {ui.key("root")}
 fn group()->ui.Id {root().child("choices")}
 fn member(i:u32)->ui.Id {group().child("member-${i}")}
@@ -9,6 +9,8 @@ fn before()->ui.Id {root().child("before")}
 fn after()->ui.Id {root().child("after")}
 fn vertical(s:Model)->bool {s.mode%2u8==1u8}
 fn custom(s:Model)->bool {s.mode>=2u8}
+fn response(move _e:ui.InputEvent)->ui.Reply<Msg> {.Take}
+fn edit(move _t:str)->Msg {.Keep}
 fn draw_items(s:Model,mut v:ui.View<Msg>,style:ui.StyleId) {
     let accent=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x386fa4u32,1.0)),radius:5.0})
     let quiet=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x84909cu32,1.0)),radius:5.0})
@@ -17,16 +19,47 @@ fn draw_items(s:Model,mut v:ui.View<Msg>,style:ui.StyleId) {
         let label="Choice ${i}"
         if custom(s) {
             let item=v.open_row(key,ui.Box{w:.Fill,h:.Fixed(32.0),style,gap:5.0,pad:ui.Insets.all(4.0),align:.Center})
-            v.rect("indicator",ui.Box{w:.Fixed(10.0),h:.Fixed(10.0),style:if s.selected==i {accent}else{quiet}})
-            v.decorative()
-            v.text_box("caption",label,.Fill,.Hug,style)
-            v.decorative()
+            if s.negative==10u8 && i==2u32 {
+                let visual=v.open_stack("ornaments",ui.Box{w:.Fixed(16.0),h:.Fixed(16.0)})
+                v.rect("indicator",ui.Box{w:.Fixed(10.0),h:.Fixed(10.0),style:accent})
+                v.text_box("decoration","",.Hug,.Hug,style)
+                v.end(move visual);v.decorative()
+            } else {
+                v.rect("indicator",ui.Box{w:.Fixed(10.0),h:.Fixed(10.0),style:if s.selected==i {accent}else{quiet}})
+                if i==2u32 {
+                    if s.negative==1u8 {v.on_click(.Keep)}
+                    if s.negative==2u8 {v.on_key(.Right,ui.Mods{},.Keep)}
+                    if s.negative==3u8 {v.on_drag(|_e| .Some(.Keep))}
+                    if s.negative==4u8 {v.on_right_click(.Keep)}
+                    if s.negative==5u8 {v.on_input(response)}
+                }
+                v.decorative()
+            }
+            if i==2u32 && s.negative==6u8 {
+                v.field("caption","Child editor","text",ui.FieldSpec{w:.Fixed(50.0),h:.Fixed(24.0),style},edit)
+                v.decorative()
+            } else if i==2u32 && s.negative==7u8 {
+                let branch=v.open_col("caption",ui.Box{w:.Fill,h:.Hug})
+                v.key(.Enter,ui.Mods{},.Keep)
+                v.text_box("label",label,.Fill,.Hug,style)
+                v.end(move branch);v.decorative()
+            } else if i==2u32 && s.negative==8u8 {
+                let branch=v.open_scroll("caption",ui.Box{w:.Fill,h:.Fixed(18.0)})
+                v.text_box("label",label,.Fill,.Hug,style)
+                v.end(move branch);v.decorative()
+            } else {
+                v.text_box("caption",label,.Fill,.Hug,style)
+                if i==2u32 && s.negative==9u8 {v.describe_heading()}
+                if !(i==2u32 && s.negative==11u8) {v.decorative()}
+            }
             v.end(move item)
             v.on_click(.Activate(i))
-            v.describe_label(label)
+            if !(i==2u32 && s.negative==12u8) {v.describe_label(label)}
         } else {v.button_box(key,label,.Fill,.Fixed(32.0),style,.Activate(i))}
         if i==3u32 {v.describe(ui.DISABLED,"")}
-        v.describe_composite(ui.CompositeSem{role:.Radio,checked:if s.selected==i {.On}else{.Off},selected:s.selected==i})
+        if s.negative!=13u8 && !(i==2u32 && s.negative==14u8) {
+            v.describe_composite(ui.CompositeSem{role:.Radio,checked:if s.selected==i {.On}else{.Off},selected:s.selected==i})
+        }
         if i!=3u32 {
             let right=if i==1u32 {2u32}else if i==2u32 {4u32}else{1u32}
             let left=if i==1u32 {4u32}else if i==2u32 {1u32}else{2u32}

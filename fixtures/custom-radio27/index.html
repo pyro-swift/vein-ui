@@ -12,9 +12,9 @@ body{margin:0}
 import {start} from './host.js'
 window.states=[]
 const query=new URLSearchParams(location.search)
-const registered=query.has('font'),mode=Number(query.get('mode')??0)
+const registered=query.has('font'),mode=Number(query.get('mode')??0),negative=Number(query.get('negative')??0)
 window.boot=()=>start({
-    initialState:(registered?16:0)+mode,onState:n=>states.push(n),
+    initialState:(registered?16:0)+mode+negative*32,onState:n=>states.push(n),
     ...(registered?{fonts:[{face:16,url:'Figtree.ttf',weight:500,range:[300,900]}]}:{})
 })
 window.ready=boot()

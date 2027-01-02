@@ -19,6 +19,7 @@ range_candidate=false
 field_keys=false
 field_keys_candidate=false
 focusable_inactive=false
+custom_radio_candidate=false
 custom_radio=false
 radio_group_candidate=false
 radio_group=false
@@ -46,6 +47,7 @@ elif [[ ${1:-} == --range-slider-candidate ]]; then range_slider=true; range_can
 elif [[ ${1:-} == --field-keys ]]; then field_keys=true; shift;
 elif [[ ${1:-} == --field-keys-candidate ]]; then field_keys=true; field_keys_candidate=true; shift;
 elif [[ ${1:-} == --focusable-inactive ]]; then focusable_inactive=true; radio_group=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
+elif [[ ${1:-} == --custom-radio-horizontal ]]; then custom_radio_candidate=true; custom_radio=true; radio_group=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --custom-radio-baseline ]]; then custom_radio=true; radio_group=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --radio-group-candidate ]]; then radio_group=true; radio_group_candidate=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --radio-group ]]; then radio_group=true; roving_tab=true; button_group_keys=true; select_field_meta=true; shift;
@@ -54,7 +56,7 @@ elif [[ ${1:-} == --button-group-keys-candidate ]]; then button_group_keys=true;
 elif [[ ${1:-} == --button-group-keys ]]; then button_group_keys=true; select_field_meta=true; shift;
 elif [[ ${1:-} == --select-field-meta ]]; then select_field_meta=true; shift;
 elif [[ ${1:-} == --select-field-meta-candidate ]]; then select_field_meta=true; select_field_candidate=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--focusable-inactive|--custom-radio-baseline|--radio-group|--radio-group-candidate|--roving-tab|--button-group-keys|--button-group-keys-candidate|--select-field-meta|--select-field-meta-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate|--focusable-inactive|--custom-radio-baseline|--custom-radio-horizontal|--radio-group|--radio-group-candidate|--roving-tab|--button-group-keys|--button-group-keys-candidate|--select-field-meta|--select-field-meta-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -94,6 +96,26 @@ if $radio_group; then fixture="$repo/fixtures/radio-group27"; fi
 if $custom_radio; then fixture="$repo/fixtures/custom-radio27"; fi
 if $focusable_inactive; then fixture="$repo/fixtures/focusable-inactive27"; fi
 owners="$repo/fixtures/option-groups27"
+if $custom_radio_candidate; then
+    for native_profile in portable-custom-radio-content mac-field-custom-radio-content; do
+        native="$out/$native_profile"
+        blood27_workspace "$native" "$native_profile"
+        (
+            cd "$native"
+            mkdir probe
+            cp "$fixture/model.blood" probe/
+            cp "$fixture/candidate_direct.blood" probe/direct.blood
+            printf '%s\n' 'Package { name:"preview",deps:[Dep{name:"ui",allow_ffi:true}] }' >probe/package.blood
+            native_members=$(echo "$members" | sed 's|,"pkg/ui/app"||')
+            echo "Workspace { members:[$native_members,\"probe\"] }" >workspace.blood
+            "$blood" --db "$out/$native_profile-db" test probe/direct.blood --engine native --show-output --timeout 60
+        ) 2>&1 | tee "$out/$native_profile.log"
+        grep -Fq 'executed=2 passed=2 failed=0 skipped=0 refused=0' "$out/$native_profile.log"
+        if [[ -n $artifacts ]]; then cp "$out/$native_profile.log" "$artifacts/"; fi
+        rm -rf "$native" "$out/$native_profile-db"
+    done
+fi
+
 if { $hover_native || { $named_row_lists && ! $ordinary_lists; } || { $text_group && $text_group_native; }; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
     native_name=hover-native
     native_profile=mac-field-focus-roles-input-anchor-flow
@@ -207,6 +229,12 @@ for kind in ordinary font; do
             [[ "$kind" != font ]] || next=web-font-radio-group
             python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
             profile="$next"
+            if $custom_radio_candidate; then
+                next=web-custom-radio-content
+                [[ "$kind" != font ]] || next=web-font-custom-radio-content
+                python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+                profile="$next"
+            fi
         fi
         if $focusable_inactive; then
             next=web-radio-group
@@ -310,9 +338,17 @@ for kind in ordinary font; do
         cd "$build"
         echo "Workspace { members:[$members,\"std\",\"pkg/ui/web\",\"pkg/preview\"] }" >workspace.blood
         if $select_field_meta && [[ $kind == ordinary ]]; then
-            cp "$fixture/direct.blood" pkg/preview/
+            if $custom_radio_candidate; then
+                cp "$fixture/candidate_direct.blood" pkg/preview/direct.blood
+            else
+                cp "$fixture/direct.blood" pkg/preview/
+            fi
             BLOOD_STD_STORE=0 "$blood" --db "$out/select-field-direct-db" test pkg/preview/direct.blood --engine native --show-output --timeout 60 2>&1 | tee "$out/select-field-direct.log"
-            grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/select-field-direct.log"
+            if $custom_radio_candidate; then
+                grep -Fq 'executed=2 passed=2 failed=0 skipped=0 refused=0' "$out/select-field-direct.log"
+            else
+                grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/select-field-direct.log"
+            fi
             rm pkg/preview/direct.blood
             if [[ -n $artifacts ]]; then cp "$out/select-field-direct.log" "$artifacts/"; fi
         fi
@@ -426,6 +462,7 @@ elif $ordinary_lists; then
 elif $select_field_meta; then
     flags=()
     if $select_field_candidate || $button_group_keys_candidate || $radio_group_candidate; then flags=(--strict); fi
+    if $custom_radio_candidate; then flags=(--require-horizontal); fi
     node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
     node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
     if { $select_field_candidate || $button_group_keys_candidate || $roving_tab; } && { ! $radio_group || $radio_group_candidate; }; then

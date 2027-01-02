@@ -1,0 +1,69 @@
+namespace preview
+
+test "typed Radio content and layout combinations retain actions but horizontal leaf and decorative custom member have a qualified single entry" {
+    provide {std.sys.SystemStdio} {
+        for mode in [0u8,1u8,2u8,3u8] {
+            let scene=ui.Scene.open<Msg>(64,520.0,340.0)
+            defer scene.close()
+            let shell=ui.FakeShell{}
+            let s=Model{mode}
+            scene.prefer(.Instant)
+            let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+            for i in 1u32..5u32 {
+                let .Some(n)=scene.a11y.node(member(i)) else {assert false;return}
+                let .Some(c)=n.composite else {assert false;return}
+                assert n.role is .Button && c.role is .Radio && c.checked==(if i==2u32 {.On}else{.Off})
+                assert n.parent==group() && ((n.flags&ui.DISABLED)!=0u8)==(i==3u32)
+                if custom(s) {
+                    assert scene.a11y.node(member(i).child("indicator")).is_none()
+                    assert scene.a11y.node(member(i).child("caption")).is_none()
+                    assert scene.control(member(i).child("indicator")).is_none()
+                    assert scene.control(member(i).child("caption")).is_none()
+                }
+            }
+            assert scene.control(member(3u32)).is_none()
+            scene.input_with(mut s,.Focus{id:before()},draw,on)
+            scene.input_with(mut s,.Key{key:.Tab},draw,on)
+            let entry=scene.focused()
+            scene.input_with(mut s,.Key{key:.Tab},draw,on)
+            let next=scene.focused()
+            assert entry==(if mode%2u8==0u8 {member(2u32)}else{member(1u32)})
+            assert next==(if mode%2u8==0u8 {after()}else{member(2u32)})
+            scene.input_with(mut s,.Focus{id:member(2u32)},draw,on)
+            scene.input_with(mut s,.Key{key:if vertical(s) {.Down}else{.Right}},draw,on)
+            let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert scene.focused()==member(4u32) && s.moves==1u32 && s.selected==2u32 && s.activations==0u32
+            let target=if custom(s) {member(4u32).child("indicator")}else{member(4u32)}
+            let .Some(r)=scene.rect_of(target) else {assert false;return}
+            assert r.w>0.0 && r.h>0.0
+            let x=r.x+r.w/2.0;let y=r.y+r.h/2.0
+            let .Some(p)=scene.pick(.Control,x,y) else {assert false;return}
+            assert p.target.owner.key==member(4u32).bits
+            scene.input_with(mut s,.Down{x,y},draw,on);scene.input_with(mut s,.Up{x,y},draw,on)
+            let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+            assert s.activations==1u32 && s.selected==4u32
+            std.sys.Stdio.eprintln("CUSTOM_RADIO mode=${mode}, entry2=${entry==member(2u32)}, nextAfter=${next==after()}, one real Press parent, typed checked state and explicit direction retained")
+        }
+    }
+}
+
+test "Radio content rejects independent authority or semantics and accepts nested decorated visual-only branches" {
+    provide {std.sys.SystemStdio} {
+        for negative in [1u8,2u8,3u8,4u8,5u8,6u8,7u8,8u8,9u8,10u8,11u8,12u8,13u8,14u8] {
+            let scene=ui.Scene.open<Msg>(64,520.0,340.0)
+            defer scene.close()
+            let shell=ui.FakeShell{}
+            let s=Model{mode:2u8,negative}
+            scene.prefer(.Instant)
+            let _=scene.step_with(s,mut shell,ui.OutlineText{},draw)
+            scene.input_with(mut s,.Focus{id:before()},draw,on)
+            scene.input_with(mut s,.Key{key:.Tab},draw,on)
+            let entry=scene.focused()
+            assert entry==(if negative==10u8 {member(2u32)}else{member(1u32)})
+            scene.input_with(mut s,.Key{key:.Tab},draw,on)
+            if negative==10u8 {assert scene.focused()==after()}
+            assert s.activations==0u32 && s.selected==2u32
+            std.sys.Stdio.eprintln("CUSTOM_RADIO_CONTENT negative=${negative}, qualified=${entry==member(2u32)}")
+        }
+    }
+}
