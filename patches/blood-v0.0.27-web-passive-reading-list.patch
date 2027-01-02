@@ -1,0 +1,350 @@
+--- a/pkg/ui/a11y.blood
++++ b/pkg/ui/a11y.blood
+@@ -85,4 +85,8 @@
+ pub const PASSIVE_HEADING_LEVEL_V1_FIRST:u16=5u16
+ pub const PASSIVE_HEADING_LEVEL_V1_LAST:u16=10u16
++// Structural reading-list variants in the same optional passive plane.
++pub const PASSIVE_READING_LIST_V1:u16=11u16
++pub const PASSIVE_READING_ITEM_V1:u16=12u16
++pub const PASSIVE_READING_TEXT_V1:u16=13u16
+ 
+ /// One node as a screen reader sees it. `parent` is its nearest emitted ancestor (`Id.none()` at
+@@ -112,3 +116,4 @@
+     passive_leaf: bool = false
+     heading_level: Option<u8> = .None
++    passive_reading_node: bool = false
+ }
+@@ -118,4 +123,4 @@
+     a.parent == b.parent && a.role == b.role && a.label == b.label && a.value == b.value && a.flags == b.flags
+         && a.pos_in_set == b.pos_in_set && a.set_size == b.set_size && a.bounds == b.bounds && a.composite == b.composite && a.passive_named_group == b.passive_named_group
+-        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node && a.passive_leaf == b.passive_leaf && a.heading_level == b.heading_level
++        && a.passive_unnamed_group == b.passive_unnamed_group && a.passive_named_list_node == b.passive_named_list_node && a.passive_leaf == b.passive_leaf && a.heading_level == b.heading_level && a.passive_reading_node == b.passive_reading_node
+ }
+@@ -167,4 +172,5 @@
+     let base=0u32
+     let overlay=0u32
++    let decl_cursor=0u64
+     for sem in t.nodes {
+         if cursor<controls.len() && controls[cursor].id==sem.id.bits {
+@@ -172,4 +178,14 @@
+             else {base+=1u32}
+             cursor+=1u64
++            continue
++        }
++        if sem.role is .List && sem.passive_reading_node {
++            // SemTree is in accepted preorder. One monotone declaration
++            // scan locates candidates; never Decl.find for every row.
++            while decl_cursor<decl.len() && decl.id[decl_cursor]!=sem.id {decl_cursor+=1u64}
++            if decl_cursor<decl.len() {
++                let before=out.len()
++                if !append_reading_list(t,decl,shown,sem,decl_cursor,base,mut out) {out.truncate(before)}
++            }
+             continue
+         }
+@@ -192,3 +208,94 @@
+     // No partial order if the controls were not a unique preorder subset.
+     if cursor!=controls.len() {out.clear()}
++}
++
++// The new list route only admits actual ordinary structural ancestry and
++// fully visible accepted boxes; no inferred name, partial or virtual window.
++priv fn reading_list_ancestry(t:ui.engine.SemTree,decl:ui.engine.Decl,node:u64,parent:ui.Id)->bool {
++    let at=decl.parent[node]
++    let current=parent
++    for _ in 0u64..A11Y_ORIGIN_CAP {
++        if current.is_none() {return at==ui.NO_NODE}
++        if at==ui.NO_NODE || at.to_u64()>=decl.len() || decl.id[at.to_u64()]!=current {return false}
++        let .Some(ix)=t.find(current) else {return false}
++        let ancestor=t.nodes[ix]
++        if !ancestor.passive_unnamed_group || !(decl.kind[at.to_u64()] is .Row(_) | .Col(_)) {return false}
++        current=ancestor.parent
++        at=decl.parent[at.to_u64()]
++    }
++    false
++}
++
++priv fn reading_bounds(shown:ui.engine.Shown,sem:ui.engine.Sem,node:u64)->bool {
++    if node>=shown.live_row_len() || shown.id[node]!=sem.id || shown.style[node].overlay
++        || !std.f32.is_finite(shown.alpha[node]) || !(shown.alpha[node]>0.0) {return false}
++    let full=shown.presented[node]
++    sem.flags==0u8 && sem.value_len==0u32 && sem.bounds.w>0.0 && sem.bounds.h>0.0
++        && sem.bounds.w==full.w && sem.bounds.h==full.h
++}
++
++// A named structural row may have one explicitly decorative text child.
++// Use the sorted declaration marks, not an inferred duplicate label.
++priv fn reading_decoration(decl:ui.engine.Decl,node:u64)->bool {
++    if decl.msg[node].is_some() {return false}
++    let lo=0u64;let hi=decl.marks.len()
++    while lo<hi {
++        let mid=lo+(hi-lo)/2u64
++        if decl.marks[mid].node.to_u64()<node {lo=mid+1u64}else{hi=mid}
++    }
++    let found=false
++    while lo<decl.marks.len() && decl.marks[lo].node.to_u64()==node {
++        if !decl.marks[lo].decorative {return false}
++        found=true;lo+=1u64
++    }
++    found
++}
++
++priv fn append_reading_list(t:ui.engine.SemTree,decl:ui.engine.Decl,shown:ui.engine.Shown,
++    list:ui.engine.Sem,node:u64,ordinal:u32,mut out:Vec<ui.engine.A11yNode>)->bool {
++    if !reading_list_ancestry(t,decl,node,list.parent) || !reading_bounds(shown,list,node) {return false}
++    let .List{at}=decl.kind[node] else {return false}
++    if at.to_u64()>=decl.lists.len() {return false}
++    let range=decl.lists[at.to_u64()]
++    if range.first!=0u64 || range.end!=range.count || range.count==0u64 || range.sticky.is_some()
++        || range.anchor!=0u64 || range.top!=0.0 {return false}
++    let limit=decl.end[node].to_u64()
++    if limit>decl.len() || limit<=node || range.count>limit-node-1u64 {return false}
++    // At most one List, one ListItem and one Text per row. Do not publish
++    // a truncated 32-bit plane or a subset when any member is ineligible.
++    let max=std.u32.MAX.to_u64()
++    if range.count>(max-1u64)/2u64 || out.len()>max-1u64-2u64*range.count {return false}
++    let l=list.to_abi(list.label_at,list.value_at)
++    out.push(ui.engine.A11yNode{reserved:PASSIVE_READING_LIST_V1,pad:ordinal,..l})
++    let i=node+1u64
++    let pos=1u64
++    while i<limit {
++        let next=decl.end[i].to_u64()
++        if next<=i || next>limit || pos>range.count || decl.parent[i].to_u64()!=node {return false}
++        let .Some(ri)=t.find(decl.id[i]) else {return false}
++        let row=t.nodes[ri]
++        if !(row.role is .ListItem) || !row.passive_reading_node || row.parent!=list.id
++            || row.pos_in_set!=pos || row.set_size!=range.count || !reading_bounds(shown,row,i) {return false}
++        let record=row.to_abi(row.label_at,row.value_at)
++        out.push(ui.engine.A11yNode{reserved:PASSIVE_READING_ITEM_V1,pad:ordinal,..record})
++        if decl.kind[i] is .Text {
++            if next!=i+1u64 || row.label_len==0u32 {return false}
++        } else if decl.kind[i] is .Row(_) | .Col(_) {
++            let child=i+1u64
++            if next!=i+2u64 || !(decl.kind[child] is .Text) || decl.parent[child].to_u64()!=i
++                || decl.end[child].to_u64()!=next {return false}
++            if row.label_len!=0u32 {
++                if t.find(decl.id[child]).is_some() || !reading_decoration(decl,child) {return false}
++            } else {
++                let .Some(ci)=t.find(decl.id[child]) else {return false}
++                let text=t.nodes[ci]
++                if !(text.role is .Label) || !text.passive_leaf || text.parent!=row.id
++                    || text.label_len==0u32 || !reading_bounds(shown,text,child) {return false}
++                let leaf=text.to_abi(text.label_at,text.value_at)
++                out.push(ui.engine.A11yNode{reserved:PASSIVE_READING_TEXT_V1,pad:ordinal,..leaf})
++            }
++        } else {return false}
++        i=next;pos+=1u64
++    }
++    pos==range.count+1u64
+ }
+@@ -1585,4 +1692,7 @@
+                 passive_named_list_node: (final_role is .List | .ListItem) && explicit_label.is_some()
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
++                passive_reading_node: (final_role is .List | .ListItem) && !is_interactive && !has_range
++                    && !is_right_click && !is_live_polite && composite.is_none() && vcopied==0u32
++                    && flags==0u8
+                 passive_leaf: (final_role is .Label | .Image | .Heading) && llen>0u32 && vcopied==0u32 && !is_live_polite
+                     && !is_interactive && !has_range && !is_right_click && composite.is_none()
+--- a/pkg/ui/web/js/abi.js
++++ b/pkg/ui/web/js/abi.js
+@@ -180,4 +180,6 @@
+ // No native, control, set-membership or value field is repurposed.
+ export const PASSIVE_HEADING_LEVEL_V1 = Object.freeze({first:5,last:10})
++// Structural list ownership is local to the passive-leaf plane.
++export const PASSIVE_READING_LIST_V1 = Object.freeze({list:11,item:12,text:13})
+ 
+ export const SURFACE = Object.freeze({
+--- a/pkg/ui/web/js/abi_check.js
++++ b/pkg/ui/web/js/abi_check.js
+@@ -281,4 +281,7 @@
+   assert.equal(abi.PASSIVE_HEADING_LEVEL_V1.first,a11yConsts.get('PASSIVE_HEADING_LEVEL_V1_FIRST'))
+   assert.equal(abi.PASSIVE_HEADING_LEVEL_V1.last,a11yConsts.get('PASSIVE_HEADING_LEVEL_V1_LAST'))
++  assert.equal(abi.PASSIVE_READING_LIST_V1.list,a11yConsts.get('PASSIVE_READING_LIST_V1'))
++  assert.equal(abi.PASSIVE_READING_LIST_V1.item,a11yConsts.get('PASSIVE_READING_ITEM_V1'))
++  assert.equal(abi.PASSIVE_READING_LIST_V1.text,a11yConsts.get('PASSIVE_READING_TEXT_V1'))
+   for (const [k, c] of [
+     ['checked', 'CHECKED'], ['expanded', 'EXPANDED'], ['selected', 'SELECTED'],
+--- a/pkg/ui/web/js/window.js
++++ b/pkg/ui/web/js/window.js
+@@ -3,5 +3,5 @@
+   FLAG_RING, FLAG_QUIT, FLAG_HAS_FOCUS_VALUE, FLAG_MODAL, SURFACE_VISIBLE, SURFACE_OVERLAY, CTRL_OVERLAY,
+   FLAG_REVEAL_TAB_FORWARD, FLAG_REVEAL_TAB_REVERSE,
+-  HEADER, STRIDE, A11Y, ROLE, SURFACE, PASSIVE_HEADING_LEVEL_V1, decodeWakeup,
++  HEADER, STRIDE, A11Y, ROLE, SURFACE, PASSIVE_HEADING_LEVEL_V1, PASSIVE_READING_LIST_V1, decodeWakeup,
+ } from './abi.js'
+ import { readRuns, textFont, registeredTextExtent } from './render.js'
+@@ -310,5 +310,12 @@
+       const explicitHeading=plane===planes.passiveLeaves &&
+         reserved>=PASSIVE_HEADING_LEVEL_V1.first && reserved<=PASSIVE_HEADING_LEVEL_V1.last
+-      if (plane !== planes.controls && plane !== planes.groupOwners && reserved > 3 && !explicitHeading) throw Error('Invalid semantic owner kind')
++      const reading=plane===planes.passiveLeaves &&
++        reserved>=PASSIVE_READING_LIST_V1.list && reserved<=PASSIVE_READING_LIST_V1.text ? reserved : 0
++      if (plane !== planes.controls && plane !== planes.groupOwners && reserved > 3 && !explicitHeading && !reading) throw Error('Invalid semantic owner kind')
++      if (reading) {
++        const role=reading===PASSIVE_READING_LIST_V1.list?ROLE.list:reading===PASSIVE_READING_LIST_V1.item?ROLE.listItem:ROLE.label
++        if(d.getUint8(A11Y.role)!==role || vlen ||
++          (reading!==PASSIVE_READING_LIST_V1.item && (d.getUint32(A11Y.posInSet,true)||d.getUint32(A11Y.setSize,true)))) throw Error('Invalid passive reading list V1 record')
++      }
+       if (explicitHeading && (d.getUint8(A11Y.role)!==ROLE.heading || vlen ||
+           d.getUint32(A11Y.posInSet,true) || d.getUint32(A11Y.setSize,true))) throw Error('Invalid passive heading V1 record')
+@@ -317,5 +324,6 @@
+         role: d.getUint8(A11Y.role),
+         parent: d.getBigUint64(A11Y.parent, true),
+-        choice: explicitHeading?0:reserved & 255,
++        choice: explicitHeading||reading?0:reserved & 255,
++        readingList: reading,
+         headingLevel: explicitHeading?reserved-PASSIVE_HEADING_LEVEL_V1.first+1:0,
+         ownedNav: (reserved >>> 8) & 63,
+--- a/pkg/ui/web/js/host.js
++++ b/pkg/ui/web/js/host.js
+@@ -1,3 +1,3 @@
+-import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './abi.js'
++import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE, PASSIVE_READING_LIST_V1 } from './abi.js'
+ import { bindEditor } from './editor.js'
+ import { loadTextFonts, openWindow } from './window.js'
+@@ -354,4 +354,8 @@
+       mix(r.role);mix(r.list);mix(r.flags);mixStr(r.name)
+       if(r.headingLevel){mix(0x48454144);mix(r.headingLevel)}
++      if(r.readingList){
++        mix(r.readingList);mix(Number(r.parent&0xffffffffn));mix(Number(r.parent>>32n))
++        mix(r.posInSet);mix(r.setSize)
++      }
+     }
+   }
+@@ -798,4 +802,6 @@
+   const fail=()=>{throw Error('Invalid passive leaf relation')}
+   const seen=new Set(), base=[], overlay=[]
++  const tags=PASSIVE_READING_LIST_V1
++  const leafIds=new Set(frame.passiveLeaves.map(r=>r.id))
+   let bases=0, overlays=0
+   for(const c of frame.controls){
+@@ -806,16 +812,54 @@
+   }
+   for(const m of [...frame.semanticOwners??[],...frame.groupOwners??[]])seen.add(m.id)
++  let list=null,item=null,last=-1
++  function finishItem(){
++    if(item && (item.name?item.children.length!==0:item.children.length!==1))fail()
++    item=null
++  }
++  function finishList(){
++    finishItem()
++    if(list && (!list.children.length || list.children.length!==list.size))fail()
++    list=null
++  }
+   for(const r of frame.passiveLeaves){
+-    const over=!!(r.flags&CTRL_OVERLAY),list=over?overlay:base
+-    if(!r.id||r.id===r.parent||seen.has(r.id)||![ROLE.label,ROLE.image,ROLE.heading].includes(r.role)||
+-        (r.flags&~A11Y_FLAG.disabled)||frame.modal||over||
+-        (r.headingLevel && (r.role!==ROLE.heading || r.id===frame.focus ||
+-          !Number.isInteger(r.headingLevel) || r.headingLevel<1 || r.headingLevel>6))||
+-        r.choice||r.ownedNav||r.posInSet||r.setSize||r.value||!r.name||
++    const over=!!(r.flags&CTRL_OVERLAY),layer=over?overlay:base
++    const kind=r.readingList
++    if(!r.id||r.id===r.parent||seen.has(r.id)||frame.modal||over||
++        (r.flags&~A11Y_FLAG.disabled)||
++        r.choice||r.ownedNav||r.value||
+         !r.rect.every(Number.isFinite)||!(r.rect[2]>0&&r.rect[3]>0)||
+-        !Number.isInteger(r.list)||r.list<0||r.list>(over?overlays:bases)||
+-        r.list<(list.at(-1)?.list??0))fail()
+-    seen.add(r.id);list.push(r)
+-  }
++        !Number.isInteger(r.list)||r.list<0||r.list>(over?overlays:bases)||r.list<last)fail()
++    if(kind){
++      if(r.flags||r.headingLevel||r.id===frame.focus)fail()
++      if(kind===tags.list){
++        finishList()
++        if(r.role!==ROLE.list||r.posInSet||r.setSize||seen.has(r.parent)||leafIds.has(r.parent))fail()
++        list={...r,children:[]}
++        layer.push(list)
++      }else if(kind===tags.item){
++        finishItem()
++        if(!list||r.role!==ROLE.listItem||r.parent!==list.id||r.list!==list.list||
++            !Number.isInteger(r.setSize)||r.setSize<1||
++            r.posInSet!==list.children.length+1||r.posInSet>r.setSize||
++            (list.size!==undefined&&list.size!==r.setSize))fail()
++        list.size=r.setSize
++        item={...r,children:[]}
++        list.children.push(item)
++      }else if(kind===tags.text){
++        if(!item||item.name||item.children.length||r.role!==ROLE.label||r.parent!==item.id||
++            r.list!==item.list||!r.name||r.posInSet||r.setSize)fail()
++        item.children.push(r)
++      }else fail()
++    }else{
++      finishList()
++      if(![ROLE.label,ROLE.image,ROLE.heading].includes(r.role)||!r.name||r.posInSet||r.setSize||
++          (r.headingLevel && (r.role!==ROLE.heading || r.id===frame.focus ||
++            !Number.isInteger(r.headingLevel) || r.headingLevel<1 || r.headingLevel>6)))fail()
++      layer.push(r)
++    }
++    last=r.list
++    seen.add(r.id)
++  }
++  finishList()
+   return {base,overlay}
+ }
+@@ -969,5 +1013,9 @@
+   }
+   function syncPassiveLeaves(plan,controls) {
+-    const live=new Set([...(plan?.base??[]),...(plan?.overlay??[])].map(r=>r.id))
++    const live=new Set()
++    function remember(records){
++      for(const r of records??[]){live.add(r.id);remember(r.children)}
++    }
++    remember(plan?.base);remember(plan?.overlay)
+     for(const [id,node] of leafNodes)if(!live.has(id)){node.remove();leafNodes.delete(id)}
+     if(!plan)return
+@@ -977,4 +1025,34 @@
+       if(node)(c.flags&CTRL_OVERLAY?overlay:base).push(node)
+     }
++    const tags=PASSIVE_READING_LIST_V1
++    function syncNode(r){
++      let node=leafNodes.get(r.id)
++      if(!node){
++        node=document.createElement('span');node.id=idFor(r);node.dataset.passiveLeaf='1'
++        applySrOnlyStyle(node);leafNodes.set(r.id,node)
++      }
++      const isList=r.readingList===tags.list,item=r.readingList===tags.item
++      setChoiceAttribute(node,'aria-level',r.headingLevel?String(r.headingLevel):null)
++      setChoiceAttribute(node,'aria-posinset',item?String(r.posInSet):null)
++      setChoiceAttribute(node,'aria-setsize',item?String(r.setSize):null)
++      const role=isList?'list':item?'listitem':r.role===ROLE.image?'img':r.role===ROLE.heading?'heading':null
++      setChoiceAttribute(node,'role',role)
++      setChoiceAttribute(node,'aria-label',(isList||r.role===ROLE.image)?r.name||null:null)
++      if(isList || (item&&!r.name)){
++        // Actual nested passive DOM, never a second name on its child.
++        const children=r.children.map(syncNode),wanted=new Set(children)
++        for(const child of [...node.childNodes])if(!wanted.has(child))child.remove()
++        let ref=null
++        for(let i=children.length-1;i>=0;i--){
++          const child=children[i]
++          if(child.parentNode!==node||child.nextSibling!==ref)node.insertBefore(child,ref)
++          ref=child
++        }
++      }else{
++        const text=r.role===ROLE.image?'':r.name
++        if(node.children.length||node.textContent!==text)node.textContent=text
++      }
++      return node
++    }
+     function syncLayer(records,anchors,host){
+       let prior=-1,ref=null
+@@ -982,18 +1060,5 @@
+         const r=records[i]
+         if(r.list!==prior){ref=anchors[r.list]??null;prior=r.list}
+-        let node=leafNodes.get(r.id)
+-        if(!node){
+-          node=document.createElement('span');node.id=idFor(r);node.dataset.passiveLeaf='1'
+-          applySrOnlyStyle(node);leafNodes.set(r.id,node)
+-        }
+-        setChoiceAttribute(node,'aria-level',r.headingLevel?String(r.headingLevel):null)
+-        if(r.role===ROLE.image){
+-          setChoiceAttribute(node,'role','img');setChoiceAttribute(node,'aria-label',r.name)
+-          if(node.textContent)node.textContent=''
+-        }else{
+-          setChoiceAttribute(node,'role',r.role===ROLE.heading?'heading':null)
+-          setChoiceAttribute(node,'aria-label',null)
+-          if(node.textContent!==r.name)node.textContent=r.name
+-        }
++        const node=syncNode(r)
+         if(node.parentNode!==host||node.nextSibling!==ref)host.insertBefore(node,ref)
+         ref=node

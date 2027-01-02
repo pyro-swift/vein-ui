@@ -1,0 +1,111 @@
+namespace preview
+
+@derive(Copy)
+enum Msg { Advance, Inspect, Confirm }
+@derive(Copy)
+struct Model { phase:u64=0u64, hits:u64=0u64, confirms:u64=0u64 }
+
+fn list_id(key:str)->ui.Id {ui.key("root").child(key)}
+fn row_id(list:str,key:u64)->ui.Id {list_id(list).child("item-${key}")}
+fn count(phase:u64)->u64 {if phase==1u64 {3u64} else {2u64}}
+fn key_at(phase:u64,i:u64)->u64 {
+    if phase==0u64 {i+1u64}
+    else if phase==1u64 {3u64-i}
+    else {if i==0u64 {3u64}else{1u64}}
+}
+fn content(named:bool,key:u64)->str {if named {"Article ${key}"} else {"Note ${key}"}}
+
+fn list(phase:u64,named:bool,mut v:ui.View<Msg>) {
+    let color=if named {0x00ff00u32}else{0xff00ffu32}
+    let text_style=v.style(ui.Style{color:.Some(ui.Color.from_rgb(color,1.0)),font:ui.Font.sized(14.0,16u8),transition:.Snap})
+    let hidden_style=v.style(ui.Style{color:.Some(ui.Color.from_rgb(color,1.0)),font:ui.Font.sized(14.0,16u8),opacity:0.0,transition:.Snap})
+    let list_style=v.style(ui.Style{opacity:if named && phase==3u64 {0.0}else{1.0},transition:.Snap})
+    let n=count(phase)
+    let root=v.open_list(if named {"named"} else {"unnamed"},ui.Box{w:.Fill,h:.Fixed(96.0),style:list_style},
+        ui.ListAt{first:0u64,end:n,anchor:0u64,top:0.0,sticky:.None,count:n})
+    for i in 0u64..n {
+        let key=key_at(phase,i)
+        let text=content(named,key)
+        let style=if !named && phase==3u64 && key==1u64 {hidden_style}else{text_style}
+        if (named && key==1u64) || (!named && key==2u64) {
+            let row=v.open_row("item-${key}",ui.Box{w:.Fill,h:.Fixed(32.0)})
+            v.text_box("body",text,.Fill,.Fixed(24.0),style)
+            if named {v.decorative()}
+            v.end(move row)
+            if named {v.describe_label(text)}
+        } else {
+            // A direct Text child of open_list already has Seat.Row and its
+            // own natural name; no artificial duplicate row label is needed.
+            v.text_box("item-${key}",text,.Fill,.Fixed(32.0),style)
+        }
+    }
+    v.end(move root)
+    if named {v.describe_label("Reading list")}
+}
+
+fn draw(s:Model,mut v:ui.View<Msg>) {
+    let bg=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0u32,1.0))})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:4.0,style:bg})
+    v.text_box("intro","Ordinary note",.Fill,.Fixed(24.0),ui.StyleId.none())
+    v.button_box("advance","Advance",.Fill,.Fixed(28.0),ui.StyleId.none(),.Advance)
+    list(s.phase,true,mut v)
+    v.text_box("heading","Section",.Fill,.Fixed(24.0),ui.StyleId.none())
+    assert v.describe_heading_level(4u8)
+    list(s.phase,false,mut v)
+    v.text_box("closing","Closing note",.Fill,.Fixed(24.0),ui.StyleId.none())
+    let actions=v.open_list("actions",ui.Box{w:.Fill,h:.Fixed(40.0)},
+        ui.ListAt{first:0u64,end:1u64,anchor:0u64,top:0.0,sticky:.None,count:1u64})
+    let row=v.open_row("item-1",ui.Box{w:.Fill,h:.Fixed(32.0)})
+    v.text_box("body","Action item",.Fill,.Fixed(24.0),ui.StyleId.none());v.decorative()
+    v.button_box("inspect","Inspect",.Hug,.Fixed(28.0),ui.StyleId.none(),.Inspect)
+    v.end(move row);v.describe_label("Action item")
+    v.end(move actions);v.describe_label("Action list")
+    v.button_box("confirm","Confirm",.Fill,.Fixed(28.0),ui.StyleId.none(),.Confirm)
+    v.end(move root)
+}
+
+fn on(mut s:Model,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match msg {
+        .Advance=>s.phase=(s.phase+1u64)%5u64
+        .Inspect=>s.hits+=1u64
+        .Confirm=>s.confirms+=1u64
+    }
+    cmds
+}
+
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    let phase=s.model.phase
+    let tree=s.surface.win.a11y
+    for named in [true,false] {
+        let key=if named {"named"}else{"unnamed"}
+        let l=list_id(key)
+        if phase==3u64 && named {assert tree.node(l).is_none()}
+        else {
+            let .Some(list)=tree.node(l) else {assert false;return 0u32}
+            assert list.role is .List && list.passive_reading_node
+            assert (list.label_len>0u32)==named
+            for i in 0u64..count(phase) {
+                let id=row_id(key,key_at(phase,i))
+                if phase==3u64 && !named && key_at(phase,i)==1u64 {assert tree.node(id).is_none()}
+                else {
+                    let .Some(row)=tree.node(id) else {assert false;return 0u32}
+                    assert row.role is .ListItem && row.parent==l && row.pos_in_set==i+1u64 && row.set_size==count(phase)
+                    assert row.passive_reading_node && s.surface.win.control(id).is_none()
+                }
+            }
+        }
+    }
+    let .Some(heading)=tree.node(ui.key("root").child("heading")) else {assert false;return 0u32}
+    assert heading.role is .Heading && heading.heading_level==.Some(4u8)
+    (phase+10u64*s.model.hits+100u64*s.model.confirms).to_u32()
+}
+
+@export("read_surface_group_owners")
+pub fn read_surface_group_owners(handle:u64,mut out:[ui.engine.A11yNode])->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return 0u32}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.surface.copy_group_owners(mut out)
+}
