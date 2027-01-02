@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Field focus area</title>
+<style>
+body {margin:0}
+#surface {position:relative;height:128px}
+#surface canvas,#access {position:absolute;inset:0;width:100%;height:100%}
+</style>
+<button id="before">Before</button>
+<div id="surface" data-auto-start="false"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
+<button id="after">After</button>
+<div id="status"></div><div id="error" hidden></div>
+<script type="module">
+import {start} from './host.js'
+window.ready=start({initialState:Number(new URLSearchParams(location.search).get('variant')||0),onState:s=>{window.accepted=s}})
+</script>

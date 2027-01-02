@@ -30,6 +30,8 @@ Run `scripts/web-blood27.sh "$pin27" --field-presentation` for the [opt-in singl
 
 Run `scripts/web-blood27.sh "$pin27" --disabled-field-presentation` for [disabled field presentation](../fixtures/web-disabled-field-presentation27/README.md).
 
+Run `scripts/web-blood27.sh "$pin27" --field-focus-area` for the [existing public focus-area counterexamples](../fixtures/field-focus-area27/README.md).
+
 Run `scripts/web-blood27.sh "$pin27" --wrapped-runs` for [ordinary measured Web text wrapping](../fixtures/web-wrapped-runs27/README.md), or `--anchored-runs` for the [anchored panel](../fixtures/web-wrapped-runs27/README.md#anchored-panel-331).
 
 Run `scripts/web-blood27.sh "$pin27" --inline-measure` for [inline anchored Hug, draw-time measurement and Tab exit on ordinary Web](../fixtures/web-inline-measure27/README.md).

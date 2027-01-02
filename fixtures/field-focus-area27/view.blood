@@ -1,0 +1,118 @@
+namespace preview
+
+enum Msg { Edit(str), Tail, Delegate, ParentDown, Ring(bool) }
+struct Model {
+    variant:u32=0u32
+    target_state:u32=0u32 // enabled, disabled, absent, replacement
+    value:str="Alpha beta"
+    parent_calls:u32=0u32
+    parent_downs:u32=0u32
+    tail_calls:u32=0u32
+    ring:bool=false
+}
+
+fn row()->ui.Id {ui.key("root").child("row")}
+fn field()->ui.Id {row().child("entry")}
+fn replacement()->ui.Id {row().child("replacement")}
+fn tail()->ui.Id {row().child("tail")}
+fn target(m:Model)->ui.Id {
+    if m.target_state==2u32 {row().child("space")}
+    else if m.target_state==3u32 {replacement()}
+    else {field()}
+}
+
+pub fn draw(m:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0)})
+    let border=if m.ring {0x22cceeu32} else {0x777777u32}
+    let chrome=v.style(ui.Style{border_w:1.0,border:.Some(ui.Color.from_rgb(border,1.0)),
+        bg:.Some(ui.Color.from_rgb(0x202020u32,1.0)),radius:0.0})
+    let r=v.open_row("row",ui.Box{w:.Fixed(300.0),h:.Fixed(48.0),pad:ui.Insets.all(8.0),
+        gap:8.0,align:.Center,style:chrome})
+    let glyph=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xeebb33u32,1.0))})
+    v.rect("glyph",ui.Box{w:.Fixed(16.0),h:.Fixed(16.0),style:glyph})
+    v.decorative()
+    let input_style=v.style(ui.Style{font:ui.Font.sized(14.0,ui.FACE_REGULAR),
+        bg:.Some(ui.Color.from_rgb(0x000000u32,1.0)),pad:ui.Insets.xy(10.0,4.0)})
+    if m.target_state==2u32 {
+        v.spacer("space",.Fill,.Fixed(32.0));v.decorative()
+    } else {
+        let key=if m.target_state==3u32 {"replacement"}else{"entry"}
+        v.field(key,"Text",m.value,ui.FieldSpec{w:.Fill,h:.Fixed(32.0),style:input_style}){move t=>.Edit(move t)}
+        if m.target_state==1u32 {v.describe(ui.DISABLED,"")}
+        // Styling only: the field stays the sole editor and focus owner.
+        v.on_input_masked(ui.InputMask.focus_change()){move e=>
+            match e.kind {
+                .Focus=>.Send(.Ring(true)),
+                .Blur=>.Send(.Ring(false)),
+                _=>.Pass
+            }
+        }
+    }
+    v.button_box("tail","Go",.Fixed(24.0),.Fixed(24.0),ui.StyleId.none(),.Tail)
+    v.end(move r)
+    if m.variant==1u32 || m.variant==3u32 {
+        v.on_click(.Delegate)
+        v.describe_label("Row action")
+        if m.variant==3u32 {v.decorative()}
+    } else if m.variant==2u32 {
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Up)){move e=>
+            match e.kind {
+                .Down{button:.Left,..}=>.Send(.ParentDown),
+                .Up{button:.Left,..}=>.Send(.Delegate),
+                _=>.Pass
+            }
+        }
+        v.describe_label("Row handler")
+    }
+    v.end(move root)
+}
+
+pub fn on(mut m:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Edit(t)=>m.value=move t,
+        .Tail=>m.tail_calls+=1u32,
+        .Delegate=>{m.parent_calls+=1u32;c.focus(field())}
+        .ParentDown=>m.parent_downs+=1u32,
+        .Ring(changed)=>m.ring=changed
+    }
+    c
+}
+
+fn geometry(scene:ui.Scene<Msg>,m:Model)->(ui.Rect,ui.Rect,ui.Rect,ui.Rect) {
+    let .Some(r)=scene.rect_of(row()) else {assert false;return (ui.Rect.zero(),ui.Rect.zero(),ui.Rect.zero(),ui.Rect.zero())}
+    let .Some(g)=scene.rect_of(row().child("glyph")) else {assert false;return (r,ui.Rect.zero(),ui.Rect.zero(),ui.Rect.zero())}
+    let .Some(f)=scene.rect_of(target(m)) else {assert false;return (r,g,ui.Rect.zero(),ui.Rect.zero())}
+    let .Some(t)=scene.rect_of(tail()) else {assert false;return (r,g,f,ui.Rect.zero())}
+    assert r.w==300.0 && r.h==48.0 && g.w==16.0 && g.h==16.0 && t.w==24.0 && t.h==24.0
+    assert f.h==32.0 && f.w>200.0
+    assert r.x<g.x && g.x+g.w<f.x && f.x+f.w<t.x && t.x+t.w<r.x+r.w
+    assert g.y>=r.y && t.y>=r.y && f.y>r.y && f.y+f.h<r.y+r.h
+    (r,g,f,t)
+}
+fn point(rects:(ui.Rect,ui.Rect,ui.Rect,ui.Rect),which:u32)->(f32,f32) {
+    let (r,g,f,t)=rects
+    match which {
+        0u32=>(g.x+g.w/2.0,g.y+g.h/2.0),
+        1u32=>((g.x+g.w+f.x)/2.0,f.y+f.h/2.0),
+        2u32=>((f.x+f.w+t.x)/2.0,t.y+t.h/2.0),
+        3u32=>(r.x+2.0,r.y+2.0),
+        4u32=>(f.x+f.w/2.0,f.y+f.h/2.0),
+        _=>(t.x+t.w/2.0,t.y+t.h/2.0)
+    }
+}
+fn focus_code(scene:ui.Scene<Msg>)->u32 {
+    let id=scene.focused()
+    if id==field(){1u32}else if id==tail(){2u32}else if id==row(){3u32}
+    else if id==replacement(){4u32}else{0u32}
+}
+fn selection(scene:ui.Scene<Msg>)->(u32,u32) {
+    if scene.eph.selection is .Some(s) { (s.anchor,s.head) }
+    else if scene.eph.caret is .Some(c) {(c.at,c.at)}
+    else {(99u32,99u32)}
+}
+fn receipt(scene:ui.Scene<Msg>,m:Model)->u32 {
+    let (anchor,head)=selection(scene)
+    assert anchor<=99u32 && head<=99u32 && m.parent_calls<10u32 && m.parent_downs<10u32 && m.tail_calls<10u32
+    focus_code(scene)*100000000u32+m.parent_calls*10000000u32+m.parent_downs*1000000u32+
+        m.tail_calls*100000u32+(if m.ring {1u32}else{0u32})*10000u32+anchor*100u32+head
+}

@@ -1,0 +1,27 @@
+namespace preview
+
+@export("read_surface_initialize")
+pub fn read_surface_initialize(handle:u64,value:u32)->bool {
+    if value>=16u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.variant=value%4u32
+    s.model.target_state=value/4u32
+    true
+}
+@export("read_surface_state")
+pub fn read_surface_state(handle:u64)->u32 {
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return std.u32.MAX}
+    defer {std.hot.box_put<State>(handle,move s)}
+    let _=geometry(s.surface.win,s.model)
+    receipt(s.surface.win,s.model)
+}
+@export("read_surface_test_target")
+pub fn read_surface_test_target(handle:u64,state:u32)->bool {
+    if state>3u32 {return false}
+    let .Some(s)=std.hot.try_box_take<State>(handle) else {return false}
+    defer {std.hot.box_put<State>(handle,move s)}
+    s.model.target_state=state
+    s.surface.win.invalidate()
+    true
+}

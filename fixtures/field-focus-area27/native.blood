@@ -1,0 +1,136 @@
+namespace preview
+
+fn step(mut scene:ui.Scene<Msg>,mut win:ui.Window,m:Model) needs {ui.WindowHost} {
+    let k=scene.step_host_with(m,mut win,draw)
+    if !(k is .Idle) {assert win.present_offscreen(mut scene,k,false)>0u64}
+}
+fn event(mut scene:ui.Scene<Msg>,mut win:ui.Window,mut m:Model,move e:ui.Input) needs {ui.WindowHost} {
+    scene.input_with(mut m,e,draw,on)
+    step(mut scene,mut win,m)
+}
+fn clear(mut scene:ui.Scene<Msg>,mut win:ui.Window,mut m:Model) needs {ui.WindowHost} {
+    event(mut scene,mut win,mut m,.Focus{id:ui.Id.none()})
+}
+fn log_state(scene:ui.Scene<Msg>,m:Model,tag:str) {
+    let (a,b)=selection(scene)
+    let _=dbg("variant=${m.variant} target=${m.target_state} ${tag} focus=${focus_code(scene)} calls=${m.parent_calls} downs=${m.parent_downs} tail=${m.tail_calls} ring=${m.ring} selection=${a},${b}")
+}
+
+test "existing public focus area alternatives and direct pointer control" {
+    provide {ui.WindowHost} {
+        for variant in 0u32..4u32 {
+            let win=ui.Window.open(320.0,128.0,"Field focus area",.Light,.Headless{scale:.Scale1x})
+            defer win.close()
+            assert win.is_open() && win.window_display().is_none()
+            let scene=ui.Scene.open<Msg>(64,320.0,128.0)
+            defer scene.close()
+            scene.prefer(.Instant)
+            let m=Model{variant}
+            step(mut scene,mut win,m)
+            let rects=geometry(scene,m)
+            let row_role=if scene.a11y.node(row()) is .Some(n) {n.role.raw()}else{0u8}
+            let field_role=if scene.a11y.node(field()) is .Some(n) {n.role.raw()}else{0u8}
+            let tail_role=if scene.a11y.node(tail()) is .Some(n) {n.role.raw()}else{0u8}
+            let _=dbg("variant=${variant} roles=${row_role},${field_role},${tail_role} row_control=${scene.control(row()).is_some()}")
+            if variant==0u32 {assert scene.control(row()).is_none() && field_role==ui.engine.Role.TextField.raw()}
+            if variant==1u32 {assert scene.control(row()).is_some() && row_role>0u8}
+            if variant==2u32 {assert scene.control(row()).is_some() && row_role==0u8}
+            if variant==3u32 {assert field_role==0u8 && tail_role==0u8}
+            clear(mut scene,mut win,mut m)
+            let tabs:Vec<u32>=[]
+            for _ in 0u32..4u32 {
+                event(mut scene,mut win,mut m,.Key{key:.Tab})
+                tabs.push(focus_code(scene))
+            }
+            let _=dbg("variant=${variant} Tab=${tabs[0u64]},${tabs[1u64]},${tabs[2u64]},${tabs[3u64]}")
+            if variant==0u32 {assert tabs[0u64]==1u32 && tabs[1u64]==2u32}
+            if variant==1u32 || variant==2u32 {assert tabs[0u64]==3u32}
+            for which in 0u32..4u32 {
+                clear(mut scene,mut win,mut m)
+                let (x,y)=point(rects,which)
+                let count=m.parent_calls
+                if variant==0u32 {assert scene.pick(.Control,x,y).is_none()}
+                event(mut scene,mut win,mut m,.Down{x,y})
+                assert m.parent_calls==count
+                log_state(scene,m,"gap-${which} down")
+                if variant==0u32 {assert focus_code(scene)==0u32}
+                else {assert focus_code(scene)==3u32}
+                event(mut scene,mut win,mut m,.Up{x,y})
+                log_state(scene,m,"gap-${which} up")
+                if variant==0u32 {assert focus_code(scene)==0u32 && m.parent_calls==count}
+                else {assert focus_code(scene)==1u32 && m.parent_calls==count+1u32}
+            }
+            clear(mut scene,mut win,mut m)
+            let (fx,fy)=point(rects,4u32)
+            let before=m.parent_calls
+            event(mut scene,mut win,mut m,.Down{x:fx,y:fy})
+            event(mut scene,mut win,mut m,.Up{x:fx,y:fy})
+            log_state(scene,m,"direct field")
+            assert focus_code(scene)==1u32 && m.parent_calls==before && m.ring
+            clear(mut scene,mut win,mut m)
+            let (tx,ty)=point(rects,5u32)
+            let before_tail=m.tail_calls
+            event(mut scene,mut win,mut m,.Down{x:tx,y:ty})
+            event(mut scene,mut win,mut m,.Up{x:tx,y:ty})
+            log_state(scene,m,"direct tail")
+            assert m.tail_calls==before_tail+1u32 && focus_code(scene)==2u32 && !m.ring
+            let (x,y)=point(rects,1u32)
+            clear(mut scene,mut win,mut m)
+            let count=m.parent_calls
+            event(mut scene,mut win,mut m,.Down{x,y})
+            event(mut scene,mut win,mut m,.Cancel)
+            event(mut scene,mut win,mut m,.Up{x,y})
+            log_state(scene,m,"cancel")
+            assert count==m.parent_calls
+            clear(mut scene,mut win,mut m)
+            event(mut scene,mut win,mut m,.Down{x,y})
+            event(mut scene,mut win,mut m,.Move{x:310.0,y:110.0})
+            event(mut scene,mut win,mut m,.Up{x:310.0,y:110.0})
+            log_state(scene,m,"outside drag")
+            if variant!=2u32 {assert count==m.parent_calls}
+            else {assert m.parent_calls==count+1u32 && focus_code(scene)==1u32}
+            event(mut scene,mut win,mut m,.Focus{id:field()})
+            event(mut scene,mut win,mut m,.Key{key:.Home})
+            for _ in 0u32..4u32 {event(mut scene,mut win,mut m,.Key{key:.Right,mods:ui.Mods{shift:true}})}
+            let (a,b)=selection(scene)
+            assert a==0u32 && b==4u32
+            log_state(scene,m,"selected")
+            event(mut scene,mut win,mut m,.Down{x,y})
+            log_state(scene,m,"selected gap down")
+            event(mut scene,mut win,mut m,.Up{x,y})
+            log_state(scene,m,"selected gap up")
+        }
+    }
+}
+
+test "parent action through an unavailable or replaced field" {
+    provide {ui.WindowHost} {
+        for scenario in 1u32..6u32 {
+            let win=ui.Window.open(320.0,128.0,"Field target change",.Light,.Headless{scale:.Scale1x})
+            defer win.close()
+            assert win.is_open() && win.window_display().is_none()
+            let scene=ui.Scene.open<Msg>(64,320.0,128.0)
+            defer scene.close()
+            scene.prefer(.Instant)
+            let m=Model{variant:1u32}
+            step(mut scene,mut win,m)
+            let (x,y)=point(geometry(scene,m),1u32)
+            let .Some(old)=scene.control(field()) else {assert false;return}
+            if scenario==1u32 {m.target_state=1u32;scene.invalidate();step(mut scene,mut win,m)}
+            event(mut scene,mut win,mut m,.Down{x,y})
+            if scenario!=1u32 {
+                m.target_state=if scenario==2u32 {1u32}else if scenario==5u32 {3u32}else{2u32}
+                scene.invalidate();step(mut scene,mut win,m)
+                if scenario==4u32 {
+                    m.target_state=0u32
+                    scene.invalidate();step(mut scene,mut win,m)
+                    let .Some(new)=scene.control(field()) else {assert false;return}
+                    assert old.target.owner!=new.target.owner
+                }
+            }
+            event(mut scene,mut win,mut m,.Up{x,y})
+            log_state(scene,m,"target-change-${scenario}")
+            if scenario!=4u32 {assert focus_code(scene)!=1u32 && focus_code(scene)!=4u32}
+        }
+    }
+}
