@@ -1,0 +1,41 @@
+namespace preview
+
+enum Msg { Activate(u32), Direction(u32), Edit, Ancestor, Change, Keep }
+struct Model { selected:u32=2u32, activations:u32=0u32, keys:u32=0u32, ancestors:u32=0u32, enclosing:bool=false, disable_current:bool=false, face:u8=ui.FACE_MEDIUM, text:ui.TextField=ui.TextField{value:"fixed",read_only:true}, edits:u32=0u32 }
+fn root()->ui.Id {ui.key("root")}
+fn group()->ui.Id {root().child("choices")}
+fn member(i:u32)->ui.Id {group().child("choice-${i}")}
+fn before()->ui.Id {root().child("before")}
+fn after()->ui.Id {root().child("after")}
+fn edit_readonly(move _c:ui.FieldChange)->Msg {.Edit}
+fn draw(s:Model,mut v:ui.View<Msg>) {
+    let style=v.style(ui.Style{font:ui.Font.sized(14.0,s.face)})
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Fill,pad:ui.Insets.all(8.0),gap:6.0})
+    v.button_box("before","Before",.Fill,.Fixed(30.0),style,.Keep)
+    let row=v.open_row("choices",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    for i in 1u32..5u32 {
+        v.button_box("choice-${i}","Choice ${i}",.Fill,.Fixed(32.0),style,.Activate(i))
+        v.describe(ui.SELECTABLE | (if s.selected==i {ui.SELECTED}else{0u8}) | (if i==3u32 || (i==2u32 && s.disable_current) {ui.DISABLED}else{0u8}),"")
+        v.on_key(.Right,ui.Mods{},.Direction(i))
+        if i==3u32 {v.on_key(.Enter,ui.Mods{},.Activate(i));v.on_key(.Space,ui.Mods{},.Activate(i))}
+    }
+    v.end(move row);v.describe_label("Choices")
+    if s.enclosing {v.on_click(.Ancestor)}
+    v.button_box("after","After",.Fill,.Fixed(30.0),style,.Keep)
+    v.button_box("disabled","Ordinary disabled",.Fill,.Fixed(30.0),style,.Activate(5u32))
+    v.describe(ui.DISABLED,"")
+    v.text_field("readonly","Read-only field",s.text,ui.FieldSpec{h:.Fixed(30.0),style},edit_readonly)
+    v.button_box("toggle","Toggle active state",.Fill,.Fixed(30.0),style,.Change)
+    v.end(move root)
+}
+fn on(mut s:Model,move msg:Msg,move c:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Activate(i)=>{s.activations+=1u32;s.selected=i}
+        .Direction(i)=>{s.keys+=1u32;c.focus(member(if i==2u32 {4u32}else{2u32}))}
+        .Edit=>s.edits+=1u32
+        .Ancestor=>s.ancestors+=1u32
+        .Change=>s.disable_current=!s.disable_current
+        .Keep=>()
+    }
+    c
+}
