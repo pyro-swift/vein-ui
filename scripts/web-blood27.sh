@@ -327,7 +327,7 @@ fi
 if [[ ${2:-} == --passive-heading || ${2:-} == --passive-heading-positive ]]; then
     profile=web-font-radio-group-wrapped-runs-passive-leaves
     mode=--missing
-    if [[ $2 == --passive-heading-positive ]]; then profile="$profile-heading"; mode=--present; fi
+    if [[ $2 == --passive-heading-positive ]]; then profile="$profile-horizontal-reveal-heading"; mode=--present; fi
     build_preview candidate web-passive-heading27 340 "$profile"
     node "$repo/fixtures/web-passive-heading27/browser.cjs" "$out/candidate" "$mode" | tee "$out/heading.log"
     echo "Passive heading evidence: $out"

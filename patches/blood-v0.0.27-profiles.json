@@ -2166,11 +2166,6 @@
       ],
       "sha256": "9816c3944308ca7dacabb24e7a8d700e4711db63907668e4a58b5bc76e484d70"
     },
-    "web-font-radio-group-wrapped-runs-passive-leaves-heading": {
-      "base": "web-font-radio-group-wrapped-runs-passive-leaves",
-      "patches": ["web-passive-heading"],
-      "sha256": "7a97914eaf158aa1ca92b8ca8aad01839449b1142192595d9ad1a811b3e737ab"
-    },
     "web-font-radio-group-wrapped-runs-passive-leaves-field-presentation": {
       "base": "web-font-radio-group-wrapped-runs-passive-leaves",
       "patches": ["web-field-presentation"],
@@ -2195,6 +2190,11 @@
       "base": "web-font-radio-group-wrapped-runs-passive-leaves",
       "patches": ["web-field-horizontal-reveal"],
       "sha256": "295faeb940620e4f29d9c3d1ad11faadd26513d0ede13e5eb5e7c596c8ec9b59"
+    },
+    "web-font-radio-group-wrapped-runs-passive-leaves-horizontal-reveal-heading": {
+      "base": "web-font-radio-group-wrapped-runs-passive-leaves-horizontal-reveal",
+      "patches": ["web-passive-heading"],
+      "sha256": "75ccac2d7e9a47ef8ae6531cbe758f7a019b1de005cd6437c7e8b334b0691027"
     },
     "web-field-horizontal-reveal": {
       "base": "stock",

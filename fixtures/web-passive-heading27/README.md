@@ -33,7 +33,8 @@ does not constitute a supplied engine level. This does not qualify
 physical screen readers, nested heading containers or overlays.
 
 The additive correction is the opt-in
-`web-font-radio-group-wrapped-runs-passive-leaves-heading` profile. It
+`web-font-radio-group-wrapped-runs-passive-leaves-horizontal-reveal-heading`
+profile, retaining the exact editor-only horizontal reveal fix. It
 admits existing Heading leaves using the same eligibility and
 ancestry predicates, accepts their existing wire discriminant and
 sets `role="heading"` on the same passive span. Neither the frame
@@ -43,7 +44,9 @@ format nor another profile changes.
 scripts/web-blood27.sh "$pin27" --passive-heading-positive
 ```
 
-[Matched results](results.txt) show the named heading in the wire and
+The initial [direct diagnostic results](results.txt) applied the same
+heading patch to the original passive-leaves profile before composing
+it with the editor-only successor. They show the named heading in the wire and
 Chromium AX tree on both backends; Chromium reports default level 2,
 although the actual element has no `aria-level`. The engine still has
 no level declaration. This is a name/role correction, not qualification
@@ -54,3 +57,29 @@ snapshots. Both backends refuse the incomplete transfer without
 advancing accepted state or publishing new names or paint. The
 previous accepted snapshot remains visible, including its previously
 accepted heading in the new profile.
+
+### Cumulative verification
+
+The direct heading diagnostic and the published cumulative profile
+differ in exactly `editor.js` throughout the staged UI tree. The
+cumulative lock was staged through the already released ABI 2
+horizontal-reveal parent and verified at
+`75ccac2d7e9a47ef8ae6531cbe758f7a019b1de005cd6437c7e8b334b0691027`.
+The direct diagnostic Wasm
+(`6aa50e85f4215c608c7a31161035a0667556b16689376fc280a662a017ae8ce8`)
+and all other served files were reused byte for byte. Both browser
+lanes passed with all 14 observed heading snapshots identical;
+the positive entry above provides a fresh cumulative build when
+replay artifacts are unavailable.
+
+A second control reused the exact historical [ABI 2 field
+fixture](../field-horizontal-reveal27/README.md#abi-2-passive-leaf-profile)
+Wasm
+(`36a1db418dc0e80a94df344accb9cf730e5f2c5bae811421eb54c1ee58f761b3`).
+Its released reveal site differed only in the new cumulative host.js;
+the released editor and comparator were unchanged. Both predecessors
+still failed the expected visibility checks and both cumulative host
+lanes passed the existing caret, ink, composition, resize, readonly and
+owner-lifecycle controls. This establishes compatibility with the
+retained historical field binary, not a newly compiled cumulative
+field fixture.
