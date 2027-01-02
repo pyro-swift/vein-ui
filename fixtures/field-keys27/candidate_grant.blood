@@ -1,0 +1,10 @@
+namespace preview
+fn candidate()->bool {true}
+fn declare_grant(s:Model,mut v:ui.View<Msg>) {
+    if s.mode>=3u32 {
+        v.describe_masked_field_directions(true,s.mode!=6u32)
+        if s.mode==8u32 {v.describe_masked_field_directions(false,true)}
+    }
+}
+fn masked_route(w:ui.Scene<Msg>)->bool {w.has_masked_field_direction(.Up)}
+fn static_route(_w:ui.Scene<Msg>,_key:ui.KeyIn)->str {"not_exported"}

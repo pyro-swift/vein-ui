@@ -1,0 +1,49 @@
+--- a/pkg/ui/web/surface.blood
++++ b/pkg/ui/web/surface.blood
+@@ -499,6 +499,26 @@
+     .Some(ui.engine.A11yNode{reserved:SEM_RANGE_SLIDER|mask,pad:mark.aux0,pos_in_set:mark.aux1,set_size:mark.aux2,..row})
+ }
+ 
++// No inferred grant: absent differs from an explicit zero or conflicting
++// declaration, both of which advertise no directions.
++priv fn masked_directions(decl: ui.engine.Decl,node:u32)->Option<u32> {
++    let lo=0u64
++    let hi=decl.marks.len()
++    while lo<hi {
++        let mid=lo+(hi-lo)/2u64
++        if decl.marks[mid].node<node {lo=mid+1u64} else {hi=mid}
++    }
++    let found=Option<u32>.None
++    for i in lo..decl.marks.len() {
++        let m=decl.marks[i]
++        if m.node!=node {break}
++        if m.extra!=ui.engine.MARK_MASKED_DIRECTIONS {continue}
++        if found.is_some() || m.aux0>3u32 {return .Some(0u32)}
++        found=.Some(m.aux0)
++    }
++    found
++}
++
+ priv fn collect_number_editors<Msg>(win: ui.Scene<Msg>, field_nodes: Vec<u32>, mut controls: Vec<ui.engine.A11yNode>, mut owners: Vec<ui.engine.A11yNode>) {
+     let decl=win.slab.v.decl
+     let modal=Option<bool>.None
+@@ -524,8 +544,17 @@
+         // ownership. No host handler is inferred from range metadata.
+         if id==win.eph.focus && (row.flags & (ui.DISABLED | ui.READ_ONLY))==0u8 {
+             if win.field_route(id) is .Some(field) && field.kind is .SingleLine {
+-                if win.has_owned_key(.Up,ui.Mods{}) {row.reserved |= 256u16}
+-                if win.has_owned_key(.Down,ui.Mods{}) {row.reserved |= 512u16}
++                if masked_directions(decl,ix) is .Some(bits) {
++                    // Do not advertise a mixed pair of static and masked
++                    // direction sources. An explicit conflict fails closed.
++                    if !win.has_owned_key(.Up,ui.Mods{}) && !win.has_owned_key(.Down,ui.Mods{}) {
++                        if (bits&1u32)!=0u32 && win.has_masked_field_direction(.Up) {row.reserved|=256u16}
++                        if (bits&2u32)!=0u32 && win.has_masked_field_direction(.Down) {row.reserved|=512u16}
++                    }
++                } else {
++                    if win.has_owned_key(.Up,ui.Mods{}) {row.reserved |= 256u16}
++                    if win.has_owned_key(.Down,ui.Mods{}) {row.reserved |= 512u16}
++                }
+                 controls[i]=row
+             }
+         }

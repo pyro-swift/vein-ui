@@ -1,0 +1,84 @@
+--- a/pkg/ui/view.blood
++++ b/pkg/ui/view.blood
+@@ -3328,6 +3328,7 @@
+ pub const MARK_IMAGE: u8 = 2u8
+ pub const MARK_LIVE_POLITE: u8 = 3u8
+ pub const MARK_POLITE_NOTICE: u8 = 14u8
++pub const MARK_MASKED_DIRECTIONS: u8 = 15u8
+ pub const MARK_CLICK_LABEL: u8 = 4u8
+ pub const MARK_RANGE: u8 = 5u8
+ pub const MARK_RANGE_ADJ: u8 = 6u8
+@@ -3455,6 +3456,20 @@
+     push_text_mark(mut v, ui.engine.MARK_CLICK_LABEL, label)
+ }
+ 
++/// Declare the plain vertical direction keys handled by this field's existing
++/// masked Key handler. This is an admission hint for a projected adjustable
++/// text editor, not a binding, message or new handler. Do not combine it with
++/// static Up/Down bindings on the same field. The callback still decides
++/// whether to send, take or pass and may retain its own same-turn IME barrier.
++pub fn View.describe_masked_field_directions<Msg>(mut v: ui.View<Msg>, up: bool, down: bool) {
++    let .Some(node)=last_scoped_node(v) else {return}
++    let bits=(if up {1u32} else {0u32}) | (if down {2u32} else {0u32})
++    ui.engine.insert_mark_sorted(mut v.decl,ui.engine.Mark {
++        node,extra:ui.engine.MARK_MASKED_DIRECTIONS,flags:0u8,value_at:0u32,value_len:0u32,aux0:bits
++    })
++    v.memo_edit(node.to_u64())
++}
++
+ /// Attach a floating-point range (`current` in `min..=max`) to the target node.
+ /// Set `adjustable` to expose step/set-progress actions, and `slider` for a seek-bar role.
+ pub fn View.describe_range<Msg>(mut v: ui.View<Msg>, current: f32, min: f32, max: f32, adjustable: bool = false, slider: bool = false) {
+--- a/pkg/ui/step.blood
++++ b/pkg/ui/step.blood
+@@ -4503,8 +4503,36 @@
+     motion.Pose { x, v: 0.0 }
+ }
+ 
++/// Check only the existing live, focused, editable Scene-owned field's
++/// admitted masked Key handler. A caller must still have an explicit direction
++/// declaration and send through normal Input.Key; this does not dispatch.
+ @budget(max_heap_allocs: 0)
++pub fn Scene.has_masked_field_direction<Msg>(w: Scene<Msg>, key: KeyIn) -> bool {
++    if !(key is .Up | .Down) || w.staged || w.latch.routes().stamp.rev!=w.routing.revision
++        || composing_field_direction(w,key,Mods{}) || bound_owned_key_slot(w,key,Mods{}).is_some() {return false}
++    let .Some(field)=ui.engine.focused_single_field(w) else {return false}
++    if field.id!=w.eph.focus || !(field.input_owner is .Scene) || field.read_only {return false}
++    let .Some(route)=w.field_route(field.id) else {return false}
++    if !(route.kind is .SingleLine) || w.routing.displayed.is_occluded(field.id) {return false}
++    let .Some((tgt,_))=ui.engine.focused_input_target(w) else {return false}
++    if tgt.owner!=route.target.owner || tgt.window!=route.target.window || tgt.epoch!=route.target.epoch {return false}
++    ui.engine.member_wants_input(w.members,tgt.owner,ui.InputMask.of(.Key))
++}
++
++// A delivered plain vertical direction is not permission to replace a
++// focused field's live composition with a static application command.
++@budget(max_heap_allocs: 0)
++priv fn composing_field_direction<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> bool {
++    if !(key is .Up | .Down) || mods!=(Mods{}) {return false}
++    let .Some(pe)=w.eph.preedit else {return false}
++    if pe.field!=w.eph.focus {return false}
++    let .Some(route)=w.field_route(pe.field) else {return false}
++    route.kind is .SingleLine
++}
++
++@budget(max_heap_allocs: 0)
+ fn bound_owned_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32)> {
++    if composing_field_direction(w,key,mods) {return .None}
+     let .Some(b) = w.routing.displayed.block else { return .None }
+     let top_modal = w.routing.displayed.top_modal
+     let layers = w.routing.displayed.keys
+@@ -5536,6 +5564,13 @@
+             let reveal = !is_escape && w.eph.pointer_focus
+             if !is_escape { w.eph.pointer_focus = false }
+             w.key_handled = false
++            // The masked callback, if present, has already had its normal
++            // chance to take the event. Never fall through to a static command
++            // or caret move while this admitted field owns live preedit.
++            if composing_field_direction(w,key,mods) {
++                w.key_handled=true
++                return .Ready{need:paint_if(reveal),action:.Done}
++            }
+             if needs_key_refresh(w, key, mods) {
+                 return .Ready {
+                     need: paint_if(reveal),

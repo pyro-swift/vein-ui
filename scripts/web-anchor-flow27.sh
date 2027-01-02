@@ -16,6 +16,8 @@ mixed_group=false
 mixed_candidate=false
 range_slider=false
 range_candidate=false
+field_keys=false
+field_keys_candidate=false
 text_group_native=true
 if [[ ${1:-} == --hover ]]; then hover=true; hover_native=true; shift;
 elif [[ ${1:-} == --hover-web ]]; then hover=true; shift;
@@ -31,8 +33,10 @@ elif [[ ${1:-} == --polite-notice ]]; then notice_event=true; shift;
 elif [[ ${1:-} == --mixed-group ]]; then mixed_group=true; shift;
 elif [[ ${1:-} == --mixed-group-candidate ]]; then mixed_group=true; mixed_candidate=true; shift;
 elif [[ ${1:-} == --range-slider ]]; then range_slider=true; shift;
-elif [[ ${1:-} == --range-slider-candidate ]]; then range_slider=true; range_candidate=true; shift; fi
-[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
+elif [[ ${1:-} == --range-slider-candidate ]]; then range_slider=true; range_candidate=true; shift;
+elif [[ ${1:-} == --field-keys ]]; then field_keys=true; shift;
+elif [[ ${1:-} == --field-keys-candidate ]]; then field_keys=true; field_keys_candidate=true; shift; fi
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 [--hover|--hover-web|--text-group|--ordinary-groups|--ordinary-groups-web|--named-row-lists|--ordinary-lists|--live-status|--number-editor|--number-editor-candidate|--polite-notice|--mixed-group|--mixed-group-candidate|--range-slider|--range-slider-candidate|--field-keys|--field-keys-candidate] <Blood-0.0.27-pin> [new evidence directory]" >&2; exit 2; }
 artifacts=
 if [[ $# == 2 ]]; then
     artifacts="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
@@ -64,6 +68,7 @@ if $number_editor; then fixture="$repo/fixtures/number-editor27"; fi
 if $notice_event; then fixture="$repo/fixtures/polite-event-notice27"; fi
 if $mixed_group; then fixture="$repo/fixtures/mixed-group27"; fi
 if $range_slider; then fixture="$repo/fixtures/range-slider27"; fi
+if $field_keys; then fixture="$repo/fixtures/field-keys27"; fi
 owners="$repo/fixtures/option-groups27"
 if { $hover_native || { $named_row_lists && ! $ordinary_lists; } || { $text_group && $text_group_native; }; } && [[ $(uname -sm) == "Darwin arm64" ]]; then
     native_name=hover-native
@@ -84,6 +89,22 @@ if { $hover_native || { $named_row_lists && ! $ordinary_lists; } || { $text_grou
     grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$out/$native_name.log"
     if [[ -n $artifacts ]]; then cp "$out/$native_name.log" "$artifacts/"; fi
     rm -rf "$native" "$out/$native_name-db"
+fi
+if $field_keys_candidate; then
+    native="$out/field-keys-portable"
+    blood27_workspace "$native" portable-field-direction-grant
+    (
+        cd "$native"
+        mkdir probe
+        cp "$fixture/"{model,direct,candidate_direct}.blood probe/
+        cp "$fixture/candidate_grant.blood" probe/grant.blood
+        printf '%s\n' 'Package {name:"preview",deps:[Dep{name:"ui",allow_ffi:true}]}' >probe/package.blood
+        echo "Workspace { members:[$members,\"probe\"] }" >workspace.blood
+        "$blood" --db "$out/field-keys-portable-db" test probe/ --engine native --show-output --timeout 60
+    ) 2>&1 | tee "$out/field-keys-direct.log"
+    grep -Fq 'executed=5 passed=5 failed=0 skipped=0 refused=0' "$out/field-keys-direct.log"
+    if [[ -n $artifacts ]]; then cp "$out/field-keys-direct.log" "$artifacts/"; fi
+    rm -rf "$native" "$out/field-keys-portable-db"
 fi
 for kind in ordinary font; do
     profile=web-common-roles-groups-anchor-flow
@@ -129,6 +150,16 @@ for kind in ordinary font; do
         next="$profile-ordinary-lists"
         python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
         profile="$next"
+    elif $field_keys; then
+        profile=web-range-sliders
+        [[ "$kind" != font ]] || profile=web-font-range-sliders
+        blood27_workspace "$build" "$profile"
+        if $field_keys_candidate; then
+            next=web-masked-field-directions
+            [[ "$kind" != font ]] || next=web-font-masked-field-directions
+            python3 -B "$repo/scripts/stage-blood27.py" "$build" "$next" --from "$profile"
+            profile="$next"
+        fi
     elif $range_slider; then
         profile=web-mixed-ordinary-groups
         [[ "$kind" != font ]] || profile=web-font-mixed-ordinary-groups
@@ -186,16 +217,28 @@ for kind in ordinary font; do
     if [[ ! -d "$build/std" ]]; then cp -R "$out/stock/std" "$build/"; fi
     cp -R "$out/stock/tools" "$build/"
     cp "$build/tools/ui-preview/"{frame,package}.blood "$fixture/view.blood" "$build/pkg/preview/"
-    if ! $live_status && ! $number_editor && ! $notice_event && ! $mixed_group && ! $range_slider; then
+    if ! $live_status && ! $number_editor && ! $notice_event && ! $mixed_group && ! $range_slider && ! $field_keys; then
         cp "$owners/export.blood" "$owners/candidate/group_export.blood" "$build/pkg/preview/"
         # The field owner export is not specific to this fixture.
         cp "$repo/fixtures/web-anchor-flow27/field_export.blood" "$build/pkg/preview/"
     fi
     if $hover || $text_group || $named_row_lists; then cp "$fixture/state_export.blood" "$build/pkg/preview/"; fi
+    if $field_keys; then
+        cp "$fixture/model.blood" "$build/pkg/preview/"
+        if $field_keys_candidate; then grant=candidate_grant; else grant=grant; fi
+        cp "$fixture/$grant.blood" "$build/pkg/preview/grant.blood"
+    fi
     cp "$fixture/index.html" "$site/"
     (
         cd "$build"
         echo "Workspace { members:[$members,\"std\",\"pkg/ui/web\",\"pkg/preview\"] }" >workspace.blood
+        if $field_keys && ! $field_keys_candidate && [[ $kind == ordinary ]]; then
+            cp "$fixture/direct.blood" pkg/preview/
+            BLOOD_STD_STORE=0 "$blood" --db "$out/field-keys-direct-db" test pkg/preview/direct.blood --engine native --show-output --timeout 60 2>&1 | tee "$out/field-keys-direct.log"
+            grep -Fq 'executed=4 passed=4 failed=0 skipped=0 refused=0' "$out/field-keys-direct.log"
+            rm pkg/preview/direct.blood
+            if [[ -n $artifacts ]]; then cp "$out/field-keys-direct.log" "$artifacts/"; fi
+        fi
         if $ordinary_groups && [[ $kind == ordinary ]]; then
             cp "$fixture/"{ordinary_group_tests,mixed_group_tests}.blood pkg/preview/
             cp "$fixture/ordinary_group_cap_tests.blood" pkg/ui/
@@ -243,7 +286,7 @@ PY
     cd "$out/ordinary-build"
     mkdir bc
     export BLOOD_STD_STORE=0
-    if $number_editor || $notice_event || $mixed_group || $range_slider; then shasum -a 256 workspace.blood pkg/preview/*.blood >"$out/number-binder.sha256"; fi
+    if $number_editor || $notice_event || $mixed_group || $range_slider || $field_keys; then shasum -a 256 workspace.blood pkg/preview/*.blood >"$out/number-binder.sha256"; fi
     "$blood" --db db load .
     "$blood" --db db build preview --cdylib --target wasm32-unknown-unknown --emit-ir -o ir
     grep -Fxq 'target: wasm32-unknown-unknown' ir/MANIFEST.txt
@@ -256,14 +299,14 @@ PY
     "$ld" --gc-sections --stack-first -z stack-size=1048576 --no-entry --export-if-defined=__wasm_call_ctors \
         --export-memory --lto-O3 -O3 --strip-all --allow-undefined-file=imports.txt bc/*.bc -o "$out/ordinary/surface.wasm"
 )
-node - "$out/ordinary/surface.wasm" "$hover" "$text_group" "$named_row_lists" "$live_status" "$number_editor" "$notice_event" "$mixed_group" "$range_slider" <<'JS'
+node - "$out/ordinary/surface.wasm" "$hover" "$text_group" "$named_row_lists" "$live_status" "$number_editor" "$notice_event" "$mixed_group" "$range_slider" "$field_keys" <<'JS'
 const fs=require('node:fs'),assert=require('node:assert/strict')
 const m=new WebAssembly.Module(fs.readFileSync(process.argv[2]))
 assert.deepEqual(WebAssembly.Module.imports(m).map(i=>[i.module,i.kind,i.name]).sort(),[
  ['env','function','blood_web_font_metrics_v1'],['env','function','blood_web_measure_text_v1']])
 const required=['read_surface_semantic_owners','read_surface_field_owners']
 required.push('read_surface_group_owners')
-if(process.argv[3]==='true'||process.argv[4]==='true'||process.argv[5]==='true'||process.argv[6]==='true'||process.argv[7]==='true'||process.argv[8]==='true'||process.argv[9]==='true'||process.argv[10]==='true')required.push('read_surface_initialize','read_surface_state')
+if(process.argv[3]==='true'||process.argv[4]==='true'||process.argv[5]==='true'||process.argv[6]==='true'||process.argv[7]==='true'||process.argv[8]==='true'||process.argv[9]==='true'||process.argv[10]==='true'||process.argv[11]==='true')required.push('read_surface_initialize','read_surface_state')
 for(const name of required)
  assert(WebAssembly.Module.exports(m).some(e=>e.name===name&&e.kind==='function'),name)
 console.log('Verified two original imports and owner exports')
@@ -285,7 +328,7 @@ if [[ -n $artifacts ]]; then
     cp -R "$out/ordinary" "$out/font" "$artifacts/"
     if $ordinary_groups; then cp -R "$out/legacy" "$out/legacy.sha256" "$artifacts/"; fi
     if $ordinary_lists || $live_status || $number_candidate || $notice_event || $mixed_candidate || $range_candidate; then cp -R "$out/previous-host" "$artifacts/"; fi
-    if $number_editor || $range_slider; then
+    if $number_editor || $range_slider || $field_keys; then
         cp "$out/number-binder.sha256" "$out/ordinary-build/"{ir.sha256,ir-check.log} "$artifacts/"
     fi
 fi
@@ -296,6 +339,11 @@ if $ordinary_groups; then
 elif $ordinary_lists; then
     node "$fixture/browser.cjs" "$out" --ordinary-lists 2>&1 | tee "$log"
     node "$fixture/compat.cjs" "$out" "${LEGACY_NAMED_ROW_LISTS_PROOF:-}" 2>&1 | tee -a "$log"
+elif $field_keys; then
+    flags=()
+    if $field_keys_candidate; then flags=(--strict); fi
+    node "$fixture/browser.cjs" "$out/ordinary" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log"
+    node "$fixture/browser.cjs" "$out/font" --font ${flags[@]+"${flags[@]}"} 2>&1 | tee -a "$log"
 elif $range_slider; then
     flags=()
     if $range_candidate; then flags=(--strict); fi

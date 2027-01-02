@@ -59,7 +59,9 @@
     "polite-notice-declaration",
     "web-polite-notice",
     "web-mixed-groups",
-    "web-range-sliders"
+    "web-range-sliders",
+    "field-direction-grant",
+    "web-masked-field-directions"
   ],
   "rebases": [
     "layout-environment",
@@ -159,7 +161,9 @@
     "polite-notice-declaration": "f1ddde7718ca162f119f12d805c8a8f50ba4234d813835e6f755a127fee432bd",
     "web-polite-notice": "164c3c8636e5c376f4777c188aa2abb84ec1a3d352ade4c8ae9b4e681db8836a",
     "web-mixed-groups": "eb8763d6f6fd1a3970a02454293e85e55bc7ddcd1429e5b61bf47f70ed2a61e9",
-    "web-range-sliders": "69589506c5e719d87ab84526a5ecfb5e632084d65ca46ae11232a143f9f3e49e"
+    "web-range-sliders": "69589506c5e719d87ab84526a5ecfb5e632084d65ca46ae11232a143f9f3e49e",
+    "field-direction-grant": "691426779051fa1cabdb0bbbad741c9ef61310856dc7266f37449f65224a6573",
+    "web-masked-field-directions": "2fed4a8e1882fed3f74f23f42b692f71b4f9e9a3794ecb1faa5b0cded8f0aff6"
   },
   "profiles": {
     "stock": {
@@ -1805,6 +1809,99 @@
         "web-range-sliders"
       ],
       "sha256": "9b9b5cbe1c3cb0654dc04a79c8f995024cd0b40ed4c8daf3e06e83f0d061f169"
+    },
+    "portable-field-direction-grant": {
+      "base": "portable-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "43659a2449e11979a2bbc9dd37e7efff052eff468eafcb219fcfc8f749650671"
+    },
+    "mac-field-direction-grant": {
+      "base": "mac-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "7f2c58cd89164c25a2b422ad37f9d205e808a44fd4b021f7129210d40e8d36d9"
+    },
+    "mac-field-field-direction-grant": {
+      "base": "mac-field-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "30c392ad2e2b4d693d34d397b965648eebefb6c4fd295829ff6ce7a5670e4a42"
+    },
+    "mac-outline-field-direction-grant": {
+      "base": "mac-outline-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "c323b8854b08d649798c1c9a858ee9b3f6de63b54807c9cfa5c09f7b5c5b0313"
+    },
+    "mac-outline-field-field-direction-grant": {
+      "base": "mac-outline-field-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "a9b9cebbd5e4fede45b48061a8d929fa80b76593d3e07f3f9972a26558305cf0"
+    },
+    "mac-image-field-direction-grant": {
+      "base": "mac-image-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "68ee19dfa2c76fb006bcf58a577a48d04009e635d2be297dd07d91d3731a942a"
+    },
+    "mac-font-field-direction-grant": {
+      "base": "mac-font-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "13f12b8ee149a2f76ac8fd893b3058dd07f69fc8332112ae299a8859fc7067ee"
+    },
+    "mac-trace-field-direction-grant": {
+      "base": "mac-trace-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "e0d6ab13f2ad34ef048b54090e56fd005883da35a80ce5540658e8da7bac4200"
+    },
+    "mac-active-trace-field-direction-grant": {
+      "base": "mac-active-trace-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "44ce391e64d4dafc4a2ff2c67439f16d8c58b867b60768dd3fad0937616e8ba3"
+    },
+    "mac-outline-trace-field-direction-grant": {
+      "base": "mac-outline-trace-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "e7d9b0569c04d66477ffa1dbbef0a826a9065ce5cf13ab59442240474b38e782"
+    },
+    "win-d3d11-field-direction-grant": {
+      "base": "win-d3d11-polite-notice-declaration",
+      "patches": [
+        "field-direction-grant"
+      ],
+      "sha256": "29494b11649b4e53c9e36dc07b58fc4e4012903628b2a47fcdeeb3ce7b896c3e"
+    },
+    "web-masked-field-directions": {
+      "base": "web-range-sliders",
+      "patches": [
+        "field-direction-grant",
+        "web-masked-field-directions"
+      ],
+      "sha256": "037e87c81f61337e7c8d7e6dad7a1abdbc3fa28bc18b4de6340be3f6194b05c8"
+    },
+    "web-font-masked-field-directions": {
+      "base": "web-font-range-sliders",
+      "patches": [
+        "field-direction-grant",
+        "web-masked-field-directions"
+      ],
+      "sha256": "63e34d315bab4cc0485da5aeda676ab81ee50fff163b8ba3dfb81a7c8371ad56"
     }
   },
   "rebase_sources": {

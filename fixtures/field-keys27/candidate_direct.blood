@@ -1,0 +1,5 @@
+namespace preview
+
+test "explicit masked grant keeps both composition phases under one handler" {
+    provide {std.sys.SystemStdio} {exercise(3u32,false);exercise(3u32,true)}
+}
