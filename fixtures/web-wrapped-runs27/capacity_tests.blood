@@ -1,0 +1,36 @@
+namespace preview
+
+layer CapacityFixture: ui.engine.HostTextProbe {
+    fn measure(_handle:u64,text:[u8],_size:f32,_face:u32)->f32 {
+        text.len().to_f32()*8.0
+    }
+    fn metrics(_handle:u64,_size:f32,_face:u8)->Option<ui.FontMetrics> {
+        .Some(ui.FontMetrics{ascent:12.0,descent:4.0,leading:0.0,cap_height:10.0})
+    }
+}
+
+test "wrapped-only projection grows beyond 65536 without losing the suffix" {
+    let ordinary=ui.engine.text_run(ui.Rect.new(0.0,0.0,100.0,16.0),ui.Rect.zero(),
+        0u32,1u32,13.0,0u8,0u8,255u8,255u8,255u8,255u8)
+    let paragraph=ui.engine.text_run(ui.Rect.new(0.0,0.0,100.0,32.0),ui.Rect.zero(),
+        0u32,3u32,13.0,0u8,0u8,255u8,255u8,255u8,255u8)
+    let tail=ui.engine.TextRun{byte_off:3u32,..ordinary}
+    let runs=Vec.with_capacity<ui.engine.TextRun>(65536u64)
+    for i in 0u64..65534u64 {runs.push(ordinary)}
+    runs.push(paragraph)
+    runs.push(tail)
+    let out:Vec<ui.engine.TextRun>=[]
+    provide {CapacityFixture} {
+        let host=ui.engine.HostText{handle:1u64}
+        assert ui.engine.expand_wrapped_runs_with(host,runs.view_of(),b"a\nbZ",[],8192.0,mut out)
+        assert out.len()==65537u64
+        for i in 0u64..65534u64 {
+            assert out[i].byte_off==0u32 && out[i].byte_len==1u32
+        }
+        assert out[65534u64].byte_off==0u32 && out[65534u64].byte_len==1u32
+        assert out[65535u64].byte_off==2u32 && out[65535u64].byte_len==1u32
+        assert out[65536u64].byte_off==3u32 && out[65536u64].byte_len==1u32
+        assert !ui.engine.expand_wrapped_runs_with(host,[ordinary,tail],b"a\nbZ",[],8192.0,mut out)
+        assert out.is_empty()
+    }
+}

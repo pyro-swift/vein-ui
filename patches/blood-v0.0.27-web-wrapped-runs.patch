@@ -1,6 +1,6 @@
 --- a/pkg/ui/host/text.blood
 +++ b/pkg/ui/host/text.blood
-@@ -1139,6 +1139,42 @@
+@@ -1139,6 +1139,39 @@
      mut out: Vec<ui.engine.TextRun>,
      mut frame_bytes: Vec<u8>,
  ) -> bool needs { ui.engine.HostTextProbe } {
@@ -16,16 +16,13 @@
 +    bytes: [u8],
 +    clips: [ui.engine.ClipRect],
 +    max_run_dp: f32,
-+    max_runs: u64,
 +    mut out: Vec<ui.engine.TextRun>,
 +) -> bool needs { ui.engine.HostTextProbe } {
 +    let unused: Vec<u8> = []
-+    let changed = expand_frame_runs_impl(t, runs, bytes, clips, max_run_dp, max_runs, false, true,
++    // The run plane count is u32. Wasm32 memory cannot hold this many
++    // TextRuns, so there is no additional frame-size limit in this path.
++    expand_frame_runs_impl(t, runs, bytes, clips, max_run_dp, std.u32.MAX.to_u64(), false, true,
 +        mut out, mut unused)
-+    // The common native helper may truncate on exhausting its cap. Browser
-+    // publication must instead refuse an incomplete expansion.
-+    assert !changed || out.len() < max_runs
-+    changed
 +}
 +
 +priv fn expand_frame_runs_impl(
@@ -43,7 +40,7 @@
      frame_bytes.clear()
      out.clear()
      if !std.f32.is_finite(max_run_dp) || !(max_run_dp > 0.0) || runs.len() == 0u64 { return false }
-@@ -1153,6 +1189,16 @@
+@@ -1153,6 +1186,16 @@
      for i in 0u64..runs.len() {
          if expanded && out.len() >= max_runs { break }
          let tr = runs[i]
@@ -82,7 +79,7 @@
 +    let fb = s.shell.core.fb
 +    let bytes: [u8] = if fb.text.len() > 0u64 { fb.text.view_of() } else { s.win.slab.v.decl.bytes.view_of() }
 +    if ui.engine.expand_wrapped_runs_with(text, s.runs.view_of(), bytes, fb.clips.view_of(),
-+        8192.0, 65536u64, mut s.wrapped_runs) {
++        8192.0, mut s.wrapped_runs) {
 +        let old = move s.runs
 +        s.runs = move s.wrapped_runs
 +        s.wrapped_runs = move old

@@ -111,6 +111,22 @@ PY
     if [[ $2 == web-inline-measure27 && $1 == import-free ]]; then
         cp "$fixture/native_probe.blood" pkg/preview/
     fi
+    if [[ $2 == web-wrapped-runs27 && $1 == candidate ]]; then
+        # The browser preview imports two Wasm-only services. Test the shared
+        # expansion helper in a separate native package with no browser entry.
+        (
+            mkdir "$out/capacity"
+            cp -R pkg "$out/capacity/"
+            cd "$out/capacity"
+            mkdir capacity
+            cp "$fixture/capacity_tests.blood" capacity/
+            echo 'Package {name:"capacity",version:"0.1.0",deps:[Dep{name:"ui",allow_ffi:true}]}' >capacity/package.blood
+            echo "Workspace { members:[$members,\"capacity\"] }" >workspace.blood
+            export BLOOD_STD_STORE="$out/toolchain/std-store"
+            "$blood" --db "$out/capacity-db" test capacity/capacity_tests.blood --engine native | tee capacity.log
+            grep -Fq 'executed=1 passed=1 failed=0 skipped=0 refused=0' capacity.log
+        )
+    fi
     "$blood" --db "$build/db" load .
     if [[ $2 == web-inline-measure27 && $1 == import-free ]]; then
         "$blood" --db "$build/db" test pkg/preview/native_probe.blood --engine native | tee native.log

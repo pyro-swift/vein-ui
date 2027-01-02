@@ -13,9 +13,10 @@ same HostText cursor, shaping probe, byte and cluster boundaries, pitch,
 clip and scale machinery already used by the native expansion helper.
 The expanded run count is in the returned header; the text plane and
 semantic source remain unchanged. Reuse the surface's scratch run vector.
-Nonwrapped runs retain their original geometry, bytes and paint policy.
-The bounded expansion uses 8192 logical units per chunk and refuses
-a saturated frame of 65,536 runs rather than publishing a truncated list.
+Drawable nonwrapped runs retain their original geometry, bytes and paint policy.
+Expansion uses 8192 logical units per chunk. The run plane has the existing
+u32 count limit; a 64-byte TextRun times that limit cannot be allocated
+in Wasm32 memory. There is no smaller arbitrary run count or trap.
 The legacy unmeasured entry and every existing profile remain unchanged.
 Rollback selects the parent profile.
 
@@ -49,8 +50,15 @@ macOS arm64 26.5.2, Blood 0.0.27, Chrome 159.0.8154.113, DPR 1.
 Both backends agreed. The parent Wasm SHA-256 was
 `829f95a3f3313eaa591e10552aca5af4e19e123c0c394ad61c9664aaadd1ccc2`
 and candidate was
-`3257a29e8f9375a5e483a682f41610e066ee09aa538821a8a96cd0ab48df93be`.
-Pristine controls: 49/49; repository invariants: 7/7. All 24 parent and 24 candidate observations passed
+`fc54c70e7af8eb342e3c5cf0901be0458254a98a29cfb78132ed9015e8f6ecae`.
+Pristine controls: 49/49; repository invariants: 7/7.
+A focused native expansion fixture with a scripted probe supplies 65,536
+input runs (including a wrapped paragraph just before a sentinel suffix).
+It verifies all 65,537 output runs in order, including both line spans
+and the final sentinel, then exercises no-expansion reuse. Passed 1/1.
+This is an expansion-helper test, not a stress test of a browser surface.
+The candidate-only correction used the unchanged, hash-verified parent
+site; all 48 browser observations reproduced byte for byte. All 24 parent and 24 candidate observations passed
 their separate negative and positive expectations. At 180 logical units:
 
 | Specimen | Accepted height (both) | Parent paint calls / ink height | Candidate paint calls / ink height |
@@ -70,7 +78,7 @@ retain their original ink heights and widths. See [observations](results.txt).
 The test covers the bounded ordinary measured ASCII case. It does not
 qualify rich styles, bidi/fallback metrics, multiline editable fields,
 animated/zoomed or clipped text, multi-device density, native parity,
-cap stress, or screen-reader announcements. Clipping of genuinely fixed
+exhaustion of Wasm address space, or screen-reader announcements. Clipping of genuinely fixed
 single-line text remains the existing policy. The engine's existing
 height-to-size wrap classification is retained; this is not a new text
 layout subsystem or completion of #175.
